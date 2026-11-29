@@ -49,7 +49,7 @@ import {
 } from "./factory-phases";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { toHuman } from "./factory-report";
-import { quickpressOnQaTurnEnded, quickpressQaSpawnGate } from "./quickpress-rea-factory";
+import { quickpressOnQaTurnEnded, quickpressQaSpawnGate, quickpressReaStartGate } from "./quickpress-rea-factory";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
 import type { ReadCost } from "./initiative-loop";
@@ -499,6 +499,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
 
   const qpGate = await quickpressQaSpawnGate(root, slice, seat, ports);
   if (qpGate) return qpGate;
+  const qpReaGate = await quickpressReaStartGate(root, slice, seat, ports);
+  if (qpReaGate) return qpReaGate;
 
   const factory = readFactory(root);
   const mission = factory.missions.find((item) => item.id === slice.mission);

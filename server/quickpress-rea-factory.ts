@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
-import { factoryDir, sliceDir, writeSliceState } from "./factory-layout";
+import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
 import { resolveSliceRepo } from "./factory-repo";
 import { toHuman } from "./factory-report";
@@ -19,6 +19,7 @@ type QuickpressTickPorts = {
 
 type QuickpressTickResult = { kind: "waiting"; slice: string; why: string };
 import { REPO_PIPELINE_FILE, parseRepoPipeline } from "../shared/repo-pipeline";
+import { checkReaEvidencePack, locateReaEvidencePack } from "./quickpress-rea-pack-check";
 
 export const QUICKPRESS_REA_MISSION = "quickpress-rea";
 const DEFAULT_QA_FAIL_CAP = 3;
@@ -142,4 +143,122 @@ export async function quickpressQaSpawnGate(
     }
   }
   return null;
+}
+
+
+
+export type QuickpressReaGatePorts = QuickpressTickPorts;
+
+function rawSliceKind(root: string, mission: string, id: string): string {
+  return (frontmatter(readText(join(sliceDir(root, mission, id), "state.md"))).kind || "").trim();
+}
+
+function sliceTicketOf(root: string, mission: string, id: string, fallback = ""): string {
+  const fields = frontmatter(readText(join(sliceDir(root, mission, id), "state.md")));
+  return (fields.ticket || fallback).trim();
+}
+
+function sliceEvidenceDir(root: string, mission: string, id: string, worktree: string): string {
+  const fields = frontmatter(readText(join(sliceDir(root, mission, id), "state.md")));
+  const ticket = (fields.ticket || "").trim();
+  return locateReaEvidencePack(worktree || fields.worktree || "", ticket, (fields.evidence || fields.evidence_dir || "").trim());
+}
+
+function sliceIsDone(proof: string, ready: string): boolean {
+  return proof.trim() !== "" && (ready === "review" || ready === "ci");
+}
+
+function appendProof(root: string, mission: string, id: string, note: string): void {
+  const file = join(sliceDir(root, mission, id), "proof.md");
+  const prefix = existsSync(file) && readText(file).trim() ? "\n\n" : "";
+  appendFileSync(file, `${prefix}${note.trim()}\n`, "utf8");
+}
+
+// Mission-scoped: quickpress-rea only, unless a QuickPress repo sets factoryReaGate (not required; do not edit pipeline.json here).
+export function quickpressReaGateApplies(root: string, slice: FactorySlice): boolean {
+  if (slice.mission === QUICKPRESS_REA_MISSION) return true;
+  const repo = resolveSliceRepo(root, slice);
+  const worktree = slice.state.worktree;
+  if (!repo.ok || !worktree) return false;
+  const file = join(sliceRepoRoot(worktree, factoryDir(root)), REPO_PIPELINE_FILE);
+  if (!existsSync(file)) return false;
+  const { override } = parseRepoPipeline(readText(file));
+  return override?.factoryReaGate === true;
+}
+
+export function checkSliceReaPack(root: string, mission: string, id: string, worktree: string, ticket = ""): ReturnType<typeof checkReaEvidencePack> {
+  const packDir = sliceEvidenceDir(root, mission, id, worktree);
+  const dir = sliceDir(root, mission, id);
+  return checkReaEvidencePack({
+    packDir,
+    specText: readText(join(dir, "spec.md")),
+    proofText: readText(join(dir, "proof.md")),
+  });
+}
+
+// (b) A non-scout slice in quickpress-rea will not start unless a done REA scout (pack check passing) is in its depends.
+export async function quickpressReaStartGate(
+  root: string,
+  slice: FactorySlice,
+  _seat: string,
+  _ports: QuickpressReaGatePorts,
+): Promise<QuickpressTickResult | null> {
+  if (!quickpressReaGateApplies(root, slice)) return null;
+  const kind = rawSliceKind(root, slice.mission, slice.id);
+  if (kind === "scout") return null;
+  const factory = readFactory(root);
+  const mission = factory.missions.find((item) => item.id === slice.mission);
+  const depends = slice.state.depends;
+  if (!depends.length) {
+    return { kind: "waiting", slice: slice.id, why: "REA gate: non-scout slice has no depends entry for a done REA scout" };
+  }
+  const scoutIds: string[] = [];
+  for (const id of depends) {
+    const dep = mission?.slices.find((item) => item.id === id);
+    if (!dep) continue;
+    if (rawSliceKind(root, slice.mission, id) !== "scout") continue;
+    scoutIds.push(id);
+    if (!sliceIsDone(dep.proof, dep.state.ready)) continue;
+    const pack = checkSliceReaPack(root, slice.mission, id, dep.state.worktree, sliceTicketOf(root, slice.mission, id));
+    if (pack.ok) return null;
+  }
+  if (!scoutIds.length) {
+    return { kind: "waiting", slice: slice.id, why: "REA gate: depends does not include an REA scout slice" };
+  }
+  return {
+    kind: "waiting",
+    slice: slice.id,
+    why: `REA gate: scout ${scoutIds.join(", ")} is not done with a passing evidence pack`,
+  };
+}
+
+// (a) A quickpress-rea scout/audit cannot move to ready: review unless the pack check passes.
+export async function quickpressReaReviewGate(
+  root: string,
+  slice: FactorySlice,
+  ports: QuickpressReaGatePorts,
+): Promise<QuickpressTickResult | null> {
+  if (!quickpressReaGateApplies(root, slice)) return null;
+  const kind = rawSliceKind(root, slice.mission, slice.id);
+  if (kind !== "scout") return null;
+  const pack = checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira));
+  const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
+  if (pack.ok) {
+    writeFrontmatter(stateFile, { rea_pack: "pass" });
+    return null;
+  }
+  writeFrontmatter(stateFile, { rea_pack: "fail" });
+  const reasons = pack.reasons.map((reason) => `- ${reason}`).join("\n");
+  const stamp = new Date().toISOString();
+  appendProof(
+    root,
+    slice.mission,
+    slice.id,
+    `## REA pack check failed (${stamp})\n\nThe scout stays in review and will not be marked \`ready: review\` until the evidence pack passes.\n\n${reasons}`,
+  );
+  await toHuman(ports)?.(
+    `QuickPress slice ${slice.id} failed the REA evidence pack check and was kept in scout/review. ${pack.reasons[0] ?? "See proof.md."}`,
+    slice.mission,
+  );
+  return { kind: "waiting", slice: slice.id, why: `REA pack check failed: ${pack.reasons[0] ?? "see proof.md"}` };
 }
