@@ -38,6 +38,8 @@ export const repoPipelineFile = z.object({
   // Merge a story PR once Review has passed and every check on its head is green. Absent or false leaves the
   // merge to you. The initiative loop reads it from the repo's own checkout, so turning it on takes no new story.
   autoMerge: z.boolean().optional(),
+  // quickpress-rea factory only: consecutive Test-seat failures on the same git HEAD before `run: off` (see mission.md).
+  factoryQaFailCap: z.number().int().min(1).max(20).optional(),
 });
 export type RepoPipeline = z.infer<typeof repoPipelineFile>;
 
