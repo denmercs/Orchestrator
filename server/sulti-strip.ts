@@ -50,7 +50,7 @@ export function createSultiStrip(ports: SultiStripPorts) {
         return { sultiId, reply: null, at: null, error: errorText(error) };
       }
     },
-    /** Typed text goes through the Sulti router as the dashboard's own router. Blank text is rejected. */
+    /** Typed text goes through the Sulti router as DASHBOARD_ROUTER. Blank text is rejected. */
     async send(text: string): Promise<RouteResult> {
       if (!text.trim()) throw new Error("Nothing to send.");
       return ports.route(DASHBOARD_ROUTER, text, undefined, { typed: true });

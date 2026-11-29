@@ -62,7 +62,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 // The router id the Mac's "good morning" and "status" run under, kept apart from the phone routers.
 export const MAC_ROUTER = "mac";
 
-// The router id the dashboard's Sulti strip types under. The strip doesn't speak, so it is left out of listening, speaks and event.
+// The router id the sidebar Sulti item types under. It doesn't speak, so it is left out of listening, speaks and event.
 export const DASHBOARD_ROUTER = "dashboard";
 
 // The name the Sulti session answers to in the session list ("switch to Sulti").

@@ -905,7 +905,7 @@ export default function contribute(
     });
     return { ...(await voiceHub.read(after)), sultiSession, phoneActive: sultiConnection?.isActive(Date.now()) ?? false, voice: sultiConnection?.voiceState(Date.now()) ?? "unknown", settingsUnreadable: micOffGate.unreadable(), settingsChecking: micOffGate.checking() };
   });
-  // The dashboard's Sulti strip: the Sulti session's latest reply, and typed text routed to it.
+  // The sidebar Sulti item: latest reply and typed text through DASHBOARD_ROUTER.
   const strip = createSultiStrip({
     sulti: () => ensureSulti(sultiPaseo(), deps.sultiHome),
     timeline: async (id) =>
