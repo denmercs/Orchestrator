@@ -49,6 +49,7 @@ import {
 } from "./factory-phases";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { toHuman } from "./factory-report";
+import { quickpressOnQaTurnEnded, quickpressProofGuard, quickpressQaSpawnGate, quickpressReaStartGate, quickpressSeatLines } from "./quickpress-rea-factory";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
 import type { ReadCost } from "./initiative-loop";
@@ -164,6 +165,7 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
       ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
       : []),
     ...(seat === "qa" ? qaLines() : []),
+    ...quickpressSeatLines(slice),
     REFOCUS,
   ].join("\n");
 }
@@ -442,6 +444,8 @@ function seatTitle(seat: string, slice: FactorySlice): string {
 
 async function passSlice(root: string, started: FactorySlice, ports: TickPaseo): Promise<TickResult> {
   let slice = started;
+  const oversized = await quickpressProofGuard(root, slice, ports);
+  if (oversized) return oversized;
   const moved = await advanceSlice(root, slice, ports);
   if (moved) return moved;
   const seat = SEATS[slice.state.phase];
@@ -472,6 +476,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
         const storyMeta = frontmatter(readFileSync(state.story, "utf8"));
         if (storyMeta.agent === prior) writeFrontmatter(state.story, { agent: null });
       }
+      if (slice.state.phase === "test" && seat === "qa" && prior) await quickpressOnQaTurnEnded(root, slice, ports);
       slice = { ...slice, state: { ...slice.state, agent: "", seat: "" } };
       state = slice.state;
     } else if (!(await confirmDead(ports.agents, state.agent, session))) {
@@ -494,6 +499,11 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
       if (!(await confirmDead(ports.agents, meta.agent, loop))) return { kind: "waiting", slice: slice.id, why: "the initiative loop still supervises its story" };
     }
   }
+
+  const qpGate = await quickpressQaSpawnGate(root, slice, seat, ports);
+  if (qpGate) return qpGate;
+  const qpReaGate = await quickpressReaStartGate(root, slice, seat, ports);
+  if (qpReaGate) return qpReaGate;
 
   const factory = readFactory(root);
   const mission = factory.missions.find((item) => item.id === slice.mission);

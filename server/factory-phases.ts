@@ -21,6 +21,7 @@ import { launchStep, nudgePrompt } from "./story-steps";
 import { budgetMoney } from "../shared/stats-strip";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from "../shared/round-nudge";
 import { maybeRoundNudge } from "./round-nudge";
+import { quickpressReaReviewGate } from "./quickpress-rea-factory";
 
 const execFileAsync = promisify(execFile);
 
@@ -523,6 +524,9 @@ export async function leaveReview(
     return launch("implement", round + 1);
   }
   if (state.kind === "scout") {
+    // QuickPress-only: a real scout/audit may not go ready: review without a passing evidence pack.
+    const packHold = await quickpressReaReviewGate(root, slice, ports);
+    if (packHold) return packHold;
     // The manager hears once: `ready` takes the slice out of the runnable set, so no later pass steers again.
     await toHuman(ports)?.(`Slice ${id} passed review and is ready for you. Nothing was pushed and no PR was opened.`, mission);
     writeSliceState(root, mission, id, { ready: "review" });

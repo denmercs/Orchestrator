@@ -68,7 +68,7 @@ export async function steerSulti(root: string, line: string, ports: ManagerPaseo
   const id = readSultiId(home);
   if (!id) return false;
   const session = (await ports.agents.ref(id).refresh())?.agent;
-  // Same test as `liveOrCreate`'s.
+  // Stricter than `liveOrCreate`: a closed Sulti is not steered here, so the line falls back to the repo's manager.
   if (!session || session.archivedAt || session.status === "closed" || session.status === "error") return false;
   const from = mission ? `${basename(root)} factory, mission ${mission}` : `${basename(root)} factory`;
   await ports.agents.ref(id).send(`${SYSTEM_TAG} ${from}: ${line}`, { activeTurnBehavior: "steer" });

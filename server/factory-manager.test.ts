@@ -244,7 +244,7 @@ const dead: [string, string | undefined, Record<string, { status: string; archiv
   ["no id in manager.md", undefined, {}],
   ["an id Paseo no longer has", "gone", {}],
   ["an archived session", "old", { old: { status: "idle", archivedAt: "2026-01-01T00:00:00Z" } }],
-  ["a closed session", "old", { old: { status: "closed" } }],
+  ["a closed, archived session", "old", { old: { status: "closed", archivedAt: "2026-01-01T00:00:00Z" } }],
   ["a session in error", "old", { old: { status: "error" } }],
 ];
 for (const [name, agent, known] of dead) {
@@ -341,9 +341,25 @@ test("steerManager prefixes every line with the SYSTEM_TAG", async () => {
   assert.deepEqual(sent.map((one) => one.text), ["[system] Slice s1 was filed."]);
 });
 
+test("ensureManager keeps a closed, unarchived manager: Paseo resumes it on the next send", async () => {
+  const root = tempRoot(true, "idle-collected");
+  const { paseo, created } = fakePaseo({ "idle-collected": { status: "closed", archivedAt: null } });
+  assert.equal(await ensureManager(root, paseo), "idle-collected");
+  assert.equal(created.length, 0);
+  assert.match(managerFile(root), /^agent: idle-collected$/m);
+});
+
+test("steerManager sends to a closed, unarchived manager instead of replacing it", async () => {
+  const root = tempRoot(true, "mgr");
+  const { paseo, created, sent } = fakePaseo({ mgr: { status: "closed" } });
+  assert.equal(await steerManager(root, line, paseo), true);
+  assert.equal(created.length, 0);
+  assert.deepEqual(sent, [{ id: "mgr", text: `[system] ${line}`, options: steer }]);
+});
+
 test("steerManager replaces a dead manager first and sends the line to the new one", async () => {
   const root = tempRoot(true, "old");
-  const { paseo, created, sent } = fakePaseo({ old: { status: "closed" }, worker: { status: "running" } });
+  const { paseo, created, sent } = fakePaseo({ old: { status: "error" }, worker: { status: "running" } });
   assert.equal(await steerManager(root, line, paseo), true);
   assert.equal(created.length, 1);
   assert.deepEqual(sent, [{ id: "new-1", text: `[system] ${line}`, options: steer }]);
