@@ -242,7 +242,12 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
   return id;
 }
 
-// The session id to use for `known`: itself while Paseo reports it live, else a fresh session made from `spec` on the
+// A session that must be replaced: gone, archived or in error. `closed` alone is not dead: the Paseo daemon collects an
+// idle agent's runtime ("Collected idle agent runtime") and resumes it from persistence on the next message.
+export const replaceSession = (session: { status?: string; archivedAt?: string | null } | undefined | null) =>
+  !session || Boolean(session.archivedAt) || session.status === "error";
+
+// The session id to use for `known`: itself while Paseo has it (a closed one resumes on the next send), else a fresh session made from `spec` on the
 // first of `models` (default MANAGER_SESSION_MODELS) that creates (the create falls through to the next on failure; the last failure is
 // thrown). Shared by the factory manager (`managerModels`) and Sulti. The caller records the id when `created`; a Paseo that doesn't answer throws.
 export async function liveOrCreate(
@@ -253,9 +258,7 @@ export async function liveOrCreate(
 ): Promise<{ id: string; created: boolean }> {
   if (known) {
     const session = (await ports.agents.ref(known).refresh())?.agent;
-    // Same test as the initiative loop's.
-    const dead = !session || Boolean(session.archivedAt) || session.status === "closed" || session.status === "error";
-    if (!dead) return { id: known, created: false };
+    if (!replaceSession(session)) return { id: known, created: false };
   }
   let failure: unknown;
   for (const config of models) {

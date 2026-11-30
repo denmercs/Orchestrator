@@ -111,9 +111,15 @@ const dead: [string, string | undefined, Record<string, { status: string; archiv
   ["no id in sulti.json", undefined, {}],
   ["an id Paseo no longer has", "gone", {}],
   ["an archived session", "old", { old: { status: "idle", archivedAt: "2026-01-01T00:00:00Z" } }],
-  ["a closed session", "old", { old: { status: "closed" } }],
+  ["a closed, archived session", "old", { old: { status: "closed", archivedAt: "2026-01-01T00:00:00Z" } }],
   ["a session in error", "old", { old: { status: "error" } }],
 ];
+test("ensureSulti keeps a closed, unarchived session: Paseo resumes it on the next send", async () => {
+  const home = tempHome("old");
+  const { paseo, created } = fakePaseo({ old: { status: "closed" } });
+  assert.equal(await ensureSulti(paseo, home), "old");
+  assert.equal(created.length, 0);
+});
 for (const [name, agent, known] of dead) {
   test(`ensureSulti creates a fresh session and records it when sulti.json has ${name}`, async () => {
     const home = tempHome(agent);
