@@ -1,20 +1,24 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
+// proof.md is never read: it is the seat's log, and pasted checker output there once fed back into the check.
 export type ReaPackCheckInput = {
   packDir: string;
   specText?: string;
-  proofText?: string;
+  stateText?: string;
 };
+
+export type ReaWaiver = { source: string; reason: string };
 
 export type ReaPackCheckResult = {
   ok: boolean;
   reasons: string[];
+  waiver?: ReaWaiver;
 };
 
 const EV_RE = /ev_[0-9a-fA-F]{16,}/g;
-const WAIVER_RE =
-  /\bnot an REA scout\b|\bnot a full REA scout\b|\bproduct scout\s*\(\s*not\s*REA\s*\)|\bno REA scout\b|\bnever an REA scout\b|\bNot REA-gated\b|\bwaive[sd]?(?: the)? REA\b|\bskip(?:s|ped)?(?: the)? REA (?:scout|capture|step)\b/i;
+const WAIVER_LINE_RE = /^\s*rea_waiver:\s*(\S+)\s*$/im;
+const WAIVER_REASON_RE = /^\s*rea_waiver_reason:\s*(.*?)\s*$/im;
 
 const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
@@ -81,19 +85,35 @@ function signOffProblems(text: string): string[] {
   return reasons;
 }
 
-function waiverProblems(label: string, text: string): string[] {
-  if (!text) return [];
-  const hits: string[] = [];
-  for (const line of text.split(/\n/)) {
-    if (WAIVER_RE.test(line)) hits.push(`${label} waives REA: ${line.trim().slice(0, 200)}`);
+// The only REA waiver is the structured line `rea_waiver: yes` (with `rea_waiver_reason:`) in the slice spec or state.md.
+// Prose that mentions waiving REA is not one. A waiver is reported, never passed: the scout-before-Plan gate stays.
+export function reaWaiver(sources: { label: string; text: string }[]): ReaWaiver | null {
+  for (const { label, text } of sources) {
+    if (WAIVER_LINE_RE.exec(text)?.[1]?.toLowerCase() !== "yes") continue;
+    return { source: label, reason: WAIVER_REASON_RE.exec(text)?.[1] ?? "" };
   }
-  return hits;
+  return null;
 }
 
-export function checkReaEvidencePack({ packDir, specText = "", proofText = "" }: ReaPackCheckInput): ReaPackCheckResult {
+export function checkReaEvidencePack({ packDir, specText = "", stateText = "" }: ReaPackCheckInput): ReaPackCheckResult {
+  const waiver = reaWaiver([
+    { label: "spec.md", text: specText },
+    { label: "state.md", text: stateText },
+  ]);
+  const reasons = waiver ? [waiverReason(waiver)] : [];
+  reasons.push(...packProblems(packDir));
+  return { ok: reasons.length === 0, reasons, ...(waiver ? { waiver } : {}) };
+}
+
+function waiverReason({ source, reason }: ReaWaiver): string {
+  const why = reason ? `(reason: ${reason.slice(0, 200)})` : "with no rea_waiver_reason";
+  return `REA waiver: ${source} declares rea_waiver: yes ${why}; the gate holds until Den decides`;
+}
+
+function packProblems(packDir: string): string[] {
   const reasons: string[] = [];
   if (!packDir || !existsSync(packDir) || !statSync(packDir).isDirectory()) {
-    return { ok: false, reasons: [`evidence pack directory does not exist: ${packDir || "(empty)"}`] };
+    return [`evidence pack directory does not exist: ${packDir || "(empty)"}`];
   }
   const contractPath = join(packDir, "contract.md");
   const signOffPath = join(packDir, "sign-off.md");
@@ -103,9 +123,6 @@ export function checkReaEvidencePack({ packDir, specText = "", proofText = "" }:
   const contract = read(contractPath);
   const signed = `${contract}\n${read(signOffPath)}`;
   if (contract) reasons.push(...signOffProblems(signed));
-  reasons.push(...waiverProblems("contract.md", contract));
-  reasons.push(...waiverProblems("spec.md", specText));
-  reasons.push(...waiverProblems("proof.md", proofText));
 
   let bundleIds = new Set<string>();
   if (existsSync(bundlePath)) {
@@ -124,7 +141,7 @@ export function checkReaEvidencePack({ packDir, specText = "", proofText = "" }:
   for (const ref of citedScreenshotRefs(contract)) {
     if (!resolveExisting(packDir, ref)) reasons.push(`cited screenshot does not exist: ${ref}`);
   }
-  return { ok: reasons.length === 0, reasons };
+  return reasons;
 }
 
 export const DEFAULT_REA_EVIDENCE_REL = join(".harness", "initiatives", "bricks-parity-rea-rework", "evidence");

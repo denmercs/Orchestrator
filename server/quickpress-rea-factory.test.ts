@@ -97,9 +97,11 @@ test("quickpressReaMissionQaFailCap reads mission.md", () => {
   writeFileSync(join(factoryDir(root), "missions", "quickpress-rea", "mission.md"), `---\nqa_fail_cap: 3\n---\n\n`, "utf8");
   assert.equal(quickpressReaMissionQaFailCap(root), 3);
 });
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { seatPrompt } from "./factory-tick";
 import {
   checkSliceReaPack,
+  quickpressProofGuard,
   quickpressReaGateApplies,
   quickpressReaReviewGate,
   quickpressReaStartGate,
@@ -178,21 +180,46 @@ test("checkReaEvidencePack passes a complete pack", () => {
   assert.equal(result.ok, true, result.reasons.join("; "));
 });
 
-test("checkReaEvidencePack fails a missing sign-off, missing ev, and a waiver", () => {
+test("checkReaEvidencePack fails a missing sign-off and missing ev", () => {
   const root = mkdtempSync(join(tmpdir(), "rea-pack-"));
   roots.push(root);
   const pack = join(root, "pack");
   mkdirSync(pack, { recursive: true });
   writeFileSync(join(pack, "contract.md"), "Cites ev_" + "cd".repeat(32) + " but has no sign-off.\n", "utf8");
   writeFileSync(join(pack, "rea-evidence-bundle.json"), JSON.stringify({ records: [] }), "utf8");
-  const result = checkReaEvidencePack({
-    packDir: pack,
-    specText: "Not an REA scout — survey QuickPress only.\n",
-  });
+  const result = checkReaEvidencePack({ packDir: pack });
   assert.equal(result.ok, false);
   assert.ok(result.reasons.some((r) => /sign-off/i.test(r)));
   assert.ok(result.reasons.some((r) => /not in rea-evidence-bundle/.test(r)));
-  assert.ok(result.reasons.some((r) => /waives REA/.test(r)));
+});
+
+test("checkReaEvidencePack ignores prose about waivers, including its own pasted output", () => {
+  const root = mkdtempSync(join(tmpdir(), "rea-pack-"));
+  roots.push(root);
+  const pack = join(root, "pack");
+  writePassingPack(pack);
+  const prose = [
+    "Specs may never say \"not an REA scout\" or waive the REA capture.",
+    "- proof.md waives REA: - spec.md waives REA: Not an REA scout",
+    "rea_waiver: no",
+  ].join("\n");
+  const result = checkReaEvidencePack({ packDir: pack, specText: prose, stateText: "---\nrun: on\n---\n" });
+  assert.equal(result.ok, true, result.reasons.join("; "));
+  assert.equal(result.waiver, undefined);
+});
+
+test("checkReaEvidencePack reports a structured rea_waiver: yes as a waiver and does not pass it", () => {
+  const root = mkdtempSync(join(tmpdir(), "rea-pack-"));
+  roots.push(root);
+  const pack = join(root, "pack");
+  writePassingPack(pack);
+  const result = checkReaEvidencePack({ packDir: pack, stateText: "---\nrea_waiver: yes\nrea_waiver_reason: Den approved, pack reused\n---\n" });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.waiver, { source: "state.md", reason: "Den approved, pack reused" });
+  assert.match(result.reasons[0] ?? "", /REA waiver: state\.md declares rea_waiver: yes \(reason: Den approved/);
+  const bare = checkReaEvidencePack({ packDir: pack, specText: "# spec\n\nrea_waiver: yes\n" });
+  assert.equal(bare.waiver?.source, "spec.md");
+  assert.match(bare.reasons[0] ?? "", /no rea_waiver_reason/);
 });
 
 test("quickpressReaStartGate does not block a non-QuickPress mission", async () => {
@@ -255,8 +282,61 @@ test("quickpressReaReviewGate keeps a QuickPress scout in review when the pack f
   const gate = await quickpressReaReviewGate(root, slice, idlePorts);
   assert.equal(gate?.kind, "waiting");
   assert.match(gate?.why ?? "", /pack check failed/);
-  const proof = readFileSync(join(sliceDir(root, "quickpress-rea", "rib-082-scout"), "proof.md"), "utf8");
-  assert.match(proof, /REA pack check failed/);
+  const dir = sliceDir(root, "quickpress-rea", "rib-082-scout");
+  const proof = readFileSync(join(dir, "proof.md"), "utf8");
+  assert.match(proof, /REA pack check failed \(attempt 1, .*See logs\/checker-1\.log\./);
+  assert.doesNotMatch(proof, /missing contract\.md/);
+  assert.match(readFileSync(join(dir, "logs", "checker-1.log"), "utf8"), /- missing contract\.md/);
+
+  // The same failure on the next pass adds nothing: no new log, no new proof line.
+  await quickpressReaReviewGate(root, slice, idlePorts);
+  assert.equal(readFileSync(join(dir, "proof.md"), "utf8"), proof);
+  assert.equal(existsSync(join(dir, "logs", "checker-2.log")), false);
+});
+
+test("quickpressProofGuard stops a slice whose proof.md is too large, once", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rea-gate-"));
+  roots.push(root);
+  writeFactoryRoot(root, "quickpress-rea");
+  writeSlice(root, "quickpress-rea", "rib-148-audit", { kind: "scout", run: "on", phase: "review" }, { proof: "- line\n".repeat(401) });
+  const slice = sliceFor("quickpress-rea", "rib-148-audit", { kind: "scout" });
+  const steers: string[] = [];
+  const ports = { ...idlePorts, steer: async (line: string) => void steers.push(line) };
+  const gate = await quickpressProofGuard(root, slice, ports);
+  assert.equal(gate?.kind, "waiting");
+  assert.match(gate?.why ?? "", /proof\.md too large/);
+  const state = readFileSync(join(sliceDir(root, "quickpress-rea", "rib-148-audit"), "state.md"), "utf8");
+  assert.match(state, /^run: off$/m);
+  assert.match(state, /^hold: proof-too-large$/m);
+  await quickpressProofGuard(root, slice, ports);
+  assert.equal(steers.length, 1);
+
+  writeFileSync(join(sliceDir(root, "quickpress-rea", "rib-148-audit"), "proof.md"), "trimmed\n", "utf8");
+  assert.equal(await quickpressProofGuard(root, slice, ports), null);
+  assert.doesNotMatch(readFileSync(join(sliceDir(root, "quickpress-rea", "rib-148-audit"), "state.md"), "utf8"), /^hold:/m);
+});
+
+test("quickpressProofGuard leaves other missions alone", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rea-gate-"));
+  roots.push(root);
+  writeFactoryRoot(root, "hearthplay-e4");
+  writeSlice(root, "hearthplay-e4", "s1", { run: "on" }, { proof: "- line\n".repeat(500) });
+  assert.equal(await quickpressProofGuard(root, sliceFor("hearthplay-e4", "s1"), idlePorts), null);
+});
+
+test("quickpressReaStartGate holds a QuickPress plan that declares rea_waiver: yes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rea-gate-"));
+  roots.push(root);
+  writeFactoryRoot(root, "quickpress-rea");
+  writeSlice(root, "quickpress-rea", "rib-200-plan", { kind: "plan", run: "on", rea_waiver: "yes", rea_waiver_reason: "test" });
+  const gate = await quickpressReaStartGate(root, sliceFor("quickpress-rea", "rib-200-plan", { kind: "ship" }), "implement", idlePorts);
+  assert.match(gate?.why ?? "", /declares rea_waiver: yes/);
+});
+
+test("seatPrompt tells only quickpress-rea seats to keep output out of proof.md", () => {
+  const qa = qpSlice();
+  assert.match(seatPrompt("qa", qa, "", "", "/f"), /Never paste command, test or checker output into `proof\.md`/);
+  assert.doesNotMatch(seatPrompt("qa", { ...qa, mission: "hearthplay-e4" }, "", "", "/f"), /Never paste/);
 });
 
 test("quickpressReaReviewGate does not hold a non-QuickPress scout", async () => {

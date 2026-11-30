@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
@@ -19,7 +19,7 @@ type QuickpressTickPorts = {
 
 type QuickpressTickResult = { kind: "waiting"; slice: string; why: string };
 import { REPO_PIPELINE_FILE, parseRepoPipeline } from "../shared/repo-pipeline";
-import { checkReaEvidencePack, locateReaEvidencePack } from "./quickpress-rea-pack-check";
+import { checkReaEvidencePack, locateReaEvidencePack, reaWaiver } from "./quickpress-rea-pack-check";
 
 export const QUICKPRESS_REA_MISSION = "quickpress-rea";
 const DEFAULT_QA_FAIL_CAP = 3;
@@ -168,10 +168,61 @@ function sliceIsDone(proof: string, ready: string): boolean {
   return proof.trim() !== "" && (ready === "review" || ready === "ci");
 }
 
-function appendProof(root: string, mission: string, id: string, note: string): void {
+// Checker and test output goes to the slice's `logs/`; proof.md gets one short line per attempt, never the output itself.
+function sliceLog(root: string, mission: string, id: string, name: string, text: string): string {
+  const dir = join(sliceDir(root, mission, id), "logs");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), text.endsWith("\n") ? text : `${text}\n`, "utf8");
+  return `logs/${name}`;
+}
+
+function appendProofLine(root: string, mission: string, id: string, line: string): void {
   const file = join(sliceDir(root, mission, id), "proof.md");
-  const prefix = existsSync(file) && readText(file).trim() ? "\n\n" : "";
-  appendFileSync(file, `${prefix}${note.trim()}\n`, "utf8");
+  const prefix = existsSync(file) && readText(file).trim() && !readText(file).endsWith("\n") ? "\n" : "";
+  appendFileSync(file, `${prefix}${line.replace(/\s+/g, " ").trim().slice(0, 300)}\n`, "utf8");
+}
+
+export const PROOF_MAX_LINES = 400;
+export const PROOF_MAX_BYTES = 100 * 1024;
+export const PROOF_TOO_LARGE = "proof-too-large";
+
+export function proofTooLarge(file: string): { lines: number; bytes: number } | null {
+  if (!existsSync(file)) return null;
+  const bytes = statSync(file).size;
+  const lines = bytes > PROOF_MAX_BYTES ? 0 : readText(file).split("\n").length;
+  return bytes > PROOF_MAX_BYTES || lines > PROOF_MAX_LINES ? { lines, bytes } : null;
+}
+
+// A runaway proof.md (pasted logs feeding a loop) stops the slice instead of retrying: `run: off`, `hold: proof-too-large`,
+// and the manager hears once. Trimming proof.md and setting `run: on` clears the hold on the next pass.
+export async function quickpressProofGuard(root: string, slice: FactorySlice, ports: QuickpressTickPorts): Promise<QuickpressTickResult | null> {
+  if (!quickpressReaGateApplies(root, slice)) return null;
+  const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
+  const held = sliceFields(root, slice).hold === PROOF_TOO_LARGE;
+  const size = proofTooLarge(join(sliceDir(root, slice.mission, slice.id), "proof.md"));
+  if (!size) {
+    if (held) writeFrontmatter(stateFile, { hold: null });
+    return null;
+  }
+  writeSliceState(root, slice.mission, slice.id, { run: false });
+  if (!held) {
+    writeFrontmatter(stateFile, { hold: PROOF_TOO_LARGE });
+    const kb = Math.round(size.bytes / 1024);
+    await toHuman(ports)?.(
+      `QuickPress slice ${slice.id} stopped: proof.md is ${kb} KB (limit ${PROOF_MAX_LINES} lines / ${PROOF_MAX_BYTES / 1024} KB), likely pasted output. \`run: off\`, \`hold: ${PROOF_TOO_LARGE}\`. Trim proof.md, then set \`run: on\`.`,
+      slice.mission,
+    );
+  }
+  return { kind: "waiting", slice: slice.id, why: `proof.md too large (${PROOF_MAX_LINES} lines / ${PROOF_MAX_BYTES / 1024} KB limit)` };
+}
+
+// Extra seat-prompt lines for quickpress-rea slices: logs, not proof.md, hold command and checker output.
+export function quickpressSeatLines(slice: FactorySlice): string[] {
+  if (slice.mission !== QUICKPRESS_REA_MISSION) return [];
+  return [
+    `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
+    "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
+  ];
 }
 
 // Mission-scoped: quickpress-rea only, unless a QuickPress repo sets factoryReaGate (not required; do not edit pipeline.json here).
@@ -192,7 +243,7 @@ export function checkSliceReaPack(root: string, mission: string, id: string, wor
   return checkReaEvidencePack({
     packDir,
     specText: readText(join(dir, "spec.md")),
-    proofText: readText(join(dir, "proof.md")),
+    stateText: readText(join(dir, "state.md")),
   });
 }
 
@@ -206,6 +257,12 @@ export async function quickpressReaStartGate(
   if (!quickpressReaGateApplies(root, slice)) return null;
   const kind = rawSliceKind(root, slice.mission, slice.id);
   if (kind === "scout") return null;
+  const dir = sliceDir(root, slice.mission, slice.id);
+  const own = reaWaiver([
+    { label: "spec.md", text: readText(join(dir, "spec.md")) },
+    { label: "state.md", text: readText(join(dir, "state.md")) },
+  ]);
+  if (own) return { kind: "waiting", slice: slice.id, why: `REA gate: ${own.source} declares rea_waiver: yes; Den decides, the gate does not skip the scout` };
   const factory = readFactory(root);
   const mission = factory.missions.find((item) => item.id === slice.mission);
   const depends = slice.state.depends;
@@ -232,6 +289,13 @@ export async function quickpressReaStartGate(
   };
 }
 
+// A short stable fingerprint of the failure reasons, so a repeat of the same failure is recognised.
+function packSignature(reasons: string[]): string {
+  let hash = 0;
+  for (const char of [...reasons].sort().join("\n")) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) | 0;
+  return (hash >>> 0).toString(16);
+}
+
 // (a) A quickpress-rea scout/audit cannot move to ready: review unless the pack check passes.
 export async function quickpressReaReviewGate(
   root: string,
@@ -244,21 +308,29 @@ export async function quickpressReaReviewGate(
   const pack = checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira));
   const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
   if (pack.ok) {
-    writeFrontmatter(stateFile, { rea_pack: "pass" });
+    writeFrontmatter(stateFile, { rea_pack: "pass", rea_pack_sig: null });
     return null;
   }
-  writeFrontmatter(stateFile, { rea_pack: "fail" });
-  const reasons = pack.reasons.map((reason) => `- ${reason}`).join("\n");
+  // The same failure again is not a new attempt: no log, no proof line, no steer, so a waiting scout can't grow proof.md.
+  const fields = sliceFields(root, slice);
+  const sig = packSignature(pack.reasons);
+  if (fields.rea_pack === "fail" && fields.rea_pack_sig === sig) {
+    return { kind: "waiting", slice: slice.id, why: `REA pack check failed: ${pack.reasons[0] ?? "see logs/"}` };
+  }
+  const attempt = (Number(fields.rea_pack_attempt) || 0) + 1;
   const stamp = new Date().toISOString();
-  appendProof(
+  const log = sliceLog(
     root,
     slice.mission,
     slice.id,
-    `## REA pack check failed (${stamp})\n\nThe scout stays in review and will not be marked \`ready: review\` until the evidence pack passes.\n\n${reasons}`,
+    `checker-${attempt}.log`,
+    [`REA pack check, attempt ${attempt}, ${stamp}`, `pack: ${sliceEvidenceDir(root, slice.mission, slice.id, slice.state.worktree)}`, "", ...pack.reasons.map((reason) => `- ${reason}`)].join("\n"),
   );
+  writeFrontmatter(stateFile, { rea_pack: "fail", rea_pack_sig: sig, rea_pack_attempt: String(attempt) });
+  appendProofLine(root, slice.mission, slice.id, `REA pack check failed (attempt ${attempt}, ${stamp}): ${pack.reasons.length} problem(s); stays in review. See ${log}.`);
   await toHuman(ports)?.(
-    `QuickPress slice ${slice.id} failed the REA evidence pack check and was kept in scout/review. ${pack.reasons[0] ?? "See proof.md."}`,
+    `QuickPress slice ${slice.id} failed the REA evidence pack check (attempt ${attempt}) and was kept in scout/review. Details: ${log} in the slice folder.`,
     slice.mission,
   );
-  return { kind: "waiting", slice: slice.id, why: `REA pack check failed: ${pack.reasons[0] ?? "see proof.md"}` };
+  return { kind: "waiting", slice: slice.id, why: `REA pack check failed: ${pack.reasons[0] ?? "see logs/"}` };
 }
