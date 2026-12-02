@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { factoryDir, sliceDir } from "./factory-layout";
-import { quickpressQaSpawnGate, quickpressReaMissionQaFailCap } from "./quickpress-rea-factory";
+import { execFileSync } from "node:child_process";
+import { writeFrontmatter } from "./harness-layout";
+import { quickpressNoteQaSpawn, quickpressOnQaTurnEnded, quickpressQaSpawnGate, quickpressReaMissionQaFailCap } from "./quickpress-rea-factory";
 import type { FactorySlice } from "../shared/factory";
 
 const roots: string[] = [];
@@ -88,6 +90,64 @@ test("quickpressQaSpawnGate blocks after qa_fail_streak reaches cap", async () =
   const gate = await quickpressQaSpawnGate(root, qpSlice(), "qa", ports);
   assert.equal(gate?.kind, "waiting");
   assert.match(gate?.why ?? "", /cap/);
+});
+
+function capRoot(mission: string, state: string): string {
+  const root = mkdtempSync(join(tmpdir(), "qp-cap-"));
+  roots.push(root);
+  mkdirSync(join(factoryDir(root), "missions", "quickpress-rea"), { recursive: true });
+  mkdirSync(sliceDir(root, "quickpress-rea", "s1"), { recursive: true });
+  writeFileSync(join(factoryDir(root), "missions", "quickpress-rea", "mission.md"), `---\n${mission}\n---\nOutcome.\n`, "utf8");
+  writeFileSync(join(sliceDir(root, "quickpress-rea", "s1"), "state.md"), `---\n${state}\n---\n`, "utf8");
+  return root;
+}
+
+test("quickpressQaSpawnGate stops the slice after qa_spawn_cap Test seats in one test phase, and steers once", async () => {
+  const root = capRoot("qa_fail_cap: 3\nqa_spawn_cap: 2", "run: on\nphase: test\nphase_since: t1");
+  const slice = { ...qpSlice(), state: { ...qpSlice().state, phase_since: "t1" } };
+  const steers: string[] = [];
+  const ports = { ...idlePorts, steer: async (line: string) => void steers.push(line) };
+  for (let spawn = 0; spawn < 2; spawn++) {
+    assert.equal(await quickpressQaSpawnGate(root, slice, "qa", ports), null);
+    quickpressNoteQaSpawn(root, slice);
+  }
+  const gate = await quickpressQaSpawnGate(root, slice, "qa", ports);
+  assert.match(gate?.why ?? "", /QA spawn cap/);
+  const state = readFileSync(join(sliceDir(root, "quickpress-rea", "s1"), "state.md"), "utf8");
+  assert.match(state, /^run: off$/m);
+  assert.match(state, /^qa_cap_hold: on$/m);
+  assert.equal(steers.length, 1);
+
+  // Den's resume clears the budget along with the hold.
+  writeFrontmatter(join(sliceDir(root, "quickpress-rea", "s1"), "state.md"), { run: "on", qa_resume: "on" });
+  assert.equal(await quickpressQaSpawnGate(root, slice, "qa", ports), null);
+  assert.doesNotMatch(readFileSync(join(sliceDir(root, "quickpress-rea", "s1"), "state.md"), "utf8"), /^qa_spawns:/m);
+});
+
+test("quickpressQaSpawnGate gives a new test phase a fresh spawn budget", async () => {
+  const root = capRoot("qa_spawn_cap: 1", "run: on\nphase: test\nqa_spawns: 1\nqa_spawn_key: t1");
+  const later = { ...qpSlice(), state: { ...qpSlice().state, phase_since: "t2" } };
+  assert.equal(await quickpressQaSpawnGate(root, later, "qa", idlePorts), null);
+  quickpressNoteQaSpawn(root, later);
+  const state = readFileSync(join(sliceDir(root, "quickpress-rea", "s1"), "state.md"), "utf8");
+  assert.match(state, /^qa_spawns: 1$/m);
+  assert.match(state, /^qa_spawn_key: t2$/m);
+});
+
+test("quickpressOnQaTurnEnded counts failures on the worktree's git HEAD when slice state names no head", async () => {
+  const worktree = mkdtempSync(join(tmpdir(), "qp-wt-"));
+  roots.push(worktree);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, stdio: "ignore" });
+  git("init", "-q");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "c1");
+  const root = capRoot("qa_fail_cap: 2", "run: on\nphase: test\nverdict: test-failed");
+  const slice = { ...qpSlice(""), state: { ...qpSlice("").state, worktree } };
+  await quickpressOnQaTurnEnded(root, slice, idlePorts);
+  await quickpressOnQaTurnEnded(root, slice, idlePorts);
+  const state = readFileSync(join(sliceDir(root, "quickpress-rea", "s1"), "state.md"), "utf8");
+  assert.match(state, /^qa_fail_streak: 2$/m);
+  assert.match(state, /^qa_cap_hold: on$/m);
+  assert.match(state, /^run: off$/m);
 });
 
 test("quickpressReaMissionQaFailCap reads mission.md", () => {
