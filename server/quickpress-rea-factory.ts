@@ -276,6 +276,8 @@ export async function quickpressReaStartGate(
     if (rawSliceKind(root, slice.mission, id) !== "scout") continue;
     scoutIds.push(id);
     if (!sliceIsDone(dep.proof, dep.state.ready)) continue;
+    const depFields = frontmatter(readText(join(sliceDir(root, slice.mission, id), "state.md")));
+    if (depFields.rea_pack === "pass") return null;
     const pack = checkSliceReaPack(root, slice.mission, id, dep.state.worktree, sliceTicketOf(root, slice.mission, id));
     if (pack.ok) return null;
   }
