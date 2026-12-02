@@ -215,7 +215,14 @@ export async function startSeat(
   spec: { config: Parameters<TickPaseo["agents"]["create"]>[0]["config"]; prompt: string; title: string; labels: Record<string, string> },
 ): Promise<{ id: string }> {
   const { workspace, worktree } = slice.state;
-  if (workspace && ports.host) return ports.host.startStepAgent(workspace, spec);
+  if (workspace && ports.host) {
+    try {
+      return await ports.host.startStepAgent(workspace, spec);
+    } catch (error) {
+      if (!worktree) throw error;
+      return ports.agents.create({ cwd: worktree, env: {}, ...spec });
+    }
+  }
   return ports.agents.create({ cwd: worktree, env: {}, ...spec });
 }
 

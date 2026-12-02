@@ -57,6 +57,7 @@ import { realSpeakerPorts } from "./server/voice-speaker-workers";
 import { REPLAY_START_FILE, REPLAY_START_POLL_MS, tickReplayStart } from "./server/replay-trigger";
 import { LOOP_START_FILE, LOOP_START_POLL_MS, tickLoopStart } from "./server/loop-trigger";
 import { ORBIT_FILE, ORBIT_POLL_MS, tickOrbit } from "./server/orbit-trigger";
+import { FACTORY_TICK_FILE, FACTORY_TICK_POLL_MS, tickFactoryTickFile } from "./server/factory-tick-trigger";
 import { join, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -175,6 +176,7 @@ export default function contribute(
     replayStart?: { file: string; everyMs: number };
     loopStart?: { file: string; everyMs: number };
     orbit?: { file: string; everyMs: number };
+    factoryTick?: { file: string; everyMs: number };
     voiceHelperCwd?: string;
     // The Speaker's workers (tests stand in for the Python ones).
     speakerPorts?: (readClip: () => string | undefined) => SpeakerPorts & { start: () => void; stop: () => void };
@@ -853,6 +855,21 @@ export default function contribute(
     }).catch((error) => console.warn("orchestrator: orbit file failed", error));
   }, orbit.everyMs);
   orbitTimer.unref?.();
+  const factoryTickFile = deps.factoryTick?.file ?? FACTORY_TICK_FILE;
+  const factoryTickTimer = setInterval(() => {
+    const paseo = paseoNow();
+    if (!paseo) return;
+    void readHarness().then(({ repo }) => {
+      if (!repo) return;
+      return tickFactoryTickFile(
+        factoryTickFile,
+        () => paseoNow() !== null,
+        async () => (await readHarness()).repo ?? null,
+        factoryPorts(repo, paseo),
+      );
+    }).catch((error) => console.warn("orchestrator: factory tick file failed", error));
+  }, deps.factoryTick?.everyMs ?? FACTORY_TICK_POLL_MS);
+  factoryTickTimer.unref?.();
   // Sulti: a provider whose sessions route what you say (Paseo voice mode) to the target each router picks by voice.
   // Providers get no Paseo handle, so it uses the last one any event or RPC gave.
   const sultiPaseo = () => {
@@ -984,6 +1001,7 @@ export default function contribute(
     clearInterval(replayStartTimer);
     clearInterval(loopStartTimer);
     clearInterval(orbitTimer);
+    clearInterval(factoryTickTimer);
     voiceResume.stop();
     speakerPorts.stop();
     void voiceInterpretService.stop().catch((error) => console.warn("orchestrator: voice helper stop failed", error));
