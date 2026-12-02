@@ -265,6 +265,23 @@ test("quickpressReaStartGate allows a QuickPress plan when its scout is done and
   assert.equal(gate, null);
 });
 
+test("quickpressReaStartGate trusts rea_pack pass when the scout worktree is gone", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rea-gate-"));
+  roots.push(root);
+  writeFactoryRoot(root, "quickpress-rea");
+  writeSlice(
+    root,
+    "quickpress-rea",
+    "rib-082-scout",
+    { kind: "scout", run: "off", ready: "ci", ticket: "RIB-082", worktree: join(root, "missing-wt"), rea_pack: "pass" },
+    { proof: "scout-done" },
+  );
+  writeSlice(root, "quickpress-rea", "rib-082-plan", { kind: "ship", run: "on", depends: "rib-082-scout" });
+  const slice = sliceFor("quickpress-rea", "rib-082-plan", { kind: "ship", depends: ["rib-082-scout"] });
+  const gate = await quickpressReaStartGate(root, slice, "qa", idlePorts);
+  assert.equal(gate, null);
+});
+
 test("quickpressReaReviewGate keeps a QuickPress scout in review when the pack fails", async () => {
   const root = mkdtempSync(join(tmpdir(), "rea-gate-"));
   roots.push(root);
