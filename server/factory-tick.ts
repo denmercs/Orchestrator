@@ -49,7 +49,7 @@ import {
 } from "./factory-phases";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { toHuman } from "./factory-report";
-import { quickpressOnQaTurnEnded, quickpressProofGuard, quickpressQaSpawnGate, quickpressReaStartGate, quickpressSeatLines } from "./quickpress-rea-factory";
+import { quickpressNoteQaSpawn, quickpressOnQaTurnEnded, quickpressProofGuard, quickpressQaSpawnGate, quickpressReaStartGate, quickpressSeatLines } from "./quickpress-rea-factory";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
 import type { ReadCost } from "./initiative-loop";
@@ -522,6 +522,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
       });
       // A prompt the old seat waited on went with it.
       writeSliceState(root, slice.mission, slice.id, { seat, agent: id, attempt: state.attempt + 1, prompt: null, prompt_what: null, prompt_since: null, prompt_steered: null });
+      if (seat === "qa") quickpressNoteQaSpawn(root, slice);
       const seatFile = join(factoryDir(root), "seats", `${seat}.md`);
       if (existsSync(seatFile)) writeFrontmatter(seatFile, { agent: id });
       return { kind: "restarted", slice: slice.id, agent: id };

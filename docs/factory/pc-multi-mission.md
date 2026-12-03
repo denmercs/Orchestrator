@@ -33,3 +33,7 @@ The spawn script writes `manager:` on the mission file when Paseo creates the ag
 4. Do not point managers at product repos if factory files remain under Orchestrator.
 
 See `scripts/spawn-factory-mission-manager.mjs` and `docs/factory/plan.md` (per-mission `manager` and `repo` frontmatter).
+
+## Staged rounds and attempt cap
+
+Standing policy for stuck stories and the hard attempt cap lives in [staged-rounds-and-attempt-cap.md](./staged-rounds-and-attempt-cap.md). The portable nudger is `scripts/paseo-nudger/`. Local `.harness/` still needs the standing-orders bullets from `templates/factory/standing-orders.md` on each machine.

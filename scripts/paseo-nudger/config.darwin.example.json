@@ -1,0 +1,19 @@
+{
+  "factoryHome": "~/Desktop/Projects/Orchestrator",
+  "logDir": "~/Library/Logs/paseo-nudge",
+  "paseoExe": "/Applications/Paseo.app/Contents/MacOS/Paseo",
+  "nodeRunner": "/Applications/Paseo.app/Contents/Resources/app.asar.unpacked/dist/daemon/node-entrypoint-runner.js",
+  "cliEntry": "/Applications/Paseo.app/Contents/Resources/app.asar/node_modules/@getpaseo/cli/dist/index.js",
+  "managers": [
+    {
+      "mission": "quickpress-rea",
+      "id": "PUT-MAC-QUICKPRESS-REA-MANAGER-ID-HERE",
+      "keepAlive": true
+    },
+    {
+      "mission": "quickpress",
+      "id": "PUT-MAC-QUICKPRESS-MANAGER-ID-HERE",
+      "keepAlive": false
+    }
+  ]
+}

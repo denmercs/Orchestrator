@@ -1,0 +1,16 @@
+{
+  "factoryHome": "C:/Users/denme/Desktop/Projects/Orchestrator",
+  "logDir": "C:/Users/denme/AppData/Local/paseo-nudge",
+  "managers": [
+    {
+      "mission": "quickpress-rea",
+      "id": "24b6ec6f-e06d-40ad-8c92-d6dd95fa5198",
+      "keepAlive": true
+    },
+    {
+      "mission": "quickpress",
+      "id": "8c4b2f9c-78a5-4771-ab24-5e96d06f499b",
+      "keepAlive": false
+    }
+  ]
+}

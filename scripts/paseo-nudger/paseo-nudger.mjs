@@ -1,0 +1,723 @@
+#!/usr/bin/env node
+/**
+ * Portable Paseo factory nudger (Windows and macOS).
+ * Polls the local Paseo daemon; keeps configured factory managers alive;
+ * auto-approves slice-scoped safe permissions; enforces the attempt cap.
+ *
+ * Path resolution (first existing file wins):
+ *   1. --config <file>
+ *   2. env PASEO_NUDGER_CONFIG
+ *   3. <this-dir>/config.json
+ *   4. <this-dir>/config.<platform>.json   (win32 | darwin)
+ *   5. ~/.local/bin/paseo-factory-managers.json (legacy local overlay)
+ *
+ * Nudge prompts come from <this-dir>/managers.json, merged with any
+ * `managers` entries in the config file (agent ids are machine-local).
+ *
+ * Usage:
+ *   node paseo-nudger.mjs --dry-run
+ *   node paseo-nudger.mjs --once [--quiet]
+ *   node paseo-nudger.mjs --loop [--quiet]
+ */
+
+import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(SCRIPT_DIR, "..", "..");
+const argvList = process.argv.slice(2);
+const args = new Set(argvList.filter((a) => a.startsWith("--") && a !== "--config"));
+const configFlag = argvList.indexOf("--config");
+const configFlagPath = configFlag >= 0 ? argvList[configFlag + 1] : "";
+const dryRun = args.has("--dry-run") || (!args.has("--once") && !args.has("--loop"));
+const loop = args.has("--loop");
+const quiet = args.has("--quiet");
+const plat = process.platform;
+const POLL_MS = 2 * 60 * 1000;
+const REPO_MANAGERS_FILE = join(SCRIPT_DIR, "managers.json");
+
+let CONFIG_FILE = "";
+let LOG_DIR = "";
+let LOG_FILE = "";
+let REA_WATCH_STATE = "";
+let REA_POST_LOG = "";
+let REA_DIGEST = "";
+let SLICE_ROOTS = [];
+let PASEO_EXE = "";
+let NODE_RUNNER = "";
+let CLI_ENTRY = "";
+let ATTEMPT_CAP = 6;
+let REVIEW_FAIL_CAP = 2;
+let ATTEMPT_CAP_MISSIONS = ["quickpress-rea"];
+let RELEASE_DIR = "";
+let ATTEMPT_CAP_ALERT_STATE = "";
+let LATEST_ALERT_FILE = "";
+let ALERTS_FILE = "";
+let KEEPALIVE_STATE = "";
+let MERGED_MANAGERS = [];
+let FACTORY_HOME = "";
+
+function readJsonSafe(file) {
+  try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
+}
+
+function defaultPaseoPaths() {
+  if (plat === "darwin") {
+    const res = "/Applications/Paseo.app/Contents/Resources";
+    return {
+      paseoExe: process.env.PASEO_EXE || "/Applications/Paseo.app/Contents/MacOS/Paseo",
+      nodeRunner: join(res, "app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"),
+      cliEntry: join(res, "app.asar/node_modules/@getpaseo/cli/dist/index.js"),
+    };
+  }
+  const pf = process.env["ProgramFiles(x86)"] || "C:/Program Files (x86)";
+  const root = join(pf, "Paseo");
+  return {
+    paseoExe: process.env.PASEO_EXE || join(root, "Paseo.exe"),
+    nodeRunner: join(root, "resources/app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"),
+    cliEntry: join(root, "resources/app.asar/node_modules/@getpaseo/cli/dist/index.js"),
+  };
+}
+
+function defaultLogDir() {
+  if (plat === "darwin") return join(homedir(), "Library", "Logs", "paseo-nudge");
+  return join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "paseo-nudge");
+}
+
+function defaultFactoryHome() {
+  if (existsSync(join(REPO_ROOT, "scripts", "paseo-nudger", "paseo-nudger.mjs"))) return REPO_ROOT;
+  return join(homedir(), "Desktop", "Projects", "Orchestrator");
+}
+
+function defaultSliceRoots(factoryHome) {
+  const home = homedir();
+  return [
+    join(home, "Studio", "wiscodes-QuickPress"),
+    join(home, "Studio", "QuickPress-wave1-mapper"),
+    join(home, ".paseo", "worktrees"),
+    join(home, ".paseo", "worktrees", "qp-main-e2e"),
+    factoryHome,
+  ].map((p) => normalize(resolve(p)));
+}
+
+function resolveConfigPath() {
+  const candidates = [
+    configFlagPath,
+    process.env.PASEO_NUDGER_CONFIG,
+    join(SCRIPT_DIR, "config.json"),
+    join(SCRIPT_DIR, "config." + plat + ".json"),
+    join(homedir(), ".local", "bin", "paseo-factory-managers.json"),
+  ].filter(Boolean);
+  return candidates.find((p) => existsSync(p)) || "";
+}
+
+function mergeManagers(repoManagers, overlayManagers) {
+  const base = Array.isArray(repoManagers) ? repoManagers.map((m) => ({ ...m })) : [];
+  const over = Array.isArray(overlayManagers) ? overlayManagers : [];
+  for (const item of over) {
+    const idx = base.findIndex((m) => m.mission === item.mission);
+    // Repo nudgePrompt wins so every machine gets the same standing orders; a machine can
+    // still force its own text with nudgePromptOverride.
+    if (idx >= 0) base[idx] = { ...base[idx], ...item, nudgePrompt: item.nudgePromptOverride || base[idx].nudgePrompt || item.nudgePrompt };
+    else base.push({ ...item });
+  }
+  return base;
+}
+
+function expandHome(p) {
+  if (typeof p !== "string") return p;
+  if (p === "~") return homedir();
+  if (p.startsWith("~/") || p.startsWith("~\\")) return join(homedir(), p.slice(2));
+  return p;
+}
+
+function applyConfig() {
+  const paseo = defaultPaseoPaths();
+  const fallbackHome = defaultFactoryHome();
+  CONFIG_FILE = resolveConfigPath();
+  const fileCfg = CONFIG_FILE ? (readJsonSafe(CONFIG_FILE) || {}) : {};
+  const repoMgr = existsSync(REPO_MANAGERS_FILE) ? (readJsonSafe(REPO_MANAGERS_FILE) || {}) : {};
+  FACTORY_HOME = expandHome(fileCfg.factoryHome || repoMgr.factoryHome) || fallbackHome;
+  LOG_DIR = expandHome(fileCfg.logDir) || defaultLogDir();
+  LOG_FILE = join(LOG_DIR, "nudger.log");
+  REA_WATCH_STATE = join(LOG_DIR, "factory-rea-watch.state.json");
+  REA_POST_LOG = join(LOG_DIR, "factory-rea-post.log");
+  REA_DIGEST = join(FACTORY_HOME, ".harness", "factory", "digest.md");
+  SLICE_ROOTS = (fileCfg.sliceRoots && fileCfg.sliceRoots.length ? fileCfg.sliceRoots : defaultSliceRoots(FACTORY_HOME)).map((p) => normalize(resolve(expandHome(p))));
+  PASEO_EXE = expandHome(fileCfg.paseoExe) || paseo.paseoExe;
+  NODE_RUNNER = expandHome(fileCfg.nodeRunner) || paseo.nodeRunner;
+  CLI_ENTRY = expandHome(fileCfg.cliEntry) || paseo.cliEntry;
+  ATTEMPT_CAP = Number.parseInt(fileCfg.attemptCap ?? repoMgr.attemptCap ?? 6, 10) || 6;
+  REVIEW_FAIL_CAP = Number.parseInt(fileCfg.reviewFailCap ?? repoMgr.reviewFailCap ?? 2, 10) || 2;
+  ATTEMPT_CAP_MISSIONS = fileCfg.attemptCapMissions || repoMgr.attemptCapMissions || ["quickpress-rea"];
+  RELEASE_DIR = join(LOG_DIR, "attempt-cap-released");
+  ATTEMPT_CAP_ALERT_STATE = join(LOG_DIR, "attempt-cap.alerts.json");
+  LATEST_ALERT_FILE = join(LOG_DIR, "latest-alert.json");
+  ALERTS_FILE = join(LOG_DIR, "alerts.jsonl");
+  KEEPALIVE_STATE = join(LOG_DIR, "keepalive.state.json");
+  MERGED_MANAGERS = mergeManagers(repoMgr.managers, fileCfg.managers);
+  mkdirSync(LOG_DIR, { recursive: true });
+}
+
+applyConfig();
+
+function loadManagers() {
+  // Entries without a machine-local agent id are templates only.
+  return MERGED_MANAGERS.filter((m) => m && m.id);
+}
+
+function loadConfig() {
+  return { factoryHome: FACTORY_HOME, managers: MERGED_MANAGERS };
+}
+
+const DESTRUCTIVE = [
+  /\brm\s+-rf\b/i,
+  /\bdel\s+\/s\b/i,
+  /\bformat\s+[a-z]:/i,
+  /\bgit\s+push\b.*--force/i,
+  /\bgit\s+reset\s+--hard\b/i,
+  /\bdrop\s+database\b/i,
+  /\btruncate\b/i,
+  /\brmdir\s+\/s\b/i,
+];
+
+const SAFE_READ_PATTERNS = [
+  /\bread\b/i,
+  /\bls\b/i,
+  /\bcat\b/i,
+  /\bget-?\s*content\b/i,
+  /\btest\b/i,
+  /\byarn\b/i,
+  /\bnpm\b/i,
+  /\bcomposer\b/i,
+  /\bnode\b/i,
+  /\bphp\b/i,
+  /\bgit\s+status\b/i,
+  /\bgit\s+diff\b/i,
+  /\bgit\s+log\b/i,
+  /\bgh\s+pr\b/i,
+  /\bmkdir\b/i,
+];
+
+function log(level, msg, extra) {
+  const line = `${new Date().toISOString()} [${level}] ${msg}${extra ? " " + JSON.stringify(extra) : ""}\n`;
+  appendFileSync(LOG_FILE, line, "utf8");
+  if (quiet && level !== "ERROR" && level !== "ALERT") return;
+  if (level === "ERROR" || level === "ALERT") {
+    console.error(line.trim());
+  } else if (dryRun || level === "INFO") {
+    console.log(line.trim());
+  }
+}
+
+// Local alert sink: one JSON line per alert in alerts.jsonl (the bot reads this on the PC); optional webhook
+// (set "botWebhook" in paseo-factory-managers.json to POST the same JSON). Never blocks the tick; no modal dialogs.
+function alertBot(kind, message, extra) {
+  const rec = { at: new Date().toISOString(), kind, message, ...(extra || {}) };
+  try { appendFileSync(ALERTS_FILE, JSON.stringify(rec) + "\n", "utf8"); writeFileSync(LATEST_ALERT_FILE, JSON.stringify(rec, null, 2) + "\n", "utf8"); } catch {}
+  log("ALERT", `${kind}: ${message}`, extra);
+  try {
+    const cfg = existsSync(CONFIG_FILE) ? JSON.parse(readFileSync(CONFIG_FILE, "utf8")) : {};
+    if (cfg.botWebhook && !dryRun) {
+      spawnSync("curl.exe", ["-s", "-m", "10", "-X", "POST", "-H", "content-type: application/json", "-d", JSON.stringify(rec), cfg.botWebhook], { stdio: "ignore", windowsHide: true, timeout: 15000 });
+    }
+  } catch {}
+}
+
+function notify(title, body) {
+  if (dryRun) {
+    log("INFO", `NOTIFY(dry-run): ${title} — ${body}`);
+    return;
+  }
+  alertBot("notify", `${title}: ${body}`);
+}
+
+function paseo(argsList) {
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", PASEO_NODE_ENV: "production" };
+  const r = spawnSync(
+    PASEO_EXE,
+    ["--disable-warning=DEP0040", NODE_RUNNER, "node-script", CLI_ENTRY, ...argsList, "--json"],
+    { env, encoding: "utf8", timeout: 60_000, windowsHide: true }
+  );
+  if (r.error) throw r.error;
+  const stdout = (r.stdout || "").trim();
+  const stderr = (r.stderr || "").trim();
+  if (r.status !== 0 && !stdout.startsWith("[") && !stdout.startsWith("{")) {
+    throw new Error(`paseo ${argsList.join(" ")} exit ${r.status}: ${stderr || stdout}`);
+  }
+  try {
+    return stdout ? JSON.parse(stdout) : null;
+  } catch {
+    return { raw: stdout, stderr };
+  }
+}
+
+function pathUnderSliceRoots(p) {
+  if (!p) return false;
+  const n = normalize(resolve(p.replace(/\\/g, "/")));
+  return SLICE_ROOTS.some((root) => n === root || n.startsWith(root + "/") || n.startsWith(root + "\\"));
+}
+
+function isSafePermission(agent, permit) {
+  const desc = String(permit.description || permit.summary || permit.tool || permit.kind || "");
+  const cwd = agent?.cwd || permit.cwd || "";
+  if (!pathUnderSliceRoots(cwd)) {
+    return { safe: false, reason: "cwd-outside-slice" };
+  }
+  if (DESTRUCTIVE.some((re) => re.test(desc))) {
+    return { safe: false, reason: "destructive-pattern" };
+  }
+  const paths = permit.paths || permit.files || [];
+  if (Array.isArray(paths) && paths.some((fp) => !pathUnderSliceRoots(fp))) {
+    return { safe: false, reason: "path-outside-slice" };
+  }
+  if (SAFE_READ_PATTERNS.some((re) => re.test(desc))) {
+    return { safe: true, reason: "allowlisted-pattern" };
+  }
+  if (/write|edit|patch|create/i.test(desc) && pathUnderSliceRoots(cwd)) {
+    return { safe: true, reason: "write-in-slice" };
+  }
+  return { safe: false, reason: "unclassified" };
+}
+
+function ghPrsReady() {
+  const r = spawnSync(
+    "gh",
+    ["pr", "list", "--repo", "wiscodes-wordpress/QuickPress", "--state", "open", "--json", "number,title,reviewDecision"],
+    { encoding: "utf8", timeout: 30_000, windowsHide: true }
+  );
+  if (r.status !== 0) return [];
+  try {
+    const rows = JSON.parse(r.stdout || "[]");
+    return rows.filter((pr) => pr.reviewDecision === "APPROVED" || /ready/i.test(pr.title));
+  } catch {
+    return [];
+  }
+}
+
+function findAgentJson(id) {
+  const root = join(homedir(), ".paseo", "agents");
+  try {
+    for (const d of readdirSync(root, { withFileTypes: true })) {
+      if (!d.isDirectory()) continue;
+      const f = join(root, d.name, id + ".json");
+      if (existsSync(f)) return f;
+    }
+  } catch {}
+  return null;
+}
+
+// A reopen can strip providerOptions.auto_accept and resumeOnStartup from the agent file; put them back (never touches model/labels).
+function ensureManagerSettings(id) {
+  const f = findAgentJson(id);
+  if (!f) return false;
+  try {
+    const j = JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, ""));
+    j.config = j.config || {};
+    const po = j.config.providerOptions || {};
+    if (po.auto_accept === true && j.resumeOnStartup === true) return false;
+    j.config.providerOptions = { ...po, auto_accept: true };
+    j.resumeOnStartup = true;
+    writeFileSync(f, JSON.stringify(j, null, 2) + "\n", "utf8");
+    log("INFO", "restored manager auto_accept/resumeOnStartup", { id });
+    return true;
+  } catch (e) {
+    log("ERROR", "ensureManagerSettings failed", { id, error: String(e) });
+    return false;
+  }
+}
+
+function readKeepalive() {
+  try { return JSON.parse(readFileSync(KEEPALIVE_STATE, "utf8")); } catch { return {}; }
+}
+
+function nudgeManager(agents, spec) {
+  const manager = agents.find((a) => a.id === spec.id);
+  if (!manager) {
+    alertBot("manager-missing", `Manager ${spec.mission} missing or archived; will not spawn a replacement`, { mission: spec.mission, id: spec.id });
+    return;
+  }
+  log("INFO", "manager state", { mission: spec.mission, id: manager.id, status: manager.status, name: manager.name });
+
+  const stalled = manager.status === "error" || manager.status === "failed";
+  const errored = manager.requiresAttention && manager.attentionReason === "error";
+  const closed = manager.status === "closed" && spec.keepAlive === true;
+  if (!stalled && !errored && !closed) return;
+
+  // Stay-alive: a closed manager gets a send (which wakes it), never a reload (reload leaves it closed and strips settings).
+  // Throttled to one wake per 3 minutes; more than 6 wakes in an hour is a flapping alert.
+  const now = Date.now();
+  const st = readKeepalive();
+  const rec = st[spec.id] || { last: 0, wakes: [] };
+  rec.wakes = (rec.wakes || []).filter((t) => now - t < 3600_000);
+  if (closed && now - rec.last < 180_000) return;
+
+  const prompt =
+    (closed
+      ? "Factory tick: stay running as the factory manager for " + spec.mission + "; do not end the session while a slice is runnable or a seat is working. "
+      : "") + (spec.nudgePrompt || `Factory tick: mission ${spec.mission}; report blockers only.`);
+  if (dryRun) {
+    log("INFO", "would nudge manager via paseo send", { mission: spec.mission, status: manager.status, closed });
+    return;
+  }
+  try {
+    if (closed) ensureManagerSettings(spec.id);
+    paseo(["send", spec.id, prompt, "--no-wait"]);
+    if (closed) {
+      spawnSync(process.execPath, ["-e", "setTimeout(()=>{},9000)"], { windowsHide: true });
+      ensureManagerSettings(spec.id);
+      rec.last = now;
+      rec.wakes.push(now);
+      st[spec.id] = rec;
+      writeFileSync(KEEPALIVE_STATE, JSON.stringify(st), "utf8");
+      log("INFO", "woke closed manager with stay-alive send", { mission: spec.mission, wakesLastHour: rec.wakes.length });
+      if (rec.wakes.length > 6) alertBot("manager-flapping", `Manager ${spec.mission} closed ${rec.wakes.length} times in the last hour`, { id: spec.id });
+    } else {
+      log("INFO", "nudged manager", { mission: spec.mission });
+    }
+  } catch (e) {
+    alertBot("manager-nudge-failed", `Failed to nudge ${spec.mission}: ${String(e).slice(0, 300)}`, { id: spec.id });
+  }
+}
+
+// Plugin must be running; a failed/stopped plugin stops every factory tick. Reload only that plugin (no update).
+function checkPlugin() {
+  try {
+    const rows = paseo(["plugin", "ls"]);
+    const pl = Array.isArray(rows) ? rows.find((r) => r.id === "orchestrator") : null;
+    if (!pl) return;
+    if (pl.status === "running") return;
+    if (dryRun) { log("INFO", "would reload orchestrator plugin", { status: pl.status }); return; }
+    paseo(["plugin", "reload", "orchestrator"]);
+    alertBot("plugin-reloaded", `Orchestrator plugin was ${pl.status}; reloaded it`, {});
+  } catch (e) {
+    log("ERROR", "plugin check failed", { error: String(e).slice(0, 300) });
+  }
+}
+
+function parseReaDigest(text) {
+  const running = [];
+  const blocked = [];
+  const needsYou = [];
+  let section = "";
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith("## Running")) section = "running";
+    else if (line.startsWith("## Blocked")) section = "blocked";
+    else if (line.startsWith("## Needs you")) section = "needs";
+    else if (line.startsWith("## ")) section = "";
+    else if (section === "running" && line.startsWith("- ")) running.push(line.slice(2).trim());
+    else if (section === "blocked" && line.startsWith("- ") && !/^\(none\)/i.test(line.slice(2)))
+      blocked.push(line.slice(2).trim());
+    else if (section === "needs" && line.startsWith("- ") && !/^\(none\)/i.test(line.slice(2)))
+      needsYou.push(line.slice(2).trim());
+  }
+  return { running, blocked, needsYou };
+}
+
+function watchQuickpressRea() {
+  if (!existsSync(REA_DIGEST)) return;
+  const digest = readFileSync(REA_DIGEST, "utf8");
+  const snapshot = parseReaDigest(digest);
+  const key = JSON.stringify(snapshot);
+  let prev = "";
+  if (existsSync(REA_WATCH_STATE)) prev = readFileSync(REA_WATCH_STATE, "utf8").trim();
+  const line = `${new Date().toISOString()} running=${snapshot.running.join(";") || "—"} blocked=${snapshot.blocked.join(";") || "—"} needs=${snapshot.needsYou.join(";") || "—"}`;
+  if (key === prev) return;
+  appendFileSync(REA_POST_LOG, line + "\n", "utf8");
+  writeFileSync(REA_WATCH_STATE, key, "utf8");
+  log("INFO", "quickpress-rea digest changed", snapshot);
+  if (snapshot.blocked.length || snapshot.needsYou.length) alertBot("factory-needs-attention", "factory digest: blocked or needs Den", snapshot);
+}
+
+function parseSliceFrontmatter(file) {
+  const raw = readFileSync(file, "utf8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const m = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  const fm = m ? m[1] : "";
+  const body = m ? m[2] : raw;
+  const fields = {};
+  for (const line of fm.split("\n")) {
+    const i = line.indexOf(":");
+    if (i < 0) continue;
+    fields[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return { raw, fm, body, fields };
+}
+
+function writeSliceFrontmatter(file, patch) {
+  const { fm, body } = parseSliceFrontmatter(file);
+  let next = fm;
+  for (const [key, val] of Object.entries(patch)) {
+    const re = new RegExp("^" + key + ":.*$", "m");
+    if (re.test(next)) next = next.replace(re, key + ": " + val);
+    else next = next.replace(/\s*$/, "") + "\n" + key + ": " + val;
+  }
+  const out = "---\n" + next.replace(/\s*$/, "") + "\n---\n" + (body.startsWith("\n") ? body.slice(1) : body);
+  if (out.includes("\r")) throw new Error("refusing to write CR to " + file);
+  writeFileSync(file, out, "utf8");
+}
+
+function sliceIsReleased(sliceId) {
+  return existsSync(join(RELEASE_DIR, sliceId));
+}
+
+function sliceAttemptCap(sliceId, defaultCap) {
+  const fallback = defaultCap || ATTEMPT_CAP;
+  const f = join(LOG_DIR, "attempt-cap-overrides", sliceId);
+  if (!existsSync(f)) return fallback;
+  const n = Number.parseInt(readFileSync(f, "utf8").trim(), 10);
+  return Number.isFinite(n) && n >= 1 ? n : fallback;
+}
+
+// Count consecutive Grok/content review failures from the end of proof.md.
+// A later clean review resets the streak. A new builder attempt does not.
+function countConsecutiveReviewFails(proofFile) {
+  if (!existsSync(proofFile)) return 0;
+  const lines = readFileSync(proofFile, "utf8").split(/\r?\n/);
+  let fails = 0;
+  let inFail = false;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (/review[- ]?pass(ed)?|review is clean|pack review clean|rea_pack:\s*pass/i.test(line) && !/review-failed/i.test(line)) {
+      break;
+    }
+    if (/review-failed|Grok round\s+\d+[\s\S]{0,80}blocker/i.test(line)) {
+      if (!inFail) {
+        fails += 1;
+        inFail = true;
+      }
+      continue;
+    }
+    if (/^# proof:|build-done|test-done|builder attempt\s+\d+/i.test(line)) inFail = false;
+  }
+  return fails;
+}
+
+function sliceSeatMatches(agent, sliceId) {
+  const name = String(agent?.name || agent?.title || "");
+  const labels = agent?.labels || {};
+  const labelText = typeof labels === "object" ? Object.values(labels).join(" ") : String(labels);
+  return name.includes(sliceId) || labelText.includes(sliceId);
+}
+
+function stopSliceSeats(agents, sliceId, stateAgent) {
+  const stopped = [];
+  const seen = new Set();
+  const list = Array.isArray(agents) ? agents : [];
+  for (const agent of list) {
+    const id = agent?.id;
+    if (!id || seen.has(id)) continue;
+    const status = String(agent.status || "");
+    if (status === "closed" || status === "archived") continue;
+    const isManager = /Factory manager/i.test(String(agent.name || agent.title || ""));
+    const isSulti = String(agent.name || "") === "Sulti" || String(id).startsWith("8e94e90a");
+    if (isManager || isSulti) continue;
+    const current = stateAgent && (id === stateAgent || id.startsWith(stateAgent) || stateAgent.startsWith(id));
+    if (!current && !sliceSeatMatches(agent, sliceId)) continue;
+    if (dryRun) {
+      log("INFO", "would stop slice seat", { sliceId, id: id.slice(0, 8), status });
+      stopped.push(id);
+      seen.add(id);
+      continue;
+    }
+    try {
+      paseo(["stop", id]);
+      log("INFO", "stopped slice seat", { sliceId, id: id.slice(0, 8), status });
+      stopped.push(id);
+    } catch (e) {
+      log("ERROR", "failed to stop slice seat", { sliceId, id: id.slice(0, 8), error: String(e).slice(0, 200) });
+    }
+    seen.add(id);
+  }
+  return stopped;
+}
+
+function shouldAlertCap(sliceId, reason) {
+  let st = {};
+  try { st = JSON.parse(readFileSync(ATTEMPT_CAP_ALERT_STATE, "utf8")); } catch {}
+  const rec = st[sliceId] || {};
+  const now = Date.now();
+  const key = reason;
+  if (rec[key] && now - rec[key] < 30 * 60 * 1000) return false;
+  rec[key] = now;
+  st[sliceId] = rec;
+  try { writeFileSync(ATTEMPT_CAP_ALERT_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
+  return true;
+}
+
+// Hard cap for quickpress-rea: attempt >= 6, or more than 2 consecutive Grok review
+// failures with no clean pack review since. Sets run: off + hold: attempt-cap (LF) and
+// stops live seats. Re-applies if the manager turns run back on, unless Den/the bot
+// created LOG_DIR/attempt-cap-released/<slice-id>.
+function missionCapSettings(factoryHome, missionId) {
+  const file = join(factoryHome, ".harness", "factory", "missions", missionId, "mission.md");
+  const out = { attemptCap: ATTEMPT_CAP, reviewFailCap: REVIEW_FAIL_CAP, disabled: false };
+  if (!existsSync(file)) return out;
+  let fields = {};
+  try { fields = parseSliceFrontmatter(file).fields; } catch { return out; }
+  const raw = String(fields.attempt_cap || "").trim().toLowerCase();
+  if (raw === "off" || raw === "0" || raw === "false") return { ...out, disabled: true };
+  if (raw) {
+    const n = Number.parseInt(raw, 10);
+    if (Number.isFinite(n) && n >= 1) out.attemptCap = n;
+  }
+  const rf = Number.parseInt(String(fields.review_fail_cap || "").trim(), 10);
+  if (Number.isFinite(rf) && rf >= 1) out.reviewFailCap = rf;
+  return out;
+}
+
+function listCapMissions(factoryHome) {
+  const missionsRoot = join(factoryHome, ".harness", "factory", "missions");
+  if (ATTEMPT_CAP_MISSIONS.includes("*")) {
+    try {
+      return readdirSync(missionsRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+    } catch { return ["quickpress-rea"]; }
+  }
+  return ATTEMPT_CAP_MISSIONS.slice();
+}
+
+// Hard cap: attempt >= cap, or more than reviewFailCap consecutive Grok review
+// failures with no clean pack review since. Sets run: off + hold: attempt-cap (LF) and
+// stops live seats. Re-applies if the manager turns run back on, unless Den/the bot
+// created LOG_DIR/attempt-cap-released/<slice-id>.
+function enforceAttemptCap(agents) {
+  const cfg = loadConfig();
+  const factoryHome = cfg.factoryHome;
+  for (const missionId of listCapMissions(factoryHome)) {
+    const caps = missionCapSettings(factoryHome, missionId);
+    if (caps.disabled) continue;
+    const slicesDir = join(factoryHome, ".harness", "factory", "missions", missionId, "slices");
+    if (!existsSync(slicesDir)) {
+      log("INFO", "attempt-cap: no slices dir", { missionId, slicesDir });
+      continue;
+    }
+    let entries = [];
+    try { entries = readdirSync(slicesDir, { withFileTypes: true }); } catch (e) {
+      log("ERROR", "attempt-cap: cannot list slices", { missionId, error: String(e) });
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const sliceId = ent.name;
+      const stateFile = join(slicesDir, sliceId, "state.md");
+      if (!existsSync(stateFile)) continue;
+      let fields;
+      try { fields = parseSliceFrontmatter(stateFile).fields; } catch (e) {
+        log("ERROR", "attempt-cap: bad state.md", { missionId, sliceId, error: String(e).slice(0, 200) });
+        continue;
+      }
+      if (sliceIsReleased(sliceId)) {
+        if (fields.hold === "attempt-cap") log("INFO", "attempt-cap released; not re-applying", { missionId, sliceId });
+        continue;
+      }
+      const attempt = Number.parseInt(fields.attempt, 10) || 0;
+      const runOn = fields.run === "on";
+      const held = fields.hold === "attempt-cap";
+      const reviewFails = countConsecutiveReviewFails(join(slicesDir, sliceId, "proof.md"));
+      const cap = sliceAttemptCap(sliceId, caps.attemptCap);
+      const overAttempts = attempt >= cap;
+      const overReviews = reviewFails > caps.reviewFailCap;
+      // Only act on slices that are currently run: on. Finished/archived slices keep their history.
+      if (!runOn) continue;
+      const reason = held ? "reapply" : overAttempts ? "attempt-cap" : overReviews ? "review-fail-cap" : "none";
+      if (reason === "none") continue;
+      const extra = { mission: missionId, slice: sliceId, attempt, reviewFails, head: fields.head || "", phase: fields.phase || "", reason, cap, reviewFailCap: caps.reviewFailCap };
+      if (dryRun) {
+        log("INFO", "would apply attempt-cap (" + reason + ")", extra);
+        if (runOn) stopSliceSeats(agents, sliceId, fields.agent);
+        continue;
+      }
+      try {
+        writeSliceFrontmatter(stateFile, { run: "off", hold: "attempt-cap" });
+        const stopped = stopSliceSeats(agents, sliceId, fields.agent);
+        log("INFO", "applied attempt-cap", { ...extra, stopped: stopped.map((id) => id.slice(0, 8)) });
+        if (shouldAlertCap(sliceId, reason)) {
+          alertBot(
+            "attempt-cap",
+            missionId + "/" + sliceId + " held: " + reason + " (attempt " + attempt + ", consecutive review fails " + reviewFails + ")",
+            { ...extra, stopped: stopped.map((id) => id.slice(0, 8)) },
+          );
+        }
+      } catch (e) {
+        log("ERROR", "attempt-cap apply failed", { missionId, sliceId, error: String(e).slice(0, 300) });
+      }
+    }
+  }
+}
+
+async function tick() {
+  log("INFO", `tick start dryRun=${dryRun} quiet=${quiet}`);
+
+  let agents;
+  try {
+    agents = paseo(["ls"]);
+  } catch (e) {
+    log("ERROR", "paseo ls failed", { error: String(e) });
+    notify("Paseo nudger", "Cannot reach local Paseo daemon");
+    return;
+  }
+  if (!Array.isArray(agents)) agents = [];
+
+  enforceAttemptCap(agents);
+
+  for (const spec of loadManagers()) {
+    nudgeManager(agents, spec);
+  }
+
+  let permits;
+  try {
+    permits = paseo(["permit", "ls"]);
+  } catch (e) {
+    log("ERROR", "permit ls failed", { error: String(e) });
+    permits = [];
+  }
+  if (!Array.isArray(permits)) permits = [];
+
+  for (const permit of permits) {
+    const agentId = permit.agentId || permit.agent;
+    const agent = agents.find((a) => a.id === agentId);
+    const check = isSafePermission(agent, permit);
+    const reqId = permit.id || permit.requestId;
+    log("INFO", "permission", { agentId, reqId, check });
+    if (!check.safe) continue;
+    if (dryRun) {
+      log("INFO", "would allow permission", { agentId, reqId, reason: check.reason });
+    } else {
+      try {
+        paseo(["permit", "allow", agentId, reqId]);
+        log("INFO", "allowed permission", { agentId, reqId });
+      } catch (e) {
+        log("ERROR", "permit allow failed", { agentId, reqId, error: String(e) });
+      }
+    }
+  }
+
+  try {
+    const prs = ghPrsReady();
+    for (const pr of prs) {
+      log("ALERT", "PR ready for merge", { number: pr.number, title: pr.title });
+      notify("QuickPress PR ready", `#${pr.number} ${pr.title}`);
+    }
+  } catch {
+    log("INFO", "gh pr check skipped");
+  }
+
+  if (!dryRun) watchQuickpressRea();
+
+  log("INFO", "tick end");
+}
+
+if (loop && !dryRun) {
+  log("INFO", "loop mode — 2 minute interval");
+  for (;;) {
+    await tick();
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+} else {
+  await tick();
+  if (dryRun) {
+    log("INFO", "dry-run complete — no scheduler registered");
+  }
+}

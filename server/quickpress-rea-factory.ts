@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
@@ -23,16 +24,18 @@ import { checkReaEvidencePack, locateReaEvidencePack, reaWaiver } from "./quickp
 
 export const QUICKPRESS_REA_MISSION = "quickpress-rea";
 const DEFAULT_QA_FAIL_CAP = 3;
+const DEFAULT_QA_SPAWN_CAP = 3;
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
-export function quickpressReaMissionQaFailCap(root: string): number {
+function missionCap(root: string, field: string, fallback: number): number {
   const file = join(factoryDir(root), "missions", QUICKPRESS_REA_MISSION, "mission.md");
-  const fields = frontmatter(readText(file));
-  const fromMission = Number(fields.qa_fail_cap);
-  if (Number.isInteger(fromMission) && fromMission >= 1) return fromMission;
-  return DEFAULT_QA_FAIL_CAP;
+  const value = Number(frontmatter(readText(file))[field]);
+  return Number.isInteger(value) && value >= 1 ? value : fallback;
 }
+
+export const quickpressReaMissionQaFailCap = (root: string): number => missionCap(root, "qa_fail_cap", DEFAULT_QA_FAIL_CAP);
+export const quickpressReaMissionQaSpawnCap = (root: string): number => missionCap(root, "qa_spawn_cap", DEFAULT_QA_SPAWN_CAP);
 
 function repoFactoryQaFailCap(worktree: string): number | null {
   const file = join(worktree, REPO_PIPELINE_FILE);
@@ -70,8 +73,18 @@ async function authoritativeQaLive(slice: FactorySlice, ports: QuickpressTickPor
   return false;
 }
 
+function worktreeHead(worktree: string): string {
+  if (!worktree || !existsSync(worktree)) return "";
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
+
+// Nothing writes `head` into slice state, so without the worktree fallback every failure looked like a new HEAD.
 function headOf(fields: Record<string, string>, slice: FactorySlice): string {
-  return (fields.head || fields.commit || slice.state.head || "").trim();
+  return (fields.head || fields.commit || slice.state.head || "").trim() || worktreeHead(slice.state.worktree);
 }
 
 function qaFailuresBlocked(fields: Record<string, string>, cap: number): boolean {
@@ -109,7 +122,19 @@ export async function quickpressOnQaTurnEnded(root: string, slice: FactorySlice,
   writeFrontmatter(stateFile, patch);
 }
 
-// Block tick-spawned Test seats when authoritative QA is live, the cap fired, or run is off.
+// Tick Test seats started in this visit to `test` (keyed by `phase_since`), whatever ended them: verdict, stall or crash.
+function qaSpawnsThisVisit(fields: Record<string, string>, slice: FactorySlice): number {
+  return (fields.qa_spawn_key || "") === slice.state.phase_since ? Number(fields.qa_spawns) || 0 : 0;
+}
+
+// Called once a tick Test seat has started, so a failed start doesn't spend the budget.
+export function quickpressNoteQaSpawn(root: string, slice: FactorySlice): void {
+  if (slice.mission !== QUICKPRESS_REA_MISSION || slice.state.phase !== "test") return;
+  const spawns = qaSpawnsThisVisit(sliceFields(root, slice), slice) + 1;
+  writeFrontmatter(join(sliceDir(root, slice.mission, slice.id), "state.md"), { qa_spawns: String(spawns), qa_spawn_key: slice.state.phase_since });
+}
+
+// Block tick-spawned Test seats when authoritative QA is live, a cap fired, or run is off.
 export async function quickpressQaSpawnGate(
   root: string,
   slice: FactorySlice,
@@ -120,18 +145,28 @@ export async function quickpressQaSpawnGate(
   if (!slice.state.run) return { kind: "waiting", slice: slice.id, why: "run is off (QA cap or manager)" };
   const fields = sliceFields(root, slice);
   const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
-  if (fields.qa_resume === "on") {
-    writeFrontmatter(stateFile, { qa_resume: null, qa_cap_hold: null, qa_fail_streak: "0" });
+  const resumed = fields.qa_resume === "on";
+  if (resumed) {
+    writeFrontmatter(stateFile, { qa_resume: null, qa_cap_hold: null, qa_fail_streak: "0", qa_spawns: null, qa_spawn_key: null });
   } else if (fields.qa_cap_hold === "on") {
-    return { kind: "waiting", slice: slice.id, why: "QA fail cap — set qa_resume: on and run: on, or push a new HEAD via fix round" };
+    return { kind: "waiting", slice: slice.id, why: "QA cap — set qa_resume: on and run: on, or push a new HEAD via fix round" };
   }
   const cap = resolveQuickpressQaFailCap(root, slice);
-  if (qaFailuresBlocked(fields, cap)) {
-    if (slice.state.run) {
-      writeSliceState(root, slice.mission, slice.id, { run: false });
-      writeFrontmatter(stateFile, { qa_cap_hold: "on" });
-    }
+  if (!resumed && qaFailuresBlocked(fields, cap)) {
+    writeSliceState(root, slice.mission, slice.id, { run: false });
+    writeFrontmatter(stateFile, { qa_cap_hold: "on" });
     return { kind: "waiting", slice: slice.id, why: `QA fail cap (${cap} consecutive failures on the same HEAD)` };
+  }
+  const spawnCap = quickpressReaMissionQaSpawnCap(root);
+  const spawns = resumed ? 0 : qaSpawnsThisVisit(fields, slice);
+  if (spawns >= spawnCap) {
+    writeSliceState(root, slice.mission, slice.id, { run: false });
+    writeFrontmatter(stateFile, { qa_cap_hold: "on" });
+    await toHuman(ports)?.(
+      `QuickPress slice ${slice.id} hit the QA spawn cap (${spawns}/${spawnCap} Test seats in this test phase without leaving it). \`run: off\`; check the worktree \`## Status\` marker and proof.md, then set \`qa_resume: on\` + \`run: on\` in slice state.`,
+      slice.mission,
+    );
+    return { kind: "waiting", slice: slice.id, why: `QA spawn cap (${spawnCap} Test seats in one test phase)` };
   }
   if (await authoritativeQaLive(slice, ports, fields)) {
     return { kind: "waiting", slice: slice.id, why: "authoritative QA seat is still running (no parallel tick Test)" };
