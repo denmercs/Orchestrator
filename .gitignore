@@ -3,3 +3,8 @@ node_modules/
 .DS_Store
 .env
 .env.*
+
+# Machine-local nudger overlays (examples stay tracked)
+scripts/paseo-nudger/config.json
+scripts/paseo-nudger/config.win32.json
+scripts/paseo-nudger/config.darwin.json
