@@ -3,9 +3,11 @@ name: submit-github-pr
 description: >
   How to open a GitHub pull request with gh: deliberate title, terse body
   (Purpose, Changes Made, optional visual checks + screenshot), body via a temp
-  file, push if needed. Watch GitHub CI on the head branch and push a fix commit
-  when checks fail. Does not merge. Use when opening a pull request, writing a
-  PR description, or when a CI result arrives for a PR this chat opened.
+  file, push if needed. Keeps code comments short and posts the reasoning behind
+  the change as inline review comments. Watch GitHub CI on the head branch and
+  push a fix commit when checks fail. Does not merge. Use when opening a pull
+  request, pushing new commits to an open one, writing a PR description, or when
+  a CI result arrives for a PR this chat opened.
 ---
 
 # Submit GitHub PR
@@ -31,6 +33,30 @@ Apply the `anti-slop` skill. Then tighten further:
 - **No** test-command lists, `git diff --stat`, commit logs, or “how has this been tested” essays in the template.
 
 Before writing the body to the temp file, **reread it** and delete any sentence a reviewer could skip without losing information.
+
+## Code comments vs review comments
+
+Code comments outlive the PR; review comments explain it. Before opening a PR or pushing to an open one, read every comment line the diff adds and sort it:
+
+| Keep in the code | Move to an inline review comment |
+|------------------|----------------------------------|
+| What the code does, when the name does not say it | What the code used to do and why that broke |
+| A non-obvious invariant or contract ("a live server answers 404 at `/`") | The incident, error message or issue that prompted the change |
+| A constraint that would surprise the next editor | Alternatives considered and why they lost |
+| | Test or mutation evidence ("removing this guard fails test X") |
+
+- Trim each kept comment to one or two lines. A comment that restates the code goes.
+- Test comments follow the same rule: keep what explains the setup, move what defends the test.
+- Post the moved text as **one** review with `event: COMMENT`, one inline comment per line it explains. Open the review body with the repo's AI-disclosure line if its rules require one; otherwise keep the body to one sentence.
+- Anchor each comment to a line in the **pushed** head (`commit_id` = `git rev-parse HEAD` after the push, `side: RIGHT`). Draft the payload in a file first, then post:
+
+  ```bash
+  gh api -X POST "repos/<owner>/<repo>/pulls/<n>/reviews" --input "$review_json"
+  gh api "repos/<owner>/<repo>/pulls/<n>/comments" --jq '.[] | "\(.path):\(.line)"'
+  ```
+
+  The second call confirms every comment landed on the line you meant.
+- Posting publishes under the human's account: show the drafted comments and get a yes before the first post on a PR.
 
 ## Prerequisites
 
@@ -78,8 +104,9 @@ Do **not** add: Test plan, test results, recent commits, or “how to verify” 
 
 1. Run the repo's **local gate**. On failure: fix; do not open the PR.
 2. Confirm the **remote branch** exists (`git push -u origin HEAD` if needed).
-3. Draft the **title** and fill the body template from `git diff <base>...HEAD`, the commits, or the human's notes. Write it to the temp file, reread, and cut.
-4. Create the PR:
+3. Sort the diff's added comments per [Code comments vs review comments](#code-comments-vs-review-comments). Trim in code, rerun the local gate, commit, push.
+4. Draft the **title** and fill the body template from `git diff <base>...HEAD`, the commits, or the human's notes. Write it to the temp file, reread, and cut.
+5. Create the PR:
 
    ```bash
    gh pr create --base <base> --title "<title>" --body-file "$body"
@@ -87,9 +114,21 @@ Do **not** add: Test plan, test results, recent commits, or “how to verify” 
 
    Prefer an explicit body over `gh pr create --fill`. Draft vs ready is the human's choice (`--draft`).
 
-5. **Optional —** append **`Fixes #n`**, assign a reviewer, or transition the tracker only when the human or the repo's docs ask. Do not invent board states.
-6. Print the **PR URL**.
-7. **Watch CI** — follow [Watch CI](#watch-ci). Then end the turn.
+6. Post the inline review drafted in step 3, then confirm where each comment landed.
+7. **Optional —** append **`Fixes #n`**, assign a reviewer, or transition the tracker only when the human or the repo's docs ask. Do not invent board states.
+8. Print the **PR URL**.
+9. **Watch CI** — follow [Watch CI](#watch-ci). Then end the turn.
+
+## Updating an open PR
+
+When pushing new commits to a PR that is already open:
+
+1. Run the local gate.
+2. Sort the comments the new commits add, per [Code comments vs review comments](#code-comments-vs-review-comments). Comments an earlier commit added but this one changed count too.
+3. Commit and push (no force-push unless the human asks).
+4. Post a new inline review for the reasoning behind these commits only. Do not repost or edit earlier reviews; they stay anchored to the commit they described.
+5. Update the PR body only if Purpose or Changes Made is now wrong.
+6. Watch CI as below.
 
 ## Watch CI
 
