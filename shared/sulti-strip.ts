@@ -20,3 +20,15 @@ export const sultiStripSend = defineRpc({
   input: z.object({ text: z.string() }),
   output: z.object({ spoken: z.array(z.string()), note: z.string().nullable() }),
 });
+
+// The Sulti session's conversation for the Sulti panel: user, assistant and `[system]` messages, oldest first. `error` is
+// the failure text, with the rest empty.
+export const sultiPanelRead = defineRpc({
+  name: "orchestration.sulti-panel.read",
+  input: z.object({}),
+  output: z.object({
+    sultiId: z.string().nullable(),
+    messages: z.array(z.object({ role: z.enum(["user", "assistant", "system"]), text: z.string() })),
+    error: z.string().nullable(),
+  }),
+});

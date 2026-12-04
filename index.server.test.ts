@@ -6,12 +6,13 @@ import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
 import { startMemoryReplay } from "./shared/replay-rpc";
 import { defaultTree } from "./shared/loop-tree";
 import { pipelineSettings } from "./shared/pipeline";
-import { sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
+import { sultiPanelRead, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
 import { voiceEvents, voiceHelperStart, voiceHelperStop, voiceHelperSwitch, voiceInterpret, voiceSpeak, voiceStatus } from "./shared/voice-rpc";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readFactory } from "./server/factory-layout";
+import { SULTI_DENIED_TOOLS } from "./server/sulti-session";
 
 // No test starts the real Speaker: its workers spawn `uv`.
 const quietSpeaker = (readClip: () => string | undefined) => {
@@ -890,12 +891,14 @@ test("a Sulti-marked agent.create gets the Sulti prompt; an unmarked one does no
   const hook = createHook("");
   const paseo = { config: { get: async () => sonnetProfiles } };
   const marked = { config: { provider: "claude", cwd: "/nowhere", systemPrompt: "mine" }, env: { ORCHESTRATOR_SULTI_SESSION: "1" } };
-  const out = (await hook({ request: marked }, { paseo })) as { config: { systemPrompt?: string } };
+  const out = (await hook({ request: marked }, { paseo })) as { config: { systemPrompt?: string; providerOptions?: { disallowedTools?: string[] } } };
+  assert.deepEqual(out.config.providerOptions?.disallowedTools, [...SULTI_DENIED_TOOLS]);
   assert.match(out.config.systemPrompt ?? "", /^mine\n\n/);
   assert.match(out.config.systemPrompt ?? "", /You are Sulti, the global manager/);
   const plain = { config: { provider: "claude", cwd: "/nowhere" } };
-  const left = (await hook({ request: plain }, { paseo })) as { config: { systemPrompt?: string } } | undefined;
+  const left = (await hook({ request: plain }, { paseo })) as { config: { systemPrompt?: string; providerOptions?: { disallowedTools?: string[] } } } | undefined;
   assert.doesNotMatch((left ?? plain).config.systemPrompt ?? "", /global manager/);
+  assert.equal((left ?? (plain as typeof out)).config.providerOptions?.disallowedTools, undefined);
 });
 
 // A Paseo that makes `ids` in turn, calls every id live, and records what is sent to whom.
@@ -958,6 +961,34 @@ test("sultiStripRead returns the Sulti session's latest reply from its timeline"
   try {
     const read = await handlers.get(sultiStripRead.name)!({}, { paseo: stripPaseo() });
     assert.deepEqual(read, { sultiId: "sulti-1", reply: "Two stories are running.", at: "2026-01-01T00:00:02Z", error: null });
+  } finally {
+    stop();
+  }
+});
+
+test("sultiPanelRead returns the Sulti conversation oldest first, without tool calls", async () => {
+  const { handlers, stop } = wired();
+  try {
+    const read = await handlers.get(sultiPanelRead.name)!({}, { paseo: stripPaseo() });
+    assert.deepEqual(read, {
+      sultiId: "sulti-1",
+      messages: [
+        { role: "user", text: "status?" },
+        { role: "assistant", text: "Two stories are running." },
+      ],
+      error: null,
+    });
+  } finally {
+    stop();
+  }
+});
+
+test("sultiStripSend rejects blank text and sends nothing", async () => {
+  const { handlers, stop } = wired();
+  try {
+    const sent: [string, string][] = [];
+    await assert.rejects(handlers.get(sultiStripSend.name)!({ text: "   " }, { paseo: stripPaseo(sent) }), /Nothing to send/);
+    assert.equal(sent.length, 0);
   } finally {
     stop();
   }

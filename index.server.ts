@@ -91,7 +91,7 @@ import { commitStory } from "./server/story-git";
 import { MARK } from "./server/story-steps";
 import { namedStories } from "./server/factory-layout";
 import { createSultiStrip } from "./server/sulti-strip";
-import { sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
+import { sultiPanelRead, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
 import { createSultiRouter, MAC_ROUTER, voiceSessionCreator } from "./server/sulti-router";
 import { createMorningBrief, fetchWeather } from "./server/morning-brief";
 import { splitSessions, type VoiceEvent } from "./shared/voice-loop";
@@ -953,12 +953,16 @@ export default function contribute(
   const strip = createSultiStrip({
     sulti: () => ensureSulti(sultiPaseo(), deps.sultiHome),
     timeline: async (id) =>
-      (await sultiPaseo().agents.ref(id).timeline.refetch({ direction: "tail", limit: 50, projection: "projected" })).entries,
+      (await sultiPaseo().agents.ref(id).timeline.refetch({ direction: "tail", limit: 200, projection: "projected" })).entries,
     route: sulti.route,
   });
   server.handle(sultiStripRead, async (_input, { paseo }) => {
     helperPaseo = paseo;
     return strip.read();
+  });
+  server.handle(sultiPanelRead, async (_input, { paseo }) => {
+    helperPaseo = paseo;
+    return strip.messages();
   });
   server.handle(sultiStripSend, async ({ text }, { paseo }) => {
     helperPaseo = paseo;

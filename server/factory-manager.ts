@@ -187,6 +187,7 @@ export type ManagerPaseo = {
     ref(id: string): {
       refresh(): Promise<{ agent: { status?: string; archivedAt?: string | null } } | null>;
       send(text: string, options: { activeTurnBehavior: "steer" }): Promise<unknown>;
+      archive?(): Promise<unknown>;
     };
     create(request: {
       cwd: string;
