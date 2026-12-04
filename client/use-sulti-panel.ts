@@ -4,7 +4,8 @@ import { useToast } from "@getpaseo/plugin/client/react-native";
 import { sultiPanelRead, sultiStripSend } from "../shared/sulti-strip";
 import { SULTI_STRIP_POLL_MS } from "../shared/timing";
 import { nextReading, type PanelReading } from "./sulti-panel-model";
-import { canSend, statusLine } from "./sulti-strip-model";
+import { canSendWith, sentText, type SultiCard } from "./ask-sulti-card-model";
+import { statusLine } from "./sulti-strip-model";
 
 export function useSultiPanel() {
   const read = useRpc(sultiPanelRead);
@@ -14,8 +15,9 @@ export function useSultiPanel() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [card, setCard] = useState<SultiCard | null>(null);
   const mounted = useRef(true);
-  const sendEnabled = canSend(text, busy);
+  const sendEnabled = canSendWith(text, card, busy);
 
   const refresh = useCallback(async () => {
     try {
@@ -43,12 +45,13 @@ export function useSultiPanel() {
   }, [refresh]);
 
   const submit = useCallback(async () => {
-    if (!canSend(text, busy)) return;
+    if (!canSendWith(text, card, busy)) return;
     setBusy(true);
     try {
-      const result = await send({ text });
+      const result = await send({ text: sentText(card, text) });
       if (!mounted.current) return;
       setText("");
+      setCard(null);
       setStatus(statusLine(result));
       await refresh();
     } catch (cause) {
@@ -56,7 +59,9 @@ export function useSultiPanel() {
     } finally {
       if (mounted.current) setBusy(false);
     }
-  }, [text, busy, send, refresh, toast]);
+  }, [text, card, busy, send, refresh, toast]);
 
-  return { reading, text, setText, busy, status, sendEnabled, submit };
+  const clearCard = useCallback(() => setCard(null), []);
+
+  return { reading, text, setText, card, setCard, clearCard, busy, status, sendEnabled, submit };
 }
