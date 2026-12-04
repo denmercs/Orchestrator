@@ -1,20 +1,25 @@
 # Staged rounds and attempt cap
 
-Standing factory policy (Den t513u / t514u). Applies to QuickPress factory stories. This file in the Orchestrator repo is the source of truth so the same rule holds on the PC and the Mac. It is not plugin source; the Paseo Orchestrator plugin code stays untouched.
+Standing factory policy (Den t513u / t514u, updated 2026-12-03). Applies to QuickPress factory stories. This file in the Orchestrator repo is the source of truth so the same rule holds on the PC and the Mac. The round cap and stuck hold are enforced by the plugin (`server/factory-stuck-cap.ts`) and the nudger.
+
+## Ship the proven part (default when a story is stuck)
+
+When a ship slice stops for `rounds` or `no-progress`, the manager ships what is proven instead of looping. Example (RIB-157): open a QuickPress PR with only the proven RIB-157 work; the failing sticky test is skipped as a to-do pointing at the follow-up, so the PR ships no known-red test; run the full browser suite; merge once everything is green; then a small `rib-157-group-position-e2e` slice for just the sticky check runs after the RIB-158 scout, capped at 3 rounds.
+
+1. **Create the follow-up slice** for the open list in `stuck.md` (normal round cap; `depends` on whatever should run first, such as the next scout).
+2. **Write** `resolve: ship-proven`, `follow_up: <follow-up slice id>` and `run: on` in the stuck slice's `state.md`. The plugin checks that the follow-up exists, links it back (`follow_up_of`), and runs exactly one more round:
+   - the builder skips each failing test **this story added** as `TODO(<follow-up>)` and makes the proven change work on its own;
+   - QA runs the repo's **full browser suite**, not only the spec's checks;
+   - the reviewer accepts those skips, rejects any other skipped test, and checks the PR does not close the ticket.
+3. The slice then ships as usual: the plugin opens the PR and watches CI, and the manager merges once everything is green (`gh pr merge --merge --match-head-commit`), unless the slice has `hold: no-pr`.
+
+The skipped tests are tracked until the follow-up lands. When the PR merges, the nudger sends the Grok bot one summary: the PR, each skipped `TODO(<follow-up>)` test, and the follow-up's status. While any follow-up is open, it sends a daily skip-debt list. A follow-up that hasn't moved for 3 days (`followUpStaleDays`) raises a `followup-stale` alert.
+
+Guards: a test that passes on the base branch and now fails is a regression and is never skipped (the slice blocks instead). Ship-proven is used once per slice and never on a follow-up, so follow-ups can't chain; a follow-up that gets stuck goes to Den. Scouts don't open PRs: close a stuck scout with its proven pack and record the rest as unknowns or a follow-up scout.
 
 ## Staged rounds
 
-When a story gets stuck:
-
-1. **Stage what is proven and working.** Do not throw away or re-run the parts that already have honest evidence or working code.
-2. **Record the unproven parts** as a follow-up fix round (a short written list of what remains: unknowns, failed chords, failing tests).
-3. **Move on** to that fix round instead of looping the same attempt.
-4. **Each round ends with** staged or committed **local** code plus the leftover list.
-5. The **next round fixes only the remainder**.
-6. After the rounds, run **one whole check** across everything **before any PR**.
-7. Do **not** open a PR until that whole check is done and Den says to open it.
-
-Do not re-run proven parts in a later round.
+When a story gets stuck, do not throw away or re-run the parts that already have honest evidence or working code. Record the unproven parts as the follow-up's list, and have the next round fix only the remainder. Do not re-run proven parts in a later round.
 
 ## Round cap and the stuck hold (preferred)
 
@@ -23,8 +28,10 @@ Do not re-run proven parts in a later round.
 - **Failed rounds** (`failed_rounds` in slice state): a `test-failed` verdict, a review with open findings, or a block (which the manager clears to start the next round). The cost-cap block does not count. At `round_cap` (3) failed rounds the next round does not start.
 - **Seat restarts in one round** (`respawns`): a seat that stopped, crashed or ended its turn with no progress and is replaced. After `respawn_cap` (2) restarts in the same round, the slice stops. Repeated stalls are usually the setup (preview site, browser debugging port, a waiting permission prompt), not the code.
 - **Scout review failures** (`scout_review_fails`): after `scout_review_cap` (2) failed reviews of a scout's evidence pack, the slice stops for a human capture.
+- **No progress:** each failed round's failure (failing checks, open review findings, or block reason) is fingerprinted (`fail_sig`; order, bullets and run-specific ids ignored). When a round fails like the round before (the same fingerprint, or reworded: at least 60% of the meaningful words shared), the slice stops then (`no-progress`), usually at round 2 instead of 3. A round with fewer failing items always counts as progress and keeps its next try.
+- **Capture first:** a slice whose behavior only a person can perform (real key presses, hover, drag) gets `capture: human` in its `state.md` when it is created. The plugin also flags a scout on its own when its spec describes hover, key presses or shortcuts, drag, or right-click; `capture: agent` overrides a wrong match. It is held for the human (`human-capture`) before any agent seat starts, so no agent round is spent failing at it. The human performs it while the capture runs, saves the evidence, then writes `resolve: retry` and `run: on`; the plugin marks `capture: done` and agent rounds go on from that evidence. The supervisor can't release it.
 
-When any of these trips, the slice is set to `run: off`, `hold: stuck`, `stuck_reason: rounds | stalls | needs-human`. A `stuck.md` in the slice folder lists the counts, the latest proven lines from `proof.md`, the open review findings and QA failures, and the choices. The manager and Den each hear about it once. The factory then runs the next runnable slice; one stuck story no longer stalls the mission.
+When any of these trips, the slice is set to `run: off`, `hold: stuck`, `stuck_reason: rounds | stalls | needs-human | no-progress | human-capture`. A `stuck.md` in the slice folder lists the counts, the latest proven lines from `proof.md`, the open review findings and QA failures, and the choices. The manager and Den each hear about it once. The factory then runs the next runnable slice; one stuck story no longer stalls the mission.
 
 ### Who hears it: worker > manager > supervisor > human
 

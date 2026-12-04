@@ -7,7 +7,7 @@ import { pipelineSettings } from "../shared/pipeline";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { MARKERS, afterImplement, afterReview, commitSubject, finishedCycles, implementStart, readCycles, readMarker, statusSection, writeMarker, type LoopStep } from "../shared/story-method";
 import { ciAction } from "./ci-watch";
-import { readFactory, writeSliceState } from "./factory-layout";
+import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { alsoReport, toHuman } from "./factory-report";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { APPROVE_MESSAGE } from "./gate-actions";
@@ -22,7 +22,7 @@ import { budgetMoney } from "../shared/stats-strip";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from "../shared/round-nudge";
 import { maybeRoundNudge } from "./round-nudge";
 import { quickpressReaReviewGate } from "./quickpress-rea-factory";
-import { noteFailedRound, noteRespawn, roundCapGate } from "./factory-stuck-cap";
+import { noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
 
 const execFileAsync = promisify(execFile);
 
@@ -271,6 +271,7 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
               ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
               : []),
             ...(extra.attempt ? refocusLines(outcome, factory.project) : []),
+            ...shipProvenLines(readText(join(sliceDir(root, mission, id), "state.md")), seat),
           ].join("\n"),
           title: spec.title,
           labels: spec.labels,
@@ -306,7 +307,7 @@ export async function block(
   failedRound = true,
 ): Promise<TickResult> {
   // A block ends the round without passing: the manager clearing `ready` starts the next one, so it counts.
-  if (failedRound) noteFailedRound(root, slice, "block");
+  if (failedRound) noteFailedRound(root, slice, "block", why);
   const line = `Slice ${slice.id} is blocked: ${why} ${how}`;
   await ports.steer?.(line, slice.mission);
   await alsoReport(ports, line, slice.mission);
@@ -498,7 +499,7 @@ export async function leaveTest(
   const failing = statusSection(worktreeState).split("\n").map((line) => line.trim()).filter(Boolean).slice(1).join("\n");
   const round = (Number(frontmatter(readText(state.story)).round) || 1) + 1;
   const detail = failing || "(the QA seat gave no detail; see `proof.md`)";
-  noteFailedRound(root, slice, "test");
+  noteFailedRound(root, slice, "test", detail);
   writeSliceState(root, mission, id, { phase: "build" });
   // Over the round cap the next round doesn't start. The story keeps the round and its failing checks, so a retry
   // relaunches Implement with them.
@@ -546,7 +547,7 @@ export async function leaveReview(
     // Review round 2 has ended and round 3 is about to start: tell the manager before it spends anything.
     if (reviewRound + 1 === ROUND_NUDGE_AT) await sliceNudge(slice, ports, reviewRound + 1);
     writeFrontmatter(state.story, { review_round: reviewRound + 1 });
-    noteFailedRound(root, slice, "review");
+    noteFailedRound(root, slice, "review", openFindings(worktreeState));
     writeSliceState(root, mission, id, { phase: "build" });
     const stuck = await roundCapGate(root, slice, ports);
     if (stuck) {
