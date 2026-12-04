@@ -475,3 +475,23 @@ test("steerManager can reach two mission managers and the repo manager in one se
   await steerManager(root, "Sweep done.", paseo);
   assert.deepEqual(sent.map((item) => item.id), ["mgr-one", "mgr-two", "repo-mgr"]);
 });
+
+test("ensureManager starts the manager in the workspace already open on the root, so a failed create adds no workspace", async () => {
+  const root = tempRoot(true);
+  const { paseo, created } = fakePaseo({}, ["cursor"]);
+  const inWorkspace: { workspace: string; provider: string }[] = [];
+  paseo.workspaces = {
+    list: async () => ({ entries: [{ id: "wks-root", workspaceDirectory: `${root}/` }] }),
+    ref: (workspace) => ({
+      agents: {
+        create: async (options) => {
+          inWorkspace.push({ workspace, provider: options.config.provider });
+          throw new Error("cursor is unavailable");
+        },
+      },
+    }),
+  };
+  await assert.rejects(ensureManager(root, paseo), /cursor is unavailable/);
+  assert.deepEqual(created, []);
+  assert.deepEqual(inWorkspace, [{ workspace: "wks-root", provider: REPO_MANAGER_MODELS[0].provider }]);
+});
