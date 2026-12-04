@@ -11,6 +11,7 @@ import {
   profilesFromConfigGet,
   type AgentCreateConfig,
 } from "../shared/agent-runner";
+import { createAgentInFolder, type FolderAgentPaseo } from "../shared/folder-agent";
 import type { LoopStep } from "../shared/story-method";
 import type { VoiceRequest } from "../shared/voice-session";
 import { factoryDir, readFactory } from "./factory-layout";
@@ -235,7 +236,11 @@ export type ManagerPaseo = {
       prompt?: string;
     }): Promise<{ id: string }>;
   };
+  // The folder's open workspace, so a new session joins it instead of adding one (see shared/folder-agent.ts). Absent: create by folder.
+  workspaces?: FolderAgentPaseo<ManagerCreate>["workspaces"];
 };
+
+type ManagerCreate = Omit<Parameters<ManagerPaseo["agents"]["create"]>[0], "cwd">;
 
 const creating = new Map<string, Promise<string | null>>();
 
@@ -308,9 +313,14 @@ export async function liveOrCreate(
     if (!replaceSession(session)) return { id: known, created: false };
   }
   let failure: unknown;
+  const { cwd, ...rest } = spec;
+  const { workspaces } = ports;
   for (const config of models) {
     try {
-      const { id } = await ports.agents.create({ ...spec, config });
+      // Through the folder's workspace: a bare create registers a new one on every try, failed tries included.
+      const { id } = workspaces
+        ? await createAgentInFolder<ManagerCreate>({ agents: ports.agents, workspaces }, cwd, { ...rest, config })
+        : await ports.agents.create({ ...spec, config });
       return { id, created: true };
     } catch (error) {
       failure = error;
