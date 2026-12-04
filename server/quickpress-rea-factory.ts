@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
+import { type PackGuardOutcome, type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
 import { resolveSliceRepo } from "./factory-repo";
 import { toHuman } from "./factory-report";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -259,7 +260,7 @@ export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip =
     `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
     "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
     ...(seat === "builder" ? [FORMAT_LINE] : []),
-    ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE, CAPTURE_STAMP_LINE] : []),
+    ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE, PACK_GUARD_LINE, CAPTURE_STAMP_LINE] : []),
     ...(seat === "reviewer" && slice.state.kind === "scout" ? [REVIEW_STAMP_LINE] : []),
     ...(seat === "builder" && ship ? [BUILDER_E2E_LINE] : []),
     ...(seat === "qa" && ship ? [qaE2eLine(fullAtShip)] : []),
@@ -287,6 +288,10 @@ export const CAPTURE_STAMP_LINE =
   "Write every facts `*.json` your capture script produces through the capture helper (the `rea-capture` skill: `.claude/skills/rea-capture/scripts/write-facts.mjs`, `writeFacts({ packDir, file, data, script })`; copy it next to your script if it is not on the import path). It writes the file and stamps it in `capture-manifest.json` with its sha256. Never type a facts file by hand or edit one after capture: re-run the capture. When the mission sets `capture_stamps: on`, or the pack has a `capture-manifest.json`, the pack check fails any cited facts file with no matching stamp (`unknowns.json`, `rea-evidence-bundle.json`, `capture-viewports.json` and `capture-manifest.json` are exempt).";
 export const REVIEW_STAMP_LINE =
   "A facts file the pack's `capture-manifest.json` does not list with a matching sha256 was typed or edited by hand, not captured: report it as typed, and do not count its values as captured behavior or accept a sign-off pass that rests on it.";
+// The scout builder's own pack guard spec (a test in the target repo) once stayed green with evidence files missing, because it
+// asserted constants. And a capture script once hardcoded the value it typed, so a set call that never applied still "captured".
+export const PACK_GUARD_LINE =
+  "If you write a pack guard spec in the target repo, it must read the evidence files and assert the captured field values from them, and it must fail when a cited evidence file is removed or a witness is blank; a spec that asserts constants stays green without the evidence and proves nothing. While a fact is still an open unknown, assert its sign-off cell is `unknown` and the `unk_*` id is cited. A capture script must record whether each set or type action actually applied by reading the value back from the page or store, and write that read-back into the facts file; never hardcode the value you typed. Write the command that runs the guard spec as `pack_guard: <command>` in the slice's state.md (it runs from the repo root). The guard spec must resolve its evidence directory from `process.env.PACK_EVIDENCE_DIR`, falling back to the normal pack path, e.g. `const dir = process.env.PACK_EVIDENCE_DIR ?? defaultPackDir;`. Before review the plugin runs the command once with `PACK_EVIDENCE_DIR` set to the real pack (it must pass) and once with it set to an empty temp directory (it must fail), and sends the pack back to you if either is wrong.";
 export const BROWSER_EVIDENCE_LINE =
   "When a browser (Playwright) check fails, copy its error context and trace (`error-context.md`, `trace.zip`, and a DOM snapshot of the element it waited for) under `logs/` in the slice folder and name that file on the failing line, so the next round can see the cause instead of guessing.";
 
@@ -299,6 +304,12 @@ export function isReaScout(root: string, slice: FactorySlice): boolean {
 // The evidence pack problems of a scout, checked before its review starts. Empty when the pack passes.
 export function reaScoutPackProblems(root: string, slice: FactorySlice): string[] {
   return checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira)).reasons;
+}
+
+// The pack guard check (server/factory-pack-guard.ts): the slice's `pack_guard:` command must pass with the evidence and fail without it.
+// It runs in the background: the answer is "waiting" until the script has written its result, then the problems (empty when ok).
+export async function reaScoutGuard(root: string, slice: FactorySlice, ports?: PackGuardPorts): Promise<PackGuardOutcome> {
+  return packGuardGate(root, slice, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira), headOf(sliceFields(root, slice), slice), ports);
 }
 
 // Mission-scoped: quickpress-rea only, unless a QuickPress repo sets factoryReaGate (not required; do not edit pipeline.json here).

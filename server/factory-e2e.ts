@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
-import { preflightProblems, preflightUrls } from "./factory-preflight";
+import { preflightFailText, preflightProblems, preflightUrls } from "./factory-preflight";
 import { alsoReport } from "./factory-report";
 import type { TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -208,7 +208,7 @@ export async function shipSuite(root: string, slice: FactorySlice, ports: Ports,
 
   const busy = suiteRunning(root, slice.mission, e2e);
   if (busy) return { state: "waiting", why: `another full suite run (${busy.owner}) is using the preview site` };
-  const problems = await preflightProblems(preflightUrls(root, slice), ports.probe);
+  const problems = await preflightProblems(preflightUrls(root, slice), ports.probe, preflightFailText(root, slice));
   if (problems.length) return { state: "waiting", why: `setup check failed before the full suite: ${problems.join("; ")}` };
   const logName = `e2e-${short(pr.headSha)}.log`;
   mkdirSync(join(dir, "logs"), { recursive: true });
