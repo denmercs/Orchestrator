@@ -69,6 +69,7 @@ let BOT_WEBHOOK = "";
 let NTFY_TOPIC = "";
 let NTFY_SERVER = "https://ntfy.sh";
 let STALL_MS = 10 * 60 * 1000;
+let NO_SEAT_NUDGE_MS = 5 * 60 * 1000;
 let IDLE_MS = 10 * 60 * 1000;
 let HEARTBEAT_MAX_MS = 6 * 60 * 1000;
 let HEARTBEAT_FILE = "";
@@ -201,6 +202,7 @@ function applyConfig() {
   NTFY_SERVER = String(fileCfg.ntfyServer || repoMgr.ntfyServer || process.env.PASEO_NTFY_SERVER || "https://ntfy.sh").trim().replace(/\/$/, "");
   const mins = (v, d) => (Number.parseFloat(v) > 0 ? Number.parseFloat(v) : d) * 60 * 1000;
   STALL_MS = mins(fileCfg.stallMinutes ?? repoMgr.stallMinutes, 10);
+  NO_SEAT_NUDGE_MS = mins(fileCfg.sliceNoSeatNudgeMinutes ?? repoMgr.sliceNoSeatNudgeMinutes ?? fileCfg.stallMinutes, 5);
   IDLE_MS = mins(fileCfg.finishedIdleMinutes ?? repoMgr.finishedIdleMinutes, 10);
   HEARTBEAT_MAX_MS = mins(fileCfg.heartbeatMaxMinutes ?? repoMgr.heartbeatMaxMinutes, 6);
   OUTBOUND_DEDUPE_MS = mins(fileCfg.dedupeMinutes ?? repoMgr.dedupeMinutes, 30);
@@ -609,12 +611,28 @@ function readKeepalive() {
   try { return JSON.parse(readFileSync(KEEPALIVE_STATE, "utf8")); } catch { return {}; }
 }
 
+/** Config id is machine-local and goes stale; fall back to the live Paseo agent name. */
+function managerAgentPrefix(mission) {
+  return `Factory manager (${mission})`;
+}
+
+function resolveManagerAgent(agents, spec) {
+  if (!spec || !Array.isArray(agents)) return null;
+  if (spec.id) {
+    const byId = agents.find((a) => a.id === spec.id);
+    if (byId) return byId;
+  }
+  const prefix = managerAgentPrefix(spec.mission);
+  return agents.find((a) => String(a.name || a.title || "").startsWith(prefix)) ?? null;
+}
+
 function nudgeManager(agents, spec) {
-  const manager = agents.find((a) => a.id === spec.id);
+  const manager = resolveManagerAgent(agents, spec);
   if (!manager) {
     alertBot("manager-missing", `Manager ${spec.mission} missing or archived; will not spawn a replacement`, { mission: spec.mission, id: spec.id });
     return;
   }
+  const sendId = manager.id;
   log("INFO", "manager state", { mission: spec.mission, id: manager.id, status: manager.status, name: manager.name });
 
   const stalled = manager.status === "error" || manager.status === "failed";
@@ -626,7 +644,7 @@ function nudgeManager(agents, spec) {
   // Throttled to one wake per 3 minutes; more than 6 wakes in an hour is a flapping alert.
   const now = Date.now();
   const st = readKeepalive();
-  const rec = st[spec.id] || { last: 0, wakes: [] };
+  const rec = st[sendId] || { last: 0, wakes: [] };
   rec.wakes = (rec.wakes || []).filter((t) => now - t < 3600_000);
   if (closed && now - rec.last < 180_000) return;
 
@@ -639,22 +657,22 @@ function nudgeManager(agents, spec) {
     return;
   }
   try {
-    if (closed) ensureManagerSettings(spec.id);
-    paseo(["send", spec.id, prompt, "--no-wait"]);
+    if (closed) ensureManagerSettings(sendId);
+    paseo(["send", sendId, prompt, "--no-wait"]);
     if (closed) {
       spawnSync(process.execPath, ["-e", "setTimeout(()=>{},9000)"], { windowsHide: true });
-      ensureManagerSettings(spec.id);
+      ensureManagerSettings(sendId);
       rec.last = now;
       rec.wakes.push(now);
-      st[spec.id] = rec;
+      st[sendId] = rec;
       writeFileSync(KEEPALIVE_STATE, JSON.stringify(st), "utf8");
       log("INFO", "woke closed manager with stay-alive send", { mission: spec.mission, wakesLastHour: rec.wakes.length });
-      if (rec.wakes.length > 6) alertBot("manager-flapping", `Manager ${spec.mission} closed ${rec.wakes.length} times in the last hour`, { id: spec.id });
+      if (rec.wakes.length > 6) alertBot("manager-flapping", `Manager ${spec.mission} closed ${rec.wakes.length} times in the last hour`, { id: sendId });
     } else {
       log("INFO", "nudged manager", { mission: spec.mission });
     }
   } catch (e) {
-    alertBot("manager-nudge-failed", `Failed to nudge ${spec.mission}: ${String(e).slice(0, 300)}`, { id: spec.id });
+    alertBot("manager-nudge-failed", `Failed to nudge ${spec.mission}: ${String(e).slice(0, 300)}`, { id: sendId });
   }
 }
 
@@ -999,6 +1017,7 @@ function sliceMergePending(f) {
 }
 
 function sliceWorkable(f, byId) {
+  if (f.archived === "on" || (f.duplicate_of || "").trim()) return false;
   if (sliceFinished(f) || f.hold || f.run === "on") return false;
   const deps = String(f.depends || "").split(",").map((d) => d.trim()).filter(Boolean);
   return deps.every((d) => byId[d] && sliceFinished(byId[d].fields));
@@ -1015,8 +1034,9 @@ function nudgeManagerContinue(agents, missionId, reason, detail) {
     log("INFO", "no manager configured to nudge", { missionId, reason });
     return false;
   }
-  const manager = (Array.isArray(agents) ? agents : []).find((a) => a.id === spec.id);
+  const manager = resolveManagerAgent(Array.isArray(agents) ? agents : [], spec);
   if (!manager) return false;
+  const sendId = manager.id;
   const st = loadNudgeState();
   const key = missionId + "|" + reason;
   const now = Date.now();
@@ -1032,7 +1052,7 @@ function nudgeManagerContinue(agents, missionId, reason, detail) {
     return true;
   }
   try {
-    paseo(["send", spec.id, prompt, "--no-wait"]);
+    paseo(["send", sendId, prompt, "--no-wait"]);
     writeFileSync(NUDGE_STATE, JSON.stringify(st, null, 2) + "\n", "utf8");
     log("INFO", "nudged manager (continue)", { missionId, reason });
     return true;
@@ -1042,7 +1062,7 @@ function nudgeManagerContinue(agents, missionId, reason, detail) {
   }
 }
 
-// Detector 2: a run: on slice with no running seat for STALL_MS (default 10 minutes).
+// Detector 2: run: on with no live seat — nudge the manager at NO_SEAT_NUDGE_MS (default 5m); alert the supervisor chain at STALL_MS (default 10m) if still stuck.
 function enforceStalls(agents) {
   const cfg = loadConfig();
   const factoryHome = cfg.factoryHome;
@@ -1052,24 +1072,57 @@ function enforceStalls(agents) {
     for (const sl of readMissionSlices(factoryHome, missionId)) {
       const f = sl.fields;
       const key = missionId + "/" + sl.id;
-      if (f.run !== "on") { delete seen[key]; continue; }
+      if (f.run !== "on") { delete seen[key]; delete seen[key + "|nudged"]; continue; }
       // A setup hold has its own alert (setup-blocked); it is not a stalled seat.
       if (f.hold === "attempt-cap" || f.hold === "stuck" || f.setup_hold) continue;
+      if (f.e2e_state === "running" && f.e2e_pid && processAlive(Number(f.e2e_pid))) { seen[key] = now; continue; }
       if (sliceHasLiveSeat(agents, sl.id, f.agent)) { seen[key] = now; continue; }
       // Last sign of life: latest of last live seat seen, phase_since, and the state file's own mtime.
       const last = Math.max(seen[key] || 0, Date.parse(f.phase_since || "") || 0, sl.mtimeMs);
       if (!last) { seen[key] = now; continue; }
-      if (now - last < STALL_MS) continue;
-      const minutes = Math.round((now - last) / 60000);
+      const idleMs = now - last;
+      const minutes = Math.round(idleMs / 60000);
+      const nudgeKey = key + "|nudged";
+      if (idleMs >= NO_SEAT_NUDGE_MS && !seen[nudgeKey]) {
+        nudgeManagerContinue(
+          agents,
+          missionId,
+          "slice " + sl.id + " is run: on with no running seat for " + minutes + " minutes",
+          "Check its seat, respawn or fix, or stage and move on.",
+        );
+        seen[nudgeKey] = now;
+      }
+      if (idleMs < STALL_MS) continue;
+      if (f.e2e_state === "running" && f.e2e_pid && !processAlive(Number(f.e2e_pid))) {
+        nudgeManagerContinue(
+          agents,
+          missionId,
+          "slice " + sl.id + " e2e-local runner died (pid " + f.e2e_pid + ")",
+          "Restart the full browser suite on the PR head or let the factory tick pick it up.",
+        );
+      }
       alertBot(
         "stall",
         key + " is run: on but has had no running seat for " + minutes + " minutes (phase " + (f.phase || "?") + ")",
         { mission: missionId, slice: sl.id, phase: f.phase || "", minutes, lastSeen: new Date(last).toISOString() },
       );
-      nudgeManagerContinue(agents, missionId, "slice " + sl.id + " is run: on with no running seat for " + minutes + " minutes", "Check its seat, respawn or fix, or stage and move on.");
+      if (!seen[nudgeKey]) {
+        nudgeManagerContinue(agents, missionId, "slice " + sl.id + " is run: on with no running seat for " + minutes + " minutes", "Check its seat, respawn or fix, or stage and move on.");
+        seen[nudgeKey] = now;
+      }
     }
   }
   saveSeatSeen(seen);
+}
+
+function processAlive(pid) {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error && error.code) === "EPERM";
+  }
 }
 
 // Detector 1: nothing is running, there is workable (or merge-pending) work, and it has been idle for IDLE_MS (default 10 minutes).

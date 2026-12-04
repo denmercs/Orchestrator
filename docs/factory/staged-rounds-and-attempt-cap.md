@@ -17,6 +17,10 @@ The skipped tests are tracked until the follow-up lands. When the PR merges, the
 
 Guards: a test that passes on the base branch and now fails is a regression and is never skipped (the slice blocks instead). Ship-proven is used once per slice and never on a follow-up, so follow-ups can't chain; a follow-up that gets stuck goes to Den. Scouts don't open PRs: close a stuck scout with its proven pack and record the rest as unknowns or a follow-up scout.
 
+## Plugin-owned slice state (e2e and head)
+
+The factory manager and watcher **must not** hand-edit `e2e_sha`, `e2e_state`, `e2e_pid`, `e2e_log`, `e2e_summary`, or `head` in a slice's `state.md`. The plugin writes those when it starts or finishes the local full browser suite and when it records the PR head. Merge watch runs `leaveShip` every tick so `ready: ci` ship slices still poll GitHub CI and `e2e-local` until merged.
+
 ## Guards against the usual failures
 
 Most stuck QuickPress stories failed on the evidence, the setup or blind retries, not on the builder's code. The plugin now guards each:
