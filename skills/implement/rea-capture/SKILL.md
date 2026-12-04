@@ -9,14 +9,14 @@ A scout's evidence pack holds facts files: JSON the capture script read from the
 
 ## Write facts through the helper
 
-`scripts/write-facts.mjs` writes the file into the pack and appends `{file, sha256, script, written_at}` to `capture-manifest.json` in the same folder. Writing the same file again replaces its stamp.
+`.claude/skills/rea-capture/scripts/write-facts.mjs` (fallback `~/.claude/skills/rea-capture/scripts/write-facts.mjs`) writes the file into the pack and appends `{file, sha256, script, written_at}` to `capture-manifest.json` in the same folder. Writing the same file again replaces its stamp.
 
 ```js
 import { writeFacts } from "./write-facts.mjs";
 writeFacts({ packDir, file: "settings-after.json", data: facts, script: "capture-settings.mjs" });
 ```
 
-From a shell, pipe the JSON in: `node scripts/write-facts.mjs <packDir> settings-after.json capture-settings.mjs < facts.json`.
+From a shell, pipe the JSON in: `node .claude/skills/rea-capture/scripts/write-facts.mjs <packDir> settings-after.json capture-settings.mjs < facts.json`.
 
 Copy `write-facts.mjs` next to your capture script when the skill folder is not on the script's import path.
 

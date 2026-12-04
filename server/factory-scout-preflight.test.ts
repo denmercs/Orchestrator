@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGa
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { checkReaEvidencePack, consistencyProblems } from "./quickpress-rea-pack-check";
-import { FORMAT_LINE, PACK_RULES_LINE, isReaScout } from "./quickpress-rea-factory";
+import { CAPTURE_STAMP_LINE, FORMAT_LINE, PACK_RULES_LINE, REVIEW_STAMP_LINE, checkSliceReaPack, isReaScout, quickpressSeatLines } from "./quickpress-rea-factory";
 
 const roots: string[] = [];
 afterEach(() => {

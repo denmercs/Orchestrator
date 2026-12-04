@@ -30,6 +30,8 @@ Most stuck QuickPress stories failed on the evidence, the setup or blind retries
   - `unknowns.json` is present (`[]` when none), `capture-viewports.json` is present when PNGs are cited, and the Open unknowns row states its count, so no check passes because its file is missing;
   - every file and key the spec's `## Pack must show` section lists is in the pack with a non-empty value, or named by an unknown. One line per item: `` - `front-render.html` `` or `` - `settings.json`: `_cssId`, `_cssClasses` ``. This replaces the hand-written pack spec per story.
   
+  - **Capture stamps (opt-in).** Capture scripts write facts files through the kit's `rea-capture` helper (`skills/implement/rea-capture/scripts/write-facts.mjs`), which appends `{file, sha256, script, written_at}` to `capture-manifest.json` in the pack. When the mission sets `capture_stamps: on`, or the pack already has a `capture-manifest.json`, every facts `*.json` the contract cites must be in the manifest with a matching sha256; a typed file or a hand edit after capture fails, naming the file. `unknowns.json`, `rea-evidence-bundle.json`, `capture-viewports.json` and `capture-manifest.json` are exempt. Reviewers treat an unstamped facts file as typed, not captured. Off by default, so slices already in flight are unaffected.
+
   A failing pack goes back to the scout's builder with the list (`fix-list.md`) and counts as a failed round.
 - **Setup check.** `preflight:` in mission.md lists the URLs the seats need, comma separated (e.g. `http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version`). Before a build or test seat starts, each must answer below HTTP 500. If one doesn't:
   - no seat starts and no round is spent;
