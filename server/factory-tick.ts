@@ -112,7 +112,7 @@ export type TickPaseo = {
   now?: () => number;
   // The setup check's URL probe (null when the URL answers, else what went wrong); defaults to an HTTP GET.
   probe?: (url: string, failText?: string[]) => Promise<string | null>;
-  // Runs a scout's `pack_guard:` command (`runGuardCommand` when absent), twice: with the evidence and with it moved aside.
+  // Runs a scout's `pack_guard:` command (`runGuardCommand` when absent), twice: with PACK_EVIDENCE_DIR on the real pack and on an empty temp directory.
   packGuard?: import("./factory-pack-guard").GuardRun;
   // The local full browser suite runner (start, status posting, ready); defaults to a detached process and `gh`.
   e2e?: import("./factory-e2e").E2ePorts;
