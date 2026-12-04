@@ -43,6 +43,9 @@ export const repoPipelineFile = z.object({
   // quickpress-rea factory only: when true, also apply the REA evidence pack gate in this repo.
   // The gate already applies to the quickpress-rea mission by id; this flag is optional.
   factoryReaGate: z.boolean().optional(),
+  // The Debrief step between Review and the PR (docs/debrief/README.md). True runs it; absent or false opens the PR
+  // straight after Review, as before. Off by default until the Debrief page and its Done action are built.
+  debrief: z.boolean().optional(),
 });
 export type RepoPipeline = z.infer<typeof repoPipelineFile>;
 
@@ -54,6 +57,11 @@ export function reviewModeOf(override: RepoPipeline | null): ReviewMode {
 // A repo-only setting: the host never merges for you, so a repo that sets none waits for your merge.
 export function autoMergeOf(override: RepoPipeline | null): boolean {
   return override?.autoMerge ?? false;
+}
+
+// A repo-only setting, off by default until the Done action exists: only a repo that opts in gets a Debrief.
+export function debriefOf(override: RepoPipeline | null): boolean {
+  return override?.debrief ?? false;
 }
 
 // Parsed file text, or the reason it can't be used. Empty text is no override.

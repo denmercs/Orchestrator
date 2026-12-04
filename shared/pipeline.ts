@@ -298,6 +298,8 @@ export const STEP_PHASES: Record<LoopStep, PhaseId> = {
   implement: "implement",
   fix: "implement",
   review: "review",
+  // Debrief writes notes only, so it loads no phase extras.
+  debrief: "done",
   pr: "done",
 };
 

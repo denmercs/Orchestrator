@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "../shared/pipeline";
-import { repoAutoMerge, repoMaxFixes, repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
+import { repoAutoMerge, repoDebrief, repoMaxFixes, repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
 
 const host: PipelineConfig = { enabled: true, phases: DEFAULT_PHASES, reviewRounds: 3, maxFixes: 3, closeOnMerge: true, sources: [] };
 
@@ -31,6 +31,19 @@ test("repoMaxFixes reads the repo's CI fix limit, 0 included, else null", () => 
   assert.equal(repoMaxFixes(cwd), null);
   writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
   assert.equal(repoMaxFixes(cwd), null);
+});
+
+test("repoDebrief is off unless the repo's pipeline.json sets debrief to true", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "repo-pipeline-"));
+  assert.equal(repoDebrief(null), false);
+  assert.equal(repoDebrief(cwd), false);
+  mkdirSync(join(cwd, ".orchestrator"));
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ debrief: false }));
+  assert.equal(repoDebrief(cwd), false);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ debrief: true }));
+  assert.equal(repoDebrief(cwd), true);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
+  assert.equal(repoDebrief(cwd), false);
 });
 
 test("loadPhaseConfig uses the phase's profile, else the fallback", async () => {

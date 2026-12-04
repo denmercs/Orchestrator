@@ -3159,8 +3159,9 @@ test("a marker written mid-turn is ignored by the tick until the turn ends, then
   assert.deepEqual(fx.created.map((agent) => agent.labels["loop-step"]), ["review"]);
 });
 
-// A story at review-done whose feature branch has one unpushed change over origin/main.
-function reviewPassed() {
+// A story at review-done whose feature branch has one unpushed change over origin/main. Debrief is off by default,
+// so the PR tests below see Review hand straight to the PR; `debrief` opts the repo in.
+function reviewPassed(debrief = false) {
   const fx = fixture("a1");
   writeFrontmatter(fx.story, { status: "reviewing", step: "review" });
   const git = (...args: string[]) => execFileSync("git", args, { cwd: fx.worktree, encoding: "utf8" }).trim();
@@ -3174,10 +3175,56 @@ function reviewPassed() {
   git("push", "-q", "-u", "origin", "main");
   git("checkout", "-q", "-b", "feature/s1");
   writeFileSync(join(fx.worktree, "meter.ts"), "export const meter = 1;\n", "utf8");
+  if (debrief) {
+    mkdirSync(join(fx.worktree, ".orchestrator"), { recursive: true });
+    writeFileSync(join(fx.worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ debrief: true }));
+  }
   writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nreview-done\n", "utf8");
-  const { api } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "review" } }]);
-  return { ...fx, api, git };
+  const { api, created } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "review" } }]);
+  return { ...fx, api, created, git };
 }
+
+test("with Debrief turned on, a clean review-done starts the Debrief agent instead of opening the PR", async (t) => {
+  t.after(() => ghPr(null));
+  ghPr("OPEN");
+  const fx = reviewPassed(true);
+
+  await loop().onTurnEnded(fx.api, completed);
+
+  const meta = storyMeta(fx.story);
+  assert.deepEqual([meta.status, meta.step], ["debrief-pending", "debrief"]);
+  assert.deepEqual(fx.created.map((agent) => agent.labels["loop-step"]), ["debrief"]);
+  assert.equal(meta.pr, undefined);
+  assert.equal(fx.git("ls-remote", "--heads", "origin", "feature/s1"), "");
+});
+
+test("debrief-written waits for you; debrief-done opens the PR", async (t) => {
+  t.after(() => ghPr(null));
+  ghPr("OPEN");
+  const fx = reviewPassed(true);
+  const initiative = loop();
+  await initiative.onTurnEnded(fx.api, completed);
+  const debriefAgent = { id: "a2", labels: { ...fx.labels, "loop-step": "debrief" } };
+  writeFrontmatter(fx.story, { agent: "a2" });
+  const state = (marker: string) =>
+    writeFileSync(
+      join(fx.worktree, ".harness", "state.md"),
+      `# S1 — Demo story\n\n## Status\n${marker}\n\n## Review findings\n- [ ] non-blocking: b.ts:2 — unclear name — rename\n`,
+      "utf8",
+    );
+
+  state("debrief-written");
+  const written = fakePaseo([debriefAgent]);
+  await initiative.onTurnEnded(written.api, { agentId: "a2", outcome: { kind: "completed" } } as never);
+  assert.equal(storyMeta(fx.story).status, "debrief-pending");
+  assert.equal(written.created.length, 0);
+
+  state("debrief-done");
+  await initiative.onTurnEnded(fakePaseo([debriefAgent]).api, { agentId: "a2", outcome: { kind: "completed" } } as never);
+  const meta = storyMeta(fx.story);
+  assert.deepEqual([meta.status, meta.step, meta.pr], ["pr-open", "pr", "45"]);
+  assert.match(fx.git("ls-remote", "--heads", "origin", "feature/s1"), /refs\/heads\/feature\/s1/);
+});
 
 test("a clean review-done pushes the branch and records the open PR as pr-open with ci pending", async (t) => {
   t.after(() => ghPr(null));

@@ -7,7 +7,7 @@ import { z } from "zod";
 // opens the PR and watches CI until you merge. The engine is server/initiative-loop.ts; the step
 // prompts are shared/story-method.ts.
 
-export const LOOP_STEPS = ["plan", "diagnose", "implement", "review", "pr", "fix"] as const;
+export const LOOP_STEPS = ["plan", "diagnose", "implement", "review", "debrief", "pr", "fix"] as const;
 export type LoopStep = (typeof LOOP_STEPS)[number];
 
 export const STEP_LABELS: Record<LoopStep, string> = {
@@ -15,6 +15,7 @@ export const STEP_LABELS: Record<LoopStep, string> = {
   diagnose: "Diagnose",
   implement: "Implement",
   review: "Review",
+  debrief: "Debrief",
   pr: "Open PR",
   fix: "Fix CI",
 };

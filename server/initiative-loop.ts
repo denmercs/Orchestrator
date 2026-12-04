@@ -14,7 +14,7 @@ import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { DEFAULT_PHASES, STEP_PHASES, stepSkills, type Phase, type SkillSource } from "../shared/pipeline";
 import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig, type RunnerProfiles } from "./agent-runner";
 import { isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "./factory-manager";
-import { repoAutoMerge, repoMaxFixes, repoReviewMode } from "./repo-pipeline";
+import { repoAutoMerge, repoDebrief, repoMaxFixes, repoReviewMode } from "./repo-pipeline";
 import type { ToolItem } from "../shared/exploration";
 import { midTurnCheck, toolRunningSince, type TimelineEntry } from "../shared/stuck";
 import { appendOutcome, type OutcomeEvent } from "../shared/story-outcome";
@@ -39,6 +39,9 @@ import {
   STEP_LABELS,
   afterImplement,
   afterReview,
+  afterReviewPass,
+  readFindings,
+  DEBRIEF_PENDING,
   commitSubject,
   finishedCycles,
   implementStart,
@@ -113,7 +116,8 @@ const KIND = LOOP_AGENT_KIND;
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 // Repos with an initiative that has been started, so the tick knows where to look.
 const REGISTRY = join(homedir(), ".orchestrator", "initiative-loops.json");
-const ACTIVE = new Set(["planning", "awaiting-approval", "implementing", "reviewing", "pr-open"]);
+// debrief-pending waits on you, like awaiting-approval: no supervision, but reconcile reads its markers.
+const ACTIVE = new Set(["planning", "awaiting-approval", "implementing", "reviewing", DEBRIEF_PENDING, "pr-open"]);
 // The statuses whose step session the loop supervises. awaiting-approval waits on you and pr-open
 // has its own watcher.
 const SUPERVISED = new Set(["planning", "implementing", "reviewing"]);
@@ -131,6 +135,7 @@ const STEP_DONE: Record<string, string[]> = {
   diagnose: [MARKERS.diagnoseDone],
   implement: [MARKERS.implementDone],
   review: [MARKERS.reviewDone, MARKERS.reviewFailed],
+  debrief: [MARKERS.debriefDone],
   pr: [MARKERS.prDone],
 };
 const PERMISSION = "permission";
@@ -592,7 +597,14 @@ export function createInitiativeLoop(
           await next("implement", round + 1);
         }
         else if (after.kind === "blocked") block(story, after.reason, "step");
+        else if (afterReviewPass(after, repoDebrief(meta.worktree)).kind === "debrief") await next("debrief", 1);
         else if (on) await openPr(init, phaseDir, story, after.unfixed);
+      }
+    } else if (step === "debrief") {
+      // debrief-written: the notes are there and the story waits for you. debrief-done: you pressed Done, and the
+      // open findings (only non-blocking ones follow a passing review) go into the PR as unfixed.
+      if (marker === MARKERS.debriefDone && on) {
+        await openPr(init, phaseDir, story, readFindings(state).filter((finding) => !finding.done).map((finding) => finding.text));
       }
     } else if (step === "pr" && marker === MARKERS.prDone) {
       const pr = await prForBranch(meta.worktree, meta.branch ?? "");

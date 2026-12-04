@@ -9,6 +9,7 @@
 // where the provider has no subagents). Committing, pushing and opening the PR are done by the plugin,
 // not by an agent.
 
+import { DEBRIEF_NOTES_FORMAT } from "./debrief-notes";
 import { LOOP_STEPS, STEP_LABELS, type LoopStep } from "./initiative-loop";
 import { cleanSubject, prTitle } from "./naming";
 import { testingLine } from "./testing-skill";
@@ -24,9 +25,15 @@ export const MARKERS = {
   implementBlocked: "implement-blocked",
   reviewDone: "review-done",
   reviewFailed: "review-failed",
+  // Debrief (docs/debrief/README.md): the agent writes debrief-written; the plugin writes debrief-done when you press Done.
+  debriefWritten: "debrief-written",
+  debriefDone: "debrief-done",
   prDone: "pr-done",
   fixDone: "fix-done",
 } as const;
+
+// The story status from the start of Debrief until you press Done.
+export const DEBRIEF_PENDING = "debrief-pending";
 
 export type StoryContext = {
   id: string;
@@ -434,6 +441,16 @@ If you cannot go on, set it to \`${MARKERS.implementBlocked}\` and put the reaso
     return round > 1 ? REREVIEW : REVIEW;
   },
 
+  debrief: () => `## This step: write the Debrief notes
+Review has passed. Help the human understand this change before it ships: write notes on the code, not new code.
+1. Read the change with the diff command under \`## Diff\` below the story head, then \`## Plan\` and
+   \`## Review findings\` in ${STATE}.
+2. Write \`.harness/debrief/notes.json\` (create the folder). Each unticked non-blocking line under
+   \`## Review findings\` becomes a \`watch\` note on the line it is about.
+${DEBRIEF_NOTES_FORMAT}
+3. Do not change any other file: no code, no tests, no other part of ${STATE}.
+Then set \`## Status\` to \`${MARKERS.debriefWritten}\` with nothing after it. The human reads the page and presses Done.`,
+
   // Kept for stories that were already at this step; new stories get their PR from the plugin.
   pr: () => `## This step: open the pull request
 1. Push the branch with the push command under \`## PR commands\`.
@@ -465,6 +482,8 @@ ${[story.ticketKey, story.ticketUrl].filter(Boolean).join(" — ") || "(no ticke
     return [cycles?.length && round === 1 ? cyclesData(cycles, plan) : "", failed].filter(Boolean).join("\n\n");
   },
   review: (_story, { brief }) => (brief?.length ? `## Memory brief\n${brief.map((l) => `- ${l}`).join("\n")}` : ""),
+  debrief: (story) => `## Diff
+\`git diff ${story.base}...HEAD\``,
   fix: (_story, { failing }) => `## Failing checks
 ${failing ?? "(see the PR's checks)"}`,
   pr: (story) => `## PR commands
@@ -610,6 +629,14 @@ export function afterReview(state: string, marker: string, round: number, maxRou
     };
   }
   return { kind: "pr", unfixed: open.map((finding) => finding.text) };
+}
+
+export type ReviewHandoff = AfterReview | { kind: "debrief"; unfixed: string[] };
+
+// After afterReview: a passing review goes to Debrief when the repo has it on (the default), else straight to
+// the PR. The unfixed non-blocking findings travel with it either way.
+export function afterReviewPass(after: AfterReview, debrief: boolean): ReviewHandoff {
+  return after.kind === "pr" && debrief ? { kind: "debrief", unfixed: after.unfixed } : after;
 }
 
 // The commit subject a finished step wrote on the line after its marker, cleaned; else `fallback`.

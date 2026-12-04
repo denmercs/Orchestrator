@@ -90,6 +90,7 @@ test("meterPolicy picks the step's policy through its phase, else default", () =
     implement: config.implement,
     fix: config.implement,
     review: config.review,
+    debrief: config.default,
     pr: config.default,
   };
   for (const step of LOOP_STEPS) {

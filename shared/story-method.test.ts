@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { DEBRIEF_NOTES_FORMAT } from "./debrief-notes";
 import {
   LOOP_STEPS,
   MARKERS,
   afterImplement,
   afterReview,
+  afterReviewPass,
+  DEBRIEF_PENDING,
   commitSubject,
   finishedCycles,
   formatSkills,
@@ -675,4 +678,35 @@ test("finishedCycles: a subagents parent finished all, a cycle agent its own num
   assert.equal(finishedCycles({ cycles: "subagents", cycle: "2" }), "all");
   assert.equal(finishedCycles({ cycle: "2" }), 2);
   assert.equal(finishedCycles({}), null);
+});
+
+test("afterReviewPass: a passing review goes to Debrief when it is on, else to the PR; fix and blocked pass through", () => {
+  assert.deepEqual(afterReviewPass({ kind: "pr", unfixed: ["d"] }, true), { kind: "debrief", unfixed: ["d"] });
+  assert.deepEqual(afterReviewPass({ kind: "pr", unfixed: ["d"] }, false), { kind: "pr", unfixed: ["d"] });
+  assert.deepEqual(afterReviewPass({ kind: "fix" }, true), { kind: "fix" });
+  assert.deepEqual(afterReviewPass({ kind: "blocked", reason: "r" }, true), { kind: "blocked", reason: "r" });
+});
+
+test("Debrief is a loop step after Review, with its two markers and the debrief-pending status", () => {
+  assert.equal(LOOP_STEPS[LOOP_STEPS.indexOf("review") + 1], "debrief");
+  assert.equal(MARKERS.debriefWritten, "debrief-written");
+  assert.equal(MARKERS.debriefDone, "debrief-done");
+  assert.equal(DEBRIEF_PENDING, "debrief-pending");
+});
+
+test("the Debrief prompt reads the diff, plan and findings, writes only notes.json, and ends on debrief-written", () => {
+  const prompt = stepPrompt("debrief", story, { round: 1 });
+  for (const text of [
+    `git diff ${story.base}...HEAD`,
+    "## Plan",
+    "## Review findings",
+    "watch",
+    ".harness/debrief/notes.json",
+    DEBRIEF_NOTES_FORMAT,
+    "Do not change any other file",
+    "`debrief-written`",
+  ]) {
+    assert.ok(prompt.includes(text), text);
+  }
+  assert.ok(!prompt.includes("debrief-done"), "Done is the human's, written by the plugin");
 });

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { DEFAULT_PHASES, STEP_PHASES, pipelineSettings, stepSkills, type Phase, type SkillSource } from "../shared/pipeline";
 import {
+  DEBRIEF_PENDING,
   STEP_LABELS,
   formatSkills,
   readSection,
@@ -34,6 +35,7 @@ export const STATUS_FOR: Record<LoopStep, string> = {
   diagnose: "planning",
   implement: "implementing",
   review: "reviewing",
+  debrief: DEBRIEF_PENDING,
   pr: "reviewing",
   fix: "pr-open",
 };
