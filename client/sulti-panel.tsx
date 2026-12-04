@@ -2,6 +2,9 @@
 import { useMemo, useRef } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { cardFromItem } from "./ask-sulti-card-model";
+import { SlackTray } from "./slack-tray";
+import { useSlackTray } from "./use-slack-tray";
 import { bodyState, roleLabel } from "./sulti-panel-model";
 import { useSultiPanel } from "./use-sulti-panel";
 
@@ -26,13 +29,19 @@ function createStyles(theme: Theme, compact: boolean) {
     pill: { flexDirection: "row" as const, alignItems: "center" as const, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: c.surface2 },
     pillText: { color: c.foreground, fontSize: 12 },
     send: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 6, backgroundColor: c.surface2 },
+    tray: { height: "40%" as const, marginTop: 8, borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" as const },
+    card: { flexDirection: "row" as const, padding: 8, marginTop: 8, borderRadius: 8, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border },
+    cardBody: { flex: 1 },
+    cardText: { color: c.foreground, fontSize: 12 },
+    cardX: { paddingLeft: 10, justifyContent: "center" as const },
     sendOff: { opacity: 0.5 },
   };
 }
 
 export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelProps) {
   const styles = useMemo(() => createStyles(theme, layout.compact), [theme, layout.compact]);
-  const { reading, text, setText, busy, status, sendEnabled, submit } = useSultiPanel();
+  const { reading, text, setText, card, setCard, clearCard, busy, status, sendEnabled, submit } = useSultiPanel();
+  const tray = useSlackTray();
   const scroll = useRef<ScrollView>(null);
   const body = bodyState(reading);
   const sultiId = reading?.sultiId ?? null;
@@ -57,6 +66,33 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
           : null}
       </ScrollView>
       {status ? <Text style={styles.status}>{status}</Text> : null}
+      {tray.open ? (
+        <View style={styles.tray}>
+          <SlackTray
+            theme={theme}
+            tray={tray}
+            onAskSulti={(item) => {
+              setCard(cardFromItem(item));
+              tray.collapse();
+            }}
+          />
+        </View>
+      ) : null}
+      {card ? (
+        <View style={styles.card}>
+          <View style={styles.cardBody}>
+            <Text style={styles.who} numberOfLines={1}>
+              {card.from} · {card.where}
+            </Text>
+            <Text style={styles.cardText} numberOfLines={2}>
+              {card.summary}
+            </Text>
+          </View>
+          <Pressable style={styles.cardX} accessibilityRole="button" accessibilityLabel="Remove Slack item" onPress={clearCard}>
+            <Text style={styles.cardText}>×</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <TextInput
         style={styles.input}
         value={text}
@@ -67,6 +103,11 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
         accessibilityLabel="Message Sulti"
       />
       <View style={styles.pills}>
+        <Pressable style={styles.pill} accessibilityRole="button" accessibilityLabel="Toggle Slack tray" onPress={tray.toggle}>
+          <Text style={styles.pillText}>
+            Slack · {tray.unread} {tray.open ? "▴" : "▾"}
+          </Text>
+        </Pressable>
         {navigation && sultiId ? (
           <Pressable style={styles.pill} accessibilityRole="button" accessibilityLabel="Open Sulti in Paseo chat" onPress={() => navigation.openAgent({ agentId: sultiId })}>
             <Text style={styles.pillText}>↗ Open</Text>

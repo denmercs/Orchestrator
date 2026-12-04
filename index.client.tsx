@@ -6,7 +6,6 @@ import { contributePromoteEntry } from "./client/promote-entry";
 import { contributeSessionRolePills } from "./client/session-role-pills";
 import { contributeSultiSidebar } from "./client/sulti-sidebar-entry";
 import { SULTI_PANEL, SultiPanel } from "./client/sulti-panel";
-import { SLACK_DRAWER_PANEL, SlackDrawerPanel } from "./client/slack-drawer-panel";
 import { attachSkill } from "./shared/pipeline";
 import { INSTALL_LABEL } from "./shared/install";
 import { startMemoryReplay } from "./shared/replay-rpc";
@@ -78,26 +77,6 @@ export default function contribute(client: PluginClientContext) {
     },
   });
 
-  // Slack drawer: read-only Slack asks in the Explorer (right-hand) pane.
-  const offSlackPanel = client.addWorkspacePanel({
-    id: SLACK_DRAWER_PANEL,
-    title: "Slack",
-    icon: "MessageSquare",
-    context: "workspace",
-    locations: ["explorer"],
-    Component: SlackDrawerPanel,
-  });
-  const offSlackCommand = client.addCommandCenterItem({
-    id: "open-slack-drawer",
-    title: "Open Slack drawer",
-    icon: "MessageSquare",
-    keywords: ["slack", "drawer", "mentions", "dm", "inbox"],
-    context: "workspace",
-    onSelect({ openPanel }) {
-      openPanel(SLACK_DRAWER_PANEL, { location: "explorer" });
-    },
-  });
-
   // Sulti panel: the Sulti conversation with a text box and Send, in the Explorer (right-hand) pane.
   const offSultiPanel = client.addWorkspacePanel({
     id: SULTI_PANEL,
@@ -143,8 +122,6 @@ export default function contribute(client: PluginClientContext) {
       offSultiSidebar(),
       offPromote(),
       offPromoteScreen(),
-      offSlackPanel(),
-      offSlackCommand(),
       offSultiPanel(),
       offSultiCommand(),
       ...offThemes.map((off) => off()),
