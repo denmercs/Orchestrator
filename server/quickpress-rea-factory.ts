@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
+import { type PackGuardOutcome, type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
 import { resolveSliceRepo } from "./factory-repo";
 import { toHuman } from "./factory-report";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -259,7 +260,7 @@ export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip =
     `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
     "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
     ...(seat === "builder" ? [FORMAT_LINE] : []),
-    ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE] : []),
+    ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE, PACK_GUARD_LINE] : []),
     ...(seat === "builder" && ship ? [BUILDER_E2E_LINE] : []),
     ...(seat === "qa" && ship ? [qaE2eLine(fullAtShip)] : []),
     ...(seat === "qa" ? [BROWSER_EVIDENCE_LINE] : []),
@@ -280,6 +281,10 @@ export const FORMAT_LINE =
   "Before you write `build-done`, run the repo's formatter and linter on every file you changed (in `quickpress-builder`: `npx biome check --write <files>`) and commit the result, so the changed-files check passes.";
 export const PACK_RULES_LINE =
   "Before review the plugin checks the pack agrees with itself: every sign-off check marked pass cites an `ev_*` id (else mark it unknown with an `unk_*`), every cited `unk_*` is in `unknowns.json` and the Open unknowns count matches the ids listed, every cited facts file exists, every cited PNG is listed in `capture-viewports.json` with its real size, and no unknown says a field was not written while a facts file stores a value for it. `unknowns.json` (`[]` when none) and, with PNGs cited, `capture-viewports.json` are required, and the Open unknowns row states its count. Every file and key the spec's `## Pack must show` lists must be in the pack with a value, or named by an unknown; the plugin checks that for you, so no per-story pack spec file is needed.";
+// The scout builder's own pack guard spec (a test in the target repo) once stayed green with evidence files missing, because it
+// asserted constants. And a capture script once hardcoded the value it typed, so a set call that never applied still "captured".
+export const PACK_GUARD_LINE =
+  "If you write a pack guard spec in the target repo, it must read the evidence files and assert the captured field values from them, and it must fail when a cited evidence file is removed or a witness is blank; a spec that asserts constants stays green without the evidence and proves nothing. While a fact is still an open unknown, assert its sign-off cell is `unknown` and the `unk_*` id is cited. A capture script must record whether each set or type action actually applied by reading the value back from the page or store, and write that read-back into the facts file; never hardcode the value you typed. Write the command that runs the guard spec as `pack_guard: <command>` in the slice's state.md (it runs from the repo root). The guard spec must resolve its evidence directory from `process.env.PACK_EVIDENCE_DIR`, falling back to the normal pack path, e.g. `const dir = process.env.PACK_EVIDENCE_DIR ?? defaultPackDir;`. Before review the plugin runs the command once with `PACK_EVIDENCE_DIR` set to the real pack (it must pass) and once with it set to an empty temp directory (it must fail), and sends the pack back to you if either is wrong.";
 export const BROWSER_EVIDENCE_LINE =
   "When a browser (Playwright) check fails, copy its error context and trace (`error-context.md`, `trace.zip`, and a DOM snapshot of the element it waited for) under `logs/` in the slice folder and name that file on the failing line, so the next round can see the cause instead of guessing.";
 
@@ -292,6 +297,12 @@ export function isReaScout(root: string, slice: FactorySlice): boolean {
 // The evidence pack problems of a scout, checked before its review starts. Empty when the pack passes.
 export function reaScoutPackProblems(root: string, slice: FactorySlice): string[] {
   return checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira)).reasons;
+}
+
+// The pack guard check (server/factory-pack-guard.ts): the slice's `pack_guard:` command must pass with the evidence and fail without it.
+// It runs in the background: the answer is "waiting" until the script has written its result, then the problems (empty when ok).
+export async function reaScoutGuard(root: string, slice: FactorySlice, ports?: PackGuardPorts): Promise<PackGuardOutcome> {
+  return packGuardGate(root, slice, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira), headOf(sliceFields(root, slice), slice), ports);
 }
 
 // Mission-scoped: quickpress-rea only, unless a QuickPress repo sets factoryReaGate (not required; do not edit pipeline.json here).
