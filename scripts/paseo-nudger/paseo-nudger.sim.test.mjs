@@ -230,7 +230,8 @@ test("round_cap: a mission that caps rounds no longer holds on the raw attempt c
   cleanup(legacy);
 });
 
-const grok = { id: "grok-1", name: "Grok bot" };
+// A Paseo-session supervisor (paseoAgent); the webhook-app supervisor is covered further down.
+const grok = { paseoAgent: "grok-1", name: "Grok bot" };
 const withGrok = (w) => setAgents(w, [{ id: "mgr-1", name: "Factory manager m1", status: "idle" }, { id: "grok-1", name: "Grok bot", status: "idle" }]);
 function stuckSlice(w, extra = {}) {
   slice(w, "held", { kind: "ship", phase: "build", run: "off", hold: "stuck", stuck_reason: "stalls", stuck_at: "2026-12-03T10:00:00.000Z", ...extra }, 1);
@@ -303,6 +304,28 @@ test("supervisor: a retry the plugin refused goes straight to Den", () => {
   stuckSlice(w, { stuck_reason: "rounds", escalated: "refused" });
   const r = run(w);
   assert.match(r.out, /SIMULATED outbound send.*"kind":"stuck-refused"/);
+  cleanup(w);
+});
+
+test("supervisor webhook: the Grok bot app gets stuck slices and alerts by webhook; no Paseo session is needed", () => {
+  const w = world({ supervisor: { name: "Grok bot", id: "bot-app-1", webhook: "https://example.invalid/hook" } });
+  stuckSlice(w);
+  slice(w, "busy", { kind: "ship", phase: "build", run: "on", phase_since: new Date(Date.now() - 15 * MIN).toISOString() }, 15);
+  const r = run(w);
+  assert.match(r.out, /SIMULATED supervisor send.*"kind":"stuck".*"via":"webhook"/);
+  assert.match(r.out, /SIMULATED supervisor send.*"kind":"stall".*"via":"webhook"/);
+  assert.doesNotMatch(r.out, /supervisor-missing/);
+  assert.doesNotMatch(r.out, /SIMULATED outbound send.*"kind":"(stuck|stall)"/);
+  note("supervisor webhook", "Grok bot app by webhook gets stuck + stall", /"via":"webhook"/.test(r.out), true);
+  cleanup(w);
+});
+
+test("supervisor webhook: an id with no webhook is not a supervisor yet, so alerts go straight to Den", () => {
+  const w = world({ supervisor: { name: "Grok bot", id: "bot-app-1" } });
+  stuckSlice(w);
+  const r = run(w);
+  assert.doesNotMatch(r.out, /SIMULATED supervisor send/);
+  assert.match(r.out, /SIMULATED outbound send.*"kind":"stuck"/);
   cleanup(w);
 });
 

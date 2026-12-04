@@ -27,8 +27,9 @@
   "finishedIdleMinutes": 10,
   "heartbeatMaxMinutes": 6,
   "supervisor": {
-    "id": null,
     "name": "Grok bot",
+    "id": null,
+    "webhook": "",
     "escalateMinutes": 30
   }
 }

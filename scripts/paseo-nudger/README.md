@@ -49,13 +49,13 @@ The same kinds can cover other factory missions later by listing them in `attemp
 
 ### Supervisor (Grok bot) and stuck slices
 
-The escalation chain is worker (plugin) > manager > supervisor (Grok bot) > Den. Set `supervisor` in the machine overlay to a Paseo agent id running on `cursor/grok-4.7`:
+The escalation chain is worker (plugin) > manager > supervisor (Grok bot) > Den. The Grok bot is an app reached by webhook; it acts by telling the managers what to do. Set `supervisor` in the **machine overlay** only (the webhook URL is a credential; never put it in the committed `managers.json`):
 
 ```json
-"supervisor": { "id": "<grok bot agent id>", "name": "Grok bot", "escalateMinutes": 30 }
+"supervisor": { "name": "Grok bot", "id": "<grok bot app id>", "webhook": "<grok bot webhook URL>", "escalateMinutes": 30 }
 ```
 
-With a supervisor present, every alert goes to it with `paseo send` (a send wakes a closed session), plus its standing rules. It keeps Den posted in its own Paseo session. Each new `hold: stuck` slice (written by the plugin's round cap) goes to it once with the slice's `stuck.md`. Den's phone (ntfy or webhook below) gets only the kinds that mean the chain broke: `supervisor-missing`, `supervisor-send-failed`, `stuck-unanswered` (no `resolve` or `escalated` after `escalateMinutes`), `stuck-refused` (the plugin refused a supervisor retry), `manager-missing`, `manager-flapping`, `watcher-gap` and `watcher-stalled`. Without a `supervisor` id, every alert goes straight to Den as before.
+With a supervisor present, every alert is POSTed to its webhook as JSON (`source`, `kind`, `message`, `rules`, and `botId` from `id`), so it always gets its standing rules. A supervisor can instead be a Paseo session (`"paseoAgent": "<agent id>"`, reached with `paseo send`). An `id` with no `webhook` or `paseoAgent` is not a supervisor yet, so alerts go straight to Den. It keeps Den posted. Each new `hold: stuck` slice (written by the plugin's round cap) goes to it once with the slice's `stuck.md`. Den's phone (ntfy or webhook below) gets only the kinds that mean the chain broke: `supervisor-missing`, `supervisor-send-failed`, `stuck-unanswered` (no `resolve` or `escalated` after `escalateMinutes`), `stuck-refused` (the plugin refused a supervisor retry), `manager-missing`, `manager-flapping`, `watcher-gap` and `watcher-stalled`. Without a configured supervisor, every alert goes straight to Den as before.
 
 A `hold: stuck` slice that the manager turns back on is switched off again and its seats stopped, unless it carries `resolve: retry` (the plugin decides whether that retry is allowed). With `round_cap` in a mission's frontmatter, the raw `attempt` cap is skipped for that mission.
 

@@ -77,20 +77,22 @@ const NUDGE_THROTTLE_MS = 10 * 60 * 1000;
 let OUTBOUND_ALERT_STATE = "";
 let SEAT_SEEN_STATE = "";
 let OUTBOUND_DEDUPE_MS = 30 * 60 * 1000;
-// The supervisor (Grok bot) between the manager and Den: { id, name, escalateMinutes }. No id: alerts go straight to Den.
+// The supervisor (Grok bot) between the manager and Den: { name, webhook, id, paseoAgent, escalateMinutes }.
+// `webhook`: the Grok bot app's URL (machine overlay only, it is a credential); `id` rides along as `botId`.
+// `paseoAgent`: a Paseo session id instead, reached with `paseo send`. Neither: alerts go straight to Den.
 let SUPERVISOR = null;
 let SUPERVISOR_ESCALATE_MS = 30 * 60 * 1000;
 let SUPERVISOR_STATE = "";
-// Set each tick from `paseo ls`: whether the supervisor session exists (closed is fine; a send wakes it).
+// Webhook: assumed reachable until a send fails. Paseo: set each tick from `paseo ls` (closed is fine; a send wakes it).
 let SUPERVISOR_PRESENT = false;
 // With a live supervisor, only these go straight to Den's phone too: the watcher itself failing, a missing manager or
 // supervisor, and stuck slices nobody answered.
 const DIRECT_KINDS = new Set(["watcher-stalled", "watcher-gap", "manager-missing", "manager-flapping", "supervisor-missing", "supervisor-send-failed", "stuck-unanswered", "stuck-refused"]);
 const SUPERVISOR_RULES =
-  "You are the Grok bot, the factory supervisor between the factory manager and Den. Keep Den posted: answer in this session with one or two plain sentences he can read in Paseo. " +
-  "For a slice with hold: stuck, read stuck.md in its slice folder. If stuck_reason is stalls and the slice has no supervisor_retries yet, you may fix the setup (preview site, Brave CDP :9444, a waiting permission prompt, a seat running the wrong steps), then write resolve: retry, resolved_by: supervisor and run: on in its state.md; the plugin allows that once. " +
-  "Otherwise do not retry: tell Den what is stuck, what is proven and his choices (retry, split, human capture, park), then write escalated: human in its state.md. " +
-  "Never clear hold, never set run: on except for that one stalls retry, never edit product code, never open or merge a PR, never echo credentials.";
+  "You are the Grok bot, the factory supervisor between the factory manager and Den. Keep Den posted in one or two plain sentences. " +
+  "For a slice with hold: stuck, the stuck.md report is included. If stuck_reason is stalls and the slice has no supervisor_retries yet, you may get the setup fixed (preview site, Brave CDP :9444, a waiting permission prompt, a seat running the wrong steps) and tell the mission manager to write resolve: retry, resolved_by: supervisor and run: on in that slice's state.md; the plugin allows that once. " +
+  "Otherwise do not retry: tell Den what is stuck, what is proven and his choices (retry, split, human capture, park), and tell the manager to write escalated: human in that slice's state.md. " +
+  "Never ask for a hold to be cleared, product code edited, or a PR opened or merged; never echo credentials.";
 
 function readJsonSafe(file) {
   try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
@@ -205,7 +207,7 @@ function applyConfig() {
   SEAT_SEEN_STATE = join(LOG_DIR, "seat-seen.json");
   SUPERVISOR_STATE = join(LOG_DIR, "supervisor-stuck.json");
   const sup = { ...(repoMgr.supervisor || {}), ...(fileCfg.supervisor || {}) };
-  SUPERVISOR = sup.id ? sup : null;
+  SUPERVISOR = sup.webhook ? { ...sup, via: "webhook" } : sup.paseoAgent ? { ...sup, via: "paseo" } : null;
   SUPERVISOR_ESCALATE_MS = mins(sup.escalateMinutes, 30);
   mkdirSync(LOG_DIR, { recursive: true });
 }
@@ -277,8 +279,10 @@ function shouldSendOutbound(key) {
 
 function postJson(url, body) {
   const bin = plat === "win32" ? "curl.exe" : "curl";
-  const r = spawnSync(bin, ["-s", "-m", "10", "-X", "POST", "-H", "content-type: application/json", "-d", body, url], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+  // -f: an HTTP error status counts as a failed send.
+  const r = spawnSync(bin, ["-sf", "-m", "10", "-X", "POST", "-H", "content-type: application/json", "-d", body, url], { encoding: "utf8", windowsHide: true, timeout: 15000 });
   if (r.status !== 0) log("ERROR", "outbound post failed", { urlHost: (() => { try { return new URL(url).host; } catch { return "invalid"; } })(), status: r.status, err: String(r.stderr || r.error || "").slice(0, 200) });
+  return r.status === 0;
 }
 
 function postNtfy(title, message) {
@@ -316,20 +320,28 @@ function alertBot(kind, message, extra) {
     return;
   }
   try { if (NTFY_TOPIC) postNtfy(title, text); } catch (e) { log("ERROR", "ntfy send error", { error: String(e).slice(0, 200) }); }
-  try { if (BOT_WEBHOOK) postJson(BOT_WEBHOOK, JSON.stringify(rec)); } catch (e) { log("ERROR", "webhook send error", { error: String(e).slice(0, 200) }); }
+  // The supervisor's own webhook already got this alert (or just failed); don't post it there twice.
+  const sameAsSupervisor = SUPERVISOR && SUPERVISOR.via === "webhook" && SUPERVISOR.webhook === BOT_WEBHOOK;
+  try { if (BOT_WEBHOOK && !sameAsSupervisor) postJson(BOT_WEBHOOK, JSON.stringify(rec)); } catch (e) { log("ERROR", "webhook send error", { error: String(e).slice(0, 200) }); }
   if (!NTFY_TOPIC && !BOT_WEBHOOK) log("INFO", "alert stored locally only (no ntfyTopic or botWebhook configured)");
 }
 
-// One line to the supervisor session (a send wakes it if closed). Its rules ride along so a fresh session knows its job.
+// One alert to the supervisor: a JSON POST to the Grok bot app's webhook, or a `paseo send` to a Paseo session (which
+// wakes it if closed). Its rules ride along so it always knows its job.
 function sendSupervisor(kind, text) {
   const prompt = "[factory watcher] " + kind + ": " + text + "\n\n" + SUPERVISOR_RULES;
   if (simulate) {
-    log("INFO", "SIMULATED supervisor send", { kind, supervisor: String(SUPERVISOR.id).slice(0, 8), text: text.slice(0, 200) });
+    log("INFO", "SIMULATED supervisor send", { kind, via: SUPERVISOR.via, text: text.slice(0, 200) });
     return;
   }
   try {
-    paseo(["send", SUPERVISOR.id, prompt, "--no-wait"]);
-    log("INFO", "sent supervisor", { kind });
+    if (SUPERVISOR.via === "webhook") {
+      const body = { at: new Date().toISOString(), source: "factory-watcher", kind, message: text, rules: SUPERVISOR_RULES, ...(SUPERVISOR.id ? { botId: SUPERVISOR.id } : {}) };
+      if (!postJson(SUPERVISOR.webhook, JSON.stringify(body))) throw new Error("webhook post failed");
+    } else {
+      paseo(["send", SUPERVISOR.paseoAgent, prompt, "--no-wait"]);
+    }
+    log("INFO", "sent supervisor", { kind, via: SUPERVISOR.via });
   } catch (e) {
     log("ERROR", "supervisor send failed", { kind, error: String(e).slice(0, 200) });
     if (kind !== "supervisor-send-failed") {
@@ -349,7 +361,7 @@ function loadSupervisorState() {
 function superviseStuck(agents) {
   const cfg = loadConfig();
   const factoryHome = cfg.factoryHome;
-  SUPERVISOR_PRESENT = !!(SUPERVISOR && (Array.isArray(agents) ? agents : []).some((a) => a.id === SUPERVISOR.id && !a.archivedAt));
+  SUPERVISOR_PRESENT = !!SUPERVISOR && (SUPERVISOR.via === "webhook" || (Array.isArray(agents) ? agents : []).some((a) => a.id === SUPERVISOR.paseoAgent && !a.archivedAt));
   if (SUPERVISOR && !SUPERVISOR_PRESENT) alertBot("supervisor-missing", "Supervisor " + (SUPERVISOR.name || "Grok bot") + " is missing or archived; stuck slices go straight to Den.", { dedupeKey: "supervisor-missing" });
   const st = loadSupervisorState();
   const now = Date.now();

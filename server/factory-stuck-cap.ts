@@ -15,7 +15,7 @@ import { frontmatter, writeFrontmatter } from "./harness-layout";
 // open, the choices), and tells the manager and the human once. The factory then runs the next runnable slice.
 //
 // The chain is worker (this plugin) > manager > supervisor (the Grok bot, told by the nudger) > human. The manager never
-// clears the hold and never writes `resolve`; it may split the open list into a follow-up slice left at `run: off`. The
+// clears the hold and writes `resolve` only when the Grok bot or the human tells it to; it may split the open list into a follow-up slice left at `run: off`. The
 // supervisor may retry a `stalls` hold once (`resolved_by: supervisor`); the human may always retry (`resolve: retry`).
 
 export const STUCK_HOLD = "stuck";
@@ -176,7 +176,7 @@ export function stuckReport(slice: FactorySlice, fields: Record<string, string>,
     "",
     "## Choices",
     "",
-    "The supervisor (Grok bot) reads this first. For a `stalls` hold it may fix the setup and retry once (`resolve: retry`, `resolved_by: supervisor`, `run: on`). Everything else goes to the human, who picks:",
+    "The supervisor (Grok bot) reads this first. For a `stalls` hold it may get the setup fixed and have the manager retry once (`resolve: retry`, `resolved_by: supervisor`, `run: on`). Everything else goes to the human, who picks:",
     "",
     "- **Retry:** fix what stopped it, then write `resolve: retry` and `run: on` in this slice's state.md. It gets one more round.",
     "- **Split:** the manager stages the proven work and writes the open list as a follow-up slice at `run: off`. This slice stays held.",
