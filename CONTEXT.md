@@ -4,7 +4,7 @@ This file defines the words the plugin code uses: the Skills drawer, the Story p
 
 ## How to read this file
 
-It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief.
+It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief · Slack drawer.
 
 ## Phase 1 rule
 
@@ -525,3 +525,13 @@ It throws only for a caller error: `outDir` equal to `worktree` or inside it (ch
 Run it by hand from a repo with `node --import <orchestrator>/test-support/register.mjs <orchestrator>/scripts/motion-brief.mjs [--base main] [--head HEAD] [--out DIR] [--json FILE]`. The default folder is `~/.orchestrator/motion/<repo>/<short head>`. `--json` skips the writer and re-checks an edited `motion.json`.
 
 _Avoid_: brag, video notes (for the Motion brief).
+
+## Slack drawer
+
+A read-only list of the Slack messages that need the user: direct messages, mentions, and threads they are in. It is an Explorer (right-hand) workspace panel, `slack-drawer`, opened from the Explorer or the Command Center item **Open Slack drawer**. Each item shows the sender, the channel, a one-line summary and its age. Pressing an item opens its permalink in Slack. **×** dismisses it in the drawer only.
+
+- **Check**: one headless `claude -p` run on Haiku (`buildClaudeArgs` and `buildPrompt` in `server/slack-drawer.ts`) with the claude.ai Slack connector. The CLI enforces read-only, not the prompt: `--tools ToolSearch` (no built-in tools), `--allowedTools` approves only Slack search, `--permission-mode dontAsk` denies anything else, and `--disallowedTools` names every Slack write tool. ToolSearch stays on so other connectors stay deferred, which keeps a run around a cent. The reply is `--json-schema` structured output; `parseCliOutput` keeps the valid items, one per `channelId:ts` key.
+- **Poller**: `SlackDrawerPoller` in `server/slack-drawer-poller.ts`. It starts on the first `orchestration.slack-drawer.*` request, so a host that never opens the drawer never pays for a run. After that it checks every 10 minutes, weekdays 8:00 to 18:00, and pauses outside those hours. The first check after a fresh start records what it saw without notifying; later new items send a host notification where the host has them (Paseo 0.19+).
+- **Store**: `~/.orchestrator/slack-drawer.json` holds keys only (seen, dismissed, primed), never summaries. Summaries live in the poller's memory.
+
+_Avoid_: inbox, Slack feed, notifications panel (for the Slack drawer).
