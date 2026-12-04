@@ -48,6 +48,8 @@ ${tracker === "jira"
 - ${initiativePath}/initiative.md: the initiative's outcome.
 - Every other phase's architecture.md under ${initiativePath}/phases/: what is already decided.
 - The repo's AGENTS.md, CLAUDE.md, CONTEXT.md, docs/adr/, package or build files, entry points.
+  When a file is long (a vocabulary like CONTEXT.md often is), search it for the terms this phase
+  touches and read only those sections.
 - The modules this phase touches. Apply the deletion test; note shallow modules and callers
   that reach past an interface.
 

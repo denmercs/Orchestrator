@@ -11,6 +11,7 @@ import type { LoopStep } from "./initiative-loop";
 
 export const TESTING_SKILL_NAME = "testing-guidelines";
 export const TESTING_SKILL_PATH = `.harness/skills/${TESTING_SKILL_NAME}/SKILL.md`;
+export const TESTING_JS_PATH = `.harness/skills/${TESTING_SKILL_NAME}/javascript.md`;
 
 // The steps that write or judge tests. Implement covers its cycle agents, the subagent parent (whose
 // cycle brief carries the pointer) and the review-fix rounds. Fix CI ("fix") repairs red checks and does not get it.
@@ -76,6 +77,30 @@ Aim for tests that are **user-centric** (behavior, not implementation), **mainta
 
 6. **Test both success and failure:** error states, empty states, validation messages and edge cases, not only the happy path.
 
+## Checklist (write and review against it)
+
+- [ ] ES module imports only, no \`require()\`; mocked functions typed
+- [ ] Tests user-visible behavior, not implementation details
+- [ ] No \`data-testid\`; accessible queries; no DOM traversal
+- [ ] \`userEvent\` (awaited), not \`fireEvent\`; queries via \`screen\`
+- [ ] Async results awaited with \`findBy*\` / \`waitFor\`
+- [ ] Mocks cleared or restored between tests; only external boundaries mocked
+- [ ] Fails when the feature breaks (checked by reverting the change); no meaningless assertions
+- [ ] Arrange-Act-Assert with short comments; clear, behavior-named tests
+- [ ] Success, error, validation and edge cases covered
+- [ ] Appropriate Jest matchers
+
+## JavaScript and TypeScript
+
+Writing or judging tests with Jest, Vitest, Testing Library or WordPress packages? Also read \`javascript.md\` next to this file: queries, async waits, matchers, mocks, timers and store setup. Other stacks skip it.
+`;
+
+// The stack-specific half of the testing guidelines, written next to TESTING_SKILL_PATH as TESTING_JS_PATH.
+// The core skill points at it, so a repo whose tests are not JavaScript or TypeScript never reads it.
+export const TESTING_JS = `# Testing guidelines: JavaScript and TypeScript
+
+Read with SKILL.md in this folder. Its core rules and checklist still apply.
+
 ## Testing Library
 
 - **\`userEvent\`, not \`fireEvent\`**, and \`await\` it: \`await userEvent.click(button)\`. It simulates real typing, focus and blur (\`await userEvent.tab()\` triggers blur validation).
@@ -111,23 +136,10 @@ Aim for tests that are **user-centric** (behavior, not implementation), **mainta
 - **Hooks from \`@wordpress/data\`:** \`jest.mock('@wordpress/data', () => ({ useSelect: jest.fn(), useDispatch: jest.fn() }))\`, then type the mock with \`jest.MockedFunction\`.
 - **REST calls:** \`jest.mock('@wordpress/api-fetch')\`, resolve it with a realistic response shape (e.g. \`title: { rendered }\`), assert the rendered result **and** the request (\`expect(apiFetch).toHaveBeenCalledWith({ path: '/wp/v2/posts' })\`).
 
-## Checklist (write and review against it)
-
-- [ ] ES module imports only, no \`require()\`; mocked functions typed
-- [ ] Tests user-visible behavior, not implementation details
-- [ ] No \`data-testid\`; accessible queries; no DOM traversal
-- [ ] \`userEvent\` (awaited), not \`fireEvent\`; queries via \`screen\`
-- [ ] Async results awaited with \`findBy*\` / \`waitFor\`
-- [ ] Mocks cleared or restored between tests; only external boundaries mocked
-- [ ] Fails when the feature breaks (checked by reverting the change); no meaningless assertions
-- [ ] Arrange-Act-Assert with short comments; clear, behavior-named tests
-- [ ] Success, error, validation and edge cases covered
-- [ ] Appropriate Jest matchers
-
 ## References
 
 - Testing Library: https://testing-library.com/docs/react-testing-library/intro/
 - Jest: https://jestjs.io/docs/getting-started
 - Common mistakes with React Testing Library: https://kentcdodds.com/blog/common-mistakes-with-react-testing-library
 - Testing implementation details: https://kentcdodds.com/blog/testing-implementation-details
-`;
+`;

@@ -1,46 +1,35 @@
 ---
 name: story-plan
 description: >
-  Default Plan phase for the Story pipeline. Writes .harness/state.md with
-  Problem, Approach, Scope, First step and the status marker. TDD-shaped:
-  the first step for a code change names the failing test. Blocks a story
-  that is too big to plan in roughly twenty lines. Not for architecture
+  Default Plan phase for the Story pipeline. Adds planning judgment to the
+  step prompt, which owns the .harness/state.md sections and the marker:
+  a tight approach, a real Out of scope list, a first cycle that names the
+  failing test, and a split when the story is too big. Not for architecture
   (use arch-plan) or multi-epic roadmaps (use major-feature-roadmap).
 ---
 
 # story-plan
 
-The Plan phase for one Jira story. Fill `.harness/state.md` with these five sections, then stop.
-
-## Problem
-
-One sentence. The user's problem in their words, not a restatement of the ticket title.
+The Plan phase for one Story-pipeline story. The step prompt says which sections of `.harness/state.md` to write (`## Plan` with its labelled lines, `## Open decisions`, `## Cycles`) and which marker ends the step. Follow it. This skill only says how to write them well.
 
 ## Approach
 
-One paragraph. The shortest path that solves it. No alternatives, no "we could also".
+The first lines of `## Plan`: the user's problem in one sentence, in their words rather than the ticket title, then the shortest path that solves it. No alternatives, no "we could also".
 
-## Scope
+## Out of scope
 
-Two short bullet lists.
+`**Out of scope:**` is the line that keeps Implement from wandering. Name the nearby work a reasonable agent would be tempted to do and this story does not do.
 
-- **In** — what this story changes.
-- **Not in** — what it deliberately will not change. This is the important list; it keeps Implement from wandering.
+## First cycle
 
-## First step
+Cycle 1 is where Implement starts, so make it concrete:
 
-One concrete thing Implement can start on.
+- A code change: the first failing test, with its file, test name and one-sentence assertion.
+- Not code (docs, config, prose): the file to open and the exact edit, with how to check it.
 
-- If the change is code: name the first failing test. File, test name, one-sentence assertion.
-- If the change is not code (docs, config, prose): name the file to open and the exact edit.
+## Too big
 
-## Status marker
-
-End the file with the Plan handoff line the pipeline reads (`plan-done`, or `plan-blocked` with a one-line reason when the story is too big — see below).
-
-## Length and too-big
-
-The whole plan should fit in roughly twenty lines. If it will not, don't write a vague plan. Write `plan-blocked` with one sentence naming what to split, and stop. Splitting beats a plan the Implement phase will misread.
+The plan should fit in roughly twenty lines plus its cycles. If it will not, don't write a vague plan. Say so to the human in your summary, name what to split, and propose the smaller story. Splitting beats a plan the Implement phase will misread.
 
 ## Voice
 

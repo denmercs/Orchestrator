@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_PHASES, fixPrompt, phasePrompt } from "./pipeline";
 import { LOOP_STEPS, stepPrompt, type Cycle, type StoryContext } from "./story-method";
-import { TESTING_SKILL, TESTING_SKILL_NAME, TESTING_SKILL_PATH, TESTING_STEPS, testingLine, usesTestingSkill } from "./testing-skill";
+import { TESTING_JS, TESTING_JS_PATH, TESTING_SKILL, TESTING_SKILL_NAME, TESTING_SKILL_PATH, TESTING_STEPS, testingLine, usesTestingSkill } from "./testing-skill";
 
 const story: StoryContext = {
   id: "S1",
@@ -34,7 +34,7 @@ test("the built-in skill is a valid SKILL.md with its name and a description", (
   assert.equal(PATH, ".harness/skills/testing-guidelines/SKILL.md");
 });
 
-test("the built-in skill keeps every substantive rule of the guidelines it replaces", () => {
+test("the built-in skill and its JavaScript half keep every substantive rule of the guidelines they replace", () => {
   for (const rule of [
     /never `require\(\)`/,
     /No `data-testid`/,
@@ -58,8 +58,20 @@ test("the built-in skill keeps every substantive rule of the guidelines it repla
     /Arrange, Act, Assert/,
     /## Checklist/,
   ]) {
-    assert.match(TESTING_SKILL, rule);
+    assert.match(`${TESTING_SKILL}\n${TESTING_JS}`, rule);
   }
+});
+
+test("the core skill holds the rules and checklist for every stack and points JavaScript work at its other half", () => {
+  assert.equal(TESTING_JS_PATH, ".harness/skills/testing-guidelines/javascript.md");
+  assert.match(TESTING_SKILL, /## Core rules/);
+  assert.match(TESTING_SKILL, /## Checklist/);
+  assert.match(TESTING_SKILL, /Also read `javascript\.md` next to this file/);
+  for (const stackOnly of [/## Testing Library/, /## Jest/, /## Mocking/, /## WordPress/, /createRegistry/]) {
+    assert.doesNotMatch(TESTING_SKILL, stackOnly);
+    assert.match(TESTING_JS, stackOnly);
+  }
+  assert.ok(TESTING_SKILL.length < 6_000, `${TESTING_SKILL.length} chars`);
 });
 
 test("the built-in skill is trimmed: no table of contents, no team-specific asks, well under the 29.5K original", () => {

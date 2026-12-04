@@ -6,3 +6,7 @@
 
 - Kit content must stay public-safe: no employer names, ticket keys, device ids or personal paths. Fix the content, never add an allowlist entry.
 - A skill carries its scripts in its own `scripts/` folder, because the worktree copy copies only skill folders.
+
+## Vocabulary
+
+`CONTEXT.md` defines the names the code uses and is long (over 130 KB). Search it for the term you need and read only that section; never read it whole.

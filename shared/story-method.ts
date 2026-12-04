@@ -165,8 +165,9 @@ function followUps(story: StoryContext) {
 const FRESH = "You are a fresh agent for this step only, inside the Orchestrator story loop.";
 
 const RULES = (story: StoryContext) => `## Rules for every step
-- Work only in this worktree, on this story. Read AGENTS.md, CLAUDE.md, .cursor/rules, .kiro/steering and
-  CONTRIBUTING.md when they exist, and follow the repo's own scripts for tests, lint and build.
+- Work only in this worktree, on this story. Follow the repo's instructions (AGENTS.md, CLAUDE.md, .cursor/rules,
+  .kiro/steering, CONTRIBUTING.md) and its own scripts for tests, lint and build. Your tool already loaded some
+  of those files into your context; don't open them again, only the ones that exist and aren't there yet.
 - ${STATE} is this story's working file. Keep its section headings; update only the sections your step owns.
 - Keep context small: open the files in \`## Plan\` first,
   search further only when they turn out wrong or incomplete, and when they do, correct \`## Plan\`.
