@@ -18,6 +18,7 @@ import { freshCompactor, keepList, nativeCompactor, type FreshPort } from "./com
 import { excludeHarness } from "./harness-layout";
 import { recordTelemetry, type FactoryAgentRole, type TelemetryEvent, type TelemetryRow } from "./context-telemetry";
 import { factoryAgentLookup } from "./factory-agents";
+import { createAgentInFolder } from "../shared/folder-agent";
 
 // The context watch (see CONTEXT.md, "Context watch"): on each turn end it takes a context
 // reading, records telemetry and decides on a warning. It talks to Paseo only through the
@@ -106,7 +107,7 @@ function paseoFreshPort(paseo: () => PaseoApi | null, loop: LoopHandover): Fresh
       const api = connected(paseo);
       const agent = workspaceId
         ? await api.workspaces.ref(workspaceId).agents.create(options)
-        : await api.agents.create({ cwd, ...options });
+        : await createAgentInFolder(api, cwd, options);
       return agent.id;
     },
     async archive(agentId) {

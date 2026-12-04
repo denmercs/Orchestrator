@@ -1,5 +1,6 @@
 import { pickProfile, profileCaption, type AgentProfile } from "./agent-profiles";
 import { ROUTER_PROVIDER_ID } from "./voice-loop";
+import { createAgentInFolder, type FolderAgentPaseo } from "./folder-agent";
 
 // Env marker the voice entry points put on the sessions they create; the agent.create hook looks for it.
 export const VOICE_SESSION_ENV = "ORCHESTRATOR_VOICE_SESSION";
@@ -79,7 +80,7 @@ export type VoiceCreatePaseo = {
     ref(id: string): { refresh(): Promise<{ agent: { cwd: string; provider: string; workspaceId?: string | null } } | null | undefined> };
     create(options: CreateOptions & { cwd: string }): Promise<{ id: string }>;
   };
-  workspaces: { ref(id: string): { agents: { create(options: CreateOptions): Promise<{ id: string }> } } };
+  workspaces: FolderAgentPaseo<CreateOptions>["workspaces"];
 };
 
 // A marked voice session in the target's folder and workspace, on its provider only: the agent.create hook picks the
@@ -101,7 +102,7 @@ async function createBeside(paseo: VoiceCreatePaseo, targetId: string, make: { p
   const options = { config: { provider: make.provider ?? provider }, env: make.env };
   const agent = workspaceId
     ? await paseo.workspaces.ref(workspaceId).agents.create(options)
-    : await paseo.agents.create({ cwd, ...options });
+    : await createAgentInFolder(paseo, cwd, options);
   return agent.id;
 }
 
