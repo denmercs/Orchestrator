@@ -36,17 +36,19 @@ export function nextReading(prev: PanelReading | null, next: PanelReading): Pane
 // Rephrase: idle, busy (remembers the text that was sent), or rewritten (remembers the original for Undo).
 export type RephraseState =
   | { kind: "idle" }
-  | { kind: "busy"; sent: string }
+  | { kind: "busy"; sent: string; id: number }
   | { kind: "rewritten"; original: string; rewrite: string };
 
 export const IDLE_REPHRASE: RephraseState = { kind: "idle" };
 
-export function startRephrase(text: string): RephraseState {
-  return { kind: "busy", sent: text };
+// Each run carries an id so a late reply from an earlier run can't land on a newer one.
+export function startRephrase(text: string, id: number): RephraseState {
+  return { kind: "busy", sent: text, id };
 }
 
-// The rewrite lands only if the box still holds what was sent; otherwise the user's newer edit wins and the rewrite is dropped.
-export function applyRewrite(state: RephraseState, current: string, rewrite: string): { state: RephraseState; text: string } {
+// The rewrite lands only for the same run and only if the box still holds what was sent; otherwise the user's newer edit wins and the rewrite is dropped.
+export function applyRewrite(state: RephraseState, current: string, rewrite: string, id: number): { state: RephraseState; text: string } {
+  if (state.kind === "busy" && state.id !== id) return { state, text: current };
   if (state.kind !== "busy" || state.sent !== current) return { state: IDLE_REPHRASE, text: current };
   return { state: { kind: "rewritten", original: state.sent, rewrite }, text: rewrite };
 }
@@ -71,8 +73,8 @@ export function rephrasePill(state: RephraseState, text: string): { label: strin
   return { label: "✎ Rephrase", disabled: text.trim().length === 0 };
 }
 
-// The panel's context pill: the shared pill's reading behind a dot. Unknown reads "unknown", not the shared "Context ?".
-export function contextPill(status: ContextStatus | null): { label: string; tone: PillTone } {
+// The panel's context pill reading (the view draws the dot). Unknown reads "unknown", not the shared "Context ?".
+export function contextPill(status: ContextStatus | null): { text: string; tone: PillTone } {
   const view = pillView(status);
-  return view.tone === "unknown" ? { label: "● unknown", tone: "unknown" } : { label: `● ${view.label}`, tone: view.tone };
+  return view.tone === "unknown" ? { text: "unknown", tone: "unknown" } : { text: view.label, tone: view.tone };
 }

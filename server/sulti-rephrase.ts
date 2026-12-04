@@ -4,7 +4,7 @@ import type { Ask } from "./claude-cli";
 export const REPHRASE_TIMEOUT_MS = 30_000;
 
 export const REPHRASE_SYSTEM =
-  "You rewrite a short message so it is clear, polite and concise, keeping its meaning, language and any names, numbers and links. " +
+  "You rewrite a short message so it is shorter and clearer, keeping the writer's voice and tone, its meaning, language and any names, numbers and links. " +
   "Reply with only the rewritten message: no quotes, no preface, no explanation. " +
   "If background context is given, use it only to understand the message; do not rewrite, quote or answer it.";
 

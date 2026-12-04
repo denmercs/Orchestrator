@@ -58,3 +58,9 @@ test("an empty reply is rejected", async () => {
   await assert.rejects(rephrase({ text: "hi" }), /empty/i);
   assert.equal(calls.length, 1);
 });
+
+// Rephrase must stay in the writer's voice: a terse note must not come back formal.
+test("the system prompt asks to keep the writer's voice and tone", () => {
+  assert.match(REPHRASE_SYSTEM, /keeping the writer's voice and tone/);
+  assert.doesNotMatch(REPHRASE_SYSTEM, /polite/);
+});

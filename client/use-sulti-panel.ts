@@ -30,6 +30,7 @@ export function useSultiPanel() {
   // The latest text and rephrase state, so a rewrite that lands later can tell whether the box changed while it ran.
   const textRef = useRef("");
   const rephraseRef = useRef<RephraseState>(IDLE_REPHRASE);
+  const runId = useRef(0);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const mounted = useRef(true);
@@ -53,8 +54,8 @@ export function useSultiPanel() {
       if (mounted.current) setReading((prev) => nextReading(prev, next));
       if (next.sultiId) {
         // The pill keeps its last value when this read fails.
-        const [status] = await sessions({ agentIds: [next.sultiId] }).catch(() => [undefined]);
-        if (mounted.current && status !== undefined) setContext(status);
+        const [sultiContext] = await sessions({ agentIds: [next.sultiId] }).catch(() => [undefined]);
+        if (mounted.current && sultiContext !== undefined) setContext(sultiContext);
       }
     } catch (cause) {
       if (mounted.current) {
@@ -104,15 +105,19 @@ export function useSultiPanel() {
     }
     const sent = textRef.current;
     if (!sent.trim()) return;
-    put(sent, startRephrase(sent));
+    const id = ++runId.current;
+    put(sent, startRephrase(sent, id));
     try {
       const result = await rephraseRpc({ text: sent });
       if (!mounted.current) return;
-      const applied = applyRewrite(rephraseRef.current, textRef.current, result.text);
+      const applied = applyRewrite(rephraseRef.current, textRef.current, result.text, id);
       put(applied.text, applied.state);
     } catch (cause) {
       if (!mounted.current) return;
-      put(textRef.current, rephraseFailed(rephraseRef.current));
+      const current = rephraseRef.current;
+      // Only the run that is still busy may reset the pill; an older failure leaves a newer run alone.
+      if (current.kind === "busy" && current.id !== id) return;
+      put(textRef.current, rephraseFailed(current));
       toast.error(cause instanceof Error ? cause.message : "Could not rephrase.");
     }
   }, [rephraseRpc, toast, put]);

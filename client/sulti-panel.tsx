@@ -81,28 +81,28 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
           <View />
         )}
         <View style={styles.right}>
-        <View style={styles.pill} accessibilityLabel={`Sulti context ${meter.label.slice(2)}`}>
-          <Text style={[styles.pillText, { color: toneColor }]}>●</Text>
-          <Text style={styles.pillText}> {meter.label.slice(2)}</Text>
-        </View>
-        <Pressable
-          style={[styles.pill, rephrasing.disabled ? styles.pillOff : null]}
-          accessibilityRole="button"
-          accessibilityLabel={rephrase.kind === "rewritten" ? "Undo rephrase" : "Rephrase message"}
-          disabled={rephrasing.disabled}
-          onPress={() => void rephraseOrUndo()}
-        >
-          <Text style={styles.pillText}>{rephrasing.label}</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.send, sendEnabled ? null : styles.sendOff]}
-          accessibilityRole="button"
-          accessibilityLabel="Send to Sulti"
-          disabled={!sendEnabled}
-          onPress={() => void submit()}
-        >
-          <Text style={styles.pillText}>{busy ? "Sending…" : "Send"}</Text>
-        </Pressable>
+          <View style={styles.pill} accessibilityLabel={`Sulti context ${meter.text}`}>
+            <Text style={[styles.pillText, { color: toneColor }]}>●</Text>
+            <Text style={styles.pillText}> {meter.text}</Text>
+          </View>
+          <Pressable
+            style={[styles.pill, rephrasing.disabled ? styles.pillOff : null]}
+            accessibilityRole="button"
+            accessibilityLabel={rephrase.kind === "rewritten" ? "Undo rephrase" : "Rephrase message"}
+            disabled={rephrasing.disabled}
+            onPress={() => void rephraseOrUndo()}
+          >
+            <Text style={styles.pillText}>{rephrasing.label}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.send, sendEnabled ? null : styles.sendOff]}
+            accessibilityRole="button"
+            accessibilityLabel="Send to Sulti"
+            disabled={!sendEnabled}
+            onPress={() => void submit()}
+          >
+            <Text style={styles.pillText}>{busy ? "Sending…" : "Send"}</Text>
+          </Pressable>
         </View>
       </View>
     </View>
