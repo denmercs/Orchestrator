@@ -115,8 +115,8 @@ export function useSultiPanel() {
     } catch (cause) {
       if (!mounted.current) return;
       const current = rephraseRef.current;
-      // Only the run that is still busy may reset the pill; an older failure leaves a newer run alone.
-      if (current.kind === "busy" && current.id !== id) return;
+      // Only the latest run may reset the pill or toast; an older failure leaves a newer run alone.
+      if (id !== runId.current) return;
       put(textRef.current, rephraseFailed(current));
       toast.error(cause instanceof Error ? cause.message : "Could not rephrase.");
     }

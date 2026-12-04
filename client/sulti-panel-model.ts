@@ -37,7 +37,7 @@ export function nextReading(prev: PanelReading | null, next: PanelReading): Pane
 export type RephraseState =
   | { kind: "idle" }
   | { kind: "busy"; sent: string; id: number }
-  | { kind: "rewritten"; original: string; rewrite: string };
+  | { kind: "rewritten"; original: string; rewrite: string; id: number };
 
 export const IDLE_REPHRASE: RephraseState = { kind: "idle" };
 
@@ -48,9 +48,9 @@ export function startRephrase(text: string, id: number): RephraseState {
 
 // The rewrite lands only for the same run and only if the box still holds what was sent; otherwise the user's newer edit wins and the rewrite is dropped.
 export function applyRewrite(state: RephraseState, current: string, rewrite: string, id: number): { state: RephraseState; text: string } {
-  if (state.kind === "busy" && state.id !== id) return { state, text: current };
+  if ((state.kind === "busy" || state.kind === "rewritten") && state.id !== id) return { state, text: current };
   if (state.kind !== "busy" || state.sent !== current) return { state: IDLE_REPHRASE, text: current };
-  return { state: { kind: "rewritten", original: state.sent, rewrite }, text: rewrite };
+  return { state: { kind: "rewritten", original: state.sent, rewrite, id }, text: rewrite };
 }
 
 export function undoRephrase(state: RephraseState, current: string): { state: RephraseState; text: string } {

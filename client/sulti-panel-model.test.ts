@@ -133,6 +133,14 @@ test("a reply from an earlier run is dropped", () => {
   assert.equal(fresh.text, "Rewrite from run two.");
 });
 
+test("a late reply from an earlier run leaves a newer rewrite and its Undo alone", () => {
+  const done = applyRewrite(startRephrase("draft B", 2), "draft B", "Draft B.", 2);
+  const late = applyRewrite(done.state, "Draft B.", "Rewrite from run one.", 1);
+  assert.equal(late.text, "Draft B.");
+  assert.deepEqual(late.state, done.state);
+  assert.equal(undoRephrase(late.state, late.text).text, "draft B");
+});
+
 // A failed rewrite leaves the text alone and lets the user try again.
 test("a failed rephrase returns to idle without touching the text", () => {
   assert.deepEqual(rephraseFailed(startRephrase("hi", 1)), IDLE_REPHRASE);
