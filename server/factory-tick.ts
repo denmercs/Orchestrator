@@ -50,6 +50,8 @@ import {
 } from "./factory-phases";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { setupGate } from "./factory-preflight";
+import { e2eBusyFor, nightlySuite } from "./factory-e2e";
+import { expandHome } from "./factory-repo";
 import { toHuman } from "./factory-report";
 import { humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
 import { quickpressNoteQaSpawn, quickpressOnQaTurnEnded, quickpressProofGuard, quickpressQaSpawnGate, quickpressReaStartGate, quickpressSeatLines } from "./quickpress-rea-factory";
@@ -87,7 +89,7 @@ export type TickPaseo = {
   // Commits a finished Implement's work (`commitStory` when absent).
   commit?: (cwd: string, message: string) => Promise<boolean>;
   // The ship phase's git and gh, each defaulting to the real one (`openStoryPr`, `prStatus`, `failureReport`, `pushStoryFix`). There is no merge port: the tick never merges.
-  openPr?: (cwd: string, input: { id: string; title: string; jira: boolean; branch: string; base: string; subject?: string; unfixed?: string[] }) => Promise<OpenedPr | null>;
+  openPr?: (cwd: string, input: { id: string; title: string; jira: boolean; branch: string; base: string; subject?: string; unfixed?: string[]; draft?: boolean }) => Promise<OpenedPr | null>;
   prStatus?: (cwd: string, pr: number | string) => Promise<PrStatus | null>;
   failureReport?: (cwd: string, failing: FailingCheck[]) => Promise<string>;
   push?: (cwd: string, message: string) => Promise<unknown>;
@@ -109,6 +111,8 @@ export type TickPaseo = {
   now?: () => number;
   // The setup check's URL probe (null when the URL answers, else what went wrong); defaults to an HTTP GET.
   probe?: (url: string) => Promise<string | null>;
+  // The local full browser suite runner (start, status posting, ready); defaults to a detached process and `gh`.
+  e2e?: import("./factory-e2e").E2ePorts;
   agents: {
     ref(id: string): {
       refresh(): Promise<{
@@ -158,6 +162,12 @@ export function fixListLines(home: string): string[] {
   return ["This round fixes only what the last round left open. Do not re-capture or redo what is already proven:", list];
 }
 
+// Whether the slice's mission runs the full browser suite itself at ship (`e2e_full` in mission.md). `home` is the slice folder.
+const fullAtShip = (home: string) => {
+  const file = join(home, "..", "..", "mission.md");
+  return Boolean((frontmatter(existsSync(file) ? readFileSync(file, "utf8") : "").e2e_full ?? "").trim().replace(/^off$/, ""));
+};
+
 // The prompt a fresh seat agent gets: the shared instructions first (so the provider can cache them), the slice
 // projection last. Refocus is the slice spec, the mission outcome, the project intent and one question.
 export function seatPrompt(seat: string, slice: FactorySlice, mission: string, project: string, home: string): string {
@@ -180,8 +190,8 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
       : []),
     ...(seat === "qa" ? qaLines() : []),
     ...(seat === "builder" ? fixListLines(home) : []),
-    ...quickpressSeatLines(slice, seat),
-    ...shipProvenLines(existsSync(join(home, "state.md")) ? readFileSync(join(home, "state.md"), "utf8") : "", seat),
+    ...quickpressSeatLines(slice, seat, fullAtShip(home)),
+    ...shipProvenLines(existsSync(join(home, "state.md")) ? readFileSync(join(home, "state.md"), "utf8") : "", seat, fullAtShip(home)),
     REFOCUS,
   ].join("\n");
 }
@@ -364,6 +374,14 @@ async function pass(root: string, ports: TickPaseo): Promise<TickResult> {
   } catch (error) {
     failures.push(error);
   }
+  // The nightly full browser suite on each mission repo's checkout (missions with `e2e_nightly`).
+  for (const mission of readFactory(root).missions) {
+    try {
+      await nightlySuite(root, mission.id, expandHome(mission.repo), ports);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
   // A slice whose workspace is closed or archived starts no more seats: they would run in a checkout that is gone.
   for (const slice of factoryTick(root).filter((item) => !item.state.close && !item.state.archived)) {
     try {
@@ -539,6 +557,11 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   // A broken preview site or browser port is the setup's problem: no seat starts and no round is spent on it.
   const setup = await setupGate(root, slice, ports);
   if (setup) return setup;
+  // A full browser suite run holds the shared preview site and its post: a build or test seat's browser tests would collide.
+  if (slice.state.phase === "build" || slice.state.phase === "test") {
+    const busy = e2eBusyFor(root, slice, ports.e2e);
+    if (busy) return { kind: "waiting", slice: slice.id, why: busy };
+  }
   if (replaced) {
     const stuck = await noteRespawn(root, slice, ports);
     if (stuck) return stuck;

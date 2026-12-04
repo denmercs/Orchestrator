@@ -252,16 +252,29 @@ export async function quickpressProofGuard(root: string, slice: FactorySlice, po
 }
 
 // Extra seat-prompt lines for quickpress-rea slices: logs, not proof.md, hold command and checker output.
-export function quickpressSeatLines(slice: FactorySlice, seat = ""): string[] {
+export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip = false): string[] {
   if (slice.mission !== QUICKPRESS_REA_MISSION) return [];
+  const ship = slice.state.kind === "ship";
   return [
     `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
     "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
     ...(seat === "builder" ? [FORMAT_LINE] : []),
     ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE] : []),
+    ...(seat === "builder" && ship ? [BUILDER_E2E_LINE] : []),
+    ...(seat === "qa" && ship ? [qaE2eLine(fullAtShip)] : []),
     ...(seat === "qa" ? [BROWSER_EVIDENCE_LINE] : []),
   ];
 }
+
+// The browser-test tiers. A round runs only what the story touches; the full suite runs once per PR.
+export const BUILDER_E2E_LINE =
+  "Browser tests in a build round: run only this story's own browser test (its spec file, or `-g` with its title) before `build-done`. Never run the full suite in a build round.";
+export const qaE2eLine = (fullAtShip: boolean) =>
+  `Browser tests in QA: run this story's browser tests plus the specs for the areas the change touches (the same file prefix: every \`quick-builder.inspector*\` spec for inspector work, \`quick-builder.reference-import-<element>*\` for an import, and so on). ${
+    fullAtShip
+      ? "Do not run the full suite: the plugin runs it once on the PR head at ship, in the background, and the PR waits for it."
+      : "Run the full suite only when the spec asks for it."
+  }`;
 
 export const FORMAT_LINE =
   "Before you write `build-done`, run the repo's formatter and linter on every file you changed (in `quickpress-builder`: `npx biome check --write <files>`) and commit the result, so the changed-files check passes.";

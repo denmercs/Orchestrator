@@ -374,7 +374,7 @@ export async function applyStuck(
 
 // The extra lines a seat gets while its slice ships only its proven part (`ship_proven: on`, after `resolve: ship-proven`).
 // `stateText` is the slice's state.md. Empty when the slice isn't shipping proven work.
-export function shipProvenLines(stateText: string, seat: string): string[] {
+export function shipProvenLines(stateText: string, seat: string, fullAtShip = false): string[] {
   const fields = frontmatter(stateText);
   if (fields.ship_proven !== "on") return [];
   const followUp = fields.follow_up || "the follow-up slice";
@@ -391,7 +391,9 @@ export function shipProvenLines(stateText: string, seat: string): string[] {
   if (seat === "qa")
     return [
       ...common,
-      `Run the repo's full browser (e2e) suite, not only the checks the spec names. Tests skipped with \`${tag}\` are expected. \`test-done\` only when everything else is green.`,
+      fullAtShip
+        ? `Run this story's browser tests and the specs for the areas it touches; the plugin runs the full suite on the PR head at ship and the PR waits for it. Tests skipped with \`${tag}\` are expected. \`test-done\` only when everything else is green.`
+        : `Run the repo's full browser (e2e) suite, not only the checks the spec names. Tests skipped with \`${tag}\` are expected. \`test-done\` only when everything else is green.`,
     ];
   if (seat === "reviewer")
     return [

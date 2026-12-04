@@ -1,0 +1,286 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
+import { DEFAULT_PHASES } from "../shared/pipeline";
+import { type FactorySlice, parseSliceState } from "../shared/factory";
+import { type E2ePorts, type E2eRun, nightlySuite, parseE2eLog, shipSuite, suiteRunning } from "./factory-e2e";
+import { factoryDir, sliceDir } from "./factory-layout";
+import { runFactoryTick, type TickPaseo } from "./factory-tick";
+import { frontmatter } from "./harness-layout";
+import { qaE2eLine, quickpressSeatLines } from "./quickpress-rea-factory";
+import { shipProvenLines } from "./factory-stuck-cap";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const put = (file: string, text: string) => {
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, text);
+};
+
+const LOG_FAILED = [
+  "Running 3 tests using 1 worker",
+  "  ✓  1 [chromium] › e2e\\quick-builder.preview.spec.ts:10:5 › preview opens (12.0s)",
+  "  x  2 [chromium] › e2e\\quick-builder.inspector.spec.ts:818:6 › Feature: Group position › sticky persists (44.3s)",
+  "",
+  "  1) [chromium] › e2e\\quick-builder.inspector.spec.ts:818:6 › Feature: Group position › sticky persists ",
+  "    Error: expect(locator).toBeAttached() failed",
+  "",
+  "  1 failed",
+  "    [chromium] › e2e\\quick-builder.inspector.spec.ts:818:6 › Feature: Group position › sticky persists ",
+  "  1 flaky",
+  "    [chromium] › e2e\\quick-builder.code-dialog.spec.ts:5:1 › opens",
+  "  1 passed (2.1m)",
+].join("\n");
+const STICKY = "e2e/quick-builder.inspector.spec.ts › Feature: Group position › sticky persists";
+
+test("the Playwright summary gives counts and the failing tests without line numbers", () => {
+  assert.deepEqual(parseE2eLog(LOG_FAILED), { passed: 1, failed: 1, flaky: 1, skipped: 0, failing: [STICKY] });
+  assert.deepEqual(parseE2eLog("Running 2 tests using 1 worker\n  2 passed (40.0s)\n").failing, []);
+});
+
+// A fake runner: records starts and statuses; `finish` writes the log and exit code the real runner would.
+function fakeE2e() {
+  const runs: E2eRun[] = [];
+  const statuses: { sha: string; state: string; description: string }[] = [];
+  const ready: string[] = [];
+  const live = new Set<number>();
+  const e2e: E2ePorts = {
+    start: (run) => {
+      runs.push(run);
+      const pid = 1000 + runs.length;
+      live.add(pid);
+      return pid;
+    },
+    alive: (pid) => live.has(pid),
+    postStatus: async (_cwd, sha, state, _context, description) => void statuses.push({ sha, state, description }),
+    markReady: async (_cwd, pr) => void ready.push(pr),
+    head: async () => "main0000sha",
+  };
+  const finish = (log: string, code: number) => {
+    const run = runs.at(-1)!;
+    writeFileSync(run.log, log);
+    writeFileSync(run.exit, String(code));
+    live.delete(1000 + runs.length);
+  };
+  const kill = () => live.clear();
+  return { e2e, runs, statuses, ready, finish, kill };
+}
+
+const MISSION = "e2e_full: npx playwright test\ne2e_cwd: quickpress-builder\ne2e_before: yarn build:builder";
+
+function factory({ mission = MISSION, phase = "ship", state = "", kind = "ship" } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "e2e-"));
+  roots.push(root);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@denmercs/orchestrator" }));
+  const worktree = join(root, "wt");
+  mkdirSync(join(worktree, ".harness"), { recursive: true });
+  put(join(worktree, ".harness", "state.md"), "# S\n\n## Status\npr-done\n");
+  const home = factoryDir(root);
+  put(join(home, "project.md"), "Ship the thing.\n");
+  put(join(home, "missions", "m1", "mission.md"), `---\n${mission}\n---\nOutcome: one slice lands.\n`);
+  const dir = sliceDir(root, "m1", "s1");
+  put(join(dir, "spec.md"), "Add the widget.\n");
+  put(join(dir, "proof.md"), "build-done\n");
+  const story = join(root, "story.md");
+  put(story, "---\nid: s1\nstep: review\nround: 1\n---\n# Story\n");
+  put(join(dir, "state.md"), `---\nphase: ${phase}\nrun: on\nkind: ${kind}\nworktree: ${worktree}\nstory: ${story}\n${state}\n---\n`);
+  return { root, worktree, dir, stateFile: join(dir, "state.md") };
+}
+
+const sliceOf = (root: string, dir: string): FactorySlice => ({
+  id: "s1",
+  mission: "m1",
+  state: parseSliceState(frontmatter(readFileSync(join(dir, "state.md"), "utf8"))),
+  spec: "",
+  design: "",
+  proof: "build-done\n",
+});
+const fields = (file: string) => frontmatter(readFileSync(file, "utf8"));
+
+test("the full suite starts once per PR head, posts pending, and reports the failing tests when it ends", async () => {
+  const { root, worktree, dir, stateFile } = factory();
+  const fake = fakeE2e();
+  const ports = { e2e: fake.e2e };
+  const pr = { number: "41", headSha: "abc12345ffff" };
+
+  const started = await shipSuite(root, sliceOf(root, dir), ports, pr);
+  assert.equal(started.state, "running");
+  assert.equal(fake.runs.length, 1);
+  assert.equal(fake.runs[0]!.cwd, join(worktree, "quickpress-builder"));
+  assert.equal(fake.runs[0]!.before, "yarn build:builder");
+  assert.deepEqual(fake.statuses.at(-1), { sha: pr.headSha, state: "pending", description: "full browser suite running locally" });
+  assert.ok(suiteRunning(root, "m1", fake.e2e), "it holds the shared site");
+
+  assert.equal((await shipSuite(root, sliceOf(root, dir), ports, pr)).state, "running");
+  assert.equal(fake.runs.length, 1, "no second run on the same head");
+
+  fake.finish(LOG_FAILED, 1);
+  const done = await shipSuite(root, sliceOf(root, dir), ports, pr);
+  assert.equal(done.state, "failed");
+  assert.match((done as { report: string }).report, /new on this branch\):\n- e2e\/quick-builder\.inspector\.spec\.ts › Feature: Group position › sticky persists/);
+  assert.deepEqual(fake.statuses.at(-1), { sha: pr.headSha, state: "failure", description: "1 failed, 1 passed" });
+  assert.equal(fields(stateFile).e2e_state, "failed");
+  assert.ok(existsSync(join(dir, "logs", "e2e-abc12345-failing.txt")));
+  assert.equal(suiteRunning(root, "m1", fake.e2e), null, "the site is free again");
+
+  // A fix pushes a new head: the suite runs again on it.
+  const next = await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "def67890aaaa" });
+  assert.equal(next.state, "running");
+  assert.equal(fake.runs.length, 2);
+  fake.finish("Running 3 tests using 1 worker\n  3 passed (2.0m)\n", 0);
+  const green = await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "def67890aaaa" });
+  assert.equal(green.state, "passed");
+  assert.deepEqual(fake.statuses.at(-1), { sha: "def67890aaaa", state: "success", description: "3 passed" });
+});
+
+test("tests already failing on main in the nightly run don't fail the story", async () => {
+  const { root, dir } = factory();
+  put(join(factoryDir(root), "missions", "m1", "e2e-nightly.json"), JSON.stringify({ date: "2026-12-03", state: "done", failing: [STICKY] }));
+  const fake = fakeE2e();
+  const pr = { number: "41", headSha: "abc12345ffff" };
+  await shipSuite(root, sliceOf(root, dir), { e2e: fake.e2e }, pr);
+  fake.finish(LOG_FAILED, 1);
+  const done = await shipSuite(root, sliceOf(root, dir), { e2e: fake.e2e }, pr);
+  assert.equal(done.state, "passed");
+  assert.match(fake.statuses.at(-1)!.description, /1 already failing on main/);
+  assert.match((done as { report: string }).report, /Also failing on main/);
+});
+
+test("a run that died is rerun, twice at most, then it fails and the manager hears", async () => {
+  const { root, dir, stateFile } = factory();
+  const fake = fakeE2e();
+  const said: string[] = [];
+  const ports = { e2e: fake.e2e, steer: async (line: string) => void said.push(line) };
+  const pr = { number: "41", headSha: "abc12345ffff" };
+  await shipSuite(root, sliceOf(root, dir), ports, pr);
+  for (let i = 0; i < 2; i += 1) {
+    fake.kill();
+    assert.equal((await shipSuite(root, sliceOf(root, dir), ports, pr)).state, "running");
+  }
+  assert.equal(fake.runs.length, 3);
+  fake.kill();
+  const gave = await shipSuite(root, sliceOf(root, dir), ports, pr);
+  assert.equal(gave.state, "failed");
+  assert.equal(fake.statuses.at(-1)!.state, "error");
+  assert.equal(fields(stateFile).e2e_state, "failed");
+  assert.equal(said.length, 1);
+});
+
+test("the setup check and another run on the site keep the suite from starting", async () => {
+  const down = factory({ mission: `${MISSION}\npreflight: http://127.0.0.1:8888/` });
+  const fake = fakeE2e();
+  const waiting = await shipSuite(down.root, sliceOf(down.root, down.dir), { e2e: fake.e2e, probe: async () => "HTTP 500" }, { number: "1", headSha: "aaa11111" });
+  assert.equal(waiting.state, "waiting");
+  assert.equal(fake.runs.length, 0);
+
+  const busy = factory();
+  put(join(factoryDir(busy.root), "missions", "m1", "e2e.lock"), JSON.stringify({ owner: "nightly@2026-12-04", pid: 77, started: "x" }));
+  const held = await shipSuite(busy.root, sliceOf(busy.root, busy.dir), { e2e: { ...fake.e2e, alive: (pid) => pid === 77 } }, { number: "1", headSha: "aaa11111" });
+  assert.match((held as { why: string }).why, /another full suite run \(nightly@2026-12-04\)/);
+});
+
+function shipPorts(fake: ReturnType<typeof fakeE2e>, prState: "green" | "pending", head = "abc12345ffff") {
+  const opened: { draft?: boolean }[] = [];
+  const said: string[] = [];
+  const paseo: TickPaseo = {
+    steps: {
+      api: {} as NonNullable<TickPaseo["steps"]>["api"],
+      readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+      readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    },
+    steer: async (line) => void said.push(line),
+    agents: { ref: () => ({ refresh: async () => null }), create: async () => ({ id: "x" }) } as unknown as TickPaseo["agents"],
+    openPr: async (_cwd, input) => {
+      opened.push(input);
+      return { number: 41, url: "https://example.invalid/pr/41" };
+    },
+    prStatus: async () => ({ state: prState, number: 41, url: "https://example.invalid/pr/41", headSha: head, failing: [] }),
+    e2e: fake.e2e,
+  };
+  return { paseo, opened, said };
+}
+
+test("ship opens a draft PR, waits for the local suite even with CI green, then marks it ready", async () => {
+  const { root, stateFile } = factory();
+  const fake = fakeE2e();
+  const { paseo, opened, said } = shipPorts(fake, "green");
+  await runFactoryTick(root, paseo);
+  assert.equal(opened[0]?.draft, true, "a draft while the suite runs");
+
+  const waiting = await runFactoryTick(root, paseo);
+  assert.match((waiting as { why: string }).why, /CI is green; the full suite started/);
+  assert.equal(fields(stateFile).ready, undefined, "not ready on CI alone");
+
+  fake.finish("Running 3 tests using 1 worker\n  3 passed (2.0m)\n", 0);
+  await runFactoryTick(root, paseo);
+  assert.deepEqual(fake.ready, ["41"]);
+  assert.equal(fields(stateFile).ready, "ci");
+  assert.match(said.at(-1)!, /full browser suite passed locally \(3 passed\)/);
+});
+
+test("a mission without e2e_full ships as before: no draft, ready on CI", async () => {
+  const { root, stateFile } = factory({ mission: "round_cap: 3" });
+  const fake = fakeE2e();
+  const { paseo, opened } = shipPorts(fake, "green");
+  await runFactoryTick(root, paseo);
+  assert.equal(opened[0]?.draft, undefined);
+  await runFactoryTick(root, paseo);
+  assert.equal(fields(stateFile).ready, "ci");
+  assert.equal(fake.runs.length, 0);
+});
+
+test("while a full run holds the site, a test seat waits", async () => {
+  const { root } = factory({ phase: "test" });
+  const fake = fakeE2e();
+  put(join(factoryDir(root), "missions", "m1", "e2e.lock"), JSON.stringify({ owner: "s9@abc", pid: 55, started: "x" }));
+  const created: string[] = [];
+  const result = await runFactoryTick(root, {
+    agents: { ref: () => ({ refresh: async () => null }), create: async () => (created.push("x"), { id: "x" }) } as unknown as TickPaseo["agents"],
+    e2e: { ...fake.e2e, alive: (pid) => pid === 55 },
+  });
+  assert.equal(created.length, 0);
+  assert.match((result as { why: string }).why, /full browser suite run \(s9@abc\) is using the preview site/);
+});
+
+test("the nightly run starts once after its time on the mission repo, and reports new failures to the manager", async () => {
+  const { root } = factory({ mission: `${MISSION}\ne2e_nightly: 02:00` });
+  const repo = join(root, "main-checkout");
+  mkdirSync(repo, { recursive: true });
+  put(join(factoryDir(root), "missions", "m1", "e2e-nightly.json"), JSON.stringify({ date: "2026-12-02", state: "done", failing: [] }));
+  const fake = fakeE2e();
+  const said: string[] = [];
+  const at = (h: number) => ({ e2e: fake.e2e, steer: async (line: string) => void said.push(line), now: () => new Date(2026, 11, 4, h, 30).getTime() });
+
+  await nightlySuite(root, "m1", repo, at(1));
+  assert.equal(fake.runs.length, 0, "not before 02:00");
+  await nightlySuite(root, "m1", repo, at(2));
+  assert.equal(fake.runs.length, 1);
+  assert.equal(fake.runs[0]!.cwd, join(repo, "quickpress-builder"));
+  await nightlySuite(root, "m1", repo, at(3));
+  assert.equal(fake.runs.length, 1, "once a night");
+
+  fake.finish(LOG_FAILED, 1);
+  await nightlySuite(root, "m1", repo, at(4));
+  assert.match(said[0]!, /Nightly full browser suite on main \(main0000\): 1 failed, 1 passed\. New since last night: e2e\/quick-builder\.inspector/);
+  const saved = JSON.parse(readFileSync(join(factoryDir(root), "missions", "m1", "e2e-nightly.json"), "utf8")) as { failing: string[] };
+  assert.deepEqual(saved.failing, [STICKY]);
+  await nightlySuite(root, "m1", repo, at(5));
+  assert.equal(fake.runs.length, 1, "no second run the same night");
+});
+
+test("seat lines tier the browser tests: builder runs its own test, QA its area, the full suite waits for ship", () => {
+  const slice = { mission: "quickpress-rea", state: parseSliceState({ kind: "ship" }) } as FactorySlice;
+  assert.match(quickpressSeatLines(slice, "builder").join("\n"), /only this story's own browser test/);
+  assert.ok(quickpressSeatLines(slice, "qa", true).includes(qaE2eLine(true)));
+  assert.match(qaE2eLine(true), /plugin runs it once on the PR head at ship/);
+  assert.match(qaE2eLine(false), /full suite only when the spec asks/);
+  const proven = "---\nship_proven: on\nfollow_up: s-e2e\n---\n";
+  assert.match(shipProvenLines(proven, "qa", true).join("\n"), /plugin runs the full suite on the PR head at ship/);
+  assert.match(shipProvenLines(proven, "qa", false).join("\n"), /Run the repo's full browser \(e2e\) suite/);
+});

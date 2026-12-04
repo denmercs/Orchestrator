@@ -9,7 +9,7 @@ When a ship slice stops for `rounds` or `no-progress`, the manager ships what is
 1. **Create the follow-up slice** for the open list in `stuck.md` (normal round cap; `depends` on whatever should run first, such as the next scout).
 2. **Write** `resolve: ship-proven`, `follow_up: <follow-up slice id>` and `run: on` in the stuck slice's `state.md`. The plugin checks that the follow-up exists, links it back (`follow_up_of`), and runs exactly one more round:
    - the builder skips each failing test **this story added** as `TODO(<follow-up>)` and makes the proven change work on its own;
-   - QA runs the repo's **full browser suite**, not only the spec's checks;
+   - the repo's **full browser suite** runs, not only the spec's checks (by the plugin on the PR head when the mission sets `e2e_full`, else by QA);
    - the reviewer accepts those skips, rejects any other skipped test, and checks the PR does not close the ticket.
 3. The slice then ships as usual: the plugin opens the PR and watches CI, and the manager merges once everything is green (`gh pr merge --merge --match-head-commit`), unless the slice has `hold: no-pr`.
 
@@ -40,6 +40,36 @@ Most stuck QuickPress stories failed on the evidence, the setup or blind retries
   - its builder seat captures evidence, and a new `build-done` line ends each round (bullets count);
   - a failed test, pack check or review sends it back to that builder with only the open items.
 - **Formatting.** QuickPress builders run the formatter and linter on changed files (`npx biome check --write`) before `build-done`.
+
+## Browser tests: tiers, and the local full suite
+
+The full browser (e2e) suite is a must, but it is slow (about 99 tests, one at a time, roughly half an hour) and it does not run in GitHub CI. So it runs once per PR and once a night, by the plugin, not inside every round (`server/factory-e2e.ts`):
+
+1. **Build round:** the builder runs only the story's own browser test (its spec, or `-g` with its title).
+2. **QA (before review):** the story's browser tests plus the specs for the areas it touches (`quick-builder.inspector*` for inspector work, `quick-builder.reference-import-<element>*` for an import). Never the full suite.
+3. **Ship:** the PR opens as a draft, and the plugin starts the full suite on its head commit as a plain background command, so no agent waits and no usage is spent. GitHub CI runs at the same time.
+   - The result is posted as a commit status (`e2e-local`), so the CI watch reads it like any check.
+   - Pending keeps the PR from counting as green.
+   - A failure starts the Fix step with the failing tests listed.
+   - Green, with CI green, marks the PR ready and the manager merges at that head.
+   - Any new head (a fix) reruns the suite.
+   - A run that died (PC asleep, plugin restarted) is rerun twice, then the manager hears.
+4. **Nightly:** after `e2e_nightly`, the plugin runs the suite on the mission repo's checkout (main). It saves the failing tests in `e2e-nightly.json` and tells the manager which are new, so it can make follow-up slices. A ship run whose only failures already fail on main passes, and its status says so.
+
+All browser tests share the preview site and its post, so there is one full run at a time per mission (`e2e.lock`). Build and test seats wait while a full run holds the site, and the setup check runs before each full run.
+
+Mission config (mission.md frontmatter):
+
+```yaml
+e2e_full: npx playwright test
+e2e_cwd: quickpress-builder
+e2e_before: yarn build:builder   # optional: build or mount the code under test first
+e2e_status: e2e-local            # optional
+e2e_timeout_minutes: 90          # optional
+e2e_nightly: "02:00"             # optional
+```
+
+To make GitHub refuse a merge without it, add `e2e-local` as a required status check in branch protection.
 
 ## Staged rounds
 
