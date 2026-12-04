@@ -16,7 +16,35 @@ When a story gets stuck:
 
 Do not re-run proven parts in a later round.
 
-## Attempt cap
+## Round cap and the stuck hold (preferred)
+
+`attempt` counts every seat the tick starts: the builder, the QA seat, and every restart after a stall or crash. A healthy round already costs about two, so it is not a measure of tries. With `round_cap` in the mission frontmatter the plugin counts what is (`server/factory-stuck-cap.ts`):
+
+- **Failed rounds** (`failed_rounds` in slice state): a `test-failed` verdict, a review with open findings, or a block (which the manager clears to start the next round). The cost-cap block does not count. At `round_cap` (3) failed rounds the next round does not start.
+- **Seat restarts in one round** (`respawns`): a seat that stopped, crashed or ended its turn with no progress and is replaced. After `respawn_cap` (2) restarts in the same round, the slice stops. Repeated stalls are usually the setup (preview site, browser debugging port, a waiting permission prompt), not the code.
+- **Scout review failures** (`scout_review_fails`): after `scout_review_cap` (2) failed reviews of a scout's evidence pack, the slice stops for a human capture.
+
+When any of these trips, the slice is set to `run: off`, `hold: stuck`, `stuck_reason: rounds | stalls | needs-human`. A `stuck.md` in the slice folder lists the counts, the latest proven lines from `proof.md`, the open review findings and QA failures, and the choices. The manager and Den each hear about it once. The factory then runs the next runnable slice; one stuck story no longer stalls the mission.
+
+### Who hears it: worker > manager > supervisor > human
+
+1. **Worker (the plugin)** stops the slice and writes `stuck.md`.
+2. **Manager** hears once. It moves on to the next slice. It may stage the proven work and write the open list as a follow-up slice at `run: off`. It never releases the stuck slice on its own; it writes `resolve` only when the Grok bot or Den tells it to.
+3. **Supervisor (Grok bot app)** gets `stuck.md` from the nudger by webhook (`supervisor.webhook` in the machine overlay; `supervisor.paseoAgent` instead if the supervisor is a Paseo session). The Grok bot acts by telling the managers what to do. For a `stalls` hold it may get the setup fixed and have the manager retry **once** per slice (`resolve: retry`, `resolved_by: supervisor`, `run: on`). The plugin refuses any other supervisor retry: it switches the slice back off and marks `escalated: refused`. For everything else the Grok bot tells Den what is stuck, what is proven and the choices, and has the manager write `escalated: human`. The Grok bot also receives the nudger's other alerts (stalls, finished-idle, attempt-cap holds) and keeps Den posted.
+4. **Human (Den)** decides. Den's phone (ntfy, when configured) is pinged directly only when the chain breaks: the Grok bot's webhook fails, a stuck slice has no answer after `escalateMinutes` (30), the plugin refused a supervisor retry, the manager is missing or flapping, or the nudger itself stops. Without a supervisor configured, every alert goes straight to Den.
+
+### What happens next (the human picks)
+
+- **Retry:** fix what stopped it, then write `resolve: retry` and `run: on` in the slice's `state.md`. The plugin clears the hold and allows exactly one more round (or one more scout review), with a fresh restart count.
+- **Split:** the manager stages the proven work and writes the open list as a follow-up slice at `run: off`. The stuck slice stays held. Den decides whether the follow-up runs.
+- **Human capture** (`needs-human`): record the behavior by hand into the evidence folder, then retry so review runs on it.
+- **Park:** do nothing.
+
+The held slice waits even at `run: on`: the plugin will not start a seat for it, and the nudger switches it back off and stops its seats if the manager turns it on. The manager never clears `hold: stuck` and never writes `resolve`.
+
+With `round_cap` set, the nudger stops capping on the raw `attempt` count for that mission; its review-failure cap still applies.
+
+## Attempt cap (legacy, missions without round_cap)
 
 The local nudger (`scripts/paseo-nudger/paseo-nudger.mjs`) enforces a hard cap on a running slice (`run: on`):
 
@@ -39,11 +67,13 @@ Finished slices (`run: off`) are not held just because their historical attempt 
 In `.harness/factory/missions/<mission>/mission.md` frontmatter (local `.harness/` is git-excluded; copy from `templates/factory/standing-orders.md` on a new machine):
 
 ```yaml
-attempt_cap: 6
+round_cap: 3
+respawn_cap: 2
+scout_review_cap: 2
 review_fail_cap: 2
 ```
 
-Set `attempt_cap: off` to disable the cap for that mission. The nudger also reads `attemptCap` / `reviewFailCap` / `attemptCapMissions` from `scripts/paseo-nudger/managers.json` or the machine config overlay.
+Without `round_cap`, the legacy `attempt_cap: 6` applies. Set `attempt_cap: off` to disable the cap for that mission. The nudger also reads `attemptCap` / `reviewFailCap` / `attemptCapMissions` from `scripts/paseo-nudger/managers.json` or the machine config overlay.
 
 ## Manager orders
 

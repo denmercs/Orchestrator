@@ -12,5 +12,21 @@
       "id": "8c4b2f9c-78a5-4771-ab24-5e96d06f499b",
       "keepAlive": false
     }
-  ]
+  ],
+  "attemptCapMissions": [
+    "quickpress-rea"
+  ],
+  "stallMinutes": 10,
+  "botWebhook": "",
+  "ntfyTopic": "",
+  "ntfyServer": "https://ntfy.sh",
+  "dedupeMinutes": 30,
+  "finishedIdleMinutes": 10,
+  "heartbeatMaxMinutes": 6,
+  "supervisor": {
+    "name": "Grok bot",
+    "id": null,
+    "webhook": "",
+    "escalateMinutes": 30
+  }
 }

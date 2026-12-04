@@ -22,6 +22,7 @@ import { budgetMoney } from "../shared/stats-strip";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from "../shared/round-nudge";
 import { maybeRoundNudge } from "./round-nudge";
 import { quickpressReaReviewGate } from "./quickpress-rea-factory";
+import { noteFailedRound, noteRespawn, roundCapGate } from "./factory-stuck-cap";
 
 const execFileAsync = promisify(execFile);
 
@@ -236,6 +237,11 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
   const spend = sliceSpendKey(slice);
   return async (step: LoopStep, round: number, extra: { cycle?: ReturnType<typeof readCycles>[number]; cycles?: ReturnType<typeof readCycles>; attempt?: number; failing?: string } = {}) => {
     const seat = step === "review" ? "reviewer" : "builder";
+    // A restart of the same step in the same round counts against the mission's restart cap.
+    if (extra.attempt) {
+      const stuck = await noteRespawn(root, slice, ports);
+      if (stuck) return stuck;
+    }
     const agent = await launchStep({
       api: steps.api,
       storyFile: state.story,
@@ -275,7 +281,7 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
       attempt: extra.attempt,
     });
     writeSliceState(root, mission, id, { seat, agent, attempt: state.attempt + (extra.attempt ? 1 : 0) });
-    return { kind: "restarted", slice: id, agent } satisfies TickResult;
+    return { kind: "restarted", slice: id, agent } as TickResult;
   };
 }
 
@@ -297,7 +303,10 @@ export async function block(
   ports: Pick<TickPaseo, "steer" | "report">,
   why: string,
   how = "Clear `ready` in its state.md once it is sorted out.",
+  failedRound = true,
 ): Promise<TickResult> {
+  // A block ends the round without passing: the manager clearing `ready` starts the next one, so it counts.
+  if (failedRound) noteFailedRound(root, slice, "block");
   const line = `Slice ${slice.id} is blocked: ${why} ${how}`;
   await ports.steer?.(line, slice.mission);
   await alsoReport(ports, line, slice.mission);
@@ -378,6 +387,7 @@ export async function sliceCostCap(root: string, slice: FactorySlice, ports: Tic
     ports,
     `cost cap (${roundNudgeDetail({ spent, cap })}).`,
     `Clear \`ready\` in its state.md to continue with the cap raised by ${budgetMoney(base)}, or leave it to stay stopped.`,
+    false,
   );
 }
 
@@ -487,8 +497,17 @@ export async function leaveTest(
   // Back to build as the next Implement round, told what failed. `fix` stays the CI step's.
   const failing = statusSection(worktreeState).split("\n").map((line) => line.trim()).filter(Boolean).slice(1).join("\n");
   const round = (Number(frontmatter(readText(state.story)).round) || 1) + 1;
+  const detail = failing || "(the QA seat gave no detail; see `proof.md`)";
+  noteFailedRound(root, slice, "test");
   writeSliceState(root, mission, id, { phase: "build" });
-  return launcher(root, slice, ports, ctx)("implement", round, { failing: failing || "(the QA seat gave no detail; see `proof.md`)" });
+  // Over the round cap the next round doesn't start. The story keeps the round and its failing checks, so a retry
+  // relaunches Implement with them.
+  const stuck = await roundCapGate(root, slice, ports);
+  if (stuck) {
+    writeFrontmatter(state.story, { step: "implement", round, failing: JSON.stringify(detail) });
+    return stuck;
+  }
+  return launcher(root, slice, ports, ctx)("implement", round, { failing: detail });
 }
 
 // `review` runs the loop's Review step as the reviewer seat. The checklist under `## Review findings` decides, as in the
@@ -527,7 +546,13 @@ export async function leaveReview(
     // Review round 2 has ended and round 3 is about to start: tell the manager before it spends anything.
     if (reviewRound + 1 === ROUND_NUDGE_AT) await sliceNudge(slice, ports, reviewRound + 1);
     writeFrontmatter(state.story, { review_round: reviewRound + 1 });
+    noteFailedRound(root, slice, "review");
     writeSliceState(root, mission, id, { phase: "build" });
+    const stuck = await roundCapGate(root, slice, ports);
+    if (stuck) {
+      writeFrontmatter(state.story, { step: "implement", round: round + 1 });
+      return stuck;
+    }
     return launch("implement", round + 1);
   }
   if (state.kind === "scout") {
