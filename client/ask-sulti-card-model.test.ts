@@ -9,10 +9,16 @@ test("cardFromItem carries sender, where line, summary and permalink", () => {
   assert.deepEqual(cardFromItem(item), { from: "Ann Lee", where: "Mentioned you in #dev", summary: "Can you review?", permalink: "https://x/p" });
 });
 
-test("a second card replaces the first, and removal clears it", () => {
-  let card = cardFromItem(item);
-  card = cardFromItem({ ...item, from: "Bob" });
-  assert.equal(card.from, "Bob");
+test("only the latest card reaches Sulti, and with the card removed only the typed text is sent", () => {
+  // The panel holds one card: Ask Sulti on a second item swaps it, × sets it to null.
+  const second = cardFromItem({ ...item, from: "Bob", summary: "Ship it?", permalink: undefined });
+  const replaced = sentText(second, "go");
+  assert.ok(replaced.includes("Bob") && !replaced.includes("Ann Lee"));
+
+  const removed: typeof second | null = null;
+  assert.equal(sentText(removed, "go"), "go");
+  assert.equal(canSendWith("", removed, false), false);
+  assert.equal(canSendWith("", second, false), true);
 });
 
 test("sentText puts the card above the typed text, leaving out empty lines", () => {
