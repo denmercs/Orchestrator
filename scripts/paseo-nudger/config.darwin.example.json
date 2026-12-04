@@ -15,5 +15,15 @@
       "id": "PUT-MAC-QUICKPRESS-MANAGER-ID-HERE",
       "keepAlive": false
     }
-  ]
+  ],
+  "attemptCapMissions": [
+    "quickpress-rea"
+  ],
+  "stallMinutes": 10,
+  "botWebhook": "",
+  "ntfyTopic": "",
+  "ntfyServer": "https://ntfy.sh",
+  "dedupeMinutes": 30,
+  "finishedIdleMinutes": 10,
+  "heartbeatMaxMinutes": 6
 }
