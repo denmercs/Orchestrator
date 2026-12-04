@@ -102,6 +102,7 @@ export function checkReaEvidencePack({ packDir, specText = "", stateText = "" }:
   ]);
   const reasons = waiver ? [waiverReason(waiver)] : [];
   reasons.push(...packProblems(packDir));
+  if (packDir && existsSync(packDir)) reasons.push(...acceptanceProblems(packDir, specText));
   return { ok: reasons.length === 0, reasons, ...(waiver ? { waiver } : {}) };
 }
 
@@ -145,6 +146,62 @@ function packProblems(packDir: string): string[] {
   return reasons;
 }
 
+// What the story says its pack must show, checked the same way for every story instead of a hand-written pack spec per
+// story. The spec's `## Pack must show` section lists one item per line:
+//   - `front-render.html`                          the file exists in the pack
+//   - `container-settings.json: _cssId, _cssClasses`  the file exists and each key holds a non-empty value somewhere in it
+// No section: nothing to check.
+export function packMustShow(specText: string): { file: string; keys: string[] }[] {
+  const section = /^##\s+Pack must show\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/im.exec(specText.replace(/\r\n/g, "\n"))?.[1] ?? "";
+  const items: { file: string; keys: string[] }[] = [];
+  for (const line of section.split("\n")) {
+    const match = /^\s*[-*]\s+`?([^`:\s]+)`?\s*(?::\s*(.+))?$/.exec(line);
+    if (!match?.[1]) continue;
+    const keys = (match[2] ?? "").split(",").map((key) => key.replace(/`/g, "").trim()).filter(Boolean);
+    items.push({ file: match[1], keys });
+  }
+  return items;
+}
+
+const filled = (value: unknown) =>
+  (typeof value === "string" && value.trim() !== "") ||
+  typeof value === "number" ||
+  typeof value === "boolean" ||
+  (Array.isArray(value) && value.length > 0) ||
+  (!!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length > 0);
+
+// Whether `key` holds a non-empty value anywhere in the JSON.
+function holds(value: unknown, key: string): boolean {
+  if (Array.isArray(value)) return value.some((item) => holds(item, key));
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value as Record<string, unknown>).some(([name, child]) => (name === key && filled(child)) || holds(child, key));
+}
+
+export function acceptanceProblems(packDir: string, specText: string): string[] {
+  const reasons: string[] = [];
+  for (const { file, keys } of packMustShow(specText)) {
+    const path = resolveExisting(packDir, file);
+    if (!path) {
+      reasons.push(`the spec's Pack must show lists ${file}, but it is not in the pack`);
+      continue;
+    }
+    if (!keys.length) continue;
+    const parsed = readJson(path);
+    if (parsed === undefined) {
+      reasons.push(`the spec's Pack must show lists keys in ${file}, but it is not valid JSON`);
+      continue;
+    }
+    // A key the reference never stores is answered by an unknown that names it, not by a made-up value.
+    const unknowns = unknownTexts(packDir).join("\n");
+    for (const key of keys) {
+      if (!holds(parsed, key) && !unknowns.includes(key)) {
+        reasons.push(`${file} has no non-empty ${key}, which the spec's Pack must show requires; capture it, or record an unknown in unknowns.json that names ${key}`);
+      }
+    }
+  }
+  return reasons;
+}
+
 // The pack agreeing with itself: what the Grok pack review kept sending back, caught here in seconds instead of a review round.
 // - every sign-off check marked pass cites evidence (an `ev_` id);
 // - every cited `unk_` id is a recorded unknown, and the "Open unknowns" count matches the ids on that row;
@@ -165,10 +222,17 @@ export function consistencyProblems(packDir: string, contract: string, signed = 
     for (const id of cited) if (!recorded.has(id)) reasons.push(`contract cites ${id} but it is not in unknowns.json or the bundle`);
   }
   const openRow = rows.find((line) => /open unknowns/i.test(line) && /\|/.test(line));
-  const stated = openRow ? /count\s*(\d+)/i.exec(openRow)?.[1] : undefined;
+  // The count is the first number in the row's cells after the label (`| Open unknowns | count 2 | … |` or `| 0 |`).
+  const stated = openRow ? /open unknowns[^|]*\|\s*(?:count\s*)?(\d+)\b/i.exec(openRow)?.[1] : undefined;
+  if (openRow && stated === undefined) reasons.push("the sign-off's Open unknowns row states no count; write how many (`count 0` when there are none)");
   if (openRow && stated !== undefined) {
     const listed = new Set(openRow.match(/unk_[0-9a-fA-F]{6,}/g) ?? []).size;
     if (Number(stated) !== listed) reasons.push(`sign-off says ${stated} open unknown(s) but lists ${listed} unk_* id(s) on that row`);
+  }
+  // The files the checks above read are required, so a pack can't pass a check by leaving its file out.
+  if (!existsSync(join(packDir, "unknowns.json"))) reasons.push("missing unknowns.json in the pack (write `[]` when there are none)");
+  if (citedScreenshotRefs(contract).some((ref) => /\.png$/i.test(ref)) && !existsSync(join(packDir, "capture-viewports.json"))) {
+    reasons.push("the contract cites PNG screenshots but the pack has no capture-viewports.json listing each one's width and height");
   }
 
   for (const file of citedFactsFiles(contract)) {

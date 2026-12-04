@@ -16,7 +16,8 @@ import { toolOutputChars, type SplitInput, type TimelineItem } from "../shared/c
 import { exploration, toolSteps, type Explore, type ToolItem, type ToolStep } from "../shared/exploration";
 import { freshCompactor, keepList, nativeCompactor, type FreshPort } from "./compactor";
 import { excludeHarness } from "./harness-layout";
-import { recordTelemetry, type TelemetryEvent, type TelemetryRow } from "./context-telemetry";
+import { recordTelemetry, type FactoryAgentRole, type TelemetryEvent, type TelemetryRow } from "./context-telemetry";
+import { factoryAgentLookup } from "./factory-agents";
 
 // The context watch (see CONTEXT.md, "Context watch"): on each turn end it takes a context
 // reading, records telemetry and decides on a warning. It talks to Paseo only through the
@@ -31,6 +32,8 @@ export type WatchAgent = {
   model: string | null;
   // The session's cumulative cost so far (`lastUsage.totalCostUsd`); null when the provider reports none.
   costUsd: number | null;
+  // The session's cumulative token counts (`lastUsage`); absent or null when the provider reports none.
+  tokens?: TelemetryRow["tokens"];
   // Mid-turn now, and whether a permission request is waiting; both hold off an auto-compact.
   running: boolean;
   pendingPermissions: boolean;
@@ -50,6 +53,8 @@ export type WatchPort = {
   fresh: FreshPort;
   // Whether a loop agent still owns its step (see LoopHandover.stepActive).
   stepActive(labels: Record<string, string>, agentId: string): Promise<boolean>;
+  // A factory agent with no seat labels (a manager): its role and mission. Absent: no lookup.
+  attribute?(agentId: string): FactoryAgentRole | null;
 };
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -135,6 +140,7 @@ export function paseoPort(
         labels: refreshed.agent.labels ?? {},
         model: refreshed.agent.model ?? null,
         costUsd: refreshed.agent.lastUsage?.totalCostUsd ?? null,
+        tokens: usageTokens(refreshed.agent.lastUsage),
         running: refreshed.agent.status === "running",
         pendingPermissions: refreshed.agent.pendingPermissions.length > 0,
       };
@@ -148,7 +154,23 @@ export function paseoPort(
     now: () => new Date().toISOString(),
     fresh: paseoFreshPort(paseo, loop),
     stepActive: (labels, agentId) => loop.stepActive(labels, agentId),
+    attribute: factoryAgentLookup(),
   };
+}
+
+// The mission and role keys of a row, only those that are known (rows of non-factory sessions stay as they were).
+export function attribution(labels: Record<string, string>, known: FactoryAgentRole | null): Pick<TelemetryRow, "mission" | "role"> {
+  const mission = labels["factory-mission"] ?? known?.mission ?? null;
+  const role = labels.seat ?? known?.role ?? null;
+  return { ...(mission ? { mission } : {}), ...(role ? { role } : {}) };
+}
+
+// Token counts from a provider's usage; null when it reports none of them.
+export function usageTokens(usage: { inputTokens?: number; cachedInputTokens?: number; outputTokens?: number } | null | undefined): TelemetryRow["tokens"] {
+  if (!usage) return null;
+  const { inputTokens, cachedInputTokens, outputTokens } = usage;
+  if (inputTokens === undefined && cachedInputTokens === undefined && outputTokens === undefined) return null;
+  return { input: inputTokens ?? null, cached: cachedInputTokens ?? null, output: outputTokens ?? null };
 }
 
 export type TurnEnded = {
@@ -272,6 +294,8 @@ export function createContextWatch(port: WatchPort) {
   ): Promise<void> {
     const { labels } = agent;
     const rawCycle = labels["loop-cycle"];
+    // A factory seat names its mission and slice in labels; a manager has none, so the factory's list names it.
+    const known = labels["factory-mission"] || labels.seat ? null : (port.attribute?.(agentId) ?? null);
     await port.record({
       at: port.now(),
       agentId,
@@ -283,9 +307,11 @@ export function createContextWatch(port: WatchPort) {
       ...extra,
       model: agent.model,
       cycle: rawCycle !== undefined && /^\d+$/.test(rawCycle) ? Number(rawCycle) : null,
-      story: labels["loop-story"] ?? null,
+      story: labels["loop-story"] ?? labels["factory-slice"] ?? null,
       initiative: labels["loop-initiative"] ?? null,
       costUsd: agent.costUsd,
+      ...attribution(labels, known),
+      ...(agent.tokens ? { tokens: agent.tokens } : {}),
     });
   }
 

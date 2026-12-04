@@ -24,7 +24,8 @@ import { maybeRoundNudge } from "./round-nudge";
 import { isReaScout, quickpressReaReviewGate, quickpressSeatLines, reaScoutPackProblems } from "./quickpress-rea-factory";
 import { setupGate } from "./factory-preflight";
 import { defaultE2ePorts, e2eBusyFor, missionE2e, shipSuite } from "./factory-e2e";
-import { noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
+import { buildGateProblems } from "./factory-build-gate";
+import { failsOnBaseGate, noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
 
 const execFileAsync = promisify(execFile);
 
@@ -112,6 +113,14 @@ export async function finishBuildSeat(
     head = await headSha(state.worktree);
   } catch {
   }
+  // The build gate runs once per head: a builder that says it is done again without a new commit goes to the usual stall
+  // handling (nudge, then block) instead of re-running the same checks every tick.
+  const sliceState = join(sliceDir(root, mission, id), "state.md");
+  if (head && frontmatter(readText(sliceState)).gate_head === head) return null;
+  const gate = await (ports.buildGate ?? buildGateProblems)(root, slice);
+  if (gate.length) return buildGateHold(root, slice, ports, session, gate, head);
+  if (existsSync(sliceState)) writeFrontmatter(sliceState, { gate_head: null, build_done_seen: null });
+  rmSync(join(sliceDir(root, mission, id), FIX_LIST), { force: true });
   const scout = isReaScout(root, slice);
   if (state.story && existsSync(state.story)) {
     const meta = frontmatter(readText(state.story));
@@ -140,6 +149,60 @@ export async function finishBuildSeat(
   });
   return { kind: "advanced", slice: id, phase: "test" };
 }
+
+// The build gate failed: the builder gets the list (in `fix-list.md`, and as a message when its session is still there) and
+// must write a new `build-done` after fixing it. No round is spent.
+async function buildGateHold(
+  root: string,
+  slice: FactorySlice,
+  ports: TickPaseo,
+  session: SeatAgent | undefined | null,
+  problems: string[],
+  head: string,
+): Promise<TickResult> {
+  const dir = sliceDir(root, slice.mission, slice.id);
+  const list = gateList(problems);
+  writeFileSync(join(dir, FIX_LIST), `${list}\n`, "utf8");
+  writeFrontmatter(join(dir, "state.md"), { build_done_seen: String(buildDoneCount(slice.proof)), gate_head: head || null });
+  if (slice.state.agent && ports.send && session) {
+    const ask = `${list}\nFix only these, commit, then write a new \`build-done\` line in this slice's \`proof.md\`.`;
+    await ports.send(slice.state.agent, nudgePrompt(ask)).catch(() => undefined);
+  }
+  return { kind: "waiting", slice: slice.id, why: `the build gate found ${problems.length} problem(s) before QA` };
+}
+
+// A failed review's findings and the head it reviewed, so the next review checks those findings and the changes since,
+// instead of reading the whole story fresh and finding new things each round.
+export const REVIEW_LAST = "review-last.md";
+
+export async function noteReviewed(root: string, slice: FactorySlice, findings: string): Promise<void> {
+  const dir = sliceDir(root, slice.mission, slice.id);
+  let head = "";
+  try {
+    head = await headSha(slice.state.worktree);
+  } catch {
+  }
+  writeFileSync(join(dir, REVIEW_LAST), `${findings.trim() || "(the review gave no open items)"}\n`, "utf8");
+  writeFrontmatter(join(dir, "state.md"), { reviewed_head: head || null });
+}
+
+// The extra lines a reviewer gets on a re-review: last round's findings and the diff to read. Empty on a first review.
+export function deltaReviewLines(home: string): string[] {
+  const findings = readText(join(home, REVIEW_LAST)).trim();
+  if (!findings) return [];
+  const head = frontmatter(readText(join(home, "state.md"))).reviewed_head;
+  return [
+    "This is a re-review. The last review left these findings open:",
+    findings,
+    head
+      ? `The builder's changes since that review: \`git diff ${head}..HEAD\` in the worktree.`
+      : "The last reviewed commit is unknown; read the changes since the last review from the slice branch log.",
+    "First check each finding above: mark it fixed or keep it open, with why. Raise a new blocking finding only for lines changed since that review, or for something that makes the story fail its acceptance criteria; anything else is non-blocking. Do not re-review unchanged work for new problems.",
+  ];
+}
+
+export const gateList = (problems: string[]) =>
+  ["Build gate (checked by the plugin before QA):", ...problems.map((problem) => `- ${problem}`)].join("\n");
 
 export async function stallEmptyBuild(
   root: string,
@@ -305,6 +368,7 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
               : []),
             ...(extra.attempt ? refocusLines(outcome, factory.project) : []),
             ...(seat === "builder" && extra.failing ? [DIAGNOSIS_LINE] : []),
+            ...(seat === "reviewer" ? deltaReviewLines(sliceDir(root, mission, id)) : []),
             ...quickpressSeatLines(slice, seat, Boolean(missionE2e(root, mission))),
             ...shipProvenLines(readText(join(sliceDir(root, mission, id), "state.md")), seat, Boolean(missionE2e(root, mission))),
           ].join("\n"),
@@ -472,6 +536,12 @@ export async function leaveBuild(
     const cycle = typeof finished !== "number" ? null : readCycles(worktreeState).find((item) => item.number === finished);
     await (ports.commit ?? commitStory)(state.worktree, commitSubject(worktreeState, cycle?.name ?? ctx.title));
     if (after.kind === "cycle") return launch("implement", round, { cycle: after.cycle });
+    // The build gate before QA: a failure relaunches Implement with the list, counted as a restart in this round.
+    const gate = await (ports.buildGate ?? buildGateProblems)(root, slice);
+    if (gate.length) {
+      writeFileSync(join(sliceDir(root, mission, id), FIX_LIST), `${gateList(gate)}\n`, "utf8");
+      return launch("implement", round, { failing: gateList(gate), attempt: state.attempt + 1 });
+    }
     // The seat that worked build is done; the QA seat gets a fresh agent.
     writeSliceState(root, mission, id, { phase: "test", seat: null, agent: null });
     return { kind: "advanced", slice: id, phase: "test" };
@@ -562,6 +632,13 @@ export async function leaveTest(
   const failing = statusSection(worktreeState).split("\n").map((line) => line.trim()).filter(Boolean).slice(1).join("\n");
   const round = (Number(frontmatter(readText(state.story)).round) || 1) + 1;
   const detail = failing || "(the QA seat gave no detail; see `proof.md`)";
+  // Every failing check fails on the base branch too: the environment or an existing test, not this story. Held, no round
+  // spent, and the verdict is cleared so a retry runs QA again.
+  const onBase = await failsOnBaseGate(root, slice, ports, failing);
+  if (onBase) {
+    writeFileSync(join(state.worktree, ".harness", "state.md"), writeMarker(worktreeState, MARKERS.implementDone), "utf8");
+    return onBase;
+  }
   noteFailedRound(root, slice, "test", detail);
   if (scout) return scoutBackToBuild(root, slice, ports, detail);
   writeSliceState(root, mission, id, { phase: "build" });
@@ -612,6 +689,7 @@ export async function leaveReview(
     if (reviewRound + 1 === ROUND_NUDGE_AT) await sliceNudge(slice, ports, reviewRound + 1);
     writeFrontmatter(state.story, { review_round: reviewRound + 1 });
     noteFailedRound(root, slice, "review", openFindings(worktreeState));
+    await noteReviewed(root, slice, openFindings(worktreeState));
     if (isReaScout(root, slice)) return scoutBackToBuild(root, slice, ports, openFindings(worktreeState));
     writeSliceState(root, mission, id, { phase: "build" });
     const stuck = await roundCapGate(root, slice, ports);

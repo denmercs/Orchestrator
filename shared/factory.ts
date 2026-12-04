@@ -53,6 +53,11 @@ export type SliceState = {
   build_nudged: boolean;
   // REA scouts: how many `build-done` lines proof.md had when the last build round finished; a new round needs one more.
   build_done_seen?: number;
+  // `stuck` when the round cap or stuck triage stopped the slice (`stuck_reason` says why, `stuck.md` has the report).
+  hold?: string;
+  stuck_reason?: string;
+  // What the setup check found not answering, while the slice waits on its setup rather than its code.
+  setup_hold?: string;
   // The last stall recovery the tick logged for the digest.
   stall: string;
   // The worktree HEAD after the tick committed a finished build.
@@ -116,6 +121,9 @@ export function parseSliceState(fields: Record<string, string>): SliceState {
     idle_since: fields.idle_since ?? "",
     build_nudged: fields.build_nudged === "on",
     ...(Number(fields.build_done_seen) > 0 ? { build_done_seen: Number(fields.build_done_seen) } : {}),
+    ...(fields.hold ? { hold: fields.hold } : {}),
+    ...(fields.stuck_reason ? { stuck_reason: fields.stuck_reason } : {}),
+    ...(fields.setup_hold ? { setup_hold: fields.setup_hold } : {}),
     stall: fields.stall ?? "",
     head: fields.head ?? "",
     repo: fields.repo ?? "",

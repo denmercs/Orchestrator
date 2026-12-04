@@ -26,7 +26,9 @@ Most stuck QuickPress stories failed on the evidence, the setup or blind retries
   - every cited `unk_*` is recorded, and the Open unknowns count matches the ids listed;
   - every cited facts file exists;
   - every cited PNG is in `capture-viewports.json` with its real size;
-  - no unknown says a field was not written while a facts file stores a value for it.
+  - no unknown says a field was not written while a facts file stores a value for it;
+  - `unknowns.json` is present (`[]` when none), `capture-viewports.json` is present when PNGs are cited, and the Open unknowns row states its count, so no check passes because its file is missing;
+  - every file and key the spec's `## Pack must show` section lists is in the pack with a non-empty value, or named by an unknown. One line per item: `` - `front-render.html` `` or `` - `settings.json`: `_cssId`, `_cssClasses` ``. This replaces the hand-written pack spec per story.
   
   A failing pack goes back to the scout's builder with the list (`fix-list.md`) and counts as a failed round.
 - **Setup check.** `preflight:` in mission.md lists the URLs the seats need, comma separated (e.g. `http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version`). Before a build or test seat starts, each must answer below HTTP 500. If one doesn't:
@@ -35,7 +37,14 @@ Most stuck QuickPress stories failed on the evidence, the setup or blind retries
   - the hold clears itself once every URL answers.
   
   `preflight: off` in a slice's state.md skips it.
-- **No blind retries.** QA saves a failing browser check's error context and trace under `logs/`. The builder must write a `Diagnosis: <cause> (<logs/file>)` line in proof.md before changing code. If the same check (test file or `-g` title) fails again with no new Diagnosis line, the round counts as no progress, even when the error message differs.
+- **No blind retries.** QA saves a failing browser check's error context and trace under `logs/`. The builder must write a `Diagnosis: <cause> (<logs/file>)` line in proof.md before changing code. A Diagnosis line counts only when a file it cites exists in the slice folder or worktree. If the same check (test file or `-g` title) fails again with no new Diagnosis line, the round counts as no progress, even when the error message differs.
+- **Fails on base.** QA runs each failing check that already exists on `origin/main` once on a clean base checkout and ends its line with `base: fail` or `base: pass`. When every failing check also fails on base, the slice is held as `stuck_reason: fails-on-base`: no round is spent, the verdict is cleared, and `resolve: retry` runs QA again once the environment or the existing test is fixed.
+- **Build gate before QA** (`server/factory-build-gate.ts`). A finished build goes to QA only when these code checks pass; a failure keeps it in build with `fix-list.md`, tells the builder, and needs a new `build-done` (no round spent; on the loop's Implement path it is a restart in the round):
+  - `format_check:` in mission.md, a shell command run in the worktree, `{base}` filled with the merge base with `origin/main`. QuickPress: `cd quickpress-builder && npx biome check --changed --since={base} --no-errors-on-unmatched`. `format_check: off` in a slice's state.md skips it.
+  - While a slice ships its proven part (`ship_proven: on`), every test skip it adds must carry `TODO(<follow_up>)`, and may not skip a test that already exists on the base branch.
+- **Delta re-reviews.** A failed review saves its open findings (`review-last.md`) and the commit it reviewed (`reviewed_head`). The next reviewer re-checks those findings against `git diff <reviewed_head>..HEAD` and raises new blocking findings only on changed lines or a failed acceptance criterion.
+- **Digest.** `digest.md` lists `hold: stuck` slices under Needs you (with the reason) and `setup_hold` slices under Blocked.
+- **Telemetry.** Rows carry `mission` and `role`. A seat's come from its labels, and a manager's from `~/.orchestrator/factory-agents.json`, which the tick keeps current. Rows also carry the provider's token counts, so Cursor turns, which report no cost, can still be priced.
 - **Scout routing.** An REA scout (`kind: scout` in quickpress-rea) never runs the loop's Plan or Implement steps:
   - its builder seat captures evidence, and a new `build-done` line ends each round (bullets count);
   - a failed test, pack check or review sends it back to that builder with only the open items.
@@ -132,6 +141,7 @@ round_cap: 3
 respawn_cap: 2
 scout_review_cap: 2
 preflight: http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version
+format_check: cd quickpress-builder && npx biome check --changed --since={base} --no-errors-on-unmatched
 review_fail_cap: 2
 ```
 

@@ -58,6 +58,7 @@ import { REPLAY_START_FILE, REPLAY_START_POLL_MS, tickReplayStart } from "./serv
 import { LOOP_START_FILE, LOOP_START_POLL_MS, tickLoopStart } from "./server/loop-trigger";
 import { ORBIT_FILE, ORBIT_POLL_MS, tickOrbit } from "./server/orbit-trigger";
 import { FACTORY_TICK_FILE, FACTORY_TICK_POLL_MS, tickFactoryTickFile } from "./server/factory-tick-trigger";
+import { noteFactoryAgents } from "./server/factory-agents";
 import { join, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -809,6 +810,7 @@ export default function contribute(
   // What the factory tick drives slices with: loop steps, the worktree for a fresh slice, the manager steer and a message to a seat.
   const factoryPorts = (repo: string, paseo: NonNullable<typeof pipelinePaseo>): TickPaseo => ({
     agents: paseo.agents,
+    noteAgents: noteFactoryAgents,
     steps: {
       api: paseo,
       readPipeline: readLoopPipeline,

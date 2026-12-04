@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { readMarker, statusSection } from "../shared/story-method";
 import { factoryDir, sliceDir, writeSliceState } from "./factory-layout";
@@ -20,7 +20,7 @@ import { frontmatter, writeFrontmatter } from "./harness-layout";
 // supervisor may retry a `stalls` hold once (`resolved_by: supervisor`); the human may always retry (`resolve: retry`).
 
 export const STUCK_HOLD = "stuck";
-export type StuckReason = "rounds" | "stalls" | "needs-human" | "no-progress" | "human-capture";
+export type StuckReason = "rounds" | "stalls" | "needs-human" | "no-progress" | "human-capture" | "fails-on-base";
 export type StuckCaps = { rounds: number; respawns: number; scoutReviews: number };
 
 const DEFAULT_RESPAWN_CAP = 2;
@@ -122,9 +122,23 @@ export function sameChecks(previous: string[], current: string[]): boolean {
   return before.length > 0 && before.join("\n") === now.join("\n");
 }
 
-// `Diagnosis:` lines in proof.md (the builder's named cause, citing the evidence).
-export function diagnosisCount(proof: string): number {
-  return (proof.match(/^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?diagnosis(?:\*\*)?:/gim) ?? []).length;
+const DIAGNOSIS = /^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?diagnosis(?:\*\*)?:(.*)$/gim;
+const CITED_FILE = /[\w.\\/-]+\.[A-Za-z0-9]{1,6}\b/g;
+
+// `Diagnosis:` lines in proof.md (the builder's named cause, citing the evidence). With `exists`, a line counts only when
+// a file it cites (`logs/test-3.log`, `error-context.md`) exists, so a line with no evidence can't reset the blind-retry check.
+export function diagnosisCount(proof: string, exists?: (ref: string) => boolean): number {
+  let total = 0;
+  for (const match of proof.matchAll(DIAGNOSIS)) {
+    if (!exists || (match[1]?.match(CITED_FILE) ?? []).some((ref) => exists(ref))) total += 1;
+  }
+  return total;
+}
+
+// A file a slice's proof cites: under the slice folder or the worktree.
+export function sliceFileExists(root: string, slice: FactorySlice): (ref: string) => boolean {
+  const dirs = [sliceDir(root, slice.mission, slice.id), slice.state.worktree].filter(Boolean);
+  return (ref) => !isAbsolute(ref) && !ref.split(/[\\/]/).includes("..") && dirs.some((dir) => existsSync(join(dir, ref)));
 }
 
 // The open (unchecked) items under `## Review findings` in a worktree's `.harness/state.md`, one per line.
@@ -144,8 +158,9 @@ export function noteFailedRound(root: string, slice: FactorySlice, kind: "test" 
   const lastFile = join(sliceDir(root, slice.mission, slice.id), "fail-last.txt");
   const previous = failureLines(readText(lastFile));
   const current = failureLines(failure);
-  // A blind retry: the same browser or test check failed again and the round wrote no new `Diagnosis:` line naming the cause.
-  const diagnoses = diagnosisCount(readText(join(sliceDir(root, slice.mission, slice.id), "proof.md")));
+  // A blind retry: the same browser or test check failed again and the round wrote no new `Diagnosis:` line citing a file
+  // that exists (the saved error context, trace or log).
+  const diagnoses = diagnosisCount(readText(join(sliceDir(root, slice.mission, slice.id), "proof.md")), sliceFileExists(root, slice));
   const blindRetry = kind === "test" && sameChecks(previous, current) && diagnoses <= count(fields.diag_seen);
   const patch: Record<string, string | null> = {
     failed_rounds: String(count(fields.failed_rounds) + 1),
@@ -179,6 +194,23 @@ export async function humanCaptureGate(root: string, slice: FactorySlice, ports:
   const why = humanOnlyReason(root, slice);
   if (!why) return null;
   return applyStuck(root, slice, ports, "human-capture", `${why}, so no agent round runs until it is captured.`, new Date(), { capture_hold: "on" });
+}
+
+// QA ran each failing check on the base branch too (`base: fail` / `base: pass` at the end of its line). When every one
+// fails on base as well, the story's code is not the cause: the slice is held for the environment and no round is spent.
+export function failsOnBase(failing: string): boolean {
+  const lines = failing.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.length > 0 && lines.every((line) => /\bbase:\s*fail\b/i.test(line));
+}
+
+export async function failsOnBaseGate(
+  root: string,
+  slice: FactorySlice,
+  ports: Pick<TickPaseo, "steer" | "report">,
+  failing: string,
+): Promise<TickResult | null> {
+  if (!missionStuckCaps(root, slice.mission) || !failsOnBase(failing)) return null;
+  return applyStuck(root, slice, ports, "fails-on-base", `every failing check also fails on the base branch:\n${failing.trim()}`);
 }
 
 // Before the next round launches: over a cap, the slice stops instead. Null when it may go on.
@@ -294,6 +326,8 @@ const ADVICE: Record<StuckReason, string> = {
     "This round failed the same way as the last one, so another agent round would most likely repeat it. Default for a ship slice: ship the proven part (see Choices) and move the open list to a small follow-up slice.",
   "human-capture":
     "This behavior needs a person to perform it, so no agent round was spent. Perform it while the capture runs, save the evidence in the slice's evidence folder, then write `resolve: retry` and `run: on`. Agent rounds then go on from your capture.",
+  "fails-on-base":
+    "Every failing check also fails on the base branch, so the story's code is not what breaks it and no round was spent. Fix the environment or the existing test (or open a separate fix), then write `resolve: retry` and `run: on`.",
   rounds:
     "Three rounds did not get it over the line. Default for a ship slice: ship the proven part (see Choices) and move the open list to a small follow-up slice.",
 };
