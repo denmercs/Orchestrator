@@ -207,6 +207,8 @@ function writePassingPack(packDir: string, ev = "ev_" + "ab".repeat(32)) {
     JSON.stringify({ records: [{ evidence_id: ev, operation: "capture_browser_scenario" }] }),
     "utf8",
   );
+  writeFileSync(join(packDir, "unknowns.json"), "[]\n", "utf8");
+  writeFileSync(join(packDir, "capture-viewports.json"), JSON.stringify({ shots: [{ file: `screenshots/${shot}`, width: 1280, height: 900 }] }), "utf8");
 }
 
 function sliceFor(mission: string, id: string, extra: Partial<FactorySlice["state"]> = {}): FactorySlice {

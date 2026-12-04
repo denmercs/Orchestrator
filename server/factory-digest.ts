@@ -14,13 +14,20 @@ export function renderDigest(factory: Factory): string {
   const blocked: string[] = [];
   const blockedSlices = new Set<FactorySlice>();
   for (const { slice, mission } of slices) {
-    const cause = slice.state.ready === "blocked" ? "blocked" : heldBy(slice, mission);
+    const cause =
+      slice.state.ready === "blocked"
+        ? "blocked"
+        : slice.state.setup_hold
+          ? `waiting on its setup: ${slice.state.setup_hold}`
+          : heldBy(slice, mission);
     if (!cause) continue;
     blocked.push(line(slice, cause));
     blockedSlices.add(slice);
   }
   const waiting = new Set(mergeWatch(factory));
   const needsWhy = (slice: FactorySlice) => {
+    // A stuck slice waits on the supervisor or you (`resolve` in its state.md), whatever else it shows.
+    if (slice.state.hold === "stuck") return `stuck${slice.state.stuck_reason ? ` (${slice.state.stuck_reason})` : ""}: see stuck.md`;
     if (slice.state.ready === "review") return "review is clean";
     if (waiting.has(slice)) return `PR ${slice.state.pr} waits on your merge`;
     if (slice.state.steered === "plan") return "plan awaits your approval";

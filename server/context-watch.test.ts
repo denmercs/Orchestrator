@@ -1054,3 +1054,18 @@ test("a plan and an implement session at the same usage get their own step's lev
   assert.equal((await watch.live("p1"))?.reading.level, "red");
   assert.equal((await watch.live("i1"))?.reading.level, "ok");
 });
+
+test("onTurnEnded: a factory seat's row names its mission, role and slice; a manager's comes from the factory's list", async () => {
+  // Arrange: a labeled seat with no loop story, and an unlabeled manager the lookup knows
+  const seat = agent(10_000, { seat: "reviewer", "factory-mission": "m1", "factory-slice": "s1" });
+  const manager = { ...agent(20_000), tokens: { input: 900, cached: 100, output: 50 } };
+  const { port, rows } = fakePort({ a1: seat, a2: manager });
+  port.attribute = (id) => (id === "a2" ? { role: "manager", mission: "m1" } : null);
+  const watch = createContextWatch(port);
+  // Act
+  await watch.onTurnEnded(turn("a1"));
+  await watch.onTurnEnded(turn("a2"));
+  // Assert: the seat from its labels, the manager from the lookup, with its tokens
+  assert.deepEqual([rows[0]?.story, rows[0]?.mission, rows[0]?.role], ["s1", "m1", "reviewer"]);
+  assert.deepEqual([rows[1]?.story, rows[1]?.mission, rows[1]?.role, rows[1]?.tokens], [null, "m1", "manager", { input: 900, cached: 100, output: 50 }]);
+});

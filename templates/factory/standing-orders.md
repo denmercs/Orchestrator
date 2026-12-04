@@ -11,6 +11,7 @@ round_cap: 3
 respawn_cap: 2
 scout_review_cap: 2
 preflight: http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version
+format_check: cd quickpress-builder && npx biome check --changed --since={base} --no-errors-on-unmatched
 review_fail_cap: 2
 ```
 

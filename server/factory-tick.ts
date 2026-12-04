@@ -23,6 +23,7 @@ import { answerSeatPrompts, type PromptAnswer, type SeatPrompt } from "./factory
 import { factoryDir, factoryTick, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import {
   FIX_LIST,
+  deltaReviewLines,
   REFOCUS,
   STALL_MINUTES,
   TEST_DONE,
@@ -113,6 +114,10 @@ export type TickPaseo = {
   probe?: (url: string) => Promise<string | null>;
   // The local full browser suite runner (start, status posting, ready); defaults to a detached process and `gh`.
   e2e?: import("./factory-e2e").E2ePorts;
+  // Records the factory's manager agents for telemetry (the plugin passes `noteFactoryAgents`); nothing when absent.
+  noteAgents?: (root: string) => void;
+  // The build gate before QA (`buildGateProblems` when absent): every problem, empty when the build may go to QA.
+  buildGate?: (root: string, slice: FactorySlice) => Promise<string[]>;
   agents: {
     ref(id: string): {
       refresh(): Promise<{
@@ -151,6 +156,7 @@ export const isDead = (session: { status?: string; archivedAt?: string | null } 
 const qaLines = () => [
   "Run the checks the spec names, and no others. Write what you ran and what it showed in `proof.md` in the slice folder.",
   `Then set \`## Status\` in \`.harness/state.md\` in the worktree to \`${TEST_DONE}\` when every check passes. If any fails, set it to \`${TEST_FAILED}\` and put one failing check per line below it, with what you saw. Do not fix the code.`,
+  "For each failing check that already exists on the base branch (origin/main), run it once on a clean checkout of the base (`git worktree add <temp folder> origin/main`, never your working tree) and end its failing line with `base: fail` or `base: pass`. When every failing check also fails on base, the plugin holds the slice for its setup instead of spending a round.",
 ];
 
 // A scout sent back to build by a failed test, pack check or review gets what is still open (`fix-list.md` in its slice
@@ -189,6 +195,7 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
       ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
       : []),
     ...(seat === "qa" ? qaLines() : []),
+    ...(seat === "reviewer" ? deltaReviewLines(home) : []),
     ...(seat === "builder" ? fixListLines(home) : []),
     ...quickpressSeatLines(slice, seat, fullAtShip(home)),
     ...shipProvenLines(existsSync(join(home, "state.md")) ? readFileSync(join(home, "state.md"), "utf8") : "", seat, fullAtShip(home)),
@@ -206,6 +213,11 @@ export async function runFactoryTick(root: string, ports: TickPaseo): Promise<Ti
   if (running) return { kind: "idle" };
   running = true;
   try {
+    // Telemetry attributes the managers' turns from this list; a failure to write it never stops the tick.
+    try {
+      ports.noteAgents?.(root);
+    } catch {
+    }
     return await pass(root, ports);
   } finally {
     running = false;

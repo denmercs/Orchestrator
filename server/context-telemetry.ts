@@ -74,7 +74,19 @@ export type TelemetryRow = {
   // On `turn` and `turn.stopped` rows: this turn's cost, `costUsd` minus the session's `costUsd` at its previous
   // turn end. null when the cost is unknown or the watch first saw the session mid-way. Sum this, never `costUsd`.
   turnCostUsd?: number | null;
+  // Which factory mission and role the session works for: its `factory-mission` / `seat` labels, else the factory's
+  // own list of manager agents (`factory-agents.json`). null when it is not a factory session.
+  mission?: string | null;
+  role?: string | null;
+  // The session's cumulative token counts as the provider reports them, so a provider that reports no cost (Cursor)
+  // can still be priced later. null when the provider reports none.
+  tokens?: { input: number | null; cached: number | null; output: number | null } | null;
 };
+
+// The factory's own agents that carry no seat labels (its managers), by agent id. The factory tick writes it; the
+// context watch reads it to attribute those sessions' turns.
+export const FACTORY_AGENTS_FILE = join(homedir(), ".orchestrator", "factory-agents.json");
+export type FactoryAgentRole = { role: string; mission: string | null };
 
 // Appends go through one chain so concurrent turn ends never interleave a line.
 let writes: Promise<void> = Promise.resolve();

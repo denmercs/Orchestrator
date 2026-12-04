@@ -7,8 +7,8 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
-import { buildDoneCount, buildDoneSignal, DIAGNOSIS_LINE } from "./factory-phases";
-import { diagnosisCount, failingChecks, noteFailedRound, roundCapGate, sameChecks } from "./factory-stuck-cap";
+import { buildDoneCount, buildDoneSignal, deltaReviewLines, DIAGNOSIS_LINE } from "./factory-phases";
+import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGate, sameChecks } from "./factory-stuck-cap";
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { checkReaEvidencePack, consistencyProblems } from "./quickpress-rea-pack-check";
@@ -269,9 +269,17 @@ test("the same browser check failing again with no new Diagnosis line is no prog
 
   const diagnosed = factory({ kind: "ship" });
   noteFailedRound(diagnosed.root, slice(diagnosed), "test", 'Playwright `-g "Group position"` fail — root never attached');
+  put(join(diagnosed.dir, "logs", "error-context-2.md"), "locator waited for .is-position-sticky\n");
   put(join(diagnosed.dir, "proof.md"), "Diagnosis: theme.json does not enable sticky, so core never adds the class (logs/error-context-2.md)\n");
   noteFailedRound(diagnosed.root, slice(diagnosed), "test", 'Playwright `-g "Group position"` fail — sticky surface not visible');
   assert.equal(await roundCapGate(diagnosed.root, slice(diagnosed), {}), null, "a new diagnosis earns the next round");
+
+  // A Diagnosis line whose cited file doesn't exist is no evidence: still a blind retry.
+  const unproven = factory({ kind: "ship" });
+  noteFailedRound(unproven.root, slice(unproven), "test", 'Playwright `-g "Group position"` fail — root never attached');
+  put(join(unproven.dir, "proof.md"), "Diagnosis: probably a timing issue (logs/error-context-9.md)\n");
+  noteFailedRound(unproven.root, slice(unproven), "test", 'Playwright `-g "Group position"` fail — sticky surface not visible');
+  assert.equal((await roundCapGate(unproven.root, slice(unproven), {}))?.kind, "waiting", "a diagnosis citing no real file earns nothing");
 });
 
 test("failing checks are read from spec files and -g titles; diagnosis lines are counted", () => {
@@ -281,4 +289,67 @@ test("failing checks are read from spec files and -g titles; diagnosis lines are
   assert.equal(sameChecks(["no checks named here"], ["no checks named here either"]), false);
   assert.equal(diagnosisCount("- Diagnosis: x\n**Diagnosis:** y\nno diagnosis here\n"), 2);
   assert.match(DIAGNOSIS_LINE, /Diagnosis:/);
+});
+
+test("a pack must carry the files its checks read and state its open unknowns count", () => {
+  // Arrange: one pack missing unknowns.json, one missing capture-viewports.json, one with no count on the row
+  const noUnknowns = pack();
+  rmSync(join(noUnknowns, "unknowns.json"));
+  const noViewports = pack();
+  rmSync(join(noViewports, "capture-viewports.json"));
+  const noCount = pack({ contractText: contract({ open: `\`${UNK}\`` }) });
+  // Act + Assert
+  assert.match(checkReaEvidencePack({ packDir: noUnknowns }).reasons.join("\n"), /missing unknowns\.json/);
+  assert.match(checkReaEvidencePack({ packDir: noViewports }).reasons.join("\n"), /no capture-viewports\.json/);
+  assert.match(checkReaEvidencePack({ packDir: noCount }).reasons.join("\n"), /Open unknowns row states no count/);
+});
+
+test("the spec's Pack must show is checked for every story: files present, keys filled or named by an unknown", () => {
+  // Arrange: a pack whose settings store _cssId but no _cssClasses, and a spec that asks for both plus a front render
+  const dir = pack({ stored: "anchor" });
+  const spec = (extra = "") =>
+    ["# Scout", "", "## Pack must show", "", "- `settings-after.json`: `_cssId`, `_cssClasses`", "- `front-render.html`", extra, "", "## Notes", "- `not-a-pack-item.json`"].join("\n");
+  // Act
+  const missing = checkReaEvidencePack({ packDir: dir, specText: spec() }).reasons.join("\n");
+  put(join(dir, "front-render.html"), "<div id=anchor></div>");
+  put(join(dir, "unknowns.json"), JSON.stringify([{ unknown_id: UNK, question: "QuickPress panel geometry was not measured; the reference never stores _cssClasses for a container." }]));
+  const answered = checkReaEvidencePack({ packDir: dir, specText: spec() });
+  // Assert: the gaps are named; once captured or named by an unknown, the pack passes; other sections are not read
+  assert.match(missing, /settings-after\.json has no non-empty _cssClasses/);
+  assert.match(missing, /lists front-render\.html, but it is not in the pack/);
+  assert.doesNotMatch(missing, /_cssId|not-a-pack-item/);
+  assert.equal(answered.ok, true, answered.reasons.join("\n"));
+});
+
+test("a failed review saves its findings, and the next reviewer re-checks them and reviews only what changed", async () => {
+  // Arrange: a review that failed with one open finding
+  const { root, worktree, dir } = factory({ phase: "review", state: "agent: rv1", proof: "build-done\n", story: "id: s1\nstep: review\nround: 1" });
+  put(join(worktree, ".harness", "state.md"), "# S\n\n## Review findings\n- [ ] blocking: contract.md:26 — CSS ID save contradicts the facts file\n\n## Status\nreview-failed\n");
+  const { paseo } = ports({ rv1: { status: "idle", attentionReason: "finished" } });
+  assert.deepEqual(deltaReviewLines(dir), [], "a first review gets no delta lines");
+  // Act
+  await runFactoryTick(root, paseo);
+  // Assert: the findings are kept and the next reviewer is told to re-check them and stay on the changes
+  assert.match(readFileSync(join(dir, "review-last.md"), "utf8"), /CSS ID save contradicts/);
+  const lines = deltaReviewLines(dir).join("\n");
+  assert.match(lines, /re-review[\s\S]*CSS ID save contradicts/);
+  assert.match(lines, /new blocking finding only for lines changed since that review/);
+});
+
+test("when every failing check also fails on the base branch, the slice is held for its setup and no round is spent", async () => {
+  // Arrange: QA failed one check and found it failing on base too
+  const { root, worktree, stateFile } = factory({ kind: "ship", phase: "test", state: "agent: qa1", proof: "build-done\n", story: "id: s1\nstep: implement\nround: 1" });
+  put(join(worktree, ".harness", "state.md"), '# S\n\n## Status\ntest-failed\ne2e/panel.spec.ts -g "Group position" times out base: fail\n');
+  const { paseo } = ports({ qa1: { status: "idle", attentionReason: "finished" } });
+  // Act
+  await runFactoryTick(root, paseo);
+  // Assert: held as fails-on-base, no failed round, and the verdict cleared so a retry runs QA again
+  const state = fields(stateFile);
+  assert.equal(state.hold, "stuck");
+  assert.equal(state.stuck_reason, "fails-on-base");
+  assert.equal(state.failed_rounds, undefined);
+  assert.doesNotMatch(readFileSync(join(worktree, ".harness", "state.md"), "utf8"), /test-failed/);
+  // A check that passes on base is the story's: that is a normal failed round.
+  assert.equal(failsOnBase('e2e/a.spec.ts fails base: fail\ne2e/b.spec.ts fails base: pass'), false);
+  assert.equal(failsOnBase("e2e/a.spec.ts fails"), false);
 });

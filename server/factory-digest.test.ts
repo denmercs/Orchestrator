@@ -128,3 +128,19 @@ test("unchanged content is not rewritten, changed content is", () => {
   writeDigest(root);
   assert.match(readFileSync(file, "utf8"), /review is clean/);
 });
+
+test("a stuck slice needs you, with its reason, and is not listed as Running", () => {
+  // Arrange + Act: a slice the round cap stopped, still at run: on
+  const text = digestOf(setup({ s1: "phase: test\nrun: on\nhold: stuck\nstuck_reason: rounds" }));
+  // Assert: under Needs you with the reason; not running
+  assert.match(text, /## Needs you\n- m1\/s1: phase test, stuck \(rounds\): see stuck\.md\n/);
+  assert.match(text, /## Running\n\(none\)/);
+});
+
+test("a slice waiting on its setup sits under Blocked with what did not answer", () => {
+  // Arrange + Act: the setup check failed for a runnable slice
+  const text = digestOf(setup({ s1: "phase: build\nrun: on\nsetup_hold: http://127.0.0.1:9444/json/version: no answer in 5s" }));
+  // Assert: Blocked names the URL; Running is empty
+  assert.match(text, /## Blocked\n- m1\/s1: phase build, waiting on its setup: http:\/\/127\.0\.0\.1:9444\/json\/version: no answer in 5s\n/);
+  assert.match(text, /## Running\n\(none\)/);
+});
