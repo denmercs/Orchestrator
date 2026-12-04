@@ -141,6 +141,8 @@ import {
   upsertOrchestrationStandupNote,
 } from "./shared/orchestration";
 import { agentRunnerSettings } from "./shared/agent-runner";
+import { dismissSlackItem, getSlackDrawer, refreshSlackDrawer } from "./shared/slack-drawer";
+import { type Notify, type SlackDrawerDeps, SlackDrawerPoller } from "./server/slack-drawer-poller";
 import {
   budgetSettings,
   dashboardSettings,
@@ -195,6 +197,8 @@ export default function contribute(
     sultiHome?: string;
     // The Voice event hub's timer (tests shorten the 20 s long poll).
     hubPorts?: HubPorts;
+    // The Slack drawer's CLI runner and key file (tests stand in for `claude` and ~/.orchestrator).
+    slackDrawer?: SlackDrawerDeps;
   } = {},
 ) {
   // Paseo 0.11.0+ only; on an older host Kiro stays "unavailable" in the stats strip.
@@ -433,6 +437,13 @@ export default function contribute(
       });
     return { run, rounds: corpus.length, costCap, runDir };
   };
+  // Slack drawer: polling starts on the first request, so it costs nothing until the drawer is opened.
+  // Host notifications arrived in Paseo 0.19; older hosts simply get none.
+  const hostNotify = (server as { notifications?: Notify }).notifications;
+  const slackDrawer = new SlackDrawerPoller({ notify: hostNotify, ...deps.slackDrawer });
+  server.handle(getSlackDrawer, async () => (await slackDrawer.ensureStarted(), slackDrawer.digest()));
+  server.handle(refreshSlackDrawer, async () => (await slackDrawer.ensureStarted(), slackDrawer.refresh()));
+  server.handle(dismissSlackItem, async ({ key }) => (await slackDrawer.ensureStarted(), slackDrawer.dismiss(key)));
   server.handle(startMemoryReplay, (input, { paseo }) => startReplay(input, paseo));
   const transcribe = createTranscriber(realTranscribePorts());
   server.handle(transcribeVoice, (input) => transcribe(input));
@@ -1004,6 +1015,7 @@ export default function contribute(
     clearInterval(loopStartTimer);
     clearInterval(orbitTimer);
     clearInterval(factoryTickTimer);
+    slackDrawer.stop();
     voiceResume.stop();
     speakerPorts.stop();
     void voiceInterpretService.stop().catch((error) => console.warn("orchestrator: voice helper stop failed", error));
