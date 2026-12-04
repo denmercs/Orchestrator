@@ -203,7 +203,7 @@ export function acceptanceProblems(packDir: string, specText: string): string[] 
 }
 
 // The pack agreeing with itself: what the Grok pack review kept sending back, caught here in seconds instead of a review round.
-// - every sign-off check marked pass cites evidence (an `ev_` id);
+// - every sign-off check marked pass cites evidence (an `ev_` id) and no unknown still on the Open unknowns row;
 // - every cited `unk_` id is a recorded unknown, and the "Open unknowns" count matches the ids on that row;
 // - every cited facts file (`*.json`) exists in the pack;
 // - every cited screenshot's real size matches `capture-viewports.json`, when the pack has one;
@@ -211,9 +211,14 @@ export function acceptanceProblems(packDir: string, specText: string): string[] 
 export function consistencyProblems(packDir: string, contract: string, signed = contract): string[] {
   const reasons: string[] = [];
   const rows = signed.split(/\r?\n/);
+  const openIds = new Set(rows.find((line) => /open unknowns/i.test(line) && /\|/.test(line))?.match(UNK_RE) ?? []);
   for (const check of ["A1", "B1", "C1", "D1"]) {
     const row = rows.find((line) => new RegExp(`\\b${check}\\b`).test(line) && /\|\s*pass\s*\|/i.test(line));
     if (row && !EV_RE_ONE.test(row)) reasons.push(`sign-off ${check} is marked pass but cites no ev_* evidence; cite it or mark it unknown with an unk_* id`);
+    const stillOpen = [...new Set(row?.match(UNK_RE) ?? [])].filter((id) => openIds.has(id));
+    if (stillOpen.length) {
+      reasons.push(`sign-off ${check} is marked pass but cites ${stillOpen.join(", ")}, still listed as open; mark it unknown until that is captured, or close the unknown`);
+    }
   }
 
   const recorded = recordedUnknownIds(packDir);
