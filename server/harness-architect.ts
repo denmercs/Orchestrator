@@ -7,6 +7,7 @@ import { ARCHITECTURE_METHOD } from "./architecture-method";
 import { refreshPlanFromJira, syncPlanFromStories } from "./plan-status";
 import { withMcpScope } from "./mcp-scope";
 import { PHASE_FILE, epicDirFor, frontmatter, initiativeTitle, initiativeTracker, initiativesDir } from "./harness-layout";
+import { createAgentInFolder } from "../shared/folder-agent";
 
 // The plugin's own architecture step. Creating a phase starts one agent in the repo that
 // explores the code, writes the phase's architecture.md and a story file per stage, then
@@ -91,10 +92,9 @@ export async function startPhaseArchitect(
     const tracker = initiativeTracker(initiativeDir);
     // Only an initiative that publishes to Jira needs a Jira server; nothing else needs MCP.
     const agent = await withMcpScope(root, tracker === "jira" ? "jira" : "none", () =>
-      paseo.agents.create({
+      createAgentInFolder(paseo, root, {
         title: `${ARCHITECT_MARK} ${phase} architecture — ${title}`.slice(0, 60),
         config: agentConfig,
-        cwd: root,
         prompt: architectPrompt({
           epicPath,
           initiativePath: relative(root, initiativeDir).split(sep).join("/"),
