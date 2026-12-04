@@ -12,7 +12,7 @@ import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGa
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { checkReaEvidencePack, consistencyProblems } from "./quickpress-rea-pack-check";
-import { FORMAT_LINE, PACK_RULES_LINE, isReaScout } from "./quickpress-rea-factory";
+import { FORMAT_LINE, PACK_GUARD_LINE, PACK_RULES_LINE, isReaScout } from "./quickpress-rea-factory";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -170,6 +170,10 @@ test("an REA scout in build gets the capture builder seat, never the loop's Plan
   assert.match(created[0]!.prompt, /You are the builder seat/);
   assert.ok(created[0]!.prompt.includes(FORMAT_LINE), "builder formats before build-done");
   assert.ok(created[0]!.prompt.includes(PACK_RULES_LINE), "scout builder knows the pack rules");
+  assert.ok(created[0]!.prompt.includes(PACK_GUARD_LINE), "scout builder knows its pack guard spec must fail without the evidence");
+  assert.match(PACK_GUARD_LINE, /fail when a cited evidence file is removed/);
+  assert.match(PACK_GUARD_LINE, /`unknown`.*`unk_\*`/);
+  assert.match(PACK_GUARD_LINE, /reading the value back/);
 });
 
 test("a scout whose pack disagrees with itself goes back to its builder with the fix list, not to review", async () => {
