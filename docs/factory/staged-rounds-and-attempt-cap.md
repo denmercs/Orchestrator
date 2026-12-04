@@ -13,6 +13,8 @@ When a ship slice stops for `rounds` or `no-progress`, the manager ships what is
    - the reviewer accepts those skips, rejects any other skipped test, and checks the PR does not close the ticket.
 3. The slice then ships as usual: the plugin opens the PR and watches CI, and the manager merges once everything is green (`gh pr merge --merge --match-head-commit`), unless the slice has `hold: no-pr`.
 
+The skipped tests are tracked until the follow-up lands. When the PR merges, the nudger sends the Grok bot one summary: the PR, each skipped `TODO(<follow-up>)` test, and the follow-up's status. While any follow-up is open, it sends a daily skip-debt list. A follow-up that hasn't moved for 3 days (`followUpStaleDays`) raises a `followup-stale` alert.
+
 Guards: a test that passes on the base branch and now fails is a regression and is never skipped (the slice blocks instead). Ship-proven is used once per slice and never on a follow-up, so follow-ups can't chain; a follow-up that gets stuck goes to Den. Scouts don't open PRs: close a stuck scout with its proven pack and record the rest as unknowns or a follow-up scout.
 
 ## Staged rounds

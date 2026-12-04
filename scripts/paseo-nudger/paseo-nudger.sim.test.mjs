@@ -329,6 +329,82 @@ test("supervisor webhook: an id with no webhook is not a supervisor yet, so aler
   cleanup(w);
 });
 
+// A product repo with one test skipped for the follow-up `s-e2e`, and mission.md pointing at it.
+function productRepo(w) {
+  const repo = join(w.root, "product");
+  mkdirSync(join(repo, "tests"), { recursive: true });
+  writeFileSync(join(repo, "tests", "sticky.spec.js"), "test('a', () => {});\ntest.skip('sticky header', () => {}); // TODO(s-e2e) group position\n");
+  const git = (...a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8" });
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=sim", "-c", "user.email=sim@example.invalid", "commit", "-qm", "init");
+  const missionDir = join(w.root, ".harness", "factory", "missions", "m1");
+  mkdirSync(missionDir, { recursive: true });
+  writeFileSync(join(missionDir, "mission.md"), "---\nrepo: " + repo.replace(/\\/g, "/") + "\n---\n");
+  return repo;
+}
+
+test("ship-proven merge summary: one message with the PR, the skipped test and the follow-up", () => {
+  const w = world();
+  productRepo(w);
+  slice(w, "s", { kind: "ship", phase: "done", run: "off", ship_proven_used: "on", follow_up: "s-e2e", pr: "41", merged: "2026-12-03T10:00:00Z" }, 5);
+  slice(w, "s-e2e", { kind: "ship", phase: "spec", run: "off", follow_up_of: "s", depends: "scout" }, 5);
+  const r = run(w);
+  const msg = r.alerts.find((a) => a.kind === "ship-proven-merged");
+  assert.ok(msg, r.out);
+  assert.match(msg.message, /PR #41/);
+  assert.match(msg.message, /tests\/sticky\.spec\.js:2/);
+  assert.match(msg.message, /Follow-up s-e2e: open, phase spec/);
+  note("ship-proven merged", "ship-proven slice merged with one TODO(s-e2e) skip", !!msg, true);
+  const again = run(w);
+  assert.equal(again.alerts.filter((a) => a.kind === "ship-proven-merged").length, 1, "sent once only");
+  cleanup(w);
+});
+
+test("skip debt: a daily digest lists open follow-ups and their skipped tests; a done follow-up drops out", () => {
+  const w = world();
+  productRepo(w);
+  slice(w, "s-e2e", { kind: "ship", phase: "build", run: "on", follow_up_of: "s" }, 5);
+  const r = run(w);
+  const digest = r.alerts.find((a) => a.kind === "skip-debt");
+  assert.ok(digest, r.out);
+  assert.match(digest.message, /1 skipped test\(s\) across 1 open follow-up/);
+  assert.match(digest.message, /m1\/s-e2e \(for s, phase build/);
+  assert.equal(run(w).alerts.filter((a) => a.kind === "skip-debt").length, 1, "once a day");
+  assert.ok(!kinds(r).includes("followup-stale"), "fresh follow-up is not stale");
+  cleanup(w);
+
+  const done = world();
+  productRepo(done);
+  slice(done, "s-e2e", { kind: "ship", phase: "done", run: "off", follow_up_of: "s", merged: "2026-12-03T10:00:00Z" }, 5);
+  assert.ok(!kinds(run(done)).includes("skip-debt"));
+  cleanup(done);
+});
+
+test("followup-stale: a follow-up untouched for more than 3 days alerts once", () => {
+  const w = world();
+  productRepo(w);
+  slice(w, "s-e2e", { kind: "ship", phase: "spec", run: "off", follow_up_of: "s" }, 4 * 24 * 60);
+  const r = run(w);
+  const stale = r.alerts.find((a) => a.kind === "followup-stale");
+  assert.ok(stale, r.out);
+  assert.match(stale.message, /has not moved for 4 days/);
+  note("followup-stale", "follow-up untouched 4 days", !!stale, true);
+  assert.equal(run(w).alerts.filter((a) => a.kind === "followup-stale").length, 1, "alerts once");
+  cleanup(w);
+});
+
+test("skip-debt alerts reach the Grok bot, not Den's phone", () => {
+  const w = world({ supervisor: { name: "Grok bot", id: "bot-app-1", webhook: "https://example.invalid/hook" } });
+  productRepo(w);
+  slice(w, "s-e2e", { kind: "ship", phase: "spec", run: "off", follow_up_of: "s" }, 4 * 24 * 60);
+  const r = run(w);
+  assert.match(r.out, /SIMULATED supervisor send.*"kind":"skip-debt"/);
+  assert.match(r.out, /SIMULATED supervisor send.*"kind":"followup-stale"/);
+  assert.doesNotMatch(r.out, /SIMULATED outbound send.*"kind":"(skip-debt|followup-stale)"/);
+  cleanup(w);
+});
+
 test.after(() => {
   console.log("\nPROOF TABLE (detector | simulated stall | alert produced | expected)");
   for (const p of proof) console.log("  " + p.detector.padEnd(34) + " | " + p.stall.padEnd(62) + " | " + p["alert produced"].padEnd(3) + " | " + p.expected);

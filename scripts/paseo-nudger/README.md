@@ -59,6 +59,16 @@ With a supervisor present, every alert is POSTed to its webhook as JSON (`source
 
 A `hold: stuck` slice that the manager turns back on is switched off again and its seats stopped, unless it carries `resolve: retry` (the plugin decides whether that retry is allowed). With `round_cap` in a mission's frontmatter, the raw `attempt` cap is skipped for that mission.
 
+### Ship-proven follow-ups and skip debt
+
+A stuck story that ships its proven part leaves skipped tests behind, each tagged `TODO(<follow-up slice id>)`. The nudger keeps them from being forgotten. It finds them with `git grep` on the default branch (`origin/HEAD`, else `HEAD`) of the mission's `repo:` from `mission.md`.
+
+- `ship-proven-merged`: once, when a slice with `ship_proven_used: on` gets `merged`. The message names the PR, the skipped tests and the follow-up slice with its status.
+- `skip-debt`: once a day while any follow-up (a slice with `follow_up_of`) is open. The message lists each open follow-up and its skipped tests.
+- `followup-stale`: an open follow-up whose `state.md` has not changed for `followUpStaleDays` (default 3). It alerts once until the slice moves again.
+
+All three go through the normal alert path: to the Grok bot when one is configured, otherwise to Den. State is kept in `logDir/followups.json`.
+
 Outbound delivery (first existing value, never invent an endpoint):
 
 - `botWebhook` — POST the alert JSON (on the Mac, QuickPress alerts used the Quick Builder webhook)

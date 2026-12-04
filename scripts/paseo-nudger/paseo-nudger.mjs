@@ -83,6 +83,8 @@ let OUTBOUND_DEDUPE_MS = 30 * 60 * 1000;
 let SUPERVISOR = null;
 let SUPERVISOR_ESCALATE_MS = 30 * 60 * 1000;
 let SUPERVISOR_STATE = "";
+let FOLLOWUP_STATE = "";
+let FOLLOWUP_STALE_MS = 3 * 24 * 60 * 60 * 1000;
 // Webhook: assumed reachable until a send fails. Paseo: set each tick from `paseo ls` (closed is fine; a send wakes it).
 let SUPERVISOR_PRESENT = false;
 // With a live supervisor, only these go straight to Den's phone too: the watcher itself failing, a missing manager or
@@ -206,6 +208,8 @@ function applyConfig() {
   OUTBOUND_ALERT_STATE = join(LOG_DIR, "outbound-alerts.json");
   SEAT_SEEN_STATE = join(LOG_DIR, "seat-seen.json");
   SUPERVISOR_STATE = join(LOG_DIR, "supervisor-stuck.json");
+  FOLLOWUP_STATE = join(LOG_DIR, "followups.json");
+  FOLLOWUP_STALE_MS = (Number.parseFloat(fileCfg.followUpStaleDays ?? repoMgr.followUpStaleDays) > 0 ? Number.parseFloat(fileCfg.followUpStaleDays ?? repoMgr.followUpStaleDays) : 3) * 24 * 60 * 60 * 1000;
   const sup = { ...(repoMgr.supervisor || {}), ...(fileCfg.supervisor || {}) };
   SUPERVISOR = sup.webhook ? { ...sup, via: "webhook" } : sup.paseoAgent ? { ...sup, via: "paseo" } : null;
   SUPERVISOR_ESCALATE_MS = mins(sup.escalateMinutes, 30);
@@ -397,6 +401,83 @@ function superviseStuck(agents) {
   // A plain dry run sends nothing, so it records nothing either.
   if (dryRun && !simulate) return;
   try { writeFileSync(SUPERVISOR_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
+}
+
+// The product repo a mission works in (`repo:` in mission.md), or "" when unset or missing.
+function missionRepo(factoryHome, missionId) {
+  try {
+    const repo = expandHome(parseSliceFrontmatter(join(factoryHome, ".harness", "factory", "missions", missionId, "mission.md")).fields.repo || "");
+    return repo && existsSync(repo) ? repo : "";
+  } catch { return ""; }
+}
+
+// Tests a ship-proven PR skipped for a follow-up: every `TODO(<follow-up>)` on the repo's default branch, as "file:line".
+const fetchedRepos = new Set();
+function skippedTests(repo, followUp) {
+  if (!repo || !followUp) return [];
+  const git = (a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  if (!simulate && !fetchedRepos.has(repo)) { fetchedRepos.add(repo); git(["fetch", "-q", "origin"]); }
+  const ref = git(["rev-parse", "--verify", "-q", "origin/HEAD"]).status === 0 ? "origin/HEAD" : "HEAD";
+  const r = git(["grep", "-n", "-F", "TODO(" + followUp + ")", ref, "--"]);
+  if (r.status !== 0) return [];
+  return String(r.stdout || "").split(/\r?\n/).filter(Boolean).map((l) => {
+    const rest = l.startsWith(ref + ":") ? l.slice(ref.length + 1) : l;
+    const [file, line] = rest.split(":");
+    return file + ":" + line;
+  });
+}
+
+function loadFollowUpState() {
+  try { return { digestAt: 0, merged: {}, stale: {}, ...JSON.parse(readFileSync(FOLLOWUP_STATE, "utf8")) }; } catch { return { digestAt: 0, merged: {}, stale: {} }; }
+}
+
+const followUpOpen = (f) => !f.merged && f.phase !== "done";
+
+// Ship-proven bookkeeping, so skipped tests don't become forgotten debt:
+// - merge summary: once per ship-proven slice when it merges (PR, skipped tests, follow-up and its status);
+// - skip-debt digest: once a day, every open follow-up with its skipped tests;
+// - followup-stale: an open follow-up whose state.md has not changed for followUpStaleDays (3).
+// All go through alertBot, so they reach the Grok bot (or Den without one).
+function trackShipProven() {
+  const factoryHome = loadConfig().factoryHome;
+  const st = loadFollowUpState();
+  const now = Date.now();
+  const debt = [];
+  for (const missionId of listCapMissions(factoryHome)) {
+    const slices = readMissionSlices(factoryHome, missionId);
+    const byId = new Map(slices.map((s) => [s.id, s]));
+    let repo;
+    const repoOf = () => (repo ??= missionRepo(factoryHome, missionId));
+    for (const sl of slices) {
+      const f = sl.fields;
+      if (f.ship_proven_used === "on" && f.merged && f.follow_up) {
+        const key = missionId + "/" + sl.id + "@" + f.merged;
+        if (!st.merged[key]) {
+          const fu = byId.get(f.follow_up);
+          const skips = skippedTests(repoOf(), f.follow_up);
+          const fuStatus = fu ? (followUpOpen(fu.fields) ? "open, phase " + (fu.fields.phase || "?") + ", run " + (fu.fields.run || "off") : "done") : "missing";
+          alertBot("ship-proven-merged", missionId + "/" + sl.id + " shipped the proven part" + (f.pr ? " in PR " + (/^\d+$/.test(f.pr) ? "#" : "") + f.pr : "") + ". Skipped tests (TODO(" + f.follow_up + ")): " + (skips.length ? skips.join(", ") : "none found") + ". Follow-up " + f.follow_up + ": " + fuStatus + ".", { mission: missionId, slice: sl.id, dedupeKey: "ship-proven-merged|" + key });
+          st.merged[key] = now;
+        }
+      }
+      if (f.follow_up_of && followUpOpen(f)) {
+        debt.push({ missionId, sl, skips: skippedTests(repoOf(), sl.id) });
+        const key = missionId + "/" + sl.id + "@" + Math.round(sl.mtimeMs);
+        if (now - sl.mtimeMs >= FOLLOWUP_STALE_MS && !st.stale[key]) {
+          alertBot("followup-stale", "Follow-up " + missionId + "/" + sl.id + " (for " + f.follow_up_of + ") has not moved for " + Math.floor((now - sl.mtimeMs) / 86_400_000) + " days; its skipped tests are still in the product. Run it, or decide to drop them.", { mission: missionId, slice: sl.id, dedupeKey: "followup-stale|" + key });
+          st.stale[key] = now;
+        }
+      }
+    }
+  }
+  if (debt.length && now - (st.digestAt || 0) >= 24 * 60 * 60 * 1000) {
+    const lines = debt.map((d) => d.missionId + "/" + d.sl.id + " (for " + d.sl.fields.follow_up_of + ", phase " + (d.sl.fields.phase || "?") + ", run " + (d.sl.fields.run || "off") + "): " + d.skips.length + " skipped" + (d.skips.length ? " - " + d.skips.join(", ") : ""));
+    const total = debt.reduce((n, d) => n + d.skips.length, 0);
+    alertBot("skip-debt", "Skip debt: " + total + " skipped test(s) across " + debt.length + " open follow-up(s).\n" + lines.join("\n"), { dedupeKey: "skip-debt|" + new Date(now).toISOString().slice(0, 10) });
+    st.digestAt = now;
+  }
+  if (dryRun && !simulate) return;
+  try { writeFileSync(FOLLOWUP_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
 }
 
 function notify(title, body) {
@@ -1041,6 +1122,7 @@ async function tick() {
   if (!Array.isArray(agents)) agents = [];
 
   superviseStuck(agents);
+  trackShipProven();
   enforceAttemptCap(agents);
   enforceStalls(agents);
   enforceFinishedIdle(agents);
