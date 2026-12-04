@@ -14,12 +14,12 @@ export type BodyState =
   | { kind: "loading" }
   | { kind: "error"; text: string }
   | { kind: "empty"; text: string }
-  | { kind: "messages"; messages: PanelMessage[] };
+  | { kind: "messages"; messages: PanelMessage[]; error: string | null };
 
-// What the panel body shows: loading until the first read, the read error inline, the empty note, else the messages.
+// What the panel body shows: loading until the first read, the messages (with any read error to show above them), else the read error inline, else the empty note.
 export function bodyState(reading: PanelReading | null): BodyState {
   if (!reading) return { kind: "loading" };
+  if (reading.messages.length > 0) return { kind: "messages", messages: reading.messages, error: reading.error };
   if (reading.error) return { kind: "error", text: reading.error };
-  if (reading.messages.length === 0) return { kind: "empty", text: EMPTY_CHAT };
-  return { kind: "messages", messages: reading.messages };
+  return { kind: "empty", text: EMPTY_CHAT };
 }

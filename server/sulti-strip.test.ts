@@ -107,6 +107,7 @@ test("send rejects blank text without routing", async () => {
 
 const noRoute = async () => ({ spoken: [], note: null });
 
+// The panel must read as the conversation: chat turns in order, tool noise out.
 test("chatMessages keeps user, assistant and [system] steers oldest first and drops tool calls", () => {
   const entries = [
     typed("Hi", "t1"),
@@ -121,23 +122,27 @@ test("chatMessages keeps user, assistant and [system] steers oldest first and dr
   ]);
 });
 
+// Arrange more entries than the limit; assert the newest survive, so the bottom of the panel is current.
 test("chatMessages keeps only the last N messages", () => {
   const entries = Array.from({ length: 5 }, (_, i) => typed(`m${i}`, `t${i}`));
   assert.deepEqual(chatMessages(entries, 2).map((m) => m.text), ["m3", "m4"]);
   assert.equal(chatMessages(Array.from({ length: 60 }, (_, i) => typed(`m${i}`, "t"))).length, 50);
 });
 
+// One huge message must not bloat the RPC payload or the panel.
 test("chatMessages cuts text over 4000 characters with an ellipsis", () => {
   const [long, exact] = chatMessages([said("x".repeat(5000), "t1"), said("y".repeat(4000), "t2")]);
   assert.equal(long.text, `${"x".repeat(4000)}…`);
   assert.equal(exact.text, "y".repeat(4000));
 });
 
+// Empty and tool-only timelines must reach the empty state, not crash.
 test("chatMessages gives [] for no entries or only tool calls", () => {
   assert.deepEqual(chatMessages([]), []);
   assert.deepEqual(chatMessages([tool("t1")]), []);
 });
 
+// The panel read returns the session id with the mapped messages and no error.
 test("messages gives the Sulti id and its chat messages", async () => {
   const strip = createSultiStrip({ sulti: async () => "sulti-1", timeline: async () => [typed("Hi", "t1"), said("Hello.", "t2")], route: noRoute });
   assert.deepEqual(await strip.messages(), {
@@ -150,6 +155,7 @@ test("messages gives the Sulti id and its chat messages", async () => {
   });
 });
 
+// A failing Paseo shows inline as text; the poll must never throw.
 test("messages gives the error text and never throws when sulti() or the timeline fails", async () => {
   const noSulti = createSultiStrip({
     sulti: async () => {

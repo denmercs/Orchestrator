@@ -22,10 +22,6 @@ export const SULTI_PROMPT = [
 // Tools the Sulti session may never call: the claude.ai Slack connector, by the server-wide rule and by its tool names.
 export const SULTI_DENIED_TOOLS = ["mcp__claude_ai_Slack", "mcp__claude_ai_Slack__*"] as const;
 
-// True when `tool` matches a rule: an exact name, or a name starting with the part before a trailing `*`.
-export const deniesTool = (rules: readonly string[], tool: string): boolean =>
-  rules.some((rule) => (rule.endsWith("*") ? tool.startsWith(rule.slice(0, -1)) : tool === rule));
-
 type SultiRequest = {
   config: VoiceRequest["config"] & { providerOptions?: Record<string, unknown> };
   env?: Record<string, string>;

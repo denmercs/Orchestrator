@@ -12,6 +12,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readFactory } from "./server/factory-layout";
+import { SULTI_DENIED_TOOLS } from "./server/sulti-session";
 
 // No test starts the real Speaker: its workers spawn `uv`.
 const quietSpeaker = (readClip: () => string | undefined) => {
@@ -890,12 +891,14 @@ test("a Sulti-marked agent.create gets the Sulti prompt; an unmarked one does no
   const hook = createHook("");
   const paseo = { config: { get: async () => sonnetProfiles } };
   const marked = { config: { provider: "claude", cwd: "/nowhere", systemPrompt: "mine" }, env: { ORCHESTRATOR_SULTI_SESSION: "1" } };
-  const out = (await hook({ request: marked }, { paseo })) as { config: { systemPrompt?: string } };
+  const out = (await hook({ request: marked }, { paseo })) as { config: { systemPrompt?: string; providerOptions?: { disallowedTools?: string[] } } };
+  assert.deepEqual(out.config.providerOptions?.disallowedTools, [...SULTI_DENIED_TOOLS]);
   assert.match(out.config.systemPrompt ?? "", /^mine\n\n/);
   assert.match(out.config.systemPrompt ?? "", /You are Sulti, the global manager/);
   const plain = { config: { provider: "claude", cwd: "/nowhere" } };
-  const left = (await hook({ request: plain }, { paseo })) as { config: { systemPrompt?: string } } | undefined;
+  const left = (await hook({ request: plain }, { paseo })) as { config: { systemPrompt?: string; providerOptions?: { disallowedTools?: string[] } } } | undefined;
   assert.doesNotMatch((left ?? plain).config.systemPrompt ?? "", /global manager/);
+  assert.equal((left ?? (plain as typeof out)).config.providerOptions?.disallowedTools, undefined);
 });
 
 // A Paseo that makes `ids` in turn, calls every id live, and records what is sent to whom.

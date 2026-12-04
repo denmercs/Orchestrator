@@ -44,6 +44,7 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
         {body.kind === "loading" ? <Text style={styles.note}>Loading…</Text> : null}
         {body.kind === "error" ? <Text style={styles.error}>{body.text}</Text> : null}
         {body.kind === "empty" ? <Text style={styles.note}>{body.text}</Text> : null}
+        {body.kind === "messages" && body.error ? <Text style={styles.error}>{body.error}</Text> : null}
         {body.kind === "messages"
           ? body.messages.map((message, index) => (
               <View key={index} style={styles.message}>

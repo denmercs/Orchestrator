@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { MANAGER_SESSION_MODELS, type ManagerPaseo } from "./factory-manager";
-import { applySultiSession, deniesTool, ensureSulti, steerSulti, SULTI_DENIED_TOOLS, SULTI_SESSION_ENV } from "./sulti-session";
+import { applySultiSession, ensureSulti, steerSulti, SULTI_DENIED_TOOLS, SULTI_SESSION_ENV } from "./sulti-session";
 
 const marked = (systemPrompt?: string) => ({
   config: { provider: "claude", ...(systemPrompt ? { systemPrompt } : {}) },
@@ -42,18 +42,24 @@ test("applySultiSession returns an unmarked request as the same object", () => {
   assert.equal(applySultiSession(off), off);
 });
 
+// True when `tool` matches a rule: an exact name, or a name starting with the part before a trailing `*`.
+const deniesTool = (rules: readonly string[], tool: string): boolean =>
+  rules.some((rule) => (rule.endsWith("*") ? tool.startsWith(rule.slice(0, -1)) : tool === rule));
+
 // Every tool of the claude.ai Slack connector: the Sulti session must never be able to call one.
 const SLACK_TOOLS = [
   "send_message", "send_message_draft", "read_channel", "read_thread", "search_public", "search_public_and_private",
   "schedule_message", "create_canvas", "read_canvas", "add_reaction", "search_users", "list_user_channels",
 ].map((name) => `mcp__claude_ai_Slack__slack_${name}`);
 
+// Protects the hard guarantee: any Slack connector tool is denied, Paseo's own tools are not.
 test("SULTI_DENIED_TOOLS denies every Slack connector tool and leaves Paseo's tools alone", () => {
   for (const tool of SLACK_TOOLS) assert.equal(deniesTool(SULTI_DENIED_TOOLS, tool), true, tool);
   assert.equal(deniesTool(SULTI_DENIED_TOOLS, "mcp__paseo__list_agents"), false);
   assert.equal(deniesTool(SULTI_DENIED_TOOLS, "mcp__claude_ai_Slackish__x"), false);
 });
 
+// Arrange a Claude request with its own provider options; act through the hook; the deny is added and nothing else lost.
 test("applySultiSession denies Slack tools on a marked Claude request and keeps its other provider options", () => {
   const request: Parameters<typeof applySultiSession>[0] = { ...marked(), config: { ...marked().config, providerOptions: { extraArgs: { x: "1" } } } };
   const { providerOptions } = applySultiSession(request).config;
@@ -61,6 +67,7 @@ test("applySultiSession denies Slack tools on a marked Claude request and keeps 
   assert.deepEqual(providerOptions?.extraArgs, { x: "1" });
 });
 
+// Cursor has no claude.ai connectors and a strict options schema, so a bad key could fail its create.
 test("applySultiSession leaves a marked Cursor request's provider options alone", () => {
   const cursor: Parameters<typeof applySultiSession>[0] = { config: { provider: "cursor/composer" }, env: { [SULTI_SESSION_ENV]: "1" } };
   assert.equal(applySultiSession(cursor).config.providerOptions, undefined);
