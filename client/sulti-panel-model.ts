@@ -23,3 +23,9 @@ export function bodyState(reading: PanelReading | null): BodyState {
   if (reading.error) return { kind: "error", text: reading.error };
   return { kind: "empty", text: EMPTY_CHAT };
 }
+
+// The reading to show after a new one arrives: a failed read (error, no messages) keeps the earlier conversation on screen with the new error above it.
+export function nextReading(prev: PanelReading | null, next: PanelReading): PanelReading {
+  if (!next.error || next.messages.length > 0 || !prev) return next;
+  return { sultiId: next.sultiId ?? prev.sultiId, messages: prev.messages, error: next.error };
+}

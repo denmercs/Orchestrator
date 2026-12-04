@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bodyState, EMPTY_CHAT, roleLabel } from "./sulti-panel-model";
+import { bodyState, EMPTY_CHAT, nextReading, roleLabel } from "./sulti-panel-model";
 
 // Before the first read there is nothing to show; the panel must say it is loading.
 test("bodyState is loading before the first read has come back", () => {
@@ -51,4 +51,16 @@ test("bodyState keeps the earlier messages and carries the error when a read fai
 test("bodyState messages carry no error on a healthy read", () => {
   const messages = [{ role: "user" as const, text: "hi" }];
   assert.equal((bodyState({ sultiId: "s-1", messages, error: null }) as { error?: string | null }).error ?? null, null);
+});
+
+// Arrange: a good read, then a read the server reports as failed (it returns an error with no messages, it does not throw).
+// Assert: the conversation stays and the new error shows above it; a first-ever failure and a good read pass through.
+test("nextReading keeps the earlier messages when a later read fails", () => {
+  const messages = [{ role: "user" as const, text: "status?" }];
+  const good = { sultiId: "s-1", messages, error: null };
+  const failed = { sultiId: null, messages: [], error: "Paseo is not answering" };
+  assert.deepEqual(nextReading(good, failed), { sultiId: "s-1", messages, error: "Paseo is not answering" });
+  assert.deepEqual(nextReading(null, failed), failed);
+  const fresh = { sultiId: "s-1", messages: [], error: null };
+  assert.deepEqual(nextReading(good, fresh), fresh);
 });

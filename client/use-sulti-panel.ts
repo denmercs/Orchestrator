@@ -3,7 +3,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/react-native";
 import { sultiPanelRead, sultiStripSend } from "../shared/sulti-strip";
 import { SULTI_STRIP_POLL_MS } from "../shared/timing";
-import type { PanelReading } from "./sulti-panel-model";
+import { nextReading, type PanelReading } from "./sulti-panel-model";
 import { canSend, statusLine } from "./sulti-strip-model";
 
 export function useSultiPanel() {
@@ -20,7 +20,7 @@ export function useSultiPanel() {
   const refresh = useCallback(async () => {
     try {
       const next = await read({});
-      if (mounted.current) setReading(next);
+      if (mounted.current) setReading((prev) => nextReading(prev, next));
     } catch (cause) {
       if (mounted.current) {
         setReading((prev) => ({
