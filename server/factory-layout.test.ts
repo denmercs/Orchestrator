@@ -56,6 +56,31 @@ test("readFactory reads every file of the tree into typed values", () => {
   }
 });
 
+test("readFactory parses CRLF frontmatter in slice state and prose files", () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-layout-"));
+  try {
+    const slice = sliceDir(root, "01-m", "01-a");
+    put(join(slice, "state.md"), "---\r\nphase: build\r\nrun: on\r\n---\r\n");
+    put(join(slice, "spec.md"), "---\r\ntitle: slice\r\n---\r\n\r\nSpec body.\r\n");
+    const [read] = readFactory(root).missions[0].slices;
+    assert.equal(read.state.phase, "build");
+    assert.equal(read.state.run, true);
+    assert.equal(read.spec, "Spec body.");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("factoryTick treats a CRLF state.md with run: on as runnable", () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-layout-"));
+  try {
+    put(join(sliceDir(root, "01-m", "01-a"), "state.md"), "---\r\nphase: build\r\nrun: on\r\n---");
+    assert.deepEqual(factoryTick(root).map((slice) => slice.id), ["01-a"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a slice with only state.md reads empty prose; one with no state.md reads the default state", () => {
   const root = mkdtempSync(join(tmpdir(), "factory-layout-"));
   try {

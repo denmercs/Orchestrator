@@ -36,10 +36,22 @@ export const slugOf = (title: string) =>
     .slice(0, 48)
     .replace(/-+$/, "");
 
+const FRONTMATTER_BLOCK = /^---\r?\n([\s\S]*?)\r?\n---(?=\r?\n|$)/;
+
+// The text after a file's frontmatter block and the one line break that closes it; the whole text when there is none.
+export const textAfterFrontmatter = (text: string) => {
+  const match = FRONTMATTER_BLOCK.exec(text);
+  if (!match) return text;
+  let i = match.index + match[0].length;
+  if (text.startsWith("\r\n", i)) i += 2;
+  else if (text[i] === "\n") i += 1;
+  return text.slice(i);
+};
+
 export const frontmatter = (text: string) => {
-  const block = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
+  const block = FRONTMATTER_BLOCK.exec(text)?.[1] ?? "";
   return Object.fromEntries(
-    block.split("\n").flatMap((line) => {
+    block.split(/\r?\n/).flatMap((line) => {
       const at = line.indexOf(":");
       return at > 0 ? [[line.slice(0, at).trim(), line.slice(at + 1).trim()]] : [];
     }),
@@ -72,8 +84,8 @@ export const initiativeLoopState = (dir: string): HarnessLoopState => {
 // Sets (or, with null, removes) a file's frontmatter keys in place, keeping every other line as it was.
 export function writeFrontmatter(file: string, patch: Record<string, string | number | null>) {
   const text = readText(file);
-  const match = /^---\n([\s\S]*?)\n---/.exec(text);
-  const lines = match ? match[1].split("\n") : [];
+  const match = FRONTMATTER_BLOCK.exec(text);
+  const lines = match ? match[1].split(/\r?\n/) : [];
   for (const [key, raw] of Object.entries(patch)) {
     const at = lines.findIndex((line) => line.slice(0, line.indexOf(":")).trim() === key);
     if (raw === null) {
@@ -85,8 +97,9 @@ export function writeFrontmatter(file: string, patch: Record<string, string | nu
     else lines.push(line);
   }
   const block = `---\n${lines.join("\n")}\n---`;
-  const next = match ? text.replace(match[0], block) : `${block}\n\n${text}`;
-  if (next !== text) writeFileSync(file, next, "utf8");
+  const next = (match ? text.replace(match[0], block) : `${block}\n\n${text}`).replace(/\r\n/g, "\n");
+  const before = text.replace(/\r\n/g, "\n");
+  if (next !== before) writeFileSync(file, next, "utf8");
 }
 
 const list = (value: string | undefined) => (value ? value.split(",").map((part) => part.trim()).filter(Boolean) : []);
@@ -94,8 +107,10 @@ const list = (value: string | undefined) => (value ? value.split(",").map((part)
 // Sets frontmatter fields in place (adding any that are missing); returns the text unchanged
 // when it has no frontmatter.
 export function setFrontmatter(md: string, values: Record<string, string>) {
-  const end = md.startsWith("---") ? md.indexOf("\n---", 3) : -1;
-  if (end === -1) return md;
+  if (!md.startsWith("---")) return md;
+  const close = md.slice(3).search(/\r?\n---(?:\r?\n|$)/);
+  if (close === -1) return md;
+  const end = 3 + close;
   let head = md.slice(0, end);
   for (const [key, value] of Object.entries(values)) {
     const line = `${key}: ${value}`;
@@ -117,7 +132,7 @@ export function readStoryFiles(epicDir: string) {
     const path = join(storiesDir, file);
     const text = readText(path);
     const meta = frontmatter(text);
-    return { path, id: meta.id || file.replace(/\.md$/, ""), meta, body: text.replace(/^---\n[\s\S]*?\n---\n?/, "") };
+    return { path, id: meta.id || file.replace(/\.md$/, ""), meta, body: textAfterFrontmatter(text) };
   });
 }
 
