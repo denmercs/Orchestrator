@@ -405,6 +405,17 @@ test("skip-debt alerts reach the Grok bot, not Den's phone", () => {
   cleanup(w);
 });
 
+test("setup-blocked: a slice the plugin holds on its setup reaches the Grok bot once, and is not called a stall", () => {
+  const w = world({ supervisor: { name: "Grok bot", id: "bot-app-1", webhook: "https://example.invalid/hook" } });
+  slice(w, "s", { kind: "ship", phase: "test", run: "on", setup_hold: "http://127.0.0.1:8888/: HTTP 500", setup_since: "2026-12-03T10:00:00Z", phase_since: new Date(Date.now() - 20 * MIN).toISOString() }, 20);
+  const r = run(w);
+  assert.match(r.out, /SIMULATED supervisor send.*"kind":"setup-blocked"/);
+  assert.ok(!kinds(r).includes("stall"), "a setup hold is not a stalled seat");
+  note("setup-blocked", "plugin setup check holds a slice (preview 500)", kinds(r).includes("setup-blocked"), true);
+  assert.equal(run(w).alerts.filter((a) => a.kind === "setup-blocked").length, 1, "once per hold");
+  cleanup(w);
+});
+
 test.after(() => {
   console.log("\nPROOF TABLE (detector | simulated stall | alert produced | expected)");
   for (const p of proof) console.log("  " + p.detector.padEnd(34) + " | " + p.stall.padEnd(62) + " | " + p["alert produced"].padEnd(3) + " | " + p.expected);

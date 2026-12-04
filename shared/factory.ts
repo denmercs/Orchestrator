@@ -51,6 +51,8 @@ export type SliceState = {
   idle_since: string;
   // Set after a build seat is nudged once for missing proof.
   build_nudged: boolean;
+  // REA scouts: how many `build-done` lines proof.md had when the last build round finished; a new round needs one more.
+  build_done_seen?: number;
   // The last stall recovery the tick logged for the digest.
   stall: string;
   // The worktree HEAD after the tick committed a finished build.
@@ -113,6 +115,7 @@ export function parseSliceState(fields: Record<string, string>): SliceState {
     phase_since: fields.phase_since ?? "",
     idle_since: fields.idle_since ?? "",
     build_nudged: fields.build_nudged === "on",
+    ...(Number(fields.build_done_seen) > 0 ? { build_done_seen: Number(fields.build_done_seen) } : {}),
     stall: fields.stall ?? "",
     head: fields.head ?? "",
     repo: fields.repo ?? "",
