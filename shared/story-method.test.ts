@@ -526,11 +526,11 @@ test("a memory brief adds a Memory brief block to the review step data and nothi
 });
 
 // sha256 of the live Review prompts. They moved when REVIEW_LOOK began pointing at peer-review, and in S26 (the
-// live Review lists findings and no longer fixes).
+// live Review lists findings and no longer fixes), and when the shared Rules stopped re-reading loaded instruction files.
 test("the live Review prompts match their pinned digests", () => {
   const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-  assert.equal(sha(stepPrompt("review", story, { round: 1, brief: ["area a: x/**", "A fact."] })), "803b931c61f209227d3f3b9205f611df145f18cae4c773c57d5bd25789204fee");
-  assert.equal(sha(stepPrompt("review", story, { round: 2 })), "c878ba826ef0611fe719a9b239b075c4454244db7af2f75f174b9e6e2cc58017");
+  assert.equal(sha(stepPrompt("review", story, { round: 1, brief: ["area a: x/**", "A fact."] })), "2fb47ebaa2cfc7a15280440c18307768dc51ef0c610d5c8c1d13d9577b5a73b2");
+  assert.equal(sha(stepPrompt("review", story, { round: 2 })), "e312bdbd51f4d421d9cca857c38f442fd581fd65ab775915ce56c8855f44c12c");
   assert.equal(stepPrompt("review", story, { round: 1, findingsOnly: false }), stepPrompt("review", story, { round: 1 }));
 });
 
