@@ -8,7 +8,14 @@ export const sliceDir = (root: string, mission: string, slice: string) =>
   join(factoryDir(root), "missions", mission, "slices", slice);
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
-const body = (text: string) => text.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
+const body = (text: string) => {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?=\r?\n|$)/.exec(text);
+  if (!match) return text.trim();
+  let i = match.index + match[0].length;
+  if (text.startsWith("\r\n", i)) i += 2;
+  else if (text[i] === "\n") i += 1;
+  return text.slice(i).trim();
+};
 
 function readSlice(root: string, mission: string, id: string): FactorySlice {
   const dir = sliceDir(root, mission, id);

@@ -4,7 +4,66 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createTicketInitiative, frontmatter, readStories } from "./harness-layout";
+import {
+  createTicketInitiative,
+  frontmatter,
+  readStories,
+  readStoryFiles,
+  setFrontmatter,
+  writeFrontmatter,
+} from "./harness-layout";
+
+test("frontmatter reads LF and CRLF fences, with or without a newline after the closing fence", () => {
+  const lf = "---\nphase: build\nrun: on\n---\n\n# Slice\n";
+  const crlf = "---\r\nphase: build\r\nrun: on\r\n---\r\n\r\n# Slice\r\n";
+  const crlfNoTrail = "---\r\nphase: spec\r\nrun: off\r\n---";
+  const expected = { phase: "build", run: "on" };
+  assert.deepEqual(frontmatter(lf), expected);
+  assert.deepEqual(frontmatter(crlf), expected);
+  assert.deepEqual(frontmatter(crlfNoTrail), { phase: "spec", run: "off" });
+});
+
+test("readStoryFiles strips frontmatter from LF and CRLF story bodies", () => {
+  const dir = mkdtempSync(join(tmpdir(), "harness-layout-"));
+  try {
+    const stories = join(dir, "stories");
+    mkdirSync(stories);
+    writeFileSync(join(stories, "01-lf.md"), "---\nid: S1\ntitle: A\nstatus: todo\n---\n\n# Body\n");
+    writeFileSync(join(stories, "02-crlf.md"), "---\r\nid: S2\r\ntitle: B\r\nstatus: todo\r\n---\r\n\r\n# Body\r\n");
+    const files = readStoryFiles(dir);
+    assert.deepEqual(
+      files.map((story) => [story.id, story.meta.status, story.body.trim()]),
+      [
+        ["S1", "todo", "# Body"],
+        ["S2", "todo", "# Body"],
+      ],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("writeFrontmatter patches a CRLF file and rewrites the block with LF", () => {
+  const dir = mkdtempSync(join(tmpdir(), "harness-layout-"));
+  try {
+    const file = join(dir, "state.md");
+    writeFileSync(file, "---\r\nphase: spec\r\nrun: off\r\n---\r\n\r\nnotes\r\n");
+    writeFrontmatter(file, { run: "on" });
+    const text = readFileSync(file, "utf8");
+    assert.deepEqual(frontmatter(text), { phase: "spec", run: "on" });
+    assert.ok(!text.includes("\r\n"));
+    assert.match(text, /\n---\n\nnotes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("setFrontmatter updates keys inside a CRLF frontmatter block", () => {
+  const md = "---\r\njira_refreshed: 2026-01-01\r\nstatus: draft\r\n---\r\n\r\nbody\r\n";
+  const next = setFrontmatter(md, { jira_refreshed: "2026-12-03", status: "agreed" });
+  assert.deepEqual(frontmatter(next), { jira_refreshed: "2026-12-03", status: "agreed" });
+  assert.match(next, /\r\n---\r\n\r\nbody/);
+});
 
 test("readStories returns skill_warnings as skillWarnings, empty when unset", () => {
   const dir = mkdtempSync(join(tmpdir(), "harness-layout-"));
