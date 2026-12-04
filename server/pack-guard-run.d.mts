@@ -1,0 +1,10 @@
+export const EVIDENCE_ENV: string;
+export const RESULT_FILE: string;
+export type GuardResult = { code: number; output: string; timedOut?: boolean };
+export type GuardRun = (command: string, cwd: string, timeoutMs: number, env: Record<string, string>) => Promise<GuardResult>;
+export type GuardJob = { command: string; cwd: string; real: string; sliceDir: string; head: string; timeoutMs: number };
+export type GuardOutcome = { ok: boolean; problems: string[]; tails: { with_evidence?: string; without_evidence?: string } };
+export const runCommand: GuardRun;
+export function runPackGuard(options: { command: string; cwd: string; real: string; timeoutMs: number; run?: GuardRun; tmp?: string }): Promise<GuardOutcome>;
+export function writeResult(sliceDir: string, result: Record<string, unknown>): void;
+export function runJob(job: GuardJob, run?: GuardRun): Promise<GuardOutcome>;

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
-import { type GuardRun, packGuardProblems } from "./factory-pack-guard";
+import { type PackGuardOutcome, type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
 import { resolveSliceRepo } from "./factory-repo";
 import { toHuman } from "./factory-report";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -300,8 +300,9 @@ export function reaScoutPackProblems(root: string, slice: FactorySlice): string[
 }
 
 // The pack guard check (server/factory-pack-guard.ts): the slice's `pack_guard:` command must pass with the evidence and fail without it.
-export async function reaScoutGuardProblems(root: string, slice: FactorySlice, run?: GuardRun): Promise<string[]> {
-  return packGuardProblems(root, slice, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira), run);
+// It runs in the background: the answer is "waiting" until the script has written its result, then the problems (empty when ok).
+export async function reaScoutGuard(root: string, slice: FactorySlice, ports?: PackGuardPorts): Promise<PackGuardOutcome> {
+  return packGuardGate(root, slice, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira), headOf(sliceFields(root, slice), slice), ports);
 }
 
 // Mission-scoped: quickpress-rea only, unless a QuickPress repo sets factoryReaGate (not required; do not edit pipeline.json here).

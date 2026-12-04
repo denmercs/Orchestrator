@@ -1,85 +1,132 @@
-import { exec } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
-import { frontmatter } from "./harness-layout";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { type GuardJob, RESULT_FILE, writeResult } from "./pack-guard-run.mjs";
 import { DEFAULT_REA_EVIDENCE_REL } from "./quickpress-rea-pack-check";
 
 // The pack guard check. A scout's builder writes a guard spec in the target repo that is meant to fail when the evidence is
-// missing. The plugin proves it: the slice names the command in state.md (`pack_guard: <command>`), and before the pack review
-// starts the command runs twice from the slice's repo root, with the evidence directory given in `PACK_EVIDENCE_DIR`:
-//   1. PACK_EVIDENCE_DIR = the real pack: must exit 0.
-//   2. PACK_EVIDENCE_DIR = a fresh empty temp directory: must exit non-zero.
-// A guard that stays green on an empty evidence directory tests nothing (or ignores the variable). Nothing is renamed or
-// deleted in the repo: the real evidence is never touched, and only the temp directory is removed afterwards.
-// No `pack_guard:` skips the check, unless the mission sets `pack_guard_required: on` (then it is a problem).
+// missing. The plugin proves it: the slice names the command in state.md (`pack_guard: <command>`), and a standalone script
+// (server/pack-guard-run.mjs) runs it twice from the slice's repo root, with the evidence directory in `PACK_EVIDENCE_DIR`:
+// the real pack (must exit 0), then a fresh empty temp directory (must exit non-zero). The tick never waits on the runs: it
+// spawns the script detached, answers "waiting", and reads the result the script writes to logs/pack-guard.json in the slice
+// folder. A result belongs to one head and command; a new head or command runs again. A script that died or hung (its pid is
+// gone, or it started more than twice the run timeout ago) is respawned, up to MAX_SPAWNS runs per head, then it is a problem.
+// Nothing in the repo is renamed or deleted. No `pack_guard:` skips the check, unless the mission sets `pack_guard_required: on`
+// (then it is a problem).
 
-export const EVIDENCE_ENV = "PACK_EVIDENCE_DIR";
 export const GUARD_TIMEOUT_MS = 5 * 60_000;
+export const STALE_MARGIN_MS = 60_000;
+export const MAX_SPAWNS = 3; // the first run plus two respawns per head
 
-export type GuardResult = { code: number; output: string; timedOut?: boolean };
-// Runs the guard command in `cwd` with `env` added to the process environment. Injectable so tests never spawn a real test runner.
-export type GuardRun = (command: string, cwd: string, timeoutMs: number, env: Record<string, string>) => Promise<GuardResult>;
+// Starts the script detached and returns its pid; `alive` says whether a pid still runs. Injectable so tests spawn nothing.
+export type PackGuardPorts = {
+  spawn(job: GuardJob, log: string): number;
+  alive(pid: number): boolean;
+  now?: () => number;
+};
 
-export const runGuardCommand: GuardRun = (command, cwd, timeoutMs, env) =>
-  new Promise((resolve) => {
-    exec(command, { cwd, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...env } }, (error, stdout, stderr) => {
-      const failed = error as (Error & { code?: number | string; killed?: boolean }) | null;
-      const output = `${stdout ?? ""}\n${stderr ?? ""}`.trim();
-      if (!failed) return resolve({ code: 0, output });
-      resolve({ code: typeof failed.code === "number" ? failed.code : 1, output: output || failed.message, timedOut: Boolean(failed.killed) });
-    });
-  });
+const SCRIPT = fileURLToPath(new URL("./pack-guard-run.mjs", import.meta.url));
+
+export const defaultPackGuardPorts: PackGuardPorts = {
+  spawn(job, log) {
+    mkdirSync(join(log, ".."), { recursive: true });
+    const out = openSync(log, "a");
+    try {
+      const child = spawn(process.execPath, [SCRIPT, JSON.stringify(job)], {
+        detached: true,
+        stdio: ["ignore", out, out],
+        windowsHide: true,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      });
+      child.unref();
+      return child.pid ?? 0;
+    } finally {
+      closeSync(out);
+    }
+  },
+  alive(pid) {
+    if (!pid) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as { code?: string }).code === "EPERM";
+    }
+  },
+};
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
-const tail = (text: string) => text.split(/\r?\n/).filter((line) => line.trim()).slice(-12).join("\n");
 
-// The evidence directories the slice has: the pack inside the worktree and the slice's own `evidence:` path. The first that exists is the real pack.
+type Stored = { head?: string; command?: string; status?: string; started_at?: string | null; pid?: number; ok?: boolean | null; problems?: string[] };
+function readResult(dir: string): Stored | null {
+  try {
+    return JSON.parse(readFileSync(join(dir, RESULT_FILE), "utf8")) as Stored;
+  } catch {
+    return null;
+  }
+}
+
+// The evidence directories the slice has: its own `evidence:` path and the pack inside the worktree. The first that exists is the real pack.
 export function guardEvidenceDirs(fields: Record<string, string>, worktree: string, ticket: string): string[] {
   const named = ticket && worktree ? join(worktree, DEFAULT_REA_EVIDENCE_REL, ticket) : "";
   return [...new Set([(fields.evidence || fields.evidence_dir || "").trim(), named].filter(Boolean))];
 }
 
-export async function packGuardProblems(
+export type PackGuardOutcome = { waiting: string } | { problems: string[] };
+
+export async function packGuardGate(
   root: string,
   slice: FactorySlice,
   ticket: string,
-  run: GuardRun = runGuardCommand,
+  head: string,
+  ports: PackGuardPorts = defaultPackGuardPorts,
   timeoutMs = GUARD_TIMEOUT_MS,
-): Promise<string[]> {
-  const fields = frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")));
+): Promise<PackGuardOutcome> {
+  const folder = sliceDir(root, slice.mission, slice.id);
+  const stateFile = join(folder, "state.md");
+  const fields = frontmatter(readText(stateFile));
   const mission = frontmatter(readText(join(factoryDir(root), "missions", slice.mission, "mission.md")));
   const command = (fields.pack_guard ?? "").trim();
   const worktree = slice.state.worktree;
   if (!command || command === "off") {
     if ((mission.pack_guard_required ?? "").trim().toLowerCase() === "on" && command !== "off") {
-      return ["name your pack guard command: write `pack_guard: <command>` in the slice's state.md (the test that must fail when its evidence directory is empty)"];
+      return { problems: ["name your pack guard command: write `pack_guard: <command>` in the slice's state.md (the test that must fail when its evidence directory is empty)"] };
     }
-    return [];
+    return { problems: [] };
   }
   const real = guardEvidenceDirs(fields, worktree, ticket).find((dir) => existsSync(dir));
   // With no evidence there is nothing to compare; the pack check reports the missing pack itself.
-  if (!real) return [];
-  const cwd = sliceRepoRoot(worktree, factoryDir(root));
-  const minutes = Math.round(timeoutMs / 60_000);
+  if (!real) return { problems: [] };
 
-  const withEvidence = await run(command, cwd, timeoutMs, { [EVIDENCE_ENV]: real });
-  if (withEvidence.timedOut) return [`pack guard did not finish in ${minutes} minutes with the evidence present (\`${command}\`)`];
-  if (withEvidence.code !== 0) return [`pack guard fails with the evidence present (\`${command}\`, exit ${withEvidence.code}):\n${tail(withEvidence.output)}`];
-
-  const empty = mkdtempSync(join(tmpdir(), "pack-guard-empty-"));
-  let without: GuardResult;
-  try {
-    without = await run(command, cwd, timeoutMs, { [EVIDENCE_ENV]: empty });
-  } finally {
-    rmSync(empty, { recursive: true, force: true });
+  const now = ports.now ?? Date.now;
+  const result = readResult(folder);
+  const mine = result && (result.head ?? "") === head && result.command === command ? result : null;
+  if (mine?.status === "done") {
+    // Consumed: a builder fix that changes the evidence but not the head must run again, not hit this result.
+    rmSync(join(folder, RESULT_FILE), { force: true });
+    return { problems: mine.ok ? [] : mine.problems?.length ? mine.problems : ["pack guard failed (no detail in logs/pack-guard.json)"] };
   }
-  if (without.timedOut) return [`pack guard did not finish in ${minutes} minutes with an empty evidence directory (\`${command}\`)`];
-  if (without.code === 0) {
-    return [`pack guard still passes with the evidence removed, so it does not test the evidence (\`${command}\`); read the evidence directory from ${EVIDENCE_ENV} when it is set`];
+  if (mine?.status === "running") {
+    const started = Date.parse(mine.started_at ?? "");
+    const stale = !ports.alive(mine.pid ?? 0) || !Number.isFinite(started) || now() - started > 2 * timeoutMs + STALE_MARGIN_MS;
+    if (!stale) return { waiting: "pack guard running" };
   }
-  return [];
+  const key = `${head}:${createHash("sha1").update(command).digest("hex").slice(0, 10)}`;
+  const spawns = fields.pack_guard_key === key ? Number(fields.pack_guard_spawns) || 0 : 0;
+  if (spawns >= MAX_SPAWNS) {
+    return { problems: [`pack guard did not finish (\`${command}\`): its run died or hung ${spawns} times on this head; check logs/pack-guard.log in the slice folder`] };
+  }
+  writeFrontmatter(stateFile, { pack_guard_key: key, pack_guard_spawns: String(spawns + 1) });
+  rmSync(join(folder, RESULT_FILE), { force: true });
+  const job: GuardJob = { command, cwd: sliceRepoRoot(worktree, factoryDir(root)), real, sliceDir: folder, head, timeoutMs };
+  const pid = ports.spawn(job, join(folder, "logs", "pack-guard.log"));
+  // The script writes its own running record at start; this one covers the gap and never overwrites the script's.
+  if (!readResult(folder)) writeResult(folder, { head, command, started_at: new Date(now()).toISOString(), finished_at: null, pid, status: "running", ok: null, problems: [], tails: {} });
+  return { waiting: "pack guard running" };
 }

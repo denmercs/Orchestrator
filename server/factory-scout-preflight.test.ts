@@ -8,7 +8,8 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
-import { packGuardProblems } from "./factory-pack-guard";
+import { type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
+import { type GuardJob, runJob, runPackGuard } from "./pack-guard-run.mjs";
 import { httpProbe, preflightFailText, preflightProblems } from "./factory-preflight";
 import { buildDoneCount, buildDoneSignal, deltaReviewLines, DIAGNOSIS_LINE } from "./factory-phases";
 import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGate, sameChecks } from "./factory-stuck-cap";
@@ -411,104 +412,200 @@ test("when every failing check also fails on the base branch, the slice is held 
   assert.equal(failsOnBase("e2e/a.spec.ts fails"), false);
 });
 
-// The pack guard check: the slice's `pack_guard:` command passes on the real pack and fails on an empty evidence directory.
-const guardSlice = (f: ReturnType<typeof factory>) => ({ id: "s1", mission: f.mission, state: { worktree: f.worktree, jira: "" } }) as unknown as FactorySlice;
+// ---- The pack guard: a background script runs the guard command twice; the tick only reads its result. ----
 
-// A fake runner: records each run's PACK_EVIDENCE_DIR and whether it exists and is empty; `answer` gives the exit code by run.
-function guardRunner(answer: (dir: string, run: number) => number | Error | "timeout") {
+// The script's core, with a fake command runner: records each run's PACK_EVIDENCE_DIR; `answer` gives the outcome by run number.
+function fakeRunner(answer: (n: number) => number | Error | "timeout") {
   const runs: { dir: string; exists: boolean; empty: boolean }[] = [];
   const run = async (_command: string, _cwd: string, _timeout: number, env: Record<string, string>) => {
     const dir = env.PACK_EVIDENCE_DIR ?? "";
     runs.push({ dir, exists: existsSync(dir), empty: existsSync(dir) && readdirSync(dir).length === 0 });
-    const result = answer(dir, runs.length);
+    const result = answer(runs.length);
     if (result instanceof Error) throw result;
     if (result === "timeout") return { code: 1, output: "", timedOut: true };
     return { code: result, output: "vitest output" };
   };
   return { run, runs };
 }
-
-// The fake guard spec: reads the evidence directory it is given and passes only when it holds the contract.
-const reads = (dir: string) => (existsSync(join(dir, "contract.md")) ? 0 : 1);
 const snapshot = (dir: string) => readdirSync(dir).sort().filter((name) => name !== "screenshots").map((name) => `${name}:${readFileSync(join(dir, name), "utf8")}`);
+const scratch = () => {
+  const dir = mkdtempSync(join(tmpdir(), "guard-tmp-"));
+  roots.push(dir);
+  return dir;
+};
 
-test("pack guard: passes on the real pack and fails on an empty directory is ok; real evidence is untouched", async () => {
+test("pack guard script: passes on the real pack, fails on an empty directory, leaves the real evidence alone and removes its temp dir", async () => {
   const dir = pack();
   const before = snapshot(dir);
-  const f = factory({ state: `evidence: ${dir}\npack_guard: yarn vitest run guard.spec.ts` });
-  const { run, runs } = guardRunner(reads);
-  assert.deepEqual(await packGuardProblems(f.root, guardSlice(f), "", run), []);
+  const tmp = scratch();
+  const { run, runs } = fakeRunner((n) => (n === 1 ? 0 : 1));
+  const outcome = await runPackGuard({ command: "yarn vitest run guard.spec.ts", cwd: dir, real: dir, timeoutMs: 1000, run, tmp });
+  assert.equal(outcome.ok, true);
   assert.equal(runs.length, 2);
   assert.equal(runs[0]!.dir, dir, "run 1 is given the real pack");
   assert.equal(runs[0]!.empty, false);
-  assert.notEqual(runs[1]!.dir, dir, "run 2 is given another directory");
-  assert.ok(runs[1]!.exists && runs[1]!.empty, "an existing empty temp directory");
-  assert.equal(existsSync(runs[1]!.dir), false, "the temp directory is removed after the run");
+  assert.notEqual(runs[1]!.dir, dir);
+  assert.ok(runs[1]!.exists && runs[1]!.empty, "run 2 is given an existing empty temp directory");
+  assert.equal(existsSync(runs[1]!.dir), false, "removed afterwards");
+  assert.deepEqual(readdirSync(tmp), [], "nothing left in the temp area");
   assert.deepEqual(snapshot(dir), before, "the real evidence is unchanged");
 });
 
-test("pack guard: still passing on the empty directory sends the slice back to its builder", async () => {
+test("pack guard script: each way the guard can be wrong is a named problem", async () => {
   const dir = pack();
-  const before = snapshot(dir);
-  const f = factory({ state: `evidence: ${dir}\npack_guard: guard\nagent: qa1`, phase: "test", proof: "build-done\n", story: "id: s1\nstep: rea-scout" });
-  put(join(f.worktree, ".harness", "state.md"), "# S\n\n## Status\ntest-done\n");
-  const { run, runs } = guardRunner(() => 0);
-  const { paseo } = ports({ qa1: { status: "idle", attentionReason: "finished" } }, { packGuard: run });
-  const back = await runFactoryTick(f.root, paseo);
-  assert.deepEqual(back, { kind: "advanced", slice: "s1", phase: "build" });
-  assert.equal(fields(f.stateFile).phase, "build");
-  assert.equal(fields(f.stateFile).failed_rounds, "1", "a round is spent on the pack, no review");
-  const fix = readFileSync(join(f.dir, "fix-list.md"), "utf8");
-  assert.match(fix, /pack guard still passes with the evidence removed, so it does not test the evidence/);
-  assert.match(fix, /read the evidence directory from PACK_EVIDENCE_DIR when it is set/);
-  assert.equal(existsSync(runs[1]!.dir), false);
-  assert.deepEqual(snapshot(dir), before);
+  const tmp = scratch();
+  const base = { command: "guard", cwd: dir, real: dir, timeoutMs: 5 * 60_000, tmp };
+  const still = await runPackGuard({ ...base, run: fakeRunner(() => 0).run });
+  assert.equal(still.ok, false);
+  assert.match(still.problems.join("\n"), /pack guard still passes with the evidence removed, so it does not test the evidence/);
+  assert.match(still.problems.join("\n"), /read the evidence directory from PACK_EVIDENCE_DIR when it is set/);
+  const present = fakeRunner(() => 1);
+  const failing = await runPackGuard({ ...base, run: present.run });
+  assert.match(failing.problems.join("\n"), /pack guard fails with the evidence present/);
+  assert.match(failing.problems.join("\n"), /vitest output/);
+  assert.equal(present.runs.length, 1, "one run only");
+  assert.match((await runPackGuard({ ...base, run: fakeRunner((n) => (n === 1 ? 0 : "timeout")).run })).problems.join("\n"), /did not finish in 5 minutes with an empty evidence directory/);
+  assert.match((await runPackGuard({ ...base, run: fakeRunner(() => "timeout").run })).problems.join("\n"), /did not finish in 5 minutes with the evidence present/);
+  assert.deepEqual(readdirSync(tmp), [], "the temp dir is gone after every case");
 });
 
-test("pack guard: failing with the evidence present is reported after one run", async () => {
+test("pack guard script: a runner that throws still removes the temp dir; runJob writes running then done", async () => {
   const dir = pack();
-  const f = factory({ state: `evidence: ${dir}\npack_guard: guard` });
-  const { run, runs } = guardRunner(() => 1);
-  const problems = await packGuardProblems(f.root, guardSlice(f), "", run);
-  assert.match(problems.join("\n"), /pack guard fails with the evidence present/);
-  assert.match(problems.join("\n"), /vitest output/);
-  assert.equal(runs.length, 1);
+  const tmp = scratch();
+  const boom = fakeRunner((n) => (n === 2 ? new Error("runner blew up") : 0));
+  await assert.rejects(runPackGuard({ command: "guard", cwd: dir, real: dir, timeoutMs: 1000, run: boom.run, tmp }), /runner blew up/);
+  assert.deepEqual(readdirSync(tmp), []);
+
+  const folder = scratch();
+  const seen: unknown[] = [];
+  const watcher = async (_c: string, _w: string, _t: number, env: Record<string, string>) => {
+    if (seen.length === 0) seen.push(JSON.parse(readFileSync(join(folder, "logs", "pack-guard.json"), "utf8")));
+    return { code: env.PACK_EVIDENCE_DIR === dir ? 0 : 1, output: "" };
+  };
+  const outcome = await runJob({ command: "guard", cwd: dir, real: dir, sliceDir: folder, head: "h1", timeoutMs: 1000 }, watcher);
+  assert.equal(outcome.ok, true);
+  assert.equal((seen[0] as { status: string }).status, "running", "running is on disk before the runs start");
+  const done = JSON.parse(readFileSync(join(folder, "logs", "pack-guard.json"), "utf8"));
+  assert.equal(done.status, "done");
+  assert.equal(done.ok, true);
+  assert.equal(done.head, "h1");
+  assert.equal(done.command, "guard");
+  assert.ok(done.pid && done.started_at && done.finished_at);
+  assert.deepEqual(readdirSync(join(folder, "logs")), ["pack-guard.json"], "no temp files left by the atomic write");
 });
 
-test("pack guard: a timeout is a problem that names it, and the temp directory is gone", async () => {
-  const dir = pack();
-  const f = factory({ state: `evidence: ${dir}\npack_guard: guard` });
-  const { run, runs } = guardRunner((_dir, n) => (n === 1 ? 0 : "timeout"));
-  assert.match((await packGuardProblems(f.root, guardSlice(f), "", run, 5 * 60_000)).join("\n"), /did not finish in 5 minutes with an empty evidence directory/);
-  assert.equal(existsSync(runs[1]!.dir), false);
-  const first = factory({ state: `evidence: ${dir}\npack_guard: guard` });
-  const slow = guardRunner(() => "timeout");
-  assert.match((await packGuardProblems(first.root, guardSlice(first), "", slow.run)).join("\n"), /did not finish in 5 minutes with the evidence present/);
+// The tick side, with a fake spawner and a fake pid table.
+function guardPorts() {
+  const spawned: { job: GuardJob; log: string }[] = [];
+  const live = new Set<number>();
+  let clock = Date.parse("2026-01-01T00:00:00Z");
+  const ports: PackGuardPorts = {
+    spawn(job, log) {
+      spawned.push({ job, log });
+      live.add(1000 + spawned.length);
+      return 1000 + spawned.length;
+    },
+    alive: (pid) => live.has(pid),
+    now: () => clock,
+  };
+  return { ports, spawned, live, advance: (ms: number) => void (clock += ms) };
+}
+const resultFile = (f: { dir: string }) => join(f.dir, "logs", "pack-guard.json");
+const readResultFile = (f: { dir: string }) => JSON.parse(readFileSync(resultFile(f), "utf8")) as Record<string, unknown>;
+const testDone = (f: ReturnType<typeof factory>) => put(join(f.worktree, ".harness", "state.md"), "# S\n\n## Status\ntest-done\n");
+function guardFactory(extra = "", dir = pack(), meta = "round_cap: 3") {
+  const f = factory({ missionMeta: meta, state: `evidence: ${dir}\npack_guard: yarn vitest run guard.spec.ts\nagent: qa1\nhead: h1${extra}`, phase: "test", proof: "build-done\n", story: "id: s1\nstep: rea-scout" });
+  testDone(f);
+  return { f, dir };
+}
+const qaIdle = { qa1: { status: "idle", attentionReason: "finished" } };
+
+test("pack guard tick: the first tick spawns the script and waits; a running one is waited on without spawning again", async () => {
+  const { f, dir } = guardFactory();
+  const g = guardPorts();
+  const { paseo } = ports(qaIdle, { packGuard: g.ports });
+  const first = await runFactoryTick(f.root, paseo);
+  assert.deepEqual(first, { kind: "waiting", slice: "s1", why: "pack guard running" });
+  assert.equal(g.spawned.length, 1);
+  assert.equal(g.spawned[0]!.job.command, "yarn vitest run guard.spec.ts");
+  assert.equal(g.spawned[0]!.job.real, dir);
+  assert.equal(g.spawned[0]!.job.head, "h1");
+  assert.equal(g.spawned[0]!.log, join(f.dir, "logs", "pack-guard.log"));
+  assert.equal(readResultFile(f).status, "running");
+  assert.equal(fields(f.stateFile).phase, "test", "still in test, nothing spent");
+  g.advance(60_000);
+  const again = await runFactoryTick(f.root, paseo);
+  assert.equal((again as { why: string }).why, "pack guard running");
+  assert.equal(g.spawned.length, 1, "not spawned again");
 });
 
-test("pack guard: a runner that throws still removes the temp directory and leaves the evidence alone", async () => {
-  const dir = pack();
-  const before = snapshot(dir);
-  const f = factory({ state: `evidence: ${dir}\npack_guard: guard` });
-  const { run, runs } = guardRunner((_dir, n) => (n === 2 ? new Error("runner blew up") : 0));
-  await assert.rejects(packGuardProblems(f.root, guardSlice(f), "", run), /runner blew up/);
-  assert.equal(existsSync(runs[1]!.dir), false);
-  assert.deepEqual(snapshot(dir), before);
+test("pack guard tick: a done result that is ok goes to review, one with problems goes back to the builder", async () => {
+  const ok = guardFactory();
+  const g = guardPorts();
+  put(resultFile(ok.f), JSON.stringify({ head: "h1", command: "yarn vitest run guard.spec.ts", status: "done", ok: true, problems: [] }));
+  const { paseo } = ports(qaIdle, { packGuard: g.ports });
+  assert.deepEqual(await runFactoryTick(ok.f.root, paseo), { kind: "advanced", slice: "s1", phase: "review" });
+  assert.equal(g.spawned.length, 0);
+
+  const bad = guardFactory();
+  put(resultFile(bad.f), JSON.stringify({ head: "h1", command: "yarn vitest run guard.spec.ts", status: "done", ok: false, problems: ["pack guard still passes with the evidence removed, so it does not test the evidence (`x`); read the evidence directory from PACK_EVIDENCE_DIR when it is set"] }));
+  assert.deepEqual(await runFactoryTick(bad.f.root, paseo), { kind: "advanced", slice: "s1", phase: "build" });
+  assert.equal(fields(bad.f.stateFile).failed_rounds, "1");
+  assert.match(readFileSync(join(bad.f.dir, "fix-list.md"), "utf8"), /pack guard still passes with the evidence removed/);
+  assert.equal(existsSync(resultFile(bad.f)), false, "the result is consumed, so the next test-done runs the guard again");
 });
 
-test("pack guard: no pack_guard skips the check, no evidence skips it, and pack_guard_required: on makes a missing one a problem", async () => {
+test("pack guard tick: a result for an old head or another command is ignored and a new run spawns", async () => {
+  const { f } = guardFactory();
+  const g = guardPorts();
+  put(resultFile(f), JSON.stringify({ head: "h0", command: "yarn vitest run guard.spec.ts", status: "done", ok: true, problems: [] }));
+  const { paseo } = ports(qaIdle, { packGuard: g.ports });
+  assert.equal(((await runFactoryTick(f.root, paseo)) as { why: string }).why, "pack guard running");
+  assert.equal(g.spawned.length, 1, "the old head's ok is not trusted");
+  assert.equal(readResultFile(f).head, "h1");
+  const other = guardFactory();
+  put(resultFile(other.f), JSON.stringify({ head: "h1", command: "some other command", status: "done", ok: true, problems: [] }));
+  await runFactoryTick(other.f.root, paseo);
+  assert.equal(g.spawned.length, 2);
+});
+
+test("pack guard tick: a dead pid or a stale start is respawned, then capped with a problem", async () => {
+  const { f, dir } = guardFactory();
+  const g = guardPorts();
+  const gate = () => packGuardGate(f.root, { id: "s1", mission: f.mission, state: { worktree: f.worktree, jira: "" } } as unknown as FactorySlice, "", "h1", g.ports, 1000);
+  assert.deepEqual(await gate(), { waiting: "pack guard running" });
+  assert.equal(g.spawned.length, 1);
+  g.live.clear(); // the script died
+  assert.deepEqual(await gate(), { waiting: "pack guard running" });
+  assert.equal(g.spawned.length, 2, "dead pid: respawned");
+  g.advance(2 * 1000 + 60_000 + 1); // hung: started longer ago than 2x timeout plus the margin
+  assert.deepEqual(await gate(), { waiting: "pack guard running" });
+  assert.equal(g.spawned.length, 3, "stale: respawned");
+  g.live.clear();
+  const capped = await gate();
+  assert.match(("problems" in capped ? capped.problems : []).join("\n"), /pack guard did not finish/);
+  assert.equal(g.spawned.length, 3, "capped at three runs per head");
+  assert.deepEqual(await gate(), capped, "and it stays a problem on this head");
+  // A new head starts over.
+  const next = await packGuardGate(f.root, { id: "s1", mission: f.mission, state: { worktree: f.worktree, jira: "" } } as unknown as FactorySlice, "", "h2", g.ports, 1000);
+  assert.deepEqual(next, { waiting: "pack guard running" });
+  assert.equal(g.spawned.length, 4);
+  assert.ok(existsSync(dir));
+});
+
+test("pack guard tick: no pack_guard skips the check; pack_guard_required, off and a missing evidence dir", async () => {
   const dir = pack();
+  const g = guardPorts();
+  const slice = (f: ReturnType<typeof factory>) => ({ id: "s1", mission: f.mission, state: { worktree: f.worktree, jira: "" } }) as unknown as FactorySlice;
   const none = factory({ state: `evidence: ${dir}` });
-  const { run, runs } = guardRunner(() => 0);
-  assert.deepEqual(await packGuardProblems(none.root, guardSlice(none), "", run), []);
-  assert.equal(runs.length, 0, "nothing ran");
+  assert.deepEqual(await packGuardGate(none.root, slice(none), "", "h1", g.ports), { problems: [] });
   const required = factory({ missionMeta: "round_cap: 3\npack_guard_required: on", state: `evidence: ${dir}` });
-  assert.match((await packGuardProblems(required.root, guardSlice(required), "", run)).join("\n"), /name your pack guard command/);
+  assert.match(JSON.stringify(await packGuardGate(required.root, slice(required), "", "h1", g.ports)), /name your pack guard command/);
   const off = factory({ missionMeta: "round_cap: 3\npack_guard_required: on", state: `evidence: ${dir}\npack_guard: off` });
-  assert.deepEqual(await packGuardProblems(off.root, guardSlice(off), "", run), []);
+  assert.deepEqual(await packGuardGate(off.root, slice(off), "", "h1", g.ports), { problems: [] });
   const missing = factory({ state: `evidence: ${join(dir, "nope")}\npack_guard: guard` });
-  assert.deepEqual(await packGuardProblems(missing.root, guardSlice(missing), "", run), []);
-  assert.equal(runs.length, 0);
+  assert.deepEqual(await packGuardGate(missing.root, slice(missing), "", "h1", g.ports), { problems: [] });
+  assert.equal(g.spawned.length, 0, "nothing spawned");
 });
 
 test("pack guard: the builder is told to read PACK_EVIDENCE_DIR", () => {
