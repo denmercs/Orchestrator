@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
+import { type GuardRun, packGuardProblems } from "./factory-pack-guard";
 import { resolveSliceRepo } from "./factory-repo";
 import { toHuman } from "./factory-report";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -283,7 +284,7 @@ export const PACK_RULES_LINE =
 // The scout builder's own pack guard spec (a test in the target repo) once stayed green with evidence files missing, because it
 // asserted constants. And a capture script once hardcoded the value it typed, so a set call that never applied still "captured".
 export const PACK_GUARD_LINE =
-  "If you write a pack guard spec in the target repo, it must read the evidence files and assert the captured field values from them, and it must fail when a cited evidence file is removed or a witness is blank; a spec that asserts constants stays green without the evidence and proves nothing. While a fact is still an open unknown, assert its sign-off cell is `unknown` and the `unk_*` id is cited. A capture script must record whether each set or type action actually applied by reading the value back from the page or store, and write that read-back into the facts file; never hardcode the value you typed.";
+  "If you write a pack guard spec in the target repo, it must read the evidence files and assert the captured field values from them, and it must fail when a cited evidence file is removed or a witness is blank; a spec that asserts constants stays green without the evidence and proves nothing. While a fact is still an open unknown, assert its sign-off cell is `unknown` and the `unk_*` id is cited. A capture script must record whether each set or type action actually applied by reading the value back from the page or store, and write that read-back into the facts file; never hardcode the value you typed. Write the command that runs the guard spec as `pack_guard: <command>` in the slice's state.md (it runs from the repo root): before review the plugin runs it once as is (it must pass) and once with the evidence directories moved aside (it must fail), and sends the pack back to you if either is wrong.";
 export const BROWSER_EVIDENCE_LINE =
   "When a browser (Playwright) check fails, copy its error context and trace (`error-context.md`, `trace.zip`, and a DOM snapshot of the element it waited for) under `logs/` in the slice folder and name that file on the failing line, so the next round can see the cause instead of guessing.";
 
@@ -296,6 +297,11 @@ export function isReaScout(root: string, slice: FactorySlice): boolean {
 // The evidence pack problems of a scout, checked before its review starts. Empty when the pack passes.
 export function reaScoutPackProblems(root: string, slice: FactorySlice): string[] {
   return checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira)).reasons;
+}
+
+// The pack guard check (server/factory-pack-guard.ts): the slice's `pack_guard:` command must pass with the evidence and fail without it.
+export async function reaScoutGuardProblems(root: string, slice: FactorySlice, run?: GuardRun): Promise<string[]> {
+  return packGuardProblems(root, slice, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira), run);
 }
 
 // Mission-scoped: quickpress-rea only, unless a QuickPress repo sets factoryReaGate (not required; do not edit pipeline.json here).

@@ -21,7 +21,7 @@ import { launchStep, nudgePrompt } from "./story-steps";
 import { budgetMoney } from "../shared/stats-strip";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from "../shared/round-nudge";
 import { maybeRoundNudge } from "./round-nudge";
-import { isReaScout, quickpressReaReviewGate, quickpressSeatLines, reaScoutPackProblems } from "./quickpress-rea-factory";
+import { isReaScout, quickpressReaReviewGate, quickpressSeatLines, reaScoutGuardProblems, reaScoutPackProblems } from "./quickpress-rea-factory";
 import { setupGate } from "./factory-preflight";
 import { defaultE2ePorts, e2eBusyFor, missionE2e, shipSuite } from "./factory-e2e";
 import { buildGateProblems } from "./factory-build-gate";
@@ -636,6 +636,8 @@ export async function leaveTest(
     if (!slice.proof) return { kind: "waiting", slice: id, why: "proof.md is empty" };
     // A scout's pack must agree with itself before a review round is spent on it.
     const packProblems = scout ? reaScoutPackProblems(root, slice) : [];
+    // Only a pack that otherwise passes is worth the two guard runs.
+    if (scout && !packProblems.length) packProblems.push(...(await reaScoutGuardProblems(root, slice, ports.packGuard)));
     if (!packProblems.length) {
       writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null });
       return { kind: "advanced", slice: id, phase: "review" };
