@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { SlackItem } from "../shared/slack-drawer";
 import { canSendWith, cardFromItem, sentText } from "./ask-sulti-card-model";
 
-const item: SlackItem = { kind: "mention", channelId: "C1", channel: "#dev", from: "Ann Lee", summary: "Can you review?", ts: "1.0", permalink: "https://x/p" };
+const item: SlackItem = { kind: "mention", channelId: "C1", channel: "#dev", from: "Ann Lee", summary: "Can you review?", ts: "1.0", needsReply: true, permalink: "https://x/p" };
 
 test("cardFromItem carries sender, where line, summary and permalink", () => {
   assert.deepEqual(cardFromItem(item), { from: "Ann Lee", where: "Mentioned you in #dev", summary: "Can you review?", permalink: "https://x/p" });

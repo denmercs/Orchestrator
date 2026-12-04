@@ -143,7 +143,7 @@ export class SlackDrawerPoller {
       this.error = null;
       this.status = "ok";
       this.store.primed = true;
-      this.store.seen = pruneKeys([...this.store.seen, ...run.items.map(itemKey)], MAX_KEYS);
+      this.store.seen = pruneKeys([...this.store.seen, ...run.items.filter((item) => item.needsReply).map(itemKey)], MAX_KEYS);
       await saveStore(this.store, this.storeFile);
 
       // The first run would announce a whole day of messages at once, so it stays quiet.

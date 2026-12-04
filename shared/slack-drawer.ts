@@ -5,7 +5,10 @@ import { z } from "zod";
 export const ItemKindSchema = z.enum(["dm", "mention", "thread"]);
 export type ItemKind = z.infer<typeof ItemKindSchema>;
 
-/** One Slack message that may need the user's attention. Only a short summary, never the message text. */
+/**
+ * One Slack message. `needsReply` false means a Recent item (already handled). `summary` is a neutral line;
+ * `preview` is a short cut of the latest message and `replies` a thread reply count. Both stay in memory only.
+ */
 export const SlackItemSchema = z.object({
   kind: ItemKindSchema,
   channelId: z.string(),
@@ -14,6 +17,12 @@ export const SlackItemSchema = z.object({
   summary: z.string(),
   ts: z.string(),
   permalink: z.string().optional(),
+  needsReply: z.boolean().default(true),
+  preview: z
+    .string()
+    .transform((text) => text.slice(0, 200))
+    .optional(),
+  replies: z.number().int().min(0).optional(),
 });
 export type SlackItem = z.infer<typeof SlackItemSchema>;
 
