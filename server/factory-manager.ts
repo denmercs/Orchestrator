@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   claudeStepConfig,
   cursorConfigured,
@@ -100,15 +100,18 @@ export const MANAGER_MODELS = [
   { provider: "cursor/grok-4.7" },
 ];
 
-// The manager session's own list: Sulti creates it when a router has no target, and it is the one the human talks to, so
+// The Sulti session's list (Sulti is created when a router has no target, and it is the one the human talks to), so
 // it runs on Sonnet, else Composer, not on the deep model the seats start on. Sonnet runs in auto mode like the list above.
 export const MANAGER_SESSION_MODELS = [
   { provider: "claude/claude-sonnet-5-5", modeId: "auto" },
   { provider: "cursor/composer-2.5" },
 ];
 
-// A repo's factory manager runs on Cursor Composer, except this repo's own, which keeps MANAGER_SESSION_MODELS.
+// Every repo's factory manager runs on Cursor Composer, this repo's included. MANAGER_SESSION_MODELS is Sulti's list only.
 export const REPO_MANAGER_MODELS = [{ provider: "cursor/composer-2.5" }];
+
+// A factory manager never runs on Sonnet: not from a default, not from manager.md's `model`, not by adopting a stray one.
+export const bannedManagerModel = (model: string | null | undefined) => /sonnet/i.test(model ?? "");
 
 // Seat creates on other repos' slices: Composer for every role (or a named Cursor profile), Grok deep as fallback.
 export const REPO_SEAT_FALLBACKS = [{ provider: "cursor/grok-4.7" }] as const;
@@ -172,13 +175,45 @@ export function loopRepoRoot(worktree: string | null, loopRepo: string | null | 
 // The models a factory manager is created on: manager.md's `model` (`provider/model`), then the entries of `defaults` from
 // that provider only, so a run stays on one provider; `defaults` as they are when it names none. A Claude model runs in
 // auto mode, so the manager never stops to ask permission on a steer.
+// A Sonnet model, in manager.md or in `defaults`, is dropped (manager.md's falls back to `defaults`).
 export function managerModels(model: string, defaults: readonly { provider: string; modeId?: string }[]): { provider: string; modeId?: string }[] {
-  if (!model) return [...defaults];
+  const allowed = defaults.filter((config) => !bannedManagerModel(config.provider));
+  if (!model || bannedManagerModel(model)) return allowed;
   const provider = model.split("/")[0];
   return [
     provider === "claude" ? { provider: model, modeId: "auto" } : { provider: model },
-    ...defaults.filter((config) => config.provider !== model && config.provider.split("/")[0] === provider),
+    ...allowed.filter((config) => config.provider !== model && config.provider.split("/")[0] === provider),
   ];
+}
+
+type ListedAgent = {
+  id: string;
+  status?: string;
+  archivedAt?: string | null;
+  cwd?: string;
+  provider?: string;
+  model?: string | null;
+  labels?: Readonly<Record<string, string>>;
+};
+
+const samePath = (a: string, b: string) => resolve(a).replace(/[\\/]+$/, "").toLowerCase() === resolve(b).replace(/[\\/]+$/, "").toLowerCase();
+
+// A live manager Paseo already runs for this factory (same cwd, same mission label, not on Sonnet), so a stale or
+// hand-edited manager.md adopts it instead of starting a second manager. Undefined when there is none or no list port.
+export async function liveManagerFor(root: string, ports: ManagerPaseo, mission?: string): Promise<string | undefined> {
+  if (!ports.agents.list) return undefined;
+  const listed = await ports.agents.list({ filter: { includeArchived: false }, page: { limit: 200 } });
+  const match = listed.entries
+    .map((entry) => entry.agent)
+    .filter(
+      (agent) =>
+        agent.labels?.kind === "factory-manager" &&
+        (agent.labels["factory-mission"] ?? undefined) === mission &&
+        !replaceSession(agent) &&
+        !bannedManagerModel(`${agent.provider ?? ""} ${agent.model ?? ""}`) &&
+        (!agent.cwd || samePath(agent.cwd, root)),
+    );
+  return match[0]?.id;
 }
 
 // The slice of Paseo the manager needs; tests pass a fake.
@@ -188,6 +223,8 @@ export type ManagerPaseo = {
       refresh(): Promise<{ agent: { status?: string; archivedAt?: string | null } } | null>;
       send(text: string, options: { activeTurnBehavior: "steer" }): Promise<unknown>;
     };
+    // The daemon's non-archived agents (`paseo.agents.list`), to adopt a live manager before creating one. Absent: no adoption.
+    list?(request: { filter: { includeArchived: boolean }; page: { limit: number } }): Promise<{ entries: { agent: ListedAgent }[] }>;
     create(request: {
       cwd: string;
       config: { provider: string; modeId?: string };
@@ -229,8 +266,11 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
   if (!existsSync(factoryDir(root))) return null;
   const factory = readFactory(root);
   const override = missionManagerAgent(root, mission);
-  const { id, created } = await liveOrCreate(
-    override ?? factory.manager.agent,
+  const recorded = override ?? factory.manager.agent;
+  const live = recorded && !replaceSession((await ports.agents.ref(recorded).refresh())?.agent);
+  const known = live ? recorded : ((await liveManagerFor(root, ports, override ? mission : undefined)) ?? recorded);
+  const result = await liveOrCreate(
+    known,
     {
       cwd: root,
       env: { [FACTORY_MANAGER_ENV]: "1" },
@@ -238,9 +278,10 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
       labels: override && mission ? { kind: "factory-manager", "factory-mission": mission } : { kind: "factory-manager" },
     },
     ports,
-    managerModels(factory.manager.model, isOrchestratorRepo(root) ? MANAGER_SESSION_MODELS : REPO_MANAGER_MODELS),
+    managerModels(factory.manager.model, REPO_MANAGER_MODELS),
   );
-  if (created) {
+  const id = result.id;
+  if (id !== recorded) {
     if (override && mission) writeFrontmatter(missionManagerFile(root, mission), { manager: id });
     else writeFrontmatter(join(factoryDir(root), "manager.md"), { agent: id });
   }
