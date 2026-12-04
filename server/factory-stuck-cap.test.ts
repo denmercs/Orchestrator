@@ -9,6 +9,8 @@ import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
 import {
   STUCK_HOLD,
+  failureSignature,
+  openFindings,
   missionStuckCaps,
   noteFailedRound,
   noteRespawn,
@@ -226,4 +228,86 @@ test("the tick leaves a held slice alone, and holds a builder that keeps stoppin
   writeFrontmatter(stateFile, { run: "on" });
   await runFactoryTick(root, paseo);
   assert.equal(created.length, 2);
+});
+
+test("a failure's fingerprint ignores order, bullets, checkboxes and run-specific ids", () => {
+  const a = failureSignature("- [ ] chord inspect ev_3b7ddbe5dbbd911d omits row text\n- [ ] stability file contradicts its compare");
+  const b = failureSignature("- stability file contradicts its compare\n* [ ] chord inspect ev_a5a19a7e94174720 omits row text");
+  assert.equal(a, b);
+  assert.notEqual(a, failureSignature("- [ ] chord inspect omits panel visibility"));
+  assert.equal(failureSignature("  \n\n"), "");
+});
+
+test("openFindings lists only the unchecked review findings", () => {
+  const state = "# S\r\n\r\n## Review findings\r\n- [x] fixed thing\r\n- [ ] still broken\r\n- [ ] also broken\r\n\r\n## Status\r\nreview-failed\r\n";
+  assert.equal(openFindings(state), "- [ ] still broken\n- [ ] also broken");
+});
+
+test("a round that fails the same way as the one before stops at round 2 as no-progress", async () => {
+  const { root, dir, stateFile } = setup();
+  const { said, ports } = lines();
+  noteFailedRound(root, readSlice(root, dir), "test", "login submit returns 500");
+  assert.equal(await roundCapGate(root, readSlice(root, dir), ports), null);
+  noteFailedRound(root, readSlice(root, dir), "test", "login submit returns 500");
+  const result = await roundCapGate(root, readSlice(root, dir), ports);
+  assert.deepEqual(result, { kind: "waiting", slice: "s1", why: "it is stuck (no-progress)" });
+  assert.equal(fields(stateFile).stuck_reason, "no-progress");
+  assert.match(readFileSync(join(dir, "stuck.md"), "utf8"), /round 2 failed the same way as the round before/);
+  assert.equal(said.length, 1);
+});
+
+test("rounds that fail differently keep their third try; a repeated block reason is no progress", async () => {
+  const changing = setup();
+  const { ports } = lines();
+  noteFailedRound(changing.root, readSlice(changing.root, changing.dir), "review", "- [ ] spec gap A\n- [ ] spec gap B");
+  noteFailedRound(changing.root, readSlice(changing.root, changing.dir), "review", "- [ ] spec gap B");
+  assert.equal(await roundCapGate(changing.root, readSlice(changing.root, changing.dir), ports), null, "fewer findings is progress");
+
+  const blocked = setup();
+  noteFailedRound(blocked.root, readSlice(blocked.root, blocked.dir), "block", "its builder stopped with no `build-done` in proof.md.");
+  noteFailedRound(blocked.root, readSlice(blocked.root, blocked.dir), "block", "its builder stopped with no `build-done` in proof.md.");
+  assert.equal((await roundCapGate(blocked.root, readSlice(blocked.root, blocked.dir), ports))?.kind, "waiting");
+  assert.equal(fields(blocked.stateFile).stuck_reason, "no-progress");
+});
+
+test("a capture: human slice is held for the human before any seat starts; the human's retry lets agents go on", async () => {
+  const { root, dir, stateFile } = setup({ kind: "scout", state: "capture: human" });
+  const created: string[] = [];
+  const said: string[] = [];
+  const reports: string[] = [];
+  const paseo: TickPaseo = {
+    steps: {
+      api: {} as NonNullable<TickPaseo["steps"]>["api"],
+      readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+      readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    },
+    steer: async (line) => void said.push(line),
+    report: async (line) => void reports.push(line),
+    agents: {
+      ref: () => ({ refresh: async () => null }),
+      create: async () => {
+        created.push(`new-${created.length + 1}`);
+        return { id: created.at(-1)! };
+      },
+    },
+  };
+  const first = await runFactoryTick(root, paseo);
+  assert.equal(first.kind, "waiting");
+  assert.equal(created.length, 0, "no agent round is spent");
+  const held = fields(stateFile);
+  assert.equal(held.hold, STUCK_HOLD);
+  assert.equal(held.stuck_reason, "human-capture");
+  assert.match(readFileSync(join(dir, "stuck.md"), "utf8"), /Perform it while the capture runs/);
+
+  // The supervisor may not stand in for the human here.
+  writeFrontmatter(stateFile, { resolve: "retry", resolved_by: "supervisor", run: "on" });
+  await runFactoryTick(root, paseo);
+  assert.equal(created.length, 0);
+  assert.equal(fields(stateFile).escalated, "refused");
+
+  writeFrontmatter(stateFile, { resolve: "retry", run: "on" });
+  await runFactoryTick(root, paseo);
+  assert.equal(fields(stateFile).capture, "done");
+  assert.equal(fields(stateFile).hold, undefined);
+  assert.equal(created.length, 1, "agent rounds go on from the capture");
 });

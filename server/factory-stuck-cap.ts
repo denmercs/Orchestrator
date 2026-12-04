@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
@@ -19,7 +20,7 @@ import { frontmatter, writeFrontmatter } from "./harness-layout";
 // supervisor may retry a `stalls` hold once (`resolved_by: supervisor`); the human may always retry (`resolve: retry`).
 
 export const STUCK_HOLD = "stuck";
-export type StuckReason = "rounds" | "stalls" | "needs-human";
+export type StuckReason = "rounds" | "stalls" | "needs-human" | "no-progress" | "human-capture";
 export type StuckCaps = { rounds: number; respawns: number; scoutReviews: number };
 
 const DEFAULT_RESPAWN_CAP = 2;
@@ -48,13 +49,61 @@ export function missionStuckCaps(root: string, mission: string): StuckCaps | nul
   };
 }
 
+// A failure's fingerprint, so two rounds that failed the same way can be told apart from two that failed differently.
+// Lines are trimmed, lowercased, stripped of checkboxes, bullets and run-specific ids (evidence `ev_`/`unk_` ids, commit
+// hashes), de-duplicated and sorted. Empty when there is nothing to compare.
+export function failureSignature(text: string): string {
+  const lines = text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) =>
+      line
+        .trim()
+        .toLowerCase()
+        .replace(/^[-*]\s*(\[[ x]\]\s*)?/, "")
+        .replace(/\b(ev|unk)_[0-9a-f]+\b/g, "")
+        .replace(/\b[0-9a-f]{7,40}\b/g, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .filter(Boolean);
+  if (!lines.length) return "";
+  return createHash("sha1").update([...new Set(lines)].sort().join("\n")).digest("hex").slice(0, 16);
+}
+
+// The open (unchecked) items under `## Review findings` in a worktree's `.harness/state.md`, one per line.
+export function openFindings(worktreeState: string): string {
+  const text = worktreeState.replace(/\r\n/g, "\n");
+  const findings = /## Review findings\n([\s\S]*?)(\n## |$)/.exec(text)?.[1] ?? "";
+  return findings.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("- [ ]")).join("\n");
+}
+
 // A round ended without passing: a failed test, a review with open findings, or a block. The restart count starts over.
-export function noteFailedRound(root: string, slice: FactorySlice, kind: "test" | "review" | "block"): void {
+// `failure` is what failed (the failing checks, the open findings, the block reason): the same failure as the round before
+// marks the slice `no_progress`, and the gate stops it before another round.
+export function noteFailedRound(root: string, slice: FactorySlice, kind: "test" | "review" | "block", failure = ""): void {
   if (!missionStuckCaps(root, slice.mission)) return;
   const fields = fieldsOf(root, slice);
-  const patch: Record<string, string | null> = { failed_rounds: String(count(fields.failed_rounds) + 1), respawns: null, respawn_key: null };
+  const sig = failureSignature(failure);
+  const patch: Record<string, string | null> = {
+    failed_rounds: String(count(fields.failed_rounds) + 1),
+    respawns: null,
+    respawn_key: null,
+    fail_sig: sig || null,
+    no_progress: sig && sig === fields.fail_sig ? "on" : null,
+  };
   if (kind === "review" && slice.state.kind === "scout") patch.scout_review_fails = String(count(fields.scout_review_fails) + 1);
   writeFrontmatter(stateFile(root, slice), patch);
+}
+
+// A slice flagged `capture: human` (behavior only a person can perform, like real key presses or hover) is held for the
+// human before any agent round runs, instead of after agents fail at it. The human's `resolve: retry` marks it
+// `capture: done` and agent rounds go on from the captured evidence. Null when the slice isn't flagged.
+export async function humanCaptureGate(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer" | "report">): Promise<TickResult | null> {
+  if (fieldsOf(root, slice).capture !== "human") return null;
+  return applyStuck(root, slice, ports, "human-capture", "its spec flags behavior only a person can perform (`capture: human`), so no agent round runs until it is captured.", new Date(), {
+    capture_hold: "on",
+  });
 }
 
 // Before the next round launches: over a cap, the slice stops instead. Null when it may go on.
@@ -67,6 +116,7 @@ export async function roundCapGate(root: string, slice: FactorySlice, ports: Pic
   if (slice.state.kind === "scout" && count(fields.scout_review_fails) >= caps.scoutReviews + count(fields.scout_review_allow)) {
     return applyStuck(root, slice, ports, "needs-human", `${count(fields.scout_review_fails)} failed reviews of the evidence pack`);
   }
+  if (fields.no_progress === "on") return applyStuck(root, slice, ports, "no-progress", `round ${rounds} failed the same way as the round before.`);
   if (rounds >= allowRounds) return applyStuck(root, slice, ports, "rounds", `${rounds} failed rounds (cap ${allowRounds})`);
   return null;
 }
@@ -117,7 +167,10 @@ export async function stuckHoldGate(root: string, slice: FactorySlice, ports: Pi
     escalated: null,
     respawns: null,
     respawn_key: null,
+    no_progress: null,
     ...(bySupervisor ? { supervisor_retries: String(supervisorRetries + 1) } : {}),
+    // Released after the human captured it: agent rounds go on from that evidence.
+    ...(fields.capture_hold === "on" ? { capture: "done", capture_hold: null } : {}),
   };
   if (caps) {
     // One more of whichever cap stopped it, counted from where the slice is now.
@@ -133,6 +186,10 @@ const ADVICE: Record<StuckReason, string> = {
     "The seat keeps stopping without progress. That is usually the setup, not the code: check the preview site, the browser debugging port, a waiting permission prompt, or a seat running the wrong steps. Fix that, then retry.",
   "needs-human":
     "Agents could not produce evidence the reviewer accepts. Capture the behavior by hand (a person performs it while the capture runs), save it in the evidence folder, then retry so review runs on it.",
+  "no-progress":
+    "This round failed exactly the way the last one did, so another agent round would most likely repeat it. Read the open list: if the fix is clear, retry once with that direction; if the spec asks for something agents can't do, split or park it.",
+  "human-capture":
+    "This behavior needs a person to perform it, so no agent round was spent. Perform it while the capture runs, save the evidence in the slice's evidence folder, then write `resolve: retry` and `run: on`. Agent rounds then go on from your capture.",
   rounds:
     "Three rounds did not get it over the line. Stage what is proven, split the open list into a follow-up slice (left at `run: off`), and decide whether that follow-up is worth running.",
 };
@@ -194,9 +251,10 @@ export async function applyStuck(
   reason: StuckReason,
   detail: string,
   now = new Date(),
+  extra: Record<string, string | null> = {},
 ): Promise<TickResult> {
   writeSliceState(root, slice.mission, slice.id, { run: false, agent: null, seat: null, idle_since: null });
-  writeFrontmatter(stateFile(root, slice), { hold: STUCK_HOLD, stuck_reason: reason, stuck_at: now.toISOString(), resolve: null, resolved_by: null, escalated: null });
+  writeFrontmatter(stateFile(root, slice), { hold: STUCK_HOLD, stuck_reason: reason, stuck_at: now.toISOString(), resolve: null, resolved_by: null, escalated: null, ...extra });
   const fields = fieldsOf(root, slice);
   writeFileSync(join(sliceDir(root, slice.mission, slice.id), "stuck.md"), stuckReport(slice, fields, reason, detail, now), "utf8");
   const line = `Slice ${slice.id} is stuck (${reason}): ${detail} It is held at run: off; see stuck.md in its folder. Do not clear the hold or retry it; move on to the next slice. The supervisor reviews it and the human decides.`;

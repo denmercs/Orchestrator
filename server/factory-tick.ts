@@ -49,7 +49,7 @@ import {
 } from "./factory-phases";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { toHuman } from "./factory-report";
-import { noteRespawn, roundCapGate, stuckHoldGate } from "./factory-stuck-cap";
+import { humanCaptureGate, noteRespawn, roundCapGate, stuckHoldGate } from "./factory-stuck-cap";
 import { quickpressNoteQaSpawn, quickpressOnQaTurnEnded, quickpressProofGuard, quickpressQaSpawnGate, quickpressReaStartGate, quickpressSeatLines } from "./quickpress-rea-factory";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
@@ -449,6 +449,11 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   // its last allowed round (cleared `ready`) stops here instead of starting another.
   const held = await stuckHoldGate(root, slice, ports);
   if (held) return held;
+  if (["design", "build", "test", "review"].includes(slice.state.phase)) {
+    // Behavior only a person can perform goes to the human before any agent seat starts.
+    const capture = await humanCaptureGate(root, slice, ports);
+    if (capture) return capture;
+  }
   if (["build", "test", "review"].includes(slice.state.phase)) {
     const capped = await roundCapGate(root, slice, ports);
     if (capped) return capped;
