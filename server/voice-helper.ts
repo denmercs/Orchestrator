@@ -4,6 +4,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { VOICE_HELPER_SYSTEM_PROMPT, helperPrompt, parseHelperReply } from "../shared/voice-interpreter";
 import { VOICE_HELPER_KIND, type InterpretResult, type VoiceSession } from "../shared/voice-loop";
 import { withMcpScope } from "./mcp-scope";
+import { createAgentInFolder } from "../shared/folder-agent";
 
 // The Voice helper's agent lifecycle (see CONTEXT.md, "Voice helper"): one small agent per voice-on
 // period (Claude Sonnet or Cursor Composer, by `voice.provider`), created with MCP scope "none", reused, and archived on stop.
@@ -126,9 +127,8 @@ export function paseoVoiceHelperPorts(paseo: PaseoApi, cwd: string = VOICE_HELPE
   return {
     cwd,
     createAgent: async (spec) => {
-      const agent = await paseo.agents.create({
+      const agent = await createAgentInFolder(paseo, spec.cwd, {
         config: { provider: spec.provider, systemPrompt: spec.systemPrompt, options: spec.options, modeId: spec.modeId },
-        cwd: spec.cwd,
         title: spec.title,
         labels: spec.labels,
       });

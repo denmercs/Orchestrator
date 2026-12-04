@@ -4,6 +4,7 @@ import { useToast } from "@getpaseo/plugin/client/react-native";
 import { contextSessionsRpc, type ContextStatus } from "../shared/context";
 import { sultiPanelRead, sultiRephrase, sultiStripSend } from "../shared/sulti-strip";
 import { SULTI_STRIP_POLL_MS } from "../shared/timing";
+import { canSendWith, sentText, type SultiCard } from "./ask-sulti-card-model";
 import {
   applyRewrite,
   editText,
@@ -15,7 +16,7 @@ import {
   startRephrase,
   undoRephrase,
 } from "./sulti-panel-model";
-import { canSend, statusLine } from "./sulti-strip-model";
+import { statusLine } from "./sulti-strip-model";
 
 export function useSultiPanel() {
   const read = useRpc(sultiPanelRead);
@@ -33,8 +34,9 @@ export function useSultiPanel() {
   const runId = useRef(0);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [card, setCard] = useState<SultiCard | null>(null);
   const mounted = useRef(true);
-  const sendEnabled = canSend(text, busy);
+  const sendEnabled = canSendWith(text, card, busy);
 
   const put = useCallback((nextText: string, nextState: RephraseState) => {
     textRef.current = nextText;
@@ -79,12 +81,13 @@ export function useSultiPanel() {
   }, [refresh]);
 
   const submit = useCallback(async () => {
-    if (!canSend(text, busy)) return;
+    if (!canSendWith(text, card, busy)) return;
     setBusy(true);
     try {
-      const result = await send({ text });
+      const result = await send({ text: sentText(card, text) });
       if (!mounted.current) return;
       put("", IDLE_REPHRASE);
+      setCard(null);
       setStatus(statusLine(result));
       await refresh();
     } catch (cause) {
@@ -92,7 +95,9 @@ export function useSultiPanel() {
     } finally {
       if (mounted.current) setBusy(false);
     }
-  }, [text, busy, send, refresh, toast, put]);
+  }, [text, card, busy, send, refresh, toast, put]);
+
+  const clearCard = useCallback(() => setCard(null), []);
 
   // The Rephrase pill: rewrite the draft, or Undo a rewrite. A rewrite for text the user changed meanwhile is dropped.
   const rephraseOrUndo = useCallback(async () => {
@@ -122,5 +127,5 @@ export function useSultiPanel() {
     }
   }, [rephraseRpc, toast, put]);
 
-  return { reading, text, setText, busy, status, sendEnabled, submit, rephrase, rephraseOrUndo, context };
+  return { reading, text, setText, card, setCard, clearCard, busy, status, sendEnabled, submit, rephrase, rephraseOrUndo, context };
 }

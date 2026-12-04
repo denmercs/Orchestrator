@@ -316,6 +316,21 @@ test("a spec slice that already has a story keeps it", async () => {
   assert.equal(field(stateFile, "phase"), "build");
 });
 
+// A filed slice names its initiative story, which lives outside the worktree; the build step writes
+// <worktree>/.harness/state.md, so the folder must exist even when no story.md is written there.
+test("a spec slice that already has a story still gets its worktree's .harness folder", async () => {
+  // Arrange: a spec slice naming a story outside its worktree.
+  const { root, worktree, stateFile } = setup("", "on", "spec");
+  const story = join(root, "story.md");
+  put(story, "---\nstatus: todo\n---\nMine.\n");
+  writeFileSync(stateFile, readFileSync(stateFile, "utf8").replace("run: on", `run: on\nstory: ${story}`));
+  // Act
+  await runFactoryTick(root, fakePaseo().paseo);
+  // Assert: the folder the build step writes into exists.
+  assert.equal(field(stateFile, "phase"), "build");
+  assert.ok(existsSync(join(worktree, ".harness")));
+});
+
 const writeDesign = (root: string, text: string) => writeFileSync(join(sliceDir(root, "m1", "s1"), "design.md"), text);
 
 test("a design slice waits while design.md is empty, whether its seat is idle or mid-turn", async () => {

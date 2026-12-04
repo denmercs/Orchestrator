@@ -289,6 +289,8 @@ A right-hand Explorer workspace panel titled **Sulti** (id `sulti-panel`, no tab
 
 Code: `client/sulti-panel.tsx`, `client/use-sulti-panel.ts`, `client/sulti-panel-model.ts` (`bodyState`, `roleLabel`), and `chatMessages` / `createSultiStrip().messages()` in `server/sulti-strip.ts`.
 
+The **Slack tray** (see Slack drawer) sits above the text box. **Ask Sulti** on a row puts a card above the box (one card; a second replaces it; **×** removes it) and collapses the tray. Send goes through `sultiStripSend` with `sentText(card, typed)` (`client/ask-sulti-card-model.ts`): `Slack item: <from>, <where>`, then the summary and permalink lines, a blank line, then the typed text; with no card it is the typed text only. Send is allowed with a card and no typed text (`canSendWith`), and clears the card on success.
+
 _Avoid_: Sulti chat (that is Paseo's own view), Slack panel.
 
 ## Rephrase
@@ -546,7 +548,7 @@ _Avoid_: brag, video notes (for the Motion brief).
 
 ## Slack drawer
 
-A read-only list of the Slack messages that need the user: direct messages, mentions, and threads they are in. It is an Explorer (right-hand) workspace panel, `slack-drawer`, opened from the Explorer or the Command Center item **Open Slack drawer**. Each item shows the sender, the channel, a one-line summary and its age. Pressing an item opens its permalink in Slack. **×** dismisses it in the drawer only.
+A read-only list of the Slack messages that need the user: direct messages, mentions, and threads they are in. It is a collapsible tray inside the Sulti panel (`client/slack-tray.tsx`, `client/use-slack-tray.ts`); the standalone `slack-drawer` panel and its Command Center item are retired. The pill `Slack · N` above the text box toggles the tray (about 40% of the height, scrollable), N being the unread count. The tray has a header with the status line and refresh, a search box (case-insensitive over sender, channel and summary), chips (All, DMs, Threads which includes mentions, Mentions), and a "Needs your reply" list. A row shows an initials avatar, sender, age, a where line, a two-line preview and an unread highlight; pressing it opens the permalink in Slack, **×** dismisses it in the drawer only, and **Ask Sulti** makes a card. "Seen" is client-side and in memory only: the keys present when the tray was last opened (`unreadCount`, `markSeen` in `client/slack-drawer-model.ts`); a reload shows everything unread again.
 
 - **Check**: one headless `claude -p` run on Haiku (`buildClaudeArgs` and `buildPrompt` in `server/slack-drawer.ts`) with the claude.ai Slack connector. The CLI enforces read-only, not the prompt: `--tools ToolSearch` (no built-in tools), `--allowedTools` approves only Slack search, `--permission-mode dontAsk` denies anything else, and `--disallowedTools` names every Slack write tool. ToolSearch stays on so other connectors stay deferred, which keeps a run around a cent. The reply is `--json-schema` structured output; `parseCliOutput` keeps the valid items, one per `channelId:ts` key.
 - **Poller**: `SlackDrawerPoller` in `server/slack-drawer-poller.ts`. It starts on the first `orchestration.slack-drawer.*` request, so a host that never opens the drawer never pays for a run. After that it checks every 10 minutes, weekdays 8:00 to 18:00, and pauses outside those hours. The first check after a fresh start records what it saw without notifying; later new items send a host notification where the host has them (Paseo 0.19+).

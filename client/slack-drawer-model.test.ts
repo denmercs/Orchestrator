@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SlackItem } from "../shared/slack-drawer";
-import { ago, groupByKind, statusLine } from "./slack-drawer-model";
+import { CHIPS, ago, AVATAR_COLORS, avatarColor, filterItems, initials, markSeen, statusLine, unreadCount, whereLine } from "./slack-drawer-model";
 
 const item = (kind: SlackItem["kind"]): SlackItem => ({ kind, channelId: "C", channel: "c", from: "A", summary: "s", ts: "1.0" });
-
-test("groups come in a fixed order: DMs, mentions, threads", () => {
-  assert.deepEqual(groupByKind([item("thread"), item("dm")]).map((g) => g.kind), ["dm", "thread"]);
-});
 
 test("ago gives short relative times", () => {
   assert.equal(ago("1000", 1000 * 1000 + 30_000), "now");
@@ -21,4 +17,86 @@ test("statusLine explains errors, running and pauses", () => {
   assert.equal(statusLine({ ...base, status: "running" }), "Checking Slack…");
   assert.match(statusLine({ ...base, status: "paused" }), /work hours/);
   assert.equal(statusLine({ ...base, status: "idle" }), "Not checked yet");
+});
+
+const at = (ts: string): SlackItem => ({ ...item("dm"), ts });
+
+test("unreadCount counts only items whose key is not in seen", () => {
+  // Arrange: two items, one already seen
+  const items = [at("1.0"), at("2.0"), at("3.0")];
+  const seen = new Set(["C:1.0"]);
+  // Act + Assert
+  assert.equal(unreadCount(items, seen), 2);
+  assert.equal(unreadCount(items, new Set()), 3);
+  assert.equal(unreadCount([], seen), 0);
+});
+
+test("markSeen returns the union of seen and item keys without changing its input", () => {
+  const items = [at("1.0"), at("2.0")];
+  const seen = new Set(["old:1"]);
+  const next = markSeen(seen, items);
+  assert.deepEqual([...next].sort(), ["C:1.0", "C:2.0", "old:1"]);
+  assert.deepEqual([...seen], ["old:1"]);
+  assert.notEqual(next, seen);
+});
+
+const mk = (kind: SlackItem["kind"], from: string, channel: string, summary: string): SlackItem => ({
+  kind,
+  channelId: "C",
+  channel,
+  from,
+  summary,
+  ts: "1.0",
+});
+const sample = [
+  mk("dm", "Ana Lopez", "dm-ana", "Can you review the deck?"),
+  mk("mention", "Bo Chen", "eng-web", "ping about release"),
+  mk("thread", "Cy Park", "design", "thread on Colors"),
+];
+const froms = (items: SlackItem[]) => items.map((i) => i.from);
+
+test("CHIPS lists All, DMs, Threads and Mentions", () => {
+  assert.deepEqual(CHIPS, ["all", "dm", "threads", "mentions"]);
+});
+
+test("each chip keeps its kinds; Threads includes mentions", () => {
+  assert.deepEqual(froms(filterItems(sample, "all", "")), ["Ana Lopez", "Bo Chen", "Cy Park"]);
+  assert.deepEqual(froms(filterItems(sample, "dm", "")), ["Ana Lopez"]);
+  assert.deepEqual(froms(filterItems(sample, "threads", "")), ["Bo Chen", "Cy Park"]);
+  assert.deepEqual(froms(filterItems(sample, "mentions", "")), ["Bo Chen"]);
+});
+
+test("search matches sender, channel and text, case-insensitively, trimmed", () => {
+  assert.deepEqual(froms(filterItems(sample, "all", "  ANA ")), ["Ana Lopez"]);
+  assert.deepEqual(froms(filterItems(sample, "all", "eng-web")), ["Bo Chen"]);
+  assert.deepEqual(froms(filterItems(sample, "all", "colors")), ["Cy Park"]);
+  assert.deepEqual(filterItems(sample, "all", "nomatch"), []);
+});
+
+test("chip and search apply together", () => {
+  assert.deepEqual(froms(filterItems(sample, "threads", "colors")), ["Cy Park"]);
+  assert.deepEqual(filterItems(sample, "dm", "colors"), []);
+});
+
+test("initials: two words, one word, and empty", () => {
+  assert.equal(initials("ada lovelace byron"), "AL");
+  assert.equal(initials("Grace"), "GR");
+  assert.equal(initials("  "), "?");
+  assert.equal(initials(""), "?");
+});
+
+test("avatarColor is stable per name and always from the palette", () => {
+  assert.equal(avatarColor("Ada Lovelace"), avatarColor("Ada Lovelace"));
+  for (const name of ["", "A", "Ada", "Grace Hopper", "x".repeat(50)]) {
+    assert.ok(AVATAR_COLORS.includes(avatarColor(name)));
+  }
+  assert.equal(new Set(["Ada", "Bob", "Cy", "Di", "Ed", "Flo", "Gus", "Hal"].map(avatarColor)).size > 1, true);
+});
+
+test("whereLine says where each kind came from, without doubling the #", () => {
+  const at = (kind: SlackItem["kind"], channel: string): SlackItem => ({ ...item(kind), channel });
+  assert.equal(whereLine(at("dm", "ignored")), "Direct message");
+  assert.equal(whereLine(at("mention", "dev")), "Mentioned you in #dev");
+  assert.equal(whereLine(at("thread", "dev")), "Thread in #dev");
+  assert.equal(whereLine(at("thread", "#dev")), "Thread in #dev");
 });

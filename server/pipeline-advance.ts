@@ -43,6 +43,7 @@ import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
 import { installSkills } from "./skill-sources";
 import { prepareTestingSkill } from "./testing-skill";
 import { commitStory, currentBranch, failureText, openStoryPr, pushStoryFix } from "./story-git";
+import { createAgentInFolder } from "../shared/folder-agent";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 type Labels = Record<string, string>;
@@ -405,7 +406,7 @@ async function startPhase(
       target.workspaceId
         ? paseo.workspaces.ref(target.workspaceId).agents.create(options)
         : cwd
-          ? paseo.agents.create({ ...options, cwd })
+          ? createAgentInFolder(paseo, cwd, options)
           : Promise.resolve(null),
     );
     if (!agent) {
