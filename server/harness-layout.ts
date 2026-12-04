@@ -38,7 +38,8 @@ export const slugOf = (title: string) =>
 
 const FRONTMATTER_BLOCK = /^---\r?\n([\s\S]*?)\r?\n---(?=\r?\n|$)/;
 
-const textAfterFrontmatter = (text: string) => {
+// The text after a file's frontmatter block and the one line break that closes it; the whole text when there is none.
+export const textAfterFrontmatter = (text: string) => {
   const match = FRONTMATTER_BLOCK.exec(text);
   if (!match) return text;
   let i = match.index + match[0].length;
