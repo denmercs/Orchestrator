@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { REPO_PIPELINE_FILE, parseRepoPipeline } from "../shared/repo-pipeline";
-import { TESTING_SKILL, TESTING_SKILL_PATH, usesTestingSkill } from "../shared/testing-skill";
+import { TESTING_JS, TESTING_JS_PATH, TESTING_SKILL, TESTING_SKILL_PATH, usesTestingSkill } from "../shared/testing-skill";
 import { excludeHarness } from "./harness-layout";
 
 // The repo's `"testingSkill"` from `.orchestrator/pipeline.json`, or undefined when it sets none (or the
@@ -16,7 +16,7 @@ export type TestingSkill = { path?: string; warning?: string };
 
 // The testing skill a step's prompt points at. Only Implement and Review get one: a repo's own file when
 // `.orchestrator/pipeline.json` names one that exists, none when it says false, else the built-in skill
-// written to TESTING_SKILL_PATH (under .harness/, which stays out of git). A named file that is missing
+// written to TESTING_SKILL_PATH, with its JavaScript half beside it at TESTING_JS_PATH (under .harness/, which stays out of git). A named file that is missing
 // falls back to the built-in one with a warning, so a typo never drops the guidance silently.
 export async function prepareTestingSkill(worktree: string, step: string): Promise<TestingSkill> {
   if (!usesTestingSkill(step)) return {};
@@ -31,6 +31,7 @@ export async function prepareTestingSkill(worktree: string, step: string): Promi
   const file = join(worktree, TESTING_SKILL_PATH);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, TESTING_SKILL, "utf8");
+  writeFileSync(join(worktree, TESTING_JS_PATH), TESTING_JS, "utf8");
   await excludeHarness(worktree);
   return warning ? { path: TESTING_SKILL_PATH, warning } : { path: TESTING_SKILL_PATH };
 }

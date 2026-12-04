@@ -1052,6 +1052,15 @@ test("entering review launches the loop's Review step with the slice's labels, a
   assert.equal(field(ctx.stateFile, "agent"), "new-1");
 });
 
+test("a running reviewer whose story step was rewritten gets no second reviewer", async () => {
+  const { ctx, story } = reviewSlice("review-running");
+  writeFrontmatter(story, { step: "rea-scout" });
+  const { paseo, created } = fakePaseo({ "r-1": { status: "running" } });
+  for (let pass = 0; pass < 2; pass++) assert.deepEqual(await runFactoryTick(ctx.root, paseo), { kind: "alive", slice: "s1", agent: "r-1" });
+  assert.equal(created.length, 0);
+  assert.equal(field(ctx.stateFile, "agent"), "r-1");
+});
+
 test("a review with open findings goes back to build as Implement round 2", async () => {
   const { ctx, story } = reviewSlice("review-done", { findings: OPEN });
   const { paseo, created } = fakePaseo({ "r-1": { status: "idle" } });

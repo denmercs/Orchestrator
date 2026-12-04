@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { TESTING_SKILL, TESTING_SKILL_PATH } from "../shared/testing-skill";
+import { TESTING_JS, TESTING_JS_PATH, TESTING_SKILL, TESTING_SKILL_PATH } from "../shared/testing-skill";
 import { prepareTestingSkill, repoTestingSkill } from "./testing-skill";
 
 // A throwaway git repo, optionally with a committed-style `.orchestrator/pipeline.json`.
@@ -25,6 +25,7 @@ test("Implement and Review get the built-in skill, written under .harness and ke
       assert.deepEqual(await prepareTestingSkill(dir, step), { path: TESTING_SKILL_PATH });
     }
     assert.equal(readFileSync(join(dir, TESTING_SKILL_PATH), "utf8"), TESTING_SKILL);
+    assert.equal(readFileSync(join(dir, TESTING_JS_PATH), "utf8"), TESTING_JS);
     assert.match(readFileSync(join(dir, ".git", "info", "exclude"), "utf8"), /^\.harness\/$/m);
     assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
   } finally {

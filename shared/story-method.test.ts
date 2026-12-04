@@ -54,6 +54,15 @@ ${cycles}
 ## Evidence
 `;
 
+test("every step follows the repo's instruction files but does not reopen the ones its tool already loaded", () => {
+  for (const step of LOOP_STEPS) {
+    const prompt = stepPrompt(step, story, { round: 1 });
+    assert.match(prompt, /AGENTS\.md, CLAUDE\.md, \.cursor\/rules,\n  \.kiro\/steering, CONTRIBUTING\.md/, step);
+    assert.match(prompt, /don't open them again, only the ones that exist and aren't there yet/, step);
+    assert.doesNotMatch(prompt, /Read AGENTS\.md/, step);
+  }
+});
+
 test("reads the cycle checklist with numbers, names and ticks", () => {
   const cycles = readCycles(
     state("- [x] Cycle 1 — Parse query: test parse → add parser\n- [ ] Cycle 2 — Rank: test order → sort\nnot a cycle"),

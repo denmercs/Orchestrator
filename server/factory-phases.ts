@@ -250,6 +250,19 @@ export async function startSeat(
   return ports.agents.create({ cwd: worktree, env: {}, ...spec });
 }
 
+// The first of `ids` whose agent is running or starting, or undefined. A failed read counts as not live, so a broken lookup
+// never stalls a slice.
+async function liveStepAgent(ports: TickPaseo, ids: (string | undefined)[]): Promise<string | undefined> {
+  for (const agentId of new Set(ids.filter((value): value is string => Boolean(value)))) {
+    const session = await Promise.resolve()
+      .then(() => ports.agents.ref(agentId).refresh())
+      .then((read) => read?.agent)
+      .catch(() => undefined);
+    if (session?.status === "running" || session?.status === "initializing") return agentId;
+  }
+  return undefined;
+}
+
 // Starts one loop step in the slice's worktree, as the slice's builder (the reviewer for Review), and records the agent. `attempt` marks a restart
 // of a step whose session died: its prompt gets the refocus lines. `failing` is the checks a QA seat saw fail.
 function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Parameters<typeof launchStep>[0]["ctx"]) {
@@ -260,6 +273,10 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
   const spend = sliceSpendKey(slice);
   return async (step: LoopStep, round: number, extra: { cycle?: ReturnType<typeof readCycles>[number]; cycles?: ReturnType<typeof readCycles>; attempt?: number; failing?: string } = {}) => {
     const seat = step === "review" ? "reviewer" : "builder";
+    // One step agent per slice: while the slice's seat or the story's agent is still working, nothing new starts. A manager
+    // that rewrites the story's step mid-review would otherwise get a second reviewer one tick later, reloading every skill.
+    const live = await liveStepAgent(ports, [state.agent, state.story && existsSync(state.story) ? frontmatter(readText(state.story)).agent : undefined]);
+    if (live) return { kind: "alive", slice: id, agent: live } as TickResult;
     // A broken preview site or browser port is the setup's problem: nothing starts and no restart is counted. The story keeps
     // the step, round and failing checks, so the launch resumes as it was once the setup answers.
     if (step !== "review") {
