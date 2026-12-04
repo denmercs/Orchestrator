@@ -32,3 +32,10 @@ export const sultiPanelRead = defineRpc({
     error: z.string().nullable(),
   }),
 });
+
+// Rewrites the panel's draft with a one-shot Haiku call that has no tools. `context` is the Ask Sulti card text, read-only background.
+export const sultiRephrase = defineRpc({
+  name: "orchestration.sulti-panel.rephrase",
+  input: z.object({ text: z.string(), context: z.string().optional() }),
+  output: z.object({ text: z.string() }),
+});
