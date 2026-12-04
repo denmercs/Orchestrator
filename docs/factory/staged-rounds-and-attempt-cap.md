@@ -17,6 +17,30 @@ The skipped tests are tracked until the follow-up lands. When the PR merges, the
 
 Guards: a test that passes on the base branch and now fails is a regression and is never skipped (the slice blocks instead). Ship-proven is used once per slice and never on a follow-up, so follow-ups can't chain; a follow-up that gets stuck goes to Den. Scouts don't open PRs: close a stuck scout with its proven pack and record the rest as unknowns or a follow-up scout.
 
+## Guards against the usual failures
+
+Most stuck QuickPress stories failed on the evidence, the setup or blind retries, not on the builder's code. The plugin now guards each:
+
+- **Pack consistency before review.** A scout's evidence pack is checked when QA passes, before a Grok review round is spent (`server/quickpress-rea-pack-check.ts`):
+  - every sign-off check marked pass cites an `ev_*` id;
+  - every cited `unk_*` is recorded, and the Open unknowns count matches the ids listed;
+  - every cited facts file exists;
+  - every cited PNG is in `capture-viewports.json` with its real size;
+  - no unknown says a field was not written while a facts file stores a value for it.
+  
+  A failing pack goes back to the scout's builder with the list (`fix-list.md`) and counts as a failed round.
+- **Setup check.** `preflight:` in mission.md lists the URLs the seats need, comma separated (e.g. `http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version`). Before a build or test seat starts, each must answer below HTTP 500. If one doesn't:
+  - no seat starts and no round is spent;
+  - the slice gets `setup_hold`, the manager hears once, and the nudger tells the Grok bot (`setup-blocked`);
+  - the hold clears itself once every URL answers.
+  
+  `preflight: off` in a slice's state.md skips it.
+- **No blind retries.** QA saves a failing browser check's error context and trace under `logs/`. The builder must write a `Diagnosis: <cause> (<logs/file>)` line in proof.md before changing code. If the same check (test file or `-g` title) fails again with no new Diagnosis line, the round counts as no progress, even when the error message differs.
+- **Scout routing.** An REA scout (`kind: scout` in quickpress-rea) never runs the loop's Plan or Implement steps:
+  - its builder seat captures evidence, and a new `build-done` line ends each round (bullets count);
+  - a failed test, pack check or review sends it back to that builder with only the open items.
+- **Formatting.** QuickPress builders run the formatter and linter on changed files (`npx biome check --write`) before `build-done`.
+
 ## Staged rounds
 
 When a story gets stuck, do not throw away or re-run the parts that already have honest evidence or working code. Record the unproven parts as the follow-up's list, and have the next round fix only the remainder. Do not re-run proven parts in a later round.
@@ -77,6 +101,7 @@ In `.harness/factory/missions/<mission>/mission.md` frontmatter (local `.harness
 round_cap: 3
 respawn_cap: 2
 scout_review_cap: 2
+preflight: http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version
 review_fail_cap: 2
 ```
 

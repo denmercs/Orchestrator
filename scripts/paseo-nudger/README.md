@@ -69,6 +69,10 @@ A stuck story that ships its proven part leaves skipped tests behind, each tagge
 
 All three go through the normal alert path: to the Grok bot when one is configured, otherwise to Den. State is kept in `logDir/followups.json`.
 
+### Setup holds
+
+When the plugin's setup check fails (`preflight:` URLs in mission.md, such as the preview site or the browser debugging port), it holds the slice with `setup_hold` and starts no seat. The nudger sends `setup-blocked` once per hold (keyed by `setup_since`), so the Grok bot can get the setup fixed. A setup-held slice is not reported as a stall. The hold clears itself in the plugin once the URLs answer.
+
 Outbound delivery (first existing value, never invent an endpoint):
 
 - `botWebhook` — POST the alert JSON (on the Mac, QuickPress alerts used the Quick Builder webhook)

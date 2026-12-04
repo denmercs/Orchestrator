@@ -94,6 +94,7 @@ const SUPERVISOR_RULES =
   "You are the Grok bot, the factory supervisor between the factory manager and Den. Keep Den posted in one or two plain sentences. " +
   "For a slice with hold: stuck, the stuck.md report is included. If stuck_reason is stalls and the slice has no supervisor_retries yet, you may get the setup fixed (preview site, Brave CDP :9444, a waiting permission prompt, a seat running the wrong steps) and tell the mission manager to write resolve: retry, resolved_by: supervisor and run: on in that slice's state.md; the plugin allows that once. " +
   "Otherwise do not retry: tell Den what is stuck, what is proven and his choices (retry, split, human capture, park), and tell the manager to write escalated: human in that slice's state.md. " +
+  "For setup-blocked (the preview site or browser port does not answer), get the setup fixed through the manager; the slice resumes by itself once it answers, and no round was spent. " +
   "Never ask for a hold to be cleared, product code edited, or a PR opened or merged; never echo credentials.";
 
 function readJsonSafe(file) {
@@ -428,7 +429,27 @@ function skippedTests(repo, followUp) {
 }
 
 function loadFollowUpState() {
-  try { return { digestAt: 0, merged: {}, stale: {}, ...JSON.parse(readFileSync(FOLLOWUP_STATE, "utf8")) }; } catch { return { digestAt: 0, merged: {}, stale: {} }; }
+  try { return { digestAt: 0, merged: {}, stale: {}, setup: {}, ...JSON.parse(readFileSync(FOLLOWUP_STATE, "utf8")) }; } catch { return { digestAt: 0, merged: {}, stale: {}, setup: {} }; }
+}
+
+// The plugin's setup check holds a slice (`setup_hold`) when the preview site or browser port does not answer: no seat
+// starts and no round is spent. The supervisor hears once per hold (keyed by `setup_since`) so it can get the setup fixed.
+function setupHoldAlerts(st) {
+  const factoryHome = loadConfig().factoryHome;
+  st.setup ||= {};
+  const live = new Set();
+  for (const missionId of listCapMissions(factoryHome)) {
+    for (const sl of readMissionSlices(factoryHome, missionId)) {
+      const f = sl.fields;
+      if (!f.setup_hold) continue;
+      const key = missionId + "/" + sl.id + "@" + (f.setup_since || "unknown");
+      live.add(key);
+      if (st.setup[key]) continue;
+      alertBot("setup-blocked", missionId + "/" + sl.id + " is waiting on its setup, not its code: " + f.setup_hold + ". No seat starts and no round is spent until it answers; get the preview site or browser debugging port fixed.", { mission: missionId, slice: sl.id, dedupeKey: "setup-blocked|" + key });
+      st.setup[key] = Date.now();
+    }
+  }
+  for (const key of Object.keys(st.setup)) if (!live.has(key)) delete st.setup[key];
 }
 
 const followUpOpen = (f) => !f.merged && f.phase !== "done";
@@ -476,6 +497,7 @@ function trackShipProven() {
     alertBot("skip-debt", "Skip debt: " + total + " skipped test(s) across " + debt.length + " open follow-up(s).\n" + lines.join("\n"), { dedupeKey: "skip-debt|" + new Date(now).toISOString().slice(0, 10) });
     st.digestAt = now;
   }
+  setupHoldAlerts(st);
   if (dryRun && !simulate) return;
   try { writeFileSync(FOLLOWUP_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
 }
@@ -1031,7 +1053,8 @@ function enforceStalls(agents) {
       const f = sl.fields;
       const key = missionId + "/" + sl.id;
       if (f.run !== "on") { delete seen[key]; continue; }
-      if (f.hold === "attempt-cap" || f.hold === "stuck") continue;
+      // A setup hold has its own alert (setup-blocked); it is not a stalled seat.
+      if (f.hold === "attempt-cap" || f.hold === "stuck" || f.setup_hold) continue;
       if (sliceHasLiveSeat(agents, sl.id, f.agent)) { seen[key] = now; continue; }
       // Last sign of life: latest of last live seat seen, phase_since, and the state file's own mtime.
       const last = Math.max(seen[key] || 0, Date.parse(f.phase_since || "") || 0, sl.mtimeMs);

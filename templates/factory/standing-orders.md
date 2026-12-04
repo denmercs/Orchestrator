@@ -10,6 +10,7 @@ Source of truth: `docs/factory/staged-rounds-and-attempt-cap.md`.
 round_cap: 3
 respawn_cap: 2
 scout_review_cap: 2
+preflight: http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version
 review_fail_cap: 2
 ```
 

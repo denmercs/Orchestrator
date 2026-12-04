@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { type FactorySlice, TICKET_KEY } from "../shared/factory";
@@ -21,7 +21,8 @@ import { launchStep, nudgePrompt } from "./story-steps";
 import { budgetMoney } from "../shared/stats-strip";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from "../shared/round-nudge";
 import { maybeRoundNudge } from "./round-nudge";
-import { quickpressReaReviewGate } from "./quickpress-rea-factory";
+import { isReaScout, quickpressReaReviewGate, quickpressSeatLines, reaScoutPackProblems } from "./quickpress-rea-factory";
+import { setupGate } from "./factory-preflight";
 import { noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
 
 const execFileAsync = promisify(execFile);
@@ -69,12 +70,22 @@ export async function sliceAgentStale(
   return seatTurnIdle(session);
 }
 
+// `build-done` lines in proof.md: the word alone on a line, or as a bullet (`- build-done`, `` - `build-done`: … ``).
+export function buildDoneCount(proof: string): number {
+  return (proof.match(/^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?`?build-done`?(?:\*\*)?(?=[ \t]*$|[ \t]*[:—(–-]|[ \t]+\()/gm) ?? []).length;
+}
+
+// An REA scout sent back for another round carries `build_done_seen` (the count when its last round finished): only a new
+// `build-done` line ends this round, not last round's still in proof.md.
 export function buildDoneSignal(slice: FactorySlice, session: SeatAgent | undefined | null): boolean {
-  const proof = slice.proof.trim();
-  if (proof === BUILD_DONE || proof.startsWith(`${BUILD_DONE}\n`) || new RegExp(`^${BUILD_DONE}$`, "m").test(proof)) return true;
+  const seen = slice.state.build_done_seen ?? 0;
+  if (buildDoneCount(slice.proof) > seen) return true;
   const said = session?.lastMessage?.trim() ?? "";
   return /\bbuild is done\b/i.test(said);
 }
+
+// What a scout sent back to build still has open, in its slice folder; the next builder seat's prompt lists it.
+export const FIX_LIST = "fix-list.md";
 
 async function headSha(cwd: string): Promise<string> {
   const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd, timeout: 60_000, maxBuffer: 1024 * 1024 });
@@ -100,17 +111,23 @@ export async function finishBuildSeat(
     head = await headSha(state.worktree);
   } catch {
   }
+  const scout = isReaScout(root, slice);
   if (state.story && existsSync(state.story)) {
     const meta = frontmatter(readText(state.story));
+    // A scout's story stays on its capture step, so nothing later reads it as an Implement round.
     writeFrontmatter(state.story, {
-      step: "implement",
-      status: "implementing",
+      ...(scout ? { step: "rea-scout", status: "rea-scouting" } : { step: "implement", status: "implementing" }),
       ...(meta.agent ? { agent: null } : {}),
     });
     const marker = readMarker(worktreeState).marker;
+    // Also clears last round's test verdict, so QA's new one is the only one read.
     if (marker !== MARKERS.implementDone) {
       writeFileSync(join(state.worktree, ".harness", "state.md"), writeMarker(worktreeState, MARKERS.implementDone), "utf8");
     }
+  }
+  if (scout) {
+    writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { build_done_seen: String(buildDoneCount(slice.proof)) });
+    rmSync(join(sliceDir(root, mission, id), FIX_LIST), { force: true });
   }
   writeSliceState(root, mission, id, {
     phase: "test",
@@ -175,7 +192,12 @@ export const REFOCUS = "Does this step still serve the spec, the mission outcome
 export const UNDO_GUARD =
   "When you re-verify a test by undoing a fix, undo only that change by hand. Never run a whole-file `git checkout`, `git restore` or `git stash` on a file with uncommitted work.";
 
-export const refocusLines = (mission: string, project: string) => [`Mission outcome: ${mission}`, `Project intent: ${project}`, REFOCUS];
+// The builder's rule after a failed check: find the cause in the evidence before changing code, instead of guessing a fix.
+// The same check failing again with no new `Diagnosis:` line counts as no progress (see `noteFailedRound`).
+export const DIAGNOSIS_LINE =
+  "Before you change code for a failing check, write one `Diagnosis: <cause> (<logs/file>)` line in this slice's `proof.md` that names the saved error context, trace, DOM snapshot or log showing the cause. If the evidence can't show the cause, add a probe or logging that captures it this round instead of guessing a fix. The same check failing again with no new Diagnosis line stops the slice as no progress.";
+
+export const refocusLines =(mission: string, project: string) => [`Mission outcome: ${mission}`, `Project intent: ${project}`, REFOCUS];
 
 type Session = { status?: string; archivedAt?: string | null } | undefined | null;
 
@@ -237,6 +259,15 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
   const spend = sliceSpendKey(slice);
   return async (step: LoopStep, round: number, extra: { cycle?: ReturnType<typeof readCycles>[number]; cycles?: ReturnType<typeof readCycles>; attempt?: number; failing?: string } = {}) => {
     const seat = step === "review" ? "reviewer" : "builder";
+    // A broken preview site or browser port is the setup's problem: nothing starts and no restart is counted. The story keeps
+    // the step, round and failing checks, so the launch resumes as it was once the setup answers.
+    if (step !== "review") {
+      const setup = await setupGate(root, slice, ports);
+      if (setup) {
+        if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { step, round, ...(extra.failing ? { failing: JSON.stringify(extra.failing) } : {}) });
+        return setup;
+      }
+    }
     // A restart of the same step in the same round counts against the mission's restart cap.
     if (extra.attempt) {
       const stuck = await noteRespawn(root, slice, ports);
@@ -271,6 +302,8 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
               ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
               : []),
             ...(extra.attempt ? refocusLines(outcome, factory.project) : []),
+            ...(seat === "builder" && extra.failing ? [DIAGNOSIS_LINE] : []),
+            ...quickpressSeatLines(slice, seat),
             ...shipProvenLines(readText(join(sliceDir(root, mission, id), "state.md")), seat),
           ].join("\n"),
           title: spec.title,
@@ -404,6 +437,12 @@ export async function leaveBuild(
 ): Promise<TickResult | null> {
   const { id, mission, state } = slice;
   const { steps } = ports;
+  // An REA scout never runs Plan or Implement: the tick's builder seat captures, and a new `build-done` ends the round.
+  if (isReaScout(root, slice)) {
+    const session = state.agent ? (await ports.agents.ref(state.agent).refresh())?.agent : undefined;
+    if (session?.status === "running" || session?.status === "initializing") return null;
+    return finishBuildSeat(root, slice, ports, ctx, session);
+  }
   if (!steps || !state.story || !existsSync(state.story) || !state.worktree || !existsSync(state.worktree)) return null;
   const meta = frontmatter(readText(state.story));
   // A story the loop's own session still runs isn't ours yet.
@@ -473,6 +512,20 @@ export async function leaveBuild(
   return { kind: "alive", slice: id, agent: state.agent };
 }
 
+// An REA scout that failed its test, pack check or review goes back to its own builder seat (evidence capture), never to
+// the loop's Implement step. What is open is written to `fix-list.md`, which the next builder seat's prompt lists. Over the
+// round cap it stops instead. The tick starts the builder on its next pass.
+async function scoutBackToBuild(root: string, slice: FactorySlice, ports: TickPaseo, open: string): Promise<TickResult> {
+  const { id, mission, state } = slice;
+  const list = open.trim() || "(no detail was given; see `proof.md` and `logs/`)";
+  writeFileSync(join(sliceDir(root, mission, id), FIX_LIST), `${list}\n`, "utf8");
+  writeSliceState(root, mission, id, { phase: "build", seat: null, agent: null, idle_since: null, build_nudged: false });
+  if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { step: "rea-scout", status: "rea-scouting", agent: null, failing: JSON.stringify(list) });
+  const stuck = await roundCapGate(root, slice, ports);
+  if (stuck) return stuck;
+  return { kind: "advanced", slice: id, phase: "build" };
+}
+
 // `test` is the QA seat's: it runs the checks the spec names, fills `proof.md`, and writes its verdict on the worktree's
 // `## Status` (the same place the loop steps write theirs): `test-done`, or `test-failed` with the failing checks on the
 // lines after it. A verdict moves the slice only once the seat's turn has ended. Null while there is no verdict, the seat
@@ -489,10 +542,18 @@ export async function leaveTest(
   if (session?.status === "running" || session?.status === "initializing") return null;
   const worktreeState = readText(join(state.worktree, ".harness", "state.md"));
   const { marker } = readMarker(worktreeState);
+  const scout = isReaScout(root, slice);
   if (marker === TEST_DONE) {
     if (!slice.proof) return { kind: "waiting", slice: id, why: "proof.md is empty" };
-    writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null });
-    return { kind: "advanced", slice: id, phase: "review" };
+    // A scout's pack must agree with itself before a review round is spent on it.
+    const packProblems = scout ? reaScoutPackProblems(root, slice) : [];
+    if (!packProblems.length) {
+      writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null });
+      return { kind: "advanced", slice: id, phase: "review" };
+    }
+    const detail = ["Evidence pack check (before review):", ...packProblems.map((reason) => `- ${reason}`)].join("\n");
+    noteFailedRound(root, slice, "test", detail);
+    return scoutBackToBuild(root, slice, ports, detail);
   }
   if (marker !== TEST_FAILED) return null;
   // Back to build as the next Implement round, told what failed. `fix` stays the CI step's.
@@ -500,6 +561,7 @@ export async function leaveTest(
   const round = (Number(frontmatter(readText(state.story)).round) || 1) + 1;
   const detail = failing || "(the QA seat gave no detail; see `proof.md`)";
   noteFailedRound(root, slice, "test", detail);
+  if (scout) return scoutBackToBuild(root, slice, ports, detail);
   writeSliceState(root, mission, id, { phase: "build" });
   // Over the round cap the next round doesn't start. The story keeps the round and its failing checks, so a retry
   // relaunches Implement with them.
@@ -548,6 +610,7 @@ export async function leaveReview(
     if (reviewRound + 1 === ROUND_NUDGE_AT) await sliceNudge(slice, ports, reviewRound + 1);
     writeFrontmatter(state.story, { review_round: reviewRound + 1 });
     noteFailedRound(root, slice, "review", openFindings(worktreeState));
+    if (isReaScout(root, slice)) return scoutBackToBuild(root, slice, ports, openFindings(worktreeState));
     writeSliceState(root, mission, id, { phase: "build" });
     const stuck = await roundCapGate(root, slice, ports);
     if (stuck) {

@@ -103,6 +103,30 @@ export function sameFailure(previous: string[], current: string[]): boolean {
   return failureSimilarity(previous, current) >= SAME_FAILURE;
 }
 
+// The checks a failure names: test files (`e2e/x.spec.ts`) and test titles picked with `-g "…"`. Sorted, de-duplicated.
+export function failingChecks(lines: string[]): string[] {
+  const keys = new Set<string>();
+  for (const line of lines) {
+    for (const match of line.matchAll(/[\w./\\-]+\.(?:spec|test)\.[cm]?[jt]sx?/gi)) keys.add(match[0].toLowerCase().replace(/\\/g, "/"));
+    for (const match of line.matchAll(/-g\s+["“']([^"”']+)["”']/gi)) keys.add(`-g ${match[1]!.toLowerCase()}`);
+  }
+  return [...keys].sort();
+}
+
+// The same checks failing as the round before, with no fewer failing items: a different error message on the same test
+// is still the same test failing.
+export function sameChecks(previous: string[], current: string[]): boolean {
+  if (!previous.length || current.length < previous.length) return false;
+  const before = failingChecks(previous);
+  const now = failingChecks(current);
+  return before.length > 0 && before.join("\n") === now.join("\n");
+}
+
+// `Diagnosis:` lines in proof.md (the builder's named cause, citing the evidence).
+export function diagnosisCount(proof: string): number {
+  return (proof.match(/^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?diagnosis(?:\*\*)?:/gim) ?? []).length;
+}
+
 // The open (unchecked) items under `## Review findings` in a worktree's `.harness/state.md`, one per line.
 export function openFindings(worktreeState: string): string {
   const text = worktreeState.replace(/\r\n/g, "\n");
@@ -120,12 +144,16 @@ export function noteFailedRound(root: string, slice: FactorySlice, kind: "test" 
   const lastFile = join(sliceDir(root, slice.mission, slice.id), "fail-last.txt");
   const previous = failureLines(readText(lastFile));
   const current = failureLines(failure);
+  // A blind retry: the same browser or test check failed again and the round wrote no new `Diagnosis:` line naming the cause.
+  const diagnoses = diagnosisCount(readText(join(sliceDir(root, slice.mission, slice.id), "proof.md")));
+  const blindRetry = kind === "test" && sameChecks(previous, current) && diagnoses <= count(fields.diag_seen);
   const patch: Record<string, string | null> = {
     failed_rounds: String(count(fields.failed_rounds) + 1),
     respawns: null,
     respawn_key: null,
     fail_sig: failureSignature(failure) || null,
-    no_progress: sameFailure(previous, current) ? "on" : null,
+    no_progress: sameFailure(previous, current) || blindRetry ? "on" : null,
+    diag_seen: String(diagnoses),
   };
   if (kind === "review" && slice.state.kind === "scout") patch.scout_review_fails = String(count(fields.scout_review_fails) + 1);
   writeFrontmatter(stateFile(root, slice), patch);

@@ -22,6 +22,7 @@ import { ensureSliceWorkspace } from "./factory-slice-workspace";
 import { answerSeatPrompts, type PromptAnswer, type SeatPrompt } from "./factory-prompts";
 import { factoryDir, factoryTick, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import {
+  FIX_LIST,
   REFOCUS,
   STALL_MINUTES,
   TEST_DONE,
@@ -48,6 +49,7 @@ import {
   touchIdleSince,
 } from "./factory-phases";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
+import { setupGate } from "./factory-preflight";
 import { toHuman } from "./factory-report";
 import { humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
 import { quickpressNoteQaSpawn, quickpressOnQaTurnEnded, quickpressProofGuard, quickpressQaSpawnGate, quickpressReaStartGate, quickpressSeatLines } from "./quickpress-rea-factory";
@@ -105,6 +107,8 @@ export type TickPaseo = {
   profiles?: () => Promise<{ list: AgentProfile[]; runnerProfileId: string }>;
   // The clock for how long a seat has waited on a permission prompt (`Date.now` when absent).
   now?: () => number;
+  // The setup check's URL probe (null when the URL answers, else what went wrong); defaults to an HTTP GET.
+  probe?: (url: string) => Promise<string | null>;
   agents: {
     ref(id: string): {
       refresh(): Promise<{
@@ -145,6 +149,15 @@ const qaLines = () => [
   `Then set \`## Status\` in \`.harness/state.md\` in the worktree to \`${TEST_DONE}\` when every check passes. If any fails, set it to \`${TEST_FAILED}\` and put one failing check per line below it, with what you saw. Do not fix the code.`,
 ];
 
+// A scout sent back to build by a failed test, pack check or review gets what is still open (`fix-list.md` in its slice
+// folder), so the round fixes only that.
+export function fixListLines(home: string): string[] {
+  const file = join(home, FIX_LIST);
+  const list = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+  if (!list) return [];
+  return ["This round fixes only what the last round left open. Do not re-capture or redo what is already proven:", list];
+}
+
 // The prompt a fresh seat agent gets: the shared instructions first (so the provider can cache them), the slice
 // projection last. Refocus is the slice spec, the mission outcome, the project intent and one question.
 export function seatPrompt(seat: string, slice: FactorySlice, mission: string, project: string, home: string): string {
@@ -166,7 +179,8 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
       ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
       : []),
     ...(seat === "qa" ? qaLines() : []),
-    ...quickpressSeatLines(slice),
+    ...(seat === "builder" ? fixListLines(home) : []),
+    ...quickpressSeatLines(slice, seat),
     ...shipProvenLines(existsSync(join(home, "state.md")) ? readFileSync(join(home, "state.md"), "utf8") : "", seat),
     REFOCUS,
   ].join("\n");
@@ -522,6 +536,9 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   if (qpGate) return qpGate;
   const qpReaGate = await quickpressReaStartGate(root, slice, seat, ports);
   if (qpReaGate) return qpReaGate;
+  // A broken preview site or browser port is the setup's problem: no seat starts and no round is spent on it.
+  const setup = await setupGate(root, slice, ports);
+  if (setup) return setup;
   if (replaced) {
     const stuck = await noteRespawn(root, slice, ports);
     if (stuck) return stuck;

@@ -252,12 +252,33 @@ export async function quickpressProofGuard(root: string, slice: FactorySlice, po
 }
 
 // Extra seat-prompt lines for quickpress-rea slices: logs, not proof.md, hold command and checker output.
-export function quickpressSeatLines(slice: FactorySlice): string[] {
+export function quickpressSeatLines(slice: FactorySlice, seat = ""): string[] {
   if (slice.mission !== QUICKPRESS_REA_MISSION) return [];
   return [
     `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
     "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
+    ...(seat === "builder" ? [FORMAT_LINE] : []),
+    ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE] : []),
+    ...(seat === "qa" ? [BROWSER_EVIDENCE_LINE] : []),
   ];
+}
+
+export const FORMAT_LINE =
+  "Before you write `build-done`, run the repo's formatter and linter on every file you changed (in `quickpress-builder`: `npx biome check --write <files>`) and commit the result, so the changed-files check passes.";
+export const PACK_RULES_LINE =
+  "Before review the plugin checks the pack agrees with itself: every sign-off check marked pass cites an `ev_*` id (else mark it unknown with an `unk_*`), every cited `unk_*` is in `unknowns.json` and the Open unknowns count matches the ids listed, every cited facts file exists, every cited PNG is listed in `capture-viewports.json` with its real size, and no unknown says a field was not written while a facts file stores a value for it.";
+export const BROWSER_EVIDENCE_LINE =
+  "When a browser (Playwright) check fails, copy its error context and trace (`error-context.md`, `trace.zip`, and a DOM snapshot of the element it waited for) under `logs/` in the slice folder and name that file on the failing line, so the next round can see the cause instead of guessing.";
+
+// An REA scout of the QuickPress mission: its build is evidence capture by the tick's builder seat, never the loop's Plan or
+// Implement steps. Only an explicit `kind: scout` counts (a slice with no kind defaults to scout elsewhere).
+export function isReaScout(root: string, slice: FactorySlice): boolean {
+  return rawSliceKind(root, slice.mission, slice.id) === "scout" && quickpressReaGateApplies(root, slice);
+}
+
+// The evidence pack problems of a scout, checked before its review starts. Empty when the pack passes.
+export function reaScoutPackProblems(root: string, slice: FactorySlice): string[] {
+  return checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira)).reasons;
 }
 
 // Mission-scoped: quickpress-rea only, unless a QuickPress repo sets factoryReaGate (not required; do not edit pipeline.json here).
