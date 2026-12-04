@@ -13,6 +13,7 @@ scout_review_cap: 2
 preflight: http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version
 format_check: cd quickpress-builder && npx biome check --changed --since={base} --no-errors-on-unmatched
 review_fail_cap: 2
+# capture_stamps: on   # opt-in: cited facts files must be stamped in capture-manifest.json (leave off for slices already in flight)
 ```
 
 Add `round_cap` only once the plugin build with `server/factory-stuck-cap.ts` is running: with it set, the nudger stops capping on the raw `attempt` count.

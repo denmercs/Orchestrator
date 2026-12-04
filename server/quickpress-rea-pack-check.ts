@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -6,6 +7,9 @@ export type ReaPackCheckInput = {
   packDir: string;
   specText?: string;
   stateText?: string;
+  // Capture stamps: every cited facts file must match its entry in capture-manifest.json. Opt-in (the mission sets
+  // `capture_stamps: on`); a pack that already has a capture-manifest.json is checked either way.
+  captureStamps?: boolean;
 };
 
 export type ReaWaiver = { source: string; reason: string };
@@ -95,13 +99,13 @@ export function reaWaiver(sources: { label: string; text: string }[]): ReaWaiver
   return null;
 }
 
-export function checkReaEvidencePack({ packDir, specText = "", stateText = "" }: ReaPackCheckInput): ReaPackCheckResult {
+export function checkReaEvidencePack({ packDir, specText = "", stateText = "", captureStamps = false }: ReaPackCheckInput): ReaPackCheckResult {
   const waiver = reaWaiver([
     { label: "spec.md", text: specText },
     { label: "state.md", text: stateText },
   ]);
   const reasons = waiver ? [waiverReason(waiver)] : [];
-  reasons.push(...packProblems(packDir));
+  reasons.push(...packProblems(packDir, captureStamps));
   if (packDir && existsSync(packDir)) reasons.push(...acceptanceProblems(packDir, specText));
   return { ok: reasons.length === 0, reasons, ...(waiver ? { waiver } : {}) };
 }
@@ -111,7 +115,7 @@ function waiverReason({ source, reason }: ReaWaiver): string {
   return `REA waiver: ${source} declares rea_waiver: yes ${why}; the gate holds until Den decides`;
 }
 
-function packProblems(packDir: string): string[] {
+function packProblems(packDir: string, captureStamps = false): string[] {
   const reasons: string[] = [];
   if (!packDir || !existsSync(packDir) || !statSync(packDir).isDirectory()) {
     return [`evidence pack directory does not exist: ${packDir || "(empty)"}`];
@@ -143,6 +147,42 @@ function packProblems(packDir: string): string[] {
     if (!resolveExisting(packDir, ref)) reasons.push(`cited screenshot does not exist: ${ref}`);
   }
   if (contract) reasons.push(...consistencyProblems(packDir, contract, signed));
+  if (contract && (captureStamps || existsSync(join(packDir, MANIFEST)))) reasons.push(...stampProblems(packDir, contract));
+  return reasons;
+}
+
+export const MANIFEST = "capture-manifest.json";
+// Pack bookkeeping: written by the pack's own tooling, not captured from the page, so it needs no stamp.
+const UNSTAMPED = new Set(["unknowns.json", "rea-evidence-bundle.json", "capture-viewports.json", MANIFEST]);
+
+// Every facts file the contract cites was written by the capture helper and not edited since: it is listed in
+// capture-manifest.json with the sha256 of its current bytes. A missing or changed stamp means the file was typed or hand-edited.
+export function stampProblems(packDir: string, contract: string): string[] {
+  const cited = citedFactsFiles(contract).filter((file) => !UNSTAMPED.has(baseName(file)));
+  if (!cited.length) return [];
+  const manifestPath = join(packDir, MANIFEST);
+  const stamps = new Map<string, string>();
+  if (existsSync(manifestPath)) {
+    const parsed = readJson(manifestPath);
+    const list = Array.isArray(parsed) ? parsed : (parsed as { entries?: unknown } | undefined)?.entries;
+    if (!Array.isArray(list)) return [`${MANIFEST} is not valid JSON or not a list of stamps; re-run the capture so the helper rewrites it`];
+    // The last stamp for a file wins, the way the helper replaces an earlier one.
+    for (const entry of list as { file?: unknown; sha256?: unknown }[]) {
+      if (typeof entry?.file === "string" && typeof entry.sha256 === "string") stamps.set(baseName(entry.file), entry.sha256.toLowerCase());
+    }
+  }
+  const reasons: string[] = [];
+  for (const file of cited) {
+    const path = resolveExisting(packDir, file) ?? resolveExisting(packDir, baseName(file));
+    if (!path) continue; // a cited file that is not in the pack is already reported
+    const stamp = stamps.get(baseName(file));
+    if (!stamp) {
+      reasons.push(`${file} has no stamp in ${MANIFEST}, so it was typed, not captured; write it from the capture script through the capture helper (write-facts.mjs)`);
+      continue;
+    }
+    const actual = createHash("sha256").update(readFileSync(path)).digest("hex");
+    if (actual !== stamp) reasons.push(`${file} no longer matches its stamp in ${MANIFEST} (edited after capture); re-run the capture instead of editing the file by hand`);
+  }
   return reasons;
 }
 
@@ -347,7 +387,7 @@ function storedKeys(packDir: string): Map<string, string> {
   const stored = new Map<string, string>();
   let names: string[] = [];
   try {
-    names = readdirSync(packDir).filter((name) => name.endsWith(".json") && name !== "rea-evidence-bundle.json" && name !== "unknowns.json");
+    names = readdirSync(packDir).filter((name) => name.endsWith(".json") && name !== "rea-evidence-bundle.json" && name !== "unknowns.json" && name !== MANIFEST);
   } catch {
     return stored;
   }

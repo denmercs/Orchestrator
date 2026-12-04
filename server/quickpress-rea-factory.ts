@@ -260,7 +260,8 @@ export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip =
     `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
     "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
     ...(seat === "builder" ? [FORMAT_LINE] : []),
-    ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE, PACK_GUARD_LINE] : []),
+    ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE, PACK_GUARD_LINE, CAPTURE_STAMP_LINE] : []),
+    ...(seat === "reviewer" && slice.state.kind === "scout" ? [REVIEW_STAMP_LINE] : []),
     ...(seat === "builder" && ship ? [BUILDER_E2E_LINE] : []),
     ...(seat === "qa" && ship ? [qaE2eLine(fullAtShip)] : []),
     ...(seat === "qa" ? [BROWSER_EVIDENCE_LINE] : []),
@@ -281,6 +282,12 @@ export const FORMAT_LINE =
   "Before you write `build-done`, run the repo's formatter and linter on every file you changed (in `quickpress-builder`: `npx biome check --write <files>`) and commit the result, so the changed-files check passes.";
 export const PACK_RULES_LINE =
   "Before review the plugin checks the pack agrees with itself: every sign-off check marked pass cites an `ev_*` id (else mark it unknown with an `unk_*`), every cited `unk_*` is in `unknowns.json` and the Open unknowns count matches the ids listed, every cited facts file exists, every cited PNG is listed in `capture-viewports.json` with its real size, and no unknown says a field was not written while a facts file stores a value for it. `unknowns.json` (`[]` when none) and, with PNGs cited, `capture-viewports.json` are required, and the Open unknowns row states its count. Every file and key the spec's `## Pack must show` lists must be in the pack with a value, or named by an unknown; the plugin checks that for you, so no per-story pack spec file is needed.";
+// Capture provenance: the helper ships in the `rea-capture` skill; the pack check enforces the stamps when the mission sets
+// `capture_stamps: on` or the pack already has a capture-manifest.json.
+export const CAPTURE_STAMP_LINE =
+  "Write every facts `*.json` your capture script produces through the capture helper (the `rea-capture` skill: `.claude/skills/rea-capture/scripts/write-facts.mjs`, `writeFacts({ packDir, file, data, script })`; copy it next to your script if it is not on the import path). It writes the file and stamps it in `capture-manifest.json` with its sha256. Never type a facts file by hand or edit one after capture: re-run the capture. When the mission sets `capture_stamps: on`, or the pack has a `capture-manifest.json`, the pack check fails any cited facts file with no matching stamp (`unknowns.json`, `rea-evidence-bundle.json`, `capture-viewports.json` and `capture-manifest.json` are exempt).";
+export const REVIEW_STAMP_LINE =
+  "A facts file the pack's `capture-manifest.json` does not list with a matching sha256 was typed or edited by hand, not captured: report it as typed, and do not count its values as captured behavior or accept a sign-off pass that rests on it.";
 // The scout builder's own pack guard spec (a test in the target repo) once stayed green with evidence files missing, because it
 // asserted constants. And a capture script once hardcoded the value it typed, so a set call that never applied still "captured".
 export const PACK_GUARD_LINE =
@@ -320,8 +327,10 @@ export function quickpressReaGateApplies(root: string, slice: FactorySlice): boo
 export function checkSliceReaPack(root: string, mission: string, id: string, worktree: string, ticket = ""): ReturnType<typeof checkReaEvidencePack> {
   const packDir = sliceEvidenceDir(root, mission, id, worktree);
   const dir = sliceDir(root, mission, id);
+  const meta = frontmatter(readText(join(factoryDir(root), "missions", mission, "mission.md")));
   return checkReaEvidencePack({
     packDir,
+    captureStamps: (meta.capture_stamps ?? "").trim().toLowerCase() === "on",
     specText: readText(join(dir, "spec.md")),
     stateText: readText(join(dir, "state.md")),
   });

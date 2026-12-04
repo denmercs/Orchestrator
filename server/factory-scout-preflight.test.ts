@@ -18,7 +18,7 @@ import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGa
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { checkReaEvidencePack, consistencyProblems } from "./quickpress-rea-pack-check";
-import { FORMAT_LINE, PACK_GUARD_LINE, PACK_RULES_LINE, isReaScout } from "./quickpress-rea-factory";
+import { CAPTURE_STAMP_LINE, FORMAT_LINE, PACK_GUARD_LINE, PACK_RULES_LINE, REVIEW_STAMP_LINE, checkSliceReaPack, isReaScout, quickpressSeatLines } from "./quickpress-rea-factory";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -412,6 +412,79 @@ test("when every failing check also fails on the base branch, the slice is held 
   // A check that passes on base is the story's: that is a normal failed round.
   assert.equal(failsOnBase('e2e/a.spec.ts fails base: fail\ne2e/b.spec.ts fails base: pass'), false);
   assert.equal(failsOnBase("e2e/a.spec.ts fails"), false);
+});
+
+// Stamp a facts file the way a capture script does, through the shipped helper's command line.
+const HELPER = join(process.cwd(), "skills", "implement", "rea-capture", "scripts", "write-facts.mjs");
+function stamp(packDir: string, file: string, data: unknown) {
+  const run = spawnSync(process.execPath, [HELPER, packDir, file, "capture-settings.mjs"], { input: JSON.stringify(data), encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.trim();
+}
+
+test("capture stamps: off by default, so a pack with no manifest passes as before", () => {
+  const dir = pack();
+  assert.equal(checkReaEvidencePack({ packDir: dir }).ok, true);
+  assert.equal(existsSync(join(dir, "capture-manifest.json")), false);
+});
+
+test("capture stamps: the helper writes the file and a manifest entry, and a stamped pack passes", () => {
+  const dir = pack();
+  const out = stamp(dir, "settings-after.json", { settings: { _cssId: "rib158-anchor" } });
+  assert.match(out, /^settings-after\.json [0-9a-f]{64}$/);
+  const manifest = JSON.parse(readFileSync(join(dir, "capture-manifest.json"), "utf8")) as { file: string; sha256: string; script: string; written_at: string }[];
+  assert.equal(manifest.length, 1);
+  assert.equal(manifest[0]!.file, "settings-after.json");
+  assert.equal(manifest[0]!.script, "capture-settings.mjs");
+  assert.ok(Date.parse(manifest[0]!.written_at));
+  assert.equal(checkReaEvidencePack({ packDir: dir }).ok, true, "the manifest's presence turns the check on, and the stamp matches");
+  stamp(dir, "settings-after.json", { settings: { _cssId: "again" } });
+  assert.equal(JSON.parse(readFileSync(join(dir, "capture-manifest.json"), "utf8")).length, 1, "a re-capture replaces the stamp");
+  assert.equal(checkReaEvidencePack({ packDir: dir }).ok, true);
+});
+
+test("capture stamps: a hand edit after capture, or a typed file, fails and is named", () => {
+  const edited = pack();
+  stamp(edited, "settings-after.json", { settings: { _cssId: "captured" } });
+  writeFileSync(join(edited, "settings-after.json"), JSON.stringify({ settings: { _cssId: "typed-by-hand" } }));
+  const reasons = checkReaEvidencePack({ packDir: edited }).reasons.join("\n");
+  assert.match(reasons, /settings-after\.json no longer matches its stamp in capture-manifest\.json \(edited after capture\)/);
+
+  // Stamps required by the mission (captureStamps) even with no manifest at all.
+  const typed = pack();
+  assert.equal(checkReaEvidencePack({ packDir: typed, captureStamps: true }).reasons.length, 1);
+  assert.match(checkReaEvidencePack({ packDir: typed, captureStamps: true }).reasons[0]!, /settings-after\.json has no stamp in capture-manifest\.json, so it was typed, not captured/);
+
+  // A manifest that stamps some other file leaves the cited one unstamped.
+  const other = pack();
+  stamp(other, "other-facts.json", { x: 1 });
+  assert.match(checkReaEvidencePack({ packDir: other }).reasons.join("\n"), /settings-after\.json has no stamp/);
+});
+
+test("capture stamps: pack bookkeeping files need no stamp", () => {
+  const dir = pack({ contractText: contract({ extra: "Bookkeeping: `unknowns.json`, `rea-evidence-bundle.json`, `capture-viewports.json`, `capture-manifest.json`." }) });
+  stamp(dir, "settings-after.json", { settings: { _cssId: "x" } });
+  assert.equal(checkReaEvidencePack({ packDir: dir }).ok, true);
+});
+
+test("capture stamps: the mission's capture_stamps: on enforces them; the mission without it does not", () => {
+  const dir = pack();
+  const on = factory({ missionMeta: "round_cap: 3\ncapture_stamps: on", state: `evidence: ${dir}` });
+  assert.match(checkSliceReaPack(on.root, on.mission, "s1", on.worktree).reasons.join("\n"), /settings-after\.json has no stamp/);
+  const off = factory({ state: `evidence: ${dir}` });
+  assert.equal(checkSliceReaPack(off.root, off.mission, "s1", off.worktree).ok, true);
+});
+
+test("capture stamps: the scout builder is told to use the helper and the reviewer to treat unstamped files as typed", async () => {
+  const { paseo, created } = ports();
+  const { root } = factory({ story: "id: s1" });
+  await runFactoryTick(root, paseo);
+  assert.ok(created[0]!.prompt.includes(CAPTURE_STAMP_LINE));
+  assert.match(CAPTURE_STAMP_LINE, /write-facts\.mjs/);
+  assert.match(REVIEW_STAMP_LINE, /typed or edited by hand, not captured/);
+  const scout = { mission: "quickpress-rea", state: { kind: "scout" } } as FactorySlice;
+  assert.ok(quickpressSeatLines(scout, "reviewer").includes(REVIEW_STAMP_LINE));
+  assert.ok(!quickpressSeatLines(scout, "builder").includes(REVIEW_STAMP_LINE));
 });
 
 // ---- The pack guard: a background script runs the guard command twice; the tick only reads its result. ----
