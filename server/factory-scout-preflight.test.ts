@@ -87,6 +87,11 @@ test("the consistency check catches what the Grok pack review kept sending back"
   const passNoEvidence = pack({ contractText: contract({ b1: "pass | default export matches the scaffold" }) });
   assert.match(consistencyProblems(passNoEvidence, readFileSync(join(passNoEvidence, "contract.md"), "utf8")).join("\n"), /B1 is marked pass but cites no ev_/);
 
+  const passWithOpen = pack({ contractText: contract({ b1: `pass | live export \`${EV2}\`; text absent (\`${UNK}\`)` }) });
+  assert.match(checkReaEvidencePack({ packDir: passWithOpen }).reasons.join("\n"), new RegExp(`B1 is marked pass but cites ${UNK}, still listed as open`));
+  const unknownWithOpen = pack({ contractText: contract({ b1: `unknown | live export \`${EV2}\`; text absent (\`${UNK}\`)` }) });
+  assert.equal(checkReaEvidencePack({ packDir: unknownWithOpen }).ok, true, "an unknown row may cite an open unknown");
+
   const stray = pack({ contractText: contract({ extra: `Also \`${UNK_STRAY}\`.` }) });
   assert.match(checkReaEvidencePack({ packDir: stray }).reasons.join("\n"), new RegExp(`cites ${UNK_STRAY} but it is not in unknowns.json`));
 
