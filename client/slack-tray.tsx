@@ -4,7 +4,10 @@ import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { type SlackItem, itemKey } from "../shared/slack-drawer";
-import { type Chip, CHIPS, ago, avatarColor, filterItems, initials, repliesLabel, rowText, splitSections, whereLine } from "./slack-drawer-model";
+import { type Chip, CHIPS, ago, avatarColor, filterItems, initials, isHttps, repliesLabel, rowText, splitSections, whereLine } from "./slack-drawer-model";
+import { draftPlacement, REPLY_FOOTER, type ReplyDraft } from "./slack-reply-model";
+import { rephrasePill } from "./sulti-panel-model";
+import type { SlackReplyState } from "./use-slack-reply";
 import type { SlackTrayState } from "./use-slack-tray";
 
 type Theme = PluginWorkspacePanelProps["theme"];
@@ -43,6 +46,13 @@ function createStyles(theme: Theme) {
     ask: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 6, backgroundColor: c.surface2 },
     dismiss: { paddingLeft: 10, justifyContent: "flex-start" as const },
     dismissText: { color: c.foregroundMuted, fontSize: 16 },
+    draftBox: { padding: 8, borderRadius: 8, backgroundColor: c.surface2, marginTop: -2, marginBottom: 6, borderWidth: 1, borderColor: c.border },
+    draftTo: { color: c.foregroundMuted, fontSize: 11, fontWeight: "600" as const, marginBottom: 4 },
+    draftInput: { color: c.foreground, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 8, minHeight: 56, fontSize: 13 },
+    draftActions: { flexDirection: "row" as const, alignItems: "center" as const, marginTop: 6, gap: 6 },
+    detached: { color: c.foregroundMuted, fontSize: 11, marginBottom: 4 },
+    off: { opacity: 0.5 },
+    footer: { color: c.foregroundMuted, fontSize: 11, marginTop: 6 },
     empty: { color: c.foregroundMuted, fontSize: 13, marginTop: 16, textAlign: "center" as const },
   };
 }
@@ -50,60 +60,112 @@ function createStyles(theme: Theme) {
 export interface SlackTrayProps {
   theme: Theme;
   tray: SlackTrayState;
+  reply: SlackReplyState;
   onAskSulti: (item: SlackItem) => void;
 }
 
-export function SlackTray({ theme, tray, onAskSulti }: SlackTrayProps) {
+export function SlackTray({ theme, tray, reply, onAskSulti }: SlackTrayProps) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [chip, setChip] = useState<Chip>("all");
   const [query, setQuery] = useState("");
   const rows = filterItems(tray.items, chip, query);
   const sections = splitSections(rows);
+  const draft = reply.draft;
+  const placement = draftPlacement(draft, rows);
+
+  const renderDraft = (current: ReplyDraft, note: string | null) => {
+    const pill = rephrasePill(current.rephrase, current.text);
+    const hasText = current.text.trim().length > 0;
+    const rephrasing = current.rephrase.kind === "busy";
+    const canOpen = !!current.permalink && isHttps(current.permalink);
+    return (
+      <View style={styles.draftBox}>
+        <View style={styles.rowTop}>
+          <Text style={styles.draftTo} numberOfLines={1}>
+            To {current.to} · {current.where}
+          </Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close reply" onPress={reply.close}>
+            <Text style={styles.dismissText}>×</Text>
+          </Pressable>
+        </View>
+        {note ? <Text style={styles.detached}>{note}</Text> : null}
+        <TextInput
+          style={styles.draftInput}
+          value={current.text}
+          onChangeText={reply.setText}
+          placeholder="Write your reply"
+          placeholderTextColor={theme.colors.foregroundMuted}
+          multiline
+          accessibilityLabel="Slack reply draft"
+        />
+        <View style={styles.draftActions}>
+          <Pressable style={[styles.button, pill.disabled ? styles.off : null]} accessibilityRole="button" accessibilityLabel={current.rephrase.kind === "rewritten" ? "Undo rephrase" : "Rephrase reply"} disabled={pill.disabled} onPress={() => void reply.rephrase()}>
+            <Text style={styles.buttonText}>{pill.label}</Text>
+          </Pressable>
+          <Pressable style={[styles.button, hasText && !rephrasing ? null : styles.off]} accessibilityRole="button" accessibilityLabel="Copy reply" disabled={!hasText || rephrasing} onPress={() => void reply.copy()}>
+            <Text style={styles.buttonText}>{current.copied ? "Copied" : "Copy"}</Text>
+          </Pressable>
+          <Pressable style={[styles.button, hasText && canOpen && !rephrasing ? null : styles.off]} accessibilityRole="button" accessibilityLabel="Copy reply and open in Slack" disabled={!hasText || !canOpen || rephrasing} onPress={() => void reply.openInSlack()}>
+            <Text style={styles.buttonText}>Open in Slack</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  };
 
   const renderRow = (item: SlackItem, muted: boolean) => {
-          const key = itemKey(item);
-          const unread = !muted && !tray.seenBefore.has(key);
-          const where = whereLine(item);
-          const replies = repliesLabel(item);
-          return (
-            <View key={key} style={[styles.row, unread ? styles.rowUnread : null, muted ? styles.rowMuted : null]}>
-              <View style={[styles.avatar, { backgroundColor: avatarColor(item.from) }]}>
-                <Text style={styles.avatarText}>{initials(item.from)}</Text>
+    const key = itemKey(item);
+    const unread = !muted && !tray.seenBefore.has(key);
+    const where = whereLine(item);
+    const replies = repliesLabel(item);
+    return (
+      <View key={key}>
+        <View style={[styles.row, unread ? styles.rowUnread : null, muted ? styles.rowMuted : null]}>
+          <View style={[styles.avatar, { backgroundColor: avatarColor(item.from) }]}>
+            <Text style={styles.avatarText}>{initials(item.from)}</Text>
+          </View>
+          <View style={styles.rowBody}>
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={`Open in Slack: ${item.from}, ${where}. ${rowText(item)}`}
+              disabled={!item.permalink || !isHttps(item.permalink)}
+              onPress={() => {
+                if (item.permalink && isHttps(item.permalink)) void openExternalUrl(item.permalink);
+              }}
+            >
+              <View style={styles.rowTop}>
+                <Text style={styles.from} numberOfLines={1}>
+                  {item.from}
+                </Text>
+                <Text style={styles.time}>{ago(item.ts)}</Text>
               </View>
-              <View style={styles.rowBody}>
-                <Pressable
-                  accessibilityRole="link"
-                  accessibilityLabel={`Open in Slack: ${item.from}, ${where}. ${rowText(item)}`}
-                  disabled={!item.permalink}
-                  onPress={() => {
-                    if (item.permalink) void openExternalUrl(item.permalink);
-                  }}
-                >
-                  <View style={styles.rowTop}>
-                    <Text style={styles.from} numberOfLines={1}>
-                      {item.from}
-                    </Text>
-                    <Text style={styles.time}>{ago(item.ts)}</Text>
-                  </View>
-                  <Text style={styles.where} numberOfLines={1}>
-                    {where}
-                  </Text>
-                  <Text style={[styles.summary, muted ? styles.summaryMuted : null]} numberOfLines={2}>
-                    {rowText(item)}
-                  </Text>
-                  {replies ? <Text style={styles.where}>{replies}</Text> : null}
-                </Pressable>
-                <View style={styles.actions}>
-                  <Pressable style={styles.ask} accessibilityRole="button" accessibilityLabel={`Ask Sulti about ${item.from}`} onPress={() => onAskSulti(item)}>
-                    <Text style={styles.buttonText}>Ask Sulti</Text>
-                  </Pressable>
-                </View>
-              </View>
-              <Pressable style={styles.dismiss} accessibilityRole="button" accessibilityLabel="Dismiss from tray" onPress={() => void tray.dismiss(key)}>
-                <Text style={styles.dismissText}>×</Text>
+              <Text style={styles.where} numberOfLines={1}>
+                {where}
+              </Text>
+              <Text style={[styles.summary, muted ? styles.summaryMuted : null]} numberOfLines={2}>
+                {rowText(item)}
+              </Text>
+              {replies ? <Text style={styles.where}>{replies}</Text> : null}
+            </Pressable>
+            <View style={styles.actions}>
+              <Pressable style={styles.ask} accessibilityRole="button" accessibilityLabel={`Ask Sulti about ${item.from}`} onPress={() => onAskSulti(item)}>
+                <Text style={styles.buttonText}>Ask Sulti</Text>
+              </Pressable>
+              <Pressable style={[styles.ask, { marginLeft: 6 }]} accessibilityRole="button" accessibilityLabel={`Reply to ${item.from}`} onPress={() => reply.open(item)}>
+                <Text style={styles.buttonText}>Reply</Text>
               </Pressable>
             </View>
-          );
+          </View>
+          <Pressable style={styles.dismiss} accessibilityRole="button" accessibilityLabel="Dismiss from tray" onPress={async () => {
+            // The draft closes only if the dismiss worked, so a failed dismiss does not lose the text.
+            if (await tray.dismiss(key)) reply.closeIfKey(key);
+          }}>
+            <Text style={styles.dismissText}>×</Text>
+          </Pressable>
+        </View>
+        {draft && placement.where === "row" && draft.rowKey === key ? renderDraft(draft, null) : null}
+      </View>
+    );
   };
 
   return (
@@ -131,6 +193,7 @@ export function SlackTray({ theme, tray, onAskSulti }: SlackTrayProps) {
         ))}
       </View>
       <ScrollView>
+        {draft && placement.where === "above" ? renderDraft(draft, placement.note) : null}
         {rows.length === 0 ? (
           <Text style={styles.empty}>Nothing here right now. You're all caught up.</Text>
         ) : (
@@ -150,6 +213,7 @@ export function SlackTray({ theme, tray, onAskSulti }: SlackTrayProps) {
           </>
         )}
       </ScrollView>
+      <Text style={styles.footer}>{REPLY_FOOTER}</Text>
     </View>
   );
 }

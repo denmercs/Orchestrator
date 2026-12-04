@@ -20,13 +20,16 @@ export function useSlackTray() {
   const [seenBefore, setSeenBefore] = useState<ReadonlySet<string>>(seenKeys);
   const [, bump] = useState(0);
 
-  const load = useCallback(async (call: () => Promise<Digest>) => {
+  // True when the call worked.
+  const load = useCallback(async (call: () => Promise<Digest>): Promise<boolean> => {
     try {
       const next = await call();
       setDigest(next);
       setUnreachable(false);
+      return true;
     } catch {
       setUnreachable(true);
+      return false;
     }
   }, []);
 
