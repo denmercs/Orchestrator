@@ -76,7 +76,7 @@ async function commitsAhead(cwd: string, base: string) {
 // open after the last review round; the body lists them.
 export async function openStoryPr(
   cwd: string,
-  input: { id: string; title: string; jira: boolean; branch: string; base: string; subject?: string; unfixed?: string[] },
+  input: { id: string; title: string; jira: boolean; branch: string; base: string; subject?: string; unfixed?: string[]; draft?: boolean },
 ): Promise<OpenedPr | null> {
   const base = input.base.replace(/^origin\//, "");
   if (!input.branch || input.branch === "HEAD" || input.branch === base) {
@@ -110,6 +110,8 @@ export async function openStoryPr(
       prTitle(input),
       "--body",
       body ? `${headline}\n\n${body}` : headline,
+      // A draft while the local full browser suite runs; the plugin marks it ready once that passes.
+      ...(input.draft ? ["--draft"] : []),
     ],
     cwd,
     60_000,

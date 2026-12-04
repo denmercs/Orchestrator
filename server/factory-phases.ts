@@ -23,6 +23,7 @@ import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from 
 import { maybeRoundNudge } from "./round-nudge";
 import { isReaScout, quickpressReaReviewGate, quickpressSeatLines, reaScoutPackProblems } from "./quickpress-rea-factory";
 import { setupGate } from "./factory-preflight";
+import { defaultE2ePorts, e2eBusyFor, missionE2e, shipSuite } from "./factory-e2e";
 import { noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
 
 const execFileAsync = promisify(execFile);
@@ -262,7 +263,8 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
     // A broken preview site or browser port is the setup's problem: nothing starts and no restart is counted. The story keeps
     // the step, round and failing checks, so the launch resumes as it was once the setup answers.
     if (step !== "review") {
-      const setup = await setupGate(root, slice, ports);
+      const busy = e2eBusyFor(root, slice, ports.e2e);
+      const setup = (await setupGate(root, slice, ports)) ?? (busy ? ({ kind: "waiting", slice: id, why: busy } as TickResult) : null);
       if (setup) {
         if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { step, round, ...(extra.failing ? { failing: JSON.stringify(extra.failing) } : {}) });
         return setup;
@@ -303,8 +305,8 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
               : []),
             ...(extra.attempt ? refocusLines(outcome, factory.project) : []),
             ...(seat === "builder" && extra.failing ? [DIAGNOSIS_LINE] : []),
-            ...quickpressSeatLines(slice, seat),
-            ...shipProvenLines(readText(join(sliceDir(root, mission, id), "state.md")), seat),
+            ...quickpressSeatLines(slice, seat, Boolean(missionE2e(root, mission))),
+            ...shipProvenLines(readText(join(sliceDir(root, mission, id), "state.md")), seat, Boolean(missionE2e(root, mission))),
           ].join("\n"),
           title: spec.title,
           labels: spec.labels,
@@ -663,6 +665,8 @@ export async function leaveShip(
         base: ctx.base,
         subject: commitSubject(worktreeState, "Commit remaining changes"),
         unfixed: after?.kind === "pr" ? after.unfixed : [],
+        // With a local full suite, the PR opens as a draft and goes ready once the suite passes on its head.
+        ...(missionE2e(root, mission) ? { draft: true } : {}),
       });
       if (!pr) {
         await toHuman(ports)?.(`Slice ${id} has nothing to ship: its work is already on ${ctx.base}.`, mission);
@@ -694,11 +698,20 @@ export async function leaveShip(
 
   const pr = await (ports.prStatus ?? prStatus)(cwd, state.pr);
   if (!pr) return { kind: "waiting", slice: id, why: `PR #${state.pr} can't be read` };
+  // The local full browser suite runs on the PR head alongside GitHub CI and posts its result as a commit status, which the
+  // CI watch below reads like any check.
+  const open = pr.state !== "merged" && pr.state !== "closed";
+  const suite = open ? await shipSuite(root, slice, ports, { number: String(pr.number), headSha: pr.headSha }) : ({ state: "off" } as const);
+  const suiteContext = missionE2e(root, mission)?.context;
   const watch = { fixedSha: meta.fixed_sha ?? null, attempts: Number(meta.fix_attempts) || 0 };
   const action = ciAction(pr, watch, repoMaxFixes(cwd) ?? DEFAULT_LOOP_CONFIG.maxFixes, false);
   const launch = launcher(root, slice, ports, ctx);
   const round = Number(meta.round) || 1;
-  const failing = () => (ports.failureReport ?? failureReport)(cwd, pr.failing);
+  const failing = async () => {
+    const report = await (ports.failureReport ?? failureReport)(cwd, pr.failing);
+    // The suite's failing tests, which no GitHub log holds.
+    return suite.state === "failed" && pr.failing.some((check) => check.name === suiteContext) ? `${report}\n\n${suite.report}` : report;
+  };
   // A PR that can't merge as it stands is the manager's to sort out: no Fix agent, no "ready" report.
   if (pr.conflicting && pr.state !== "merged" && pr.state !== "closed") {
     const why = `PR #${pr.number} conflicts with its base and needs the branch updated`;
@@ -727,6 +740,19 @@ export async function leaveShip(
     return { kind: "waiting", slice: id, why: action.reason };
   }
   if (action.kind === "wait" && action.ci === "green") {
+    // CI alone is not green enough: the suite's status may not be posted yet (setup down, another run on the site).
+    if (suite.state === "running" || suite.state === "waiting") return { kind: "waiting", slice: id, why: `CI is green; ${suite.why}` };
+    // A failed suite whose status never reached GitHub: post it again, so the next pass starts the Fix step.
+    if (suite.state === "failed") {
+      await (ports.e2e ?? defaultE2ePorts).postStatus(cwd, pr.headSha, "failure", suiteContext ?? "e2e-local", suite.why).catch(() => undefined);
+      return { kind: "waiting", slice: id, why: `the full suite failed: ${suite.why}` };
+    }
+    if (suite.state === "passed") {
+      await (ports.e2e ?? defaultE2ePorts).markReady(cwd, String(pr.number)).catch(() => undefined);
+      await toHuman(ports)?.(`Slice ${id} is ready for you: PR ${pr.url} is open, CI is green and the full browser suite passed locally (${suite.why}). It is not merged.`, mission);
+      writeSliceState(root, mission, id, { ready: "ci" });
+      return { kind: "waiting", slice: id, why: "CI and the full suite are green and the PR awaits a merge" };
+    }
     await toHuman(ports)?.(`Slice ${id} is ready for you: PR ${pr.url} is open and CI is green. It is not merged.`, mission);
     writeSliceState(root, mission, id, { ready: "ci" });
     return { kind: "waiting", slice: id, why: "CI is green and the PR awaits a merge" };

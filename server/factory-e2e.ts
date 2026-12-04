@@ -1,0 +1,320 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { FactorySlice } from "../shared/factory";
+import { factoryDir, sliceDir } from "./factory-layout";
+import { preflightProblems, preflightUrls } from "./factory-preflight";
+import { alsoReport } from "./factory-report";
+import type { TickPaseo } from "./factory-tick";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { gh } from "./pr-checks";
+
+// The full browser (e2e) suite, run by the plugin as a plain background command: no agent waits on it and no usage is spent.
+// Opt-in per mission, in mission.md:
+//   e2e_full: npx playwright test        the full-suite command
+//   e2e_cwd: quickpress-builder          where it runs, relative to the checkout (default: the checkout)
+//   e2e_before: yarn build:builder       optional, run first at the checkout root (build, mount the preview site)
+//   e2e_status: e2e-local                the GitHub commit status it posts (default e2e-local)
+//   e2e_timeout_minutes: 90              a run older than this is treated as dead
+//   e2e_nightly: 02:00                   optional: run the suite on the mission repo's checkout once a night after this time
+//
+// At ship the PR opens as a draft and the suite starts on its head commit while GitHub CI runs. The result is posted as a
+// commit status, so the CI watch treats it like any check: pending keeps the PR from being green, a failure starts the Fix
+// step with the failing tests. Any new head reruns it. A test that also failed in the last nightly run on main is not this
+// story's regression: with only those failing, the status passes and says so. All browser tests share the preview site and
+// its post, so one full run at a time per mission (`e2e.lock`), and no QA seat starts while it runs.
+
+export type E2eConfig = { command: string; cwd: string; before: string; context: string; timeoutMs: number; nightly: string };
+export type E2eSummary = { passed: number; failed: number; flaky: number; skipped: number; failing: string[] };
+export type E2eRun = { cwd: string; command: string; beforeCwd: string; before: string; log: string; exit: string };
+export type E2ePorts = {
+  start(run: E2eRun): number;
+  alive(pid: number): boolean;
+  postStatus(cwd: string, sha: string, state: "pending" | "success" | "failure" | "error", context: string, description: string): Promise<void>;
+  markReady(cwd: string, pr: string): Promise<void>;
+  head(cwd: string): Promise<string>;
+};
+
+const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+const missionFile = (root: string, mission: string) => join(factoryDir(root), "missions", mission, "mission.md");
+
+export function missionE2e(root: string, mission: string): E2eConfig | null {
+  const meta = frontmatter(readText(missionFile(root, mission)));
+  const command = (meta.e2e_full ?? "").trim();
+  if (!command || command === "off") return null;
+  const minutes = Number(meta.e2e_timeout_minutes);
+  return {
+    command,
+    cwd: (meta.e2e_cwd ?? "").trim(),
+    before: (meta.e2e_before ?? "").trim(),
+    context: (meta.e2e_status ?? "").trim() || "e2e-local",
+    timeoutMs: (Number.isFinite(minutes) && minutes > 0 ? minutes : 90) * 60_000,
+    nightly: /^\d{1,2}:\d{2}$/.test((meta.e2e_nightly ?? "").trim()) ? meta.e2e_nightly!.trim() : "",
+  };
+}
+
+// Playwright's list reporter summary: the counts, and the failing tests as `file › title` (line and column dropped, so the
+// same test matches across runs).
+export function parseE2eLog(text: string): E2eSummary {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const countOf = (word: string) => Number(lines.map((line) => new RegExp(`^\\s*(\\d+) ${word}\\b`).exec(line)?.[1]).find(Boolean) ?? 0);
+  const failing = new Set<string>();
+  let inFailed = false;
+  for (const line of lines) {
+    if (/^\s*\d+ failed\s*$/.test(line)) {
+      inFailed = true;
+      continue;
+    }
+    if (inFailed && /^\s*\d+ (passed|skipped|flaky|did not run|interrupted)\b/.test(line)) inFailed = false;
+    const header = /^\s+\d+\) \[[^\]]+\] › (.+?)\s*$/.exec(line)?.[1];
+    const listed = inFailed ? /^\s+\[[^\]]+\] › (.+?)\s*$/.exec(line)?.[1] : undefined;
+    const test = header ?? listed;
+    if (test) failing.add(normalizeTest(test));
+  }
+  return { passed: countOf("passed"), failed: countOf("failed"), flaky: countOf("flaky"), skipped: countOf("skipped"), failing: [...failing] };
+}
+
+export const normalizeTest = (test: string) => test.replace(/\\/g, "/").replace(/:\d+:\d+(?= ›|$)/, "").replace(/\s+/g, " ").trim();
+
+// The runner: a small detached Node process that runs `before` then the suite, appends both to the log, and writes the exit
+// code to `exit` when done, so the tick can read the result after the plugin (or the PC) restarted.
+const RUNNER = `const { spawnSync } = require("node:child_process"); const fs = require("node:fs");
+const run = JSON.parse(process.argv[1]);
+const out = fs.openSync(run.log, "a");
+const step = (cmd, cwd) => spawnSync(cmd, { cwd, shell: true, stdio: ["ignore", out, out], windowsHide: true }).status;
+let code = run.before ? step(run.before, run.beforeCwd) : 0;
+if (code === 0) code = step(run.command, run.cwd);
+fs.writeFileSync(run.exit, String(code === null ? 1 : code));`;
+
+export const defaultE2ePorts: E2ePorts = {
+  start(run) {
+    const child = spawn(process.execPath, ["-e", RUNNER, JSON.stringify(run)], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", CI: "", E2E_HEADLESS: "true" },
+    });
+    child.unref();
+    return child.pid ?? 0;
+  },
+  alive(pid) {
+    if (!pid) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as { code?: string }).code === "EPERM";
+    }
+  },
+  async postStatus(cwd, sha, state, context, description) {
+    await gh(["api", "-X", "POST", `repos/{owner}/{repo}/statuses/${sha}`, "-f", `state=${state}`, "-f", `context=${context}`, "-f", `description=${description.slice(0, 140)}`], cwd);
+  },
+  async markReady(cwd, pr) {
+    await gh(["pr", "ready", pr], cwd);
+  },
+  async head(cwd) {
+    const { execFileSync } = await import("node:child_process");
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  },
+};
+
+// One full run at a time per mission: the preview site and its post are shared.
+type Lock = { owner: string; pid: number; started: string };
+const lockFile = (root: string, mission: string) => join(factoryDir(root), "missions", mission, "e2e.lock");
+
+export function suiteRunning(root: string, mission: string, e2e: Pick<E2ePorts, "alive"> = defaultE2ePorts): Lock | null {
+  const file = lockFile(root, mission);
+  if (!existsSync(file)) return null;
+  try {
+    const lock = JSON.parse(readText(file)) as Lock;
+    if (e2e.alive(lock.pid)) return lock;
+  } catch {}
+  rmSync(file, { force: true });
+  return null;
+}
+
+const takeLock = (root: string, mission: string, owner: string, pid: number, now: Date) =>
+  writeFileSync(lockFile(root, mission), JSON.stringify({ owner, pid, started: now.toISOString() }), "utf8");
+const dropLock = (root: string, mission: string, owner: string) => {
+  const file = lockFile(root, mission);
+  try {
+    if ((JSON.parse(readText(file)) as Lock).owner === owner) rmSync(file, { force: true });
+  } catch {}
+};
+
+// The tests the last nightly run on main saw failing: not a story's regression.
+export function knownMainFailures(root: string, mission: string): Set<string> {
+  try {
+    const nightly = JSON.parse(readText(join(factoryDir(root), "missions", mission, "e2e-nightly.json"))) as { failing?: string[] };
+    return new Set((nightly.failing ?? []).map(normalizeTest));
+  } catch {
+    return new Set();
+  }
+}
+
+export type ShipSuite =
+  | { state: "off" }
+  | { state: "waiting" | "running"; why: string }
+  | { state: "passed" | "failed"; why: string; report: string };
+
+type Ports = Pick<TickPaseo, "steer" | "report" | "probe"> & { e2e?: E2ePorts; now?: () => number };
+
+const short = (sha: string) => sha.slice(0, 8);
+
+// The full suite for a ship slice's PR head. Starts it when this head has none, reads the result when it finished, reruns a
+// run that died (PC asleep, plugin restarted). Posts the commit status each time it changes.
+export async function shipSuite(root: string, slice: FactorySlice, ports: Ports, pr: { number: string; headSha: string }): Promise<ShipSuite> {
+  const config = missionE2e(root, slice.mission);
+  if (!config || !pr.headSha || !slice.state.worktree) return { state: "off" };
+  const e2e = ports.e2e ?? defaultE2ePorts;
+  const now = new Date((ports.now ?? Date.now)());
+  const dir = sliceDir(root, slice.mission, slice.id);
+  const stateFile = join(dir, "state.md");
+  const fields = frontmatter(readText(stateFile));
+  const owner = `${slice.id}@${pr.headSha}`;
+  const worktree = slice.state.worktree;
+  const cwd = config.cwd ? join(worktree, config.cwd) : worktree;
+
+  if (fields.e2e_sha === pr.headSha) {
+    if (fields.e2e_state === "passed" || fields.e2e_state === "failed") {
+      return { state: fields.e2e_state, why: fields.e2e_summary ?? "", report: readText(join(dir, "logs", `e2e-${short(pr.headSha)}-failing.txt`)) };
+    }
+    const log = join(dir, "logs", fields.e2e_log || `e2e-${short(pr.headSha)}.log`);
+    if (existsSync(`${log}.exit`)) {
+      dropLock(root, slice.mission, owner);
+      return finishShipSuite(root, slice, e2e, config, pr, log, worktree);
+    }
+    const started = Date.parse(fields.e2e_started ?? "");
+    const dead = !e2e.alive(Number(fields.e2e_pid)) || !Number.isFinite(started) || now.getTime() - started > config.timeoutMs;
+    if (!dead) return { state: "running", why: `the full suite is running on ${short(pr.headSha)}` };
+    dropLock(root, slice.mission, owner);
+    // Rerun a dead run, twice at most; then it fails and the manager hears.
+    const reruns = Number(fields.e2e_reruns) || 0;
+    if (reruns >= 2) {
+      const why = `the full suite did not finish on ${short(pr.headSha)} after ${reruns + 1} tries`;
+      writeFrontmatter(stateFile, { e2e_state: "failed", e2e_summary: why });
+      await e2e.postStatus(worktree, pr.headSha, "error", config.context, why).catch(() => undefined);
+      const line = `Slice ${slice.id}: ${why} (PC asleep, plugin restarted, or the run hangs). See logs/${fields.e2e_log}.`;
+      await ports.steer?.(line, slice.mission);
+      await alsoReport(ports, line, slice.mission);
+      return { state: "failed", why, report: why };
+    }
+    writeFrontmatter(stateFile, { e2e_reruns: String(reruns + 1), e2e_state: null });
+  } else if (fields.e2e_sha) {
+    // A new head: last head's result no longer applies.
+    dropLock(root, slice.mission, `${slice.id}@${fields.e2e_sha}`);
+    writeFrontmatter(stateFile, { e2e_sha: null, e2e_state: null, e2e_reruns: null, e2e_summary: null, e2e_pid: null });
+  }
+
+  const busy = suiteRunning(root, slice.mission, e2e);
+  if (busy) return { state: "waiting", why: `another full suite run (${busy.owner}) is using the preview site` };
+  const problems = await preflightProblems(preflightUrls(root, slice), ports.probe);
+  if (problems.length) return { state: "waiting", why: `setup check failed before the full suite: ${problems.join("; ")}` };
+  const logName = `e2e-${short(pr.headSha)}.log`;
+  mkdirSync(join(dir, "logs"), { recursive: true });
+  const log = join(dir, "logs", logName);
+  rmSync(`${log}.exit`, { force: true });
+  writeFileSync(log, `full suite on ${pr.headSha}, ${now.toISOString()}\n`, "utf8");
+  const pid = e2e.start({ cwd, command: config.command, beforeCwd: worktree, before: config.before, log, exit: `${log}.exit` });
+  takeLock(root, slice.mission, owner, pid, now);
+  writeFrontmatter(stateFile, { e2e_sha: pr.headSha, e2e_state: "running", e2e_pid: String(pid), e2e_started: now.toISOString(), e2e_log: logName });
+  await e2e.postStatus(worktree, pr.headSha, "pending", config.context, "full browser suite running locally").catch(() => undefined);
+  return { state: "running", why: `the full suite started on ${short(pr.headSha)}` };
+}
+
+async function finishShipSuite(
+  root: string,
+  slice: FactorySlice,
+  e2e: E2ePorts,
+  config: E2eConfig,
+  pr: { number: string; headSha: string },
+  log: string,
+  worktree: string,
+): Promise<ShipSuite> {
+  const dir = sliceDir(root, slice.mission, slice.id);
+  const code = readText(`${log}.exit`).trim();
+  const summary = parseE2eLog(readText(log));
+  const known = knownMainFailures(root, slice.mission);
+  const fresh = summary.failing.filter((test) => !known.has(test));
+  const alsoOnMain = summary.failing.filter((test) => known.has(test));
+  const crashed = code !== "0" && summary.failing.length === 0;
+  const passed = code === "0" || (!crashed && fresh.length === 0);
+  const mainNote = alsoOnMain.length ? `; ${alsoOnMain.length} already failing on main` : "";
+  const why = crashed
+    ? `the suite exited ${code || "?"} with no failing test listed; see logs/${log.split(/[\\/]/).pop()}`
+    : passed
+      ? `${summary.passed} passed${summary.flaky ? `, ${summary.flaky} flaky` : ""}${mainNote}`
+      : `${fresh.length} failed, ${summary.passed} passed${mainNote}`;
+  const report = [
+    ...(fresh.length ? ["Failing in the full browser suite (new on this branch):", ...fresh.map((test) => `- ${test}`)] : []),
+    ...(alsoOnMain.length ? ["Also failing on main in the last nightly run (not this story's; do not fix here):", ...alsoOnMain.map((test) => `- ${test}`)] : []),
+    ...(crashed ? [why] : []),
+  ].join("\n");
+  writeFileSync(join(dir, "logs", `e2e-${short(pr.headSha)}-failing.txt`), `${report}\n`, "utf8");
+  writeFrontmatter(join(dir, "state.md"), { e2e_state: passed ? "passed" : "failed", e2e_summary: why, e2e_pid: null });
+  await e2e.postStatus(worktree, pr.headSha, passed ? "success" : "failure", config.context, why).catch(() => undefined);
+  return { state: passed ? "passed" : "failed", why, report };
+}
+
+// The nightly full run on the mission repo's checkout (main): once a night after `e2e_nightly`, never while a ship run holds the
+// site. Its failing tests are written to e2e-nightly.json (ship runs treat them as known), and the manager hears once with the
+// tests that are new since the night before, to make follow-up slices.
+export async function nightlySuite(root: string, mission: string, repo: string, ports: Ports): Promise<string | null> {
+  const config = missionE2e(root, mission);
+  if (!config?.nightly || !repo || !existsSync(repo)) return null;
+  const e2e = ports.e2e ?? defaultE2ePorts;
+  const now = new Date((ports.now ?? Date.now)());
+  const file = join(factoryDir(root), "missions", mission, "e2e-nightly.json");
+  const dir = join(factoryDir(root), "missions", mission, "logs");
+  type Nightly = { date?: string; state?: string; pid?: number; started?: string; log?: string; sha?: string; failing?: string[]; summary?: string };
+  let nightly: Nightly = {};
+  try {
+    nightly = JSON.parse(readText(file)) as Nightly;
+  } catch {}
+  const today = localDate(now);
+  const owner = `nightly@${today}`;
+
+  if (nightly.state === "running" && nightly.log) {
+    if (existsSync(`${nightly.log}.exit`)) {
+      dropLock(root, mission, owner);
+      const summary = parseE2eLog(readText(nightly.log));
+      const before = new Set(nightly.failing ?? []);
+      const fresh = summary.failing.filter((test) => !before.has(test));
+      const why = `${summary.failed} failed, ${summary.passed} passed`;
+      writeFileSync(file, JSON.stringify({ ...nightly, state: "done", failing: summary.failing, summary: why }, null, 2), "utf8");
+      const line = summary.failing.length
+        ? `Nightly full browser suite on main (${short(nightly.sha ?? "")}): ${why}.${fresh.length ? ` New since last night: ${fresh.join("; ")}. Make a follow-up slice for each new failure.` : " No new failures since last night."}`
+        : `Nightly full browser suite on main (${short(nightly.sha ?? "")}): all ${summary.passed} passed.`;
+      await ports.steer?.(line, mission);
+      await alsoReport(ports, line, mission);
+      return line;
+    }
+    const started = Date.parse(nightly.started ?? "");
+    if (e2e.alive(Number(nightly.pid)) && Number.isFinite(started) && now.getTime() - started <= config.timeoutMs) return null;
+    dropLock(root, mission, owner);
+    writeFileSync(file, JSON.stringify({ ...nightly, state: "died" }, null, 2), "utf8");
+    return null;
+  }
+
+  const [hour, minute] = config.nightly.split(":").map(Number);
+  const due = now.getHours() * 60 + now.getMinutes() >= hour! * 60 + minute!;
+  if (!due || nightly.date === today || suiteRunning(root, mission, e2e)) return null;
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, `e2e-nightly-${today}.log`);
+  rmSync(`${log}.exit`, { force: true });
+  writeFileSync(log, `nightly full suite, ${now.toISOString()}\n`, "utf8");
+  const sha = await e2e.head(repo).catch(() => "");
+  const pid = e2e.start({ cwd: config.cwd ? join(repo, config.cwd) : repo, command: config.command, beforeCwd: repo, before: config.before, log, exit: `${log}.exit` });
+  takeLock(root, mission, owner, pid, now);
+  writeFileSync(file, JSON.stringify({ ...nightly, date: today, state: "running", pid, started: now.toISOString(), log, sha }, null, 2), "utf8");
+  return null;
+}
+
+const localDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+// Whether a slice's seats should wait because a full run holds the shared preview site.
+export function e2eBusyFor(root: string, slice: FactorySlice, e2e?: Pick<E2ePorts, "alive">): string | null {
+  if (!missionE2e(root, slice.mission)) return null;
+  const lock = suiteRunning(root, slice.mission, e2e);
+  return lock ? `a full browser suite run (${lock.owner}) is using the preview site` : null;
+}
