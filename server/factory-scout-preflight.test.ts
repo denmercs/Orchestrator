@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -7,6 +8,7 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
+import { httpProbe, preflightFailText, preflightProblems } from "./factory-preflight";
 import { buildDoneCount, buildDoneSignal, deltaReviewLines, DIAGNOSIS_LINE } from "./factory-phases";
 import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGate, sameChecks } from "./factory-stuck-cap";
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
@@ -246,6 +248,51 @@ test("a setup that does not answer starts no seat and spends no round; it clears
   assert.equal(said.filter((line) => line.includes("waiting on its setup")).length, 1, "the manager hears once");
 
   down = false;
+  await runFactoryTick(root, paseo);
+  assert.equal(created.length, 1);
+  assert.equal(fields(stateFile).setup_hold, undefined);
+});
+
+test("a page that answers 200 but shows a broken-setup marker fails the setup check, naming the marker", async () => {
+  let page = "<html><body>Stylesheet is missing</body></html>";
+  const server = createServer((_req, res) => res.end(page));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const { port } = server.address() as { port: number };
+    const url = `http://127.0.0.1:${port}/`;
+    assert.match((await httpProbe(url)) ?? "", /answers HTTP 200 but the page says "Stylesheet is missing"/);
+    assert.match((await preflightProblems([url]))[0], /Stylesheet is missing/);
+    page = "<html><body>There has been a critical error on this website.</body></html>";
+    assert.match((await httpProbe(url)) ?? "", /critical error/);
+    page = "<html><body>Custom maintenance banner</body></html>";
+    assert.equal(await httpProbe(url), null, "an unknown message passes by default");
+    assert.match((await httpProbe(url, ["MAINTENANCE banner"])) ?? "", /MAINTENANCE banner/, "markers match case-insensitively");
+    page = "<html><body>Home</body></html>";
+    assert.equal(await httpProbe(url), null, "a healthy page passes");
+  } finally {
+    server.close();
+  }
+  const f = factory({ missionMeta: "round_cap: 3\npreflight_fail_text: Maintenance banner, Theme not active" });
+  const marks = preflightFailText(f.root, { id: "s1", mission: f.mission } as FactorySlice);
+  assert.ok(marks.includes("Stylesheet is missing"), "defaults stay");
+  assert.ok(marks.includes("Maintenance banner") && marks.includes("Theme not active"), "the mission adds its own");
+});
+
+test("a 200 page with a broken-setup marker holds the slice with the marker named, and clears when the page is healthy", async () => {
+  const { root, stateFile } = factory({ missionMeta: "round_cap: 3\npreflight: http://127.0.0.1:8888/\npreflight_fail_text: Theme not active", story: "id: s1" });
+  let body = "Theme not active";
+  // Gets the fail text the gate computed from the mission, like the real probe.
+  const probe = async (_url: string, failText: string[] = []) => {
+    const hit = failText.find((marker) => body.includes(marker));
+    return hit ? `answers HTTP 200 but the page says "${hit}"` : null;
+  };
+  const { paseo, created } = ports({}, { probe });
+  const first = await runFactoryTick(root, paseo);
+  assert.equal(first.kind, "waiting");
+  assert.match((first as { why: string }).why, /page says "Theme not active"/);
+  assert.equal(created.length, 0);
+  assert.equal(fields(stateFile).failed_rounds, undefined, "no round is spent");
+  body = "ok";
   await runFactoryTick(root, paseo);
   assert.equal(created.length, 1);
   assert.equal(fields(stateFile).setup_hold, undefined);

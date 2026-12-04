@@ -31,10 +31,10 @@ Most stuck QuickPress stories failed on the evidence, the setup or blind retries
   - every file and key the spec's `## Pack must show` section lists is in the pack with a non-empty value, or named by an unknown. One line per item: `` - `front-render.html` `` or `` - `settings.json`: `_cssId`, `_cssClasses` ``. This replaces the hand-written pack spec per story.
   
   A failing pack goes back to the scout's builder with the list (`fix-list.md`) and counts as a failed round.
-- **Setup check.** `preflight:` in mission.md lists the URLs the seats need, comma separated (e.g. `http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version`). Before a build or test seat starts, each must answer below HTTP 500. If one doesn't:
+- **Setup check.** `preflight:` in mission.md lists the URLs the seats need, comma separated (e.g. `http://127.0.0.1:8888/, http://127.0.0.1:9444/json/version`). Before a build or test seat starts, each must answer below HTTP 500 and its page body must not hold a known broken-setup marker (defaults: `Stylesheet is missing`, `There has been a critical error on this website`, `Error establishing a database connection`; add more with `preflight_fail_text:` in mission.md, comma separated). A site that answers 200 but renders a broken theme fails with the marker named. If one fails:
   - no seat starts and no round is spent;
   - the slice gets `setup_hold`, the manager hears once, and the nudger tells the Grok bot (`setup-blocked`);
-  - the hold clears itself once every URL answers.
+  - the hold clears itself once every URL answers and the page is healthy.
   
   `preflight: off` in a slice's state.md skips it.
 - **No blind retries.** QA saves a failing browser check's error context and trace under `logs/`. The builder must write a `Diagnosis: <cause> (<logs/file>)` line in proof.md before changing code. A Diagnosis line counts only when a file it cites exists in the slice folder or worktree. If the same check (test file or `-g` title) fails again with no new Diagnosis line, the round counts as no progress, even when the error message differs.
