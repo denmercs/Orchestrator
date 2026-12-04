@@ -1,18 +1,17 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { type GuardJob, RESULT_FILE, writeResult } from "./pack-guard-run.mjs";
+import { type GuardJob, PACK_GUARD_RUNNER, RESULT_FILE } from "./pack-guard-program";
 import { DEFAULT_REA_EVIDENCE_REL } from "./quickpress-rea-pack-check";
 
 // The pack guard check. A scout's builder writes a guard spec in the target repo that is meant to fail when the evidence is
 // missing. The plugin proves it: the slice names the command in state.md (`pack_guard: <command>`), and a standalone script
-// (server/pack-guard-run.mjs) runs it twice from the slice's repo root, with the evidence directory in `PACK_EVIDENCE_DIR`:
+// (server/pack-guard-program.ts, run as `node -e`) runs it twice from the slice's repo root, with the evidence directory in `PACK_EVIDENCE_DIR`:
 // the real pack (must exit 0), then a fresh empty temp directory (must exit non-zero). The tick never waits on the runs: it
 // spawns the script detached, answers "waiting", and reads the result the script writes to logs/pack-guard.json in the slice
 // folder. A result belongs to one head and command; a new head or command runs again. A script that died or hung (its pid is
@@ -31,14 +30,13 @@ export type PackGuardPorts = {
   now?: () => number;
 };
 
-const SCRIPT = fileURLToPath(new URL("./pack-guard-run.mjs", import.meta.url));
 
 export const defaultPackGuardPorts: PackGuardPorts = {
   spawn(job, log) {
     mkdirSync(join(log, ".."), { recursive: true });
     const out = openSync(log, "a");
     try {
-      const child = spawn(process.execPath, [SCRIPT, JSON.stringify(job)], {
+      const child = spawn(process.execPath, ["-e", PACK_GUARD_RUNNER, JSON.stringify(job)], {
         detached: true,
         stdio: ["ignore", out, out],
         windowsHide: true,
@@ -62,6 +60,15 @@ export const defaultPackGuardPorts: PackGuardPorts = {
 };
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+
+// Atomic, like the program's own: the reader never sees a half-written file.
+function writeResult(dir: string, result: Record<string, unknown>): void {
+  const file = join(dir, RESULT_FILE);
+  mkdirSync(join(dir, "logs"), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(result, null, 2)}\n`, "utf8");
+  renameSync(tmp, file);
+}
 
 type Stored = { head?: string; command?: string; status?: string; started_at?: string | null; pid?: number; ok?: boolean | null; problems?: string[] };
 function readResult(dir: string): Stored | null {

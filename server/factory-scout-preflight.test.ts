@@ -9,7 +9,9 @@ import { DEFAULT_PHASES } from "../shared/pipeline";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
 import { type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
-import { type GuardJob, runJob, runPackGuard } from "./pack-guard-run.mjs";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { type GuardJob, loadPackGuardProgram, PACK_GUARD_RUNNER } from "./pack-guard-program";
 import { httpProbe, preflightFailText, preflightProblems } from "./factory-preflight";
 import { buildDoneCount, buildDoneSignal, deltaReviewLines, DIAGNOSIS_LINE } from "./factory-phases";
 import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGate, sameChecks } from "./factory-stuck-cap";
@@ -428,6 +430,7 @@ function fakeRunner(answer: (n: number) => number | Error | "timeout") {
   return { run, runs };
 }
 const snapshot = (dir: string) => readdirSync(dir).sort().filter((name) => name !== "screenshots").map((name) => `${name}:${readFileSync(join(dir, name), "utf8")}`);
+const { runPackGuard, runJob } = loadPackGuardProgram(createRequire(join(process.cwd(), "package.json")));
 const scratch = () => {
   const dir = mkdtempSync(join(tmpdir(), "guard-tmp-"));
   roots.push(dir);
@@ -492,6 +495,20 @@ test("pack guard script: a runner that throws still removes the temp dir; runJob
   assert.equal(done.command, "guard");
   assert.ok(done.pid && done.started_at && done.finished_at);
   assert.deepEqual(readdirSync(join(folder, "logs")), ["pack-guard.json"], "no temp files left by the atomic write");
+});
+
+test("pack guard script: the real program, started the way the tick starts it, writes its result file", () => {
+  const dir = pack();
+  const folder = scratch();
+  const guard = join(scratch(), "guard.cjs");
+  writeFileSync(guard, 'process.exit(require("node:fs").existsSync(require("node:path").join(process.env.PACK_EVIDENCE_DIR, "contract.md")) ? 0 : 1);');
+  const job: GuardJob = { command: `"${process.execPath}" "${guard}"`, cwd: process.cwd(), real: dir, sliceDir: folder, head: "h1", timeoutMs: 30_000 };
+  const run = spawnSync(process.execPath, ["-e", PACK_GUARD_RUNNER, JSON.stringify(job)], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  const done = JSON.parse(readFileSync(join(folder, "logs", "pack-guard.json"), "utf8"));
+  assert.equal(done.status, "done");
+  assert.equal(done.ok, true, JSON.stringify(done));
+  assert.equal(done.head, "h1");
 });
 
 // The tick side, with a fake spawner and a fake pid table.
