@@ -1,10 +1,10 @@
-// Slack tray: the "Needs your reply" list that opens above the Sulti text box.
+// Slack tray: the "Needs your reply" and Recent lists that opens above the Sulti text box.
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { type SlackItem, itemKey } from "../shared/slack-drawer";
-import { type Chip, CHIPS, ago, avatarColor, filterItems, initials, whereLine } from "./slack-drawer-model";
+import { type Chip, CHIPS, ago, avatarColor, filterItems, initials, repliesLabel, rowText, splitSections, whereLine } from "./slack-drawer-model";
 import type { SlackTrayState } from "./use-slack-tray";
 
 type Theme = PluginWorkspacePanelProps["theme"];
@@ -28,6 +28,8 @@ function createStyles(theme: Theme) {
     chipText: { color: c.foreground, fontSize: 12 },
     group: { color: c.foregroundMuted, fontSize: 11, fontWeight: "600" as const, marginBottom: 6, textTransform: "uppercase" as const },
     row: { flexDirection: "row" as const, padding: 8, borderRadius: 8, backgroundColor: c.surface1, marginBottom: 6, borderWidth: 1, borderColor: c.border },
+    rowMuted: { backgroundColor: c.surface0 },
+    summaryMuted: { color: c.foregroundMuted },
     rowUnread: { borderColor: c.foreground },
     avatar: { width: 28, height: 28, borderRadius: 14, alignItems: "center" as const, justifyContent: "center" as const, marginRight: 8 },
     avatarText: { color: "#FFFFFF", fontSize: 11, fontWeight: "600" as const },
@@ -56,6 +58,53 @@ export function SlackTray({ theme, tray, onAskSulti }: SlackTrayProps) {
   const [chip, setChip] = useState<Chip>("all");
   const [query, setQuery] = useState("");
   const rows = filterItems(tray.items, chip, query);
+  const sections = splitSections(rows);
+
+  const renderRow = (item: SlackItem, muted: boolean) => {
+          const key = itemKey(item);
+          const unread = !muted && !tray.seenBefore.has(key);
+          const where = whereLine(item);
+          const replies = repliesLabel(item);
+          return (
+            <View key={key} style={[styles.row, unread ? styles.rowUnread : null, muted ? styles.rowMuted : null]}>
+              <View style={[styles.avatar, { backgroundColor: avatarColor(item.from) }]}>
+                <Text style={styles.avatarText}>{initials(item.from)}</Text>
+              </View>
+              <View style={styles.rowBody}>
+                <Pressable
+                  accessibilityRole="link"
+                  accessibilityLabel={`Open in Slack: ${item.from}, ${where}. ${rowText(item)}`}
+                  disabled={!item.permalink}
+                  onPress={() => {
+                    if (item.permalink) void openExternalUrl(item.permalink);
+                  }}
+                >
+                  <View style={styles.rowTop}>
+                    <Text style={styles.from} numberOfLines={1}>
+                      {item.from}
+                    </Text>
+                    <Text style={styles.time}>{ago(item.ts)}</Text>
+                  </View>
+                  <Text style={styles.where} numberOfLines={1}>
+                    {where}
+                  </Text>
+                  <Text style={[styles.summary, muted ? styles.summaryMuted : null]} numberOfLines={2}>
+                    {rowText(item)}
+                  </Text>
+                  {replies ? <Text style={styles.where}>{replies}</Text> : null}
+                </Pressable>
+                <View style={styles.actions}>
+                  <Pressable style={styles.ask} accessibilityRole="button" accessibilityLabel={`Ask Sulti about ${item.from}`} onPress={() => onAskSulti(item)}>
+                    <Text style={styles.buttonText}>Ask Sulti</Text>
+                  </Pressable>
+                </View>
+              </View>
+              <Pressable style={styles.dismiss} accessibilityRole="button" accessibilityLabel="Dismiss from tray" onPress={() => void tray.dismiss(key)}>
+                <Text style={styles.dismissText}>×</Text>
+              </Pressable>
+            </View>
+          );
+  };
 
   return (
     <View style={styles.root}>
@@ -86,50 +135,18 @@ export function SlackTray({ theme, tray, onAskSulti }: SlackTrayProps) {
           <Text style={styles.empty}>Nothing here right now. You're all caught up.</Text>
         ) : (
           <>
-            <Text style={styles.group}>Needs your reply · {rows.length}</Text>
-            {rows.map((item) => {
-              const key = itemKey(item);
-              const unread = !tray.seenBefore.has(key);
-              const where = whereLine(item);
-              return (
-                <View key={key} style={[styles.row, unread ? styles.rowUnread : null]}>
-                  <View style={[styles.avatar, { backgroundColor: avatarColor(item.from) }]}>
-                    <Text style={styles.avatarText}>{initials(item.from)}</Text>
-                  </View>
-                  <View style={styles.rowBody}>
-                    <Pressable
-                      accessibilityRole="link"
-                      accessibilityLabel={`Open in Slack: ${item.from}, ${where}. ${item.summary}`}
-                      disabled={!item.permalink}
-                      onPress={() => {
-                        if (item.permalink) void openExternalUrl(item.permalink);
-                      }}
-                    >
-                      <View style={styles.rowTop}>
-                        <Text style={styles.from} numberOfLines={1}>
-                          {item.from}
-                        </Text>
-                        <Text style={styles.time}>{ago(item.ts)}</Text>
-                      </View>
-                      <Text style={styles.where} numberOfLines={1}>
-                        {where}
-                      </Text>
-                      <Text style={styles.summary} numberOfLines={2}>
-                        {item.summary}
-                      </Text>
-                    </Pressable>
-                    <View style={styles.actions}>
-                      <Pressable style={styles.ask} accessibilityRole="button" accessibilityLabel={`Ask Sulti about ${item.from}`} onPress={() => onAskSulti(item)}>
-                        <Text style={styles.buttonText}>Ask Sulti</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                  <Pressable style={styles.dismiss} accessibilityRole="button" accessibilityLabel="Dismiss from tray" onPress={() => void tray.dismiss(key)}>
-                    <Text style={styles.dismissText}>×</Text>
-                  </Pressable>
-                </View>
-              );
-            })}
+            {sections.needsReply.length > 0 ? (
+              <>
+                <Text style={styles.group}>Needs your reply · {sections.needsReply.length}</Text>
+                {sections.needsReply.map((item) => renderRow(item, false))}
+              </>
+            ) : null}
+            {sections.recent.length > 0 ? (
+              <>
+                <Text style={styles.group}>Recent · {sections.recent.length}</Text>
+                {sections.recent.map((item) => renderRow(item, true))}
+              </>
+            ) : null}
           </>
         )}
       </ScrollView>

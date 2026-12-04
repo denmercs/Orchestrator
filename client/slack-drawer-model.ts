@@ -29,9 +29,9 @@ export function statusLine(digest: Digest, now: number = Date.now()): string {
 // Same key as `itemKey` in shared/slack-drawer.ts, inlined so this pure model needs no runtime import of the plugin package.
 const keyOf = (item: Pick<SlackItem, "channelId" | "ts">): string => `${item.channelId}:${item.ts}`;
 
-/** How many items have a key that is not in `seen`. */
+/** How many needsReply items have a key that is not in `seen`. Recent items never count. */
 export function unreadCount(items: SlackItem[], seen: ReadonlySet<string>): number {
-  return items.filter((item) => !seen.has(keyOf(item))).length;
+  return items.filter((item) => item.needsReply && !seen.has(keyOf(item))).length;
 }
 
 /** A new set holding `seen` plus every item's key. The input set is not changed. */
@@ -49,6 +49,22 @@ const CHIP_KINDS: Record<Chip, ItemKind[] | null> = {
   mentions: ["mention"],
 };
 
+/** Splits a list into the Needs your reply and Recent sections, keeping order. */
+export function splitSections(items: SlackItem[]): { needsReply: SlackItem[]; recent: SlackItem[] } {
+  return { needsReply: items.filter((item) => item.needsReply), recent: items.filter((item) => !item.needsReply) };
+}
+
+/** The row's text: the real preview when there is one, else the summary. */
+export function rowText(item: SlackItem): string {
+  return item.preview || item.summary;
+}
+
+/** "1 reply", "N replies", or null for 0 or a missing count. */
+export function repliesLabel(item: SlackItem): string | null {
+  if (!item.replies) return null;
+  return item.replies === 1 ? "1 reply" : `${item.replies} replies`;
+}
+
 /** Keeps items matching the chip's kinds and a case-insensitive search over sender, channel and text. */
 export function filterItems(items: SlackItem[], chip: Chip, query: string): SlackItem[] {
   const kinds = CHIP_KINDS[chip];
@@ -56,7 +72,7 @@ export function filterItems(items: SlackItem[], chip: Chip, query: string): Slac
   return items.filter(
     (item) =>
       (!kinds || kinds.includes(item.kind)) &&
-      (!needle || [item.from, item.channel, item.summary].some((field) => field.toLowerCase().includes(needle))),
+      (!needle || [item.from, item.channel, item.summary, item.preview ?? ""].some((field) => field.toLowerCase().includes(needle))),
   );
 }
 

@@ -44,8 +44,11 @@ const OUTPUT_SCHEMA = {
           summary: { type: "string" },
           ts: { type: "string" },
           permalink: { type: "string" },
+          needsReply: { type: "boolean" },
+          preview: { type: "string" },
+          replies: { type: "integer" },
         },
-        required: ["kind", "channelId", "channel", "from", "summary", "ts"],
+        required: ["kind", "channelId", "channel", "from", "summary", "ts", "needsReply"],
       },
     },
   },
@@ -53,7 +56,7 @@ const OUTPUT_SCHEMA = {
 };
 
 const SYSTEM_PROMPT =
-  "You collect Slack messages that need the user's attention and return structured output only. " +
+  "You collect Slack messages that need the user's attention, plus recent ones the user already handled, and return structured output only. " +
   "You are read-only: never send, react, draft, schedule, or change anything.";
 
 function isoDate(date: Date): string {
@@ -71,10 +74,14 @@ export function buildPrompt(now: Date, lookbackHours: number): string {
     `First load the search tool with ToolSearch query 'select:${SEARCH_TOOL}'.`,
     "The tool description gives the current user's Slack user_id; call it ME.",
     `Run three searches (${common}):`,
-    `1. DMs and group DMs: channel_types=im,mpim, filters 'after:${afterDay}'. Skip messages sent by ME. kind=dm.`,
-    `2. Mentions: filters '<@ME> after:${afterDay}' (put the real id in place of ME). Skip messages sent by ME. kind=mention.`,
-    `3. Threads ME is in: filters 'is:thread with:<@ME> after:${afterDay}'. Skip messages sent by ME and anything already listed. kind=thread.`,
-    "For each result return channelId, channel (its display name), from (sender display name), ts (Message_ts), permalink, and summary.",
+    `1. DMs and group DMs: channel_types=im,mpim, filters 'after:${afterDay}'. kind=dm.`,
+    `2. Mentions: filters '<@ME> after:${afterDay}' (put the real id in place of ME). kind=mention.`,
+    `3. Threads ME is in: filters 'is:thread with:<@ME> after:${afterDay}'. Skip anything already listed. kind=thread.`,
+    "For each result return channelId, channel (its display name), from (sender display name), ts (Message_ts), permalink, needsReply, preview, replies and summary.",
+    "needsReply: true when the latest message in the conversation is from someone else and still waits on ME. false (a Recent item) when ME sent the last message or the conversation is already handled.",
+    `Recent: include conversations from the last ${lookbackHours} hours that ME already handled as needsReply=false, at most ${RECENT_MAX}, newest first.`,
+    "preview: the latest message's real text cut to about 120 characters; for a Recent item whose latest message is from ME, start it with 'You: '. Leave out passwords, tokens, phone numbers and emails.",
+    "replies: the number of replies in the thread, when it is a thread.",
     "summary: one neutral line under 100 characters saying what is being asked or shared. Do not quote the message. Leave out passwords, tokens, phone numbers and emails.",
     "If a search fails or returns nothing, continue with the others. Return an empty list if there is nothing.",
   ].join("\n");
@@ -141,29 +148,45 @@ export function parseCliOutput(stdout: string): ParsedRun {
     const item = SlackItemSchema.safeParse(candidate);
     if (item.success) items.push(item.data);
   }
-  return { items: dedupeAndSort(items), costUsd: run.total_cost_usd ?? null };
+  return { items: capRecent(dedupeAndSort(items)), costUsd: run.total_cost_usd ?? null };
 }
+
+export const RECENT_MAX = 10;
 
 const KIND_RANK: Record<SlackItem["kind"], number> = { dm: 0, mention: 1, thread: 2 };
 
-/** One entry per message, newest first. A DM outranks a mention outranks a thread for the same message. */
+/** One entry per message, newest first. A needsReply copy beats a Recent one; then a DM outranks a mention outranks a thread. */
 export function dedupeAndSort(items: SlackItem[]): SlackItem[] {
   const byKey = new Map<string, SlackItem>();
   for (const item of items) {
     const key = itemKey(item);
     const existing = byKey.get(key);
-    if (!existing || KIND_RANK[item.kind] < KIND_RANK[existing.kind]) byKey.set(key, item);
+    if (!existing) byKey.set(key, item);
+    else if (item.needsReply !== existing.needsReply) {
+      if (item.needsReply) byKey.set(key, item);
+    } else if (KIND_RANK[item.kind] < KIND_RANK[existing.kind]) byKey.set(key, item);
   }
   return [...byKey.values()].sort((a, b) => Number(b.ts) - Number(a.ts));
+}
+
+/** Keeps every needsReply item and the RECENT_MAX newest Recent items. Order is kept. */
+export function capRecent(items: SlackItem[]): SlackItem[] {
+  const keep = new Set(
+    items
+      .filter((item) => !item.needsReply)
+      .sort((a, b) => Number(b.ts) - Number(a.ts))
+      .slice(0, RECENT_MAX),
+  );
+  return items.filter((item) => item.needsReply || keep.has(item));
 }
 
 export function withoutDismissed(items: SlackItem[], dismissed: ReadonlySet<string>): SlackItem[] {
   return items.filter((item) => !dismissed.has(itemKey(item)));
 }
 
-/** Items not seen in any earlier run. These get a notification. */
+/** needsReply items not seen in any earlier run. These get a notification; Recent items never do. */
 export function newItems(items: SlackItem[], seen: ReadonlySet<string>): SlackItem[] {
-  return items.filter((item) => !seen.has(itemKey(item)));
+  return items.filter((item) => item.needsReply && !seen.has(itemKey(item)));
 }
 
 export interface WorkHours {

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SlackItem } from "../shared/slack-drawer";
-import { CHIPS, ago, AVATAR_COLORS, avatarColor, filterItems, initials, markSeen, statusLine, unreadCount, whereLine } from "./slack-drawer-model";
+import { CHIPS, ago, rowText, repliesLabel, splitSections, AVATAR_COLORS, avatarColor, filterItems, initials, markSeen, statusLine, unreadCount, whereLine } from "./slack-drawer-model";
 
-const item = (kind: SlackItem["kind"]): SlackItem => ({ kind, channelId: "C", channel: "c", from: "A", summary: "s", ts: "1.0" });
+const item = (kind: SlackItem["kind"]): SlackItem => ({ kind, channelId: "C", channel: "c", from: "A", summary: "s", ts: "1.0", needsReply: true });
 
 test("ago gives short relative times", () => {
   assert.equal(ago("1000", 1000 * 1000 + 30_000), "now");
@@ -47,6 +47,7 @@ const mk = (kind: SlackItem["kind"], from: string, channel: string, summary: str
   from,
   summary,
   ts: "1.0",
+  needsReply: true,
 });
 const sample = [
   mk("dm", "Ana Lopez", "dm-ana", "Can you review the deck?"),
@@ -99,4 +100,36 @@ test("whereLine says where each kind came from, without doubling the #", () => {
   assert.equal(whereLine(at("mention", "dev")), "Mentioned you in #dev");
   assert.equal(whereLine(at("thread", "dev")), "Thread in #dev");
   assert.equal(whereLine(at("thread", "#dev")), "Thread in #dev");
+});
+
+test("splitSections separates needsReply from Recent, keeping order", () => {
+  const a = { ...at("3.0"), needsReply: true };
+  const b = { ...at("2.0"), needsReply: false };
+  const c = { ...at("1.0"), needsReply: true };
+  const { needsReply, recent } = splitSections([a, b, c]);
+  assert.deepEqual(needsReply, [a, c]);
+  assert.deepEqual(recent, [b]);
+});
+
+test("rowText prefers the preview and falls back to the summary", () => {
+  assert.equal(rowText({ ...at("1.0"), summary: "sum", preview: "real text" }), "real text");
+  assert.equal(rowText({ ...at("1.0"), summary: "sum" }), "sum");
+  assert.equal(rowText({ ...at("1.0"), summary: "sum", preview: "" }), "sum");
+});
+
+test("repliesLabel hides 0 and missing, and pluralises", () => {
+  assert.equal(repliesLabel({ ...at("1.0") }), null);
+  assert.equal(repliesLabel({ ...at("1.0"), replies: 0 }), null);
+  assert.equal(repliesLabel({ ...at("1.0"), replies: 1 }), "1 reply");
+  assert.equal(repliesLabel({ ...at("1.0"), replies: 4 }), "4 replies");
+});
+
+test("search also matches the preview", () => {
+  const items = [{ ...mk("dm", "Zed", "dm-z", "plain"), preview: "Lunch at NOON?" }];
+  assert.deepEqual(froms(filterItems(items, "all", "noon")), ["Zed"]);
+});
+
+test("unreadCount ignores Recent items", () => {
+  const items = [at("1.0"), { ...at("2.0"), needsReply: false }];
+  assert.equal(unreadCount(items, new Set()), 1);
 });
