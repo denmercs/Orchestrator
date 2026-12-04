@@ -6,7 +6,7 @@ import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
 import { startMemoryReplay } from "./shared/replay-rpc";
 import { defaultTree } from "./shared/loop-tree";
 import { pipelineSettings } from "./shared/pipeline";
-import { sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
+import { sultiPanelRead, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
 import { voiceEvents, voiceHelperStart, voiceHelperStop, voiceHelperSwitch, voiceInterpret, voiceSpeak, voiceStatus } from "./shared/voice-rpc";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -958,6 +958,34 @@ test("sultiStripRead returns the Sulti session's latest reply from its timeline"
   try {
     const read = await handlers.get(sultiStripRead.name)!({}, { paseo: stripPaseo() });
     assert.deepEqual(read, { sultiId: "sulti-1", reply: "Two stories are running.", at: "2026-01-01T00:00:02Z", error: null });
+  } finally {
+    stop();
+  }
+});
+
+test("sultiPanelRead returns the Sulti conversation oldest first, without tool calls", async () => {
+  const { handlers, stop } = wired();
+  try {
+    const read = await handlers.get(sultiPanelRead.name)!({}, { paseo: stripPaseo() });
+    assert.deepEqual(read, {
+      sultiId: "sulti-1",
+      messages: [
+        { role: "user", text: "status?" },
+        { role: "assistant", text: "Two stories are running." },
+      ],
+      error: null,
+    });
+  } finally {
+    stop();
+  }
+});
+
+test("sultiStripSend rejects blank text and sends nothing", async () => {
+  const { handlers, stop } = wired();
+  try {
+    const sent: [string, string][] = [];
+    await assert.rejects(handlers.get(sultiStripSend.name)!({ text: "   " }, { paseo: stripPaseo(sent) }), /Nothing to send/);
+    assert.equal(sent.length, 0);
   } finally {
     stop();
   }

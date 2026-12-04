@@ -1,0 +1,88 @@
+// Sulti panel: the Sulti session's conversation, a text box with Send, and a pill row, in the Explorer (right-hand) pane.
+import { useMemo, useRef } from "react";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { bodyState, roleLabel } from "./sulti-panel-model";
+import { useSultiPanel } from "./use-sulti-panel";
+
+export const SULTI_PANEL = "sulti-panel";
+
+type Theme = PluginWorkspacePanelProps["theme"];
+
+function createStyles(theme: Theme, compact: boolean) {
+  const c = theme.colors;
+  return {
+    root: { flex: 1, backgroundColor: c.surface0, padding: compact ? 10 : 12 },
+    title: { color: c.foreground, fontSize: 15, fontWeight: "600" as const, marginBottom: 8 },
+    body: { flex: 1 },
+    note: { color: c.foregroundMuted, fontSize: 13, marginTop: 24, textAlign: "center" as const },
+    error: { color: c.statusDanger, fontSize: 12, marginBottom: 6 },
+    message: { padding: 10, borderRadius: 8, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, marginBottom: 6 },
+    who: { color: c.foregroundMuted, fontSize: 11, fontWeight: "600" as const, marginBottom: 2 },
+    text: { color: c.foreground, fontSize: 13 },
+    status: { color: c.foregroundMuted, fontSize: 12, marginTop: 6 },
+    input: { color: c.foreground, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 8, minHeight: 56, marginTop: 8, fontSize: 13 },
+    pills: { flexDirection: "row" as const, alignItems: "center" as const, justifyContent: "space-between" as const, marginTop: 8 },
+    pill: { flexDirection: "row" as const, alignItems: "center" as const, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: c.surface2 },
+    pillText: { color: c.foreground, fontSize: 12 },
+    send: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 6, backgroundColor: c.surface2 },
+    sendOff: { opacity: 0.5 },
+  };
+}
+
+export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelProps) {
+  const styles = useMemo(() => createStyles(theme, layout.compact), [theme, layout.compact]);
+  const { reading, text, setText, busy, status, sendEnabled, submit } = useSultiPanel();
+  const scroll = useRef<ScrollView>(null);
+  const body = bodyState(reading);
+  const sultiId = reading?.sultiId ?? null;
+
+  return (
+    <View style={styles.root}>
+      <Text style={styles.title}>Sulti</Text>
+      <ScrollView style={styles.body} ref={scroll} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}>
+        {body.kind === "loading" ? <Text style={styles.note}>Loading…</Text> : null}
+        {body.kind === "error" ? <Text style={styles.error}>{body.text}</Text> : null}
+        {body.kind === "empty" ? <Text style={styles.note}>{body.text}</Text> : null}
+        {body.kind === "messages"
+          ? body.messages.map((message, index) => (
+              <View key={index} style={styles.message}>
+                <Text style={styles.who}>{roleLabel(message.role)}</Text>
+                <Text style={styles.text} selectable>
+                  {message.text}
+                </Text>
+              </View>
+            ))
+          : null}
+      </ScrollView>
+      {status ? <Text style={styles.status}>{status}</Text> : null}
+      <TextInput
+        style={styles.input}
+        value={text}
+        onChangeText={setText}
+        placeholder="Message Sulti"
+        placeholderTextColor={theme.colors.foregroundMuted}
+        multiline
+        accessibilityLabel="Message Sulti"
+      />
+      <View style={styles.pills}>
+        {navigation && sultiId ? (
+          <Pressable style={styles.pill} accessibilityRole="button" accessibilityLabel="Open Sulti in Paseo chat" onPress={() => navigation.openAgent({ agentId: sultiId })}>
+            <Text style={styles.pillText}>↗ Open</Text>
+          </Pressable>
+        ) : (
+          <View />
+        )}
+        <Pressable
+          style={[styles.send, sendEnabled ? null : styles.sendOff]}
+          accessibilityRole="button"
+          accessibilityLabel="Send to Sulti"
+          disabled={!sendEnabled}
+          onPress={() => void submit()}
+        >
+          <Text style={styles.pillText}>{busy ? "Sending…" : "Send"}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}

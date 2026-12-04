@@ -23,6 +23,29 @@ export function latestReply(entries: readonly StripEntry[]): LatestReply | null 
   return null;
 }
 
+export type ChatMessage = { role: "user" | "assistant" | "system"; text: string };
+
+export const CHAT_LIMIT = 50;
+export const CHAT_TEXT_MAX = 4000;
+
+// The conversation for the Sulti panel: user and assistant messages plus `[system]` factory steers (role system), oldest
+// first, the last `limit` only, each text cut at CHAT_TEXT_MAX with "…". Tool calls and other items are dropped.
+export function chatMessages(entries: readonly StripEntry[], limit = CHAT_LIMIT): ChatMessage[] {
+  const messages: ChatMessage[] = [];
+  for (const { item } of entries) {
+    if (typeof item?.text !== "string") continue;
+    let role: ChatMessage["role"];
+    if (item.type === "assistant_message") role = "assistant";
+    else if (item.type === "user_message") role = item.text.startsWith(SYSTEM_TAG) ? "system" : "user";
+    else continue;
+    const text = item.text.length > CHAT_TEXT_MAX ? `${item.text.slice(0, CHAT_TEXT_MAX)}…` : item.text;
+    messages.push({ role, text });
+  }
+  return messages.slice(-limit);
+}
+
+export type StripMessages = { sultiId: string | null; messages: ChatMessage[]; error: string | null };
+
 export type StripRead = { sultiId: string | null; reply: string | null; at: string | null; error: string | null };
 
 export type SultiStripPorts = {
@@ -48,6 +71,20 @@ export function createSultiStrip(ports: SultiStripPorts) {
         return { sultiId, reply: reply?.text ?? null, at: reply?.at ?? null, error: null };
       } catch (error) {
         return { sultiId, reply: null, at: null, error: errorText(error) };
+      }
+    },
+    /** The Sulti session's conversation for the panel. Never throws: a failure comes back as the error text. */
+    async messages(): Promise<StripMessages> {
+      let sultiId: string;
+      try {
+        sultiId = await ports.sulti();
+      } catch (error) {
+        return { sultiId: null, messages: [], error: errorText(error) };
+      }
+      try {
+        return { sultiId, messages: chatMessages(await ports.timeline(sultiId)), error: null };
+      } catch (error) {
+        return { sultiId, messages: [], error: errorText(error) };
       }
     },
     /** Typed text goes through the Sulti router as the dashboard's own router. Blank text is rejected. */

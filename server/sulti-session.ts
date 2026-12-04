@@ -19,14 +19,28 @@ export const SULTI_PROMPT = [
   "- You do not treat another agent's approval as permission to merge.",
 ].join("\n");
 
-// A request marked with SULTI_SESSION_ENV gets the Sulti prompt appended to its system prompt. Any other request comes
-// back as the same object.
-export function applySultiSession<T extends VoiceRequest>(request: T): T {
+// Tools the Sulti session may never call: the claude.ai Slack connector, by the server-wide rule and by its tool names.
+export const SULTI_DENIED_TOOLS = ["mcp__claude_ai_Slack", "mcp__claude_ai_Slack__*"] as const;
+
+// True when `tool` matches a rule: an exact name, or a name starting with the part before a trailing `*`.
+export const deniesTool = (rules: readonly string[], tool: string): boolean =>
+  rules.some((rule) => (rule.endsWith("*") ? tool.startsWith(rule.slice(0, -1)) : tool === rule));
+
+type SultiRequest = {
+  config: VoiceRequest["config"] & { providerOptions?: Record<string, unknown> };
+  env?: Record<string, string>;
+};
+
+// A request marked with SULTI_SESSION_ENV gets the Sulti prompt appended to its system prompt and, on a Claude provider,
+// the Slack tools denied (config, not prompt). Any other request comes back as the same object.
+export function applySultiSession<T extends SultiRequest>(request: T): T {
   if (request.env?.[SULTI_SESSION_ENV] !== "1") {
     return request;
   }
-  const { systemPrompt } = request.config;
-  return { ...request, config: { ...request.config, systemPrompt: systemPrompt ? `${systemPrompt}\n\n${SULTI_PROMPT}` : SULTI_PROMPT } };
+  const { systemPrompt, provider, providerOptions } = request.config;
+  const config = { ...request.config, systemPrompt: systemPrompt ? `${systemPrompt}\n\n${SULTI_PROMPT}` : SULTI_PROMPT };
+  if (provider.startsWith("claude")) config.providerOptions = { ...providerOptions, disallowedTools: [...SULTI_DENIED_TOOLS] };
+  return { ...request, config };
 }
 
 // The id in <home>/sulti.json, or undefined when there is none or the file can't be read.
@@ -53,11 +67,21 @@ export function ensureSulti(ports: ManagerPaseo, home = join(homedir(), ".orches
 
 async function ensure(ports: ManagerPaseo, home: string): Promise<string> {
   const idFile = join(home, "sulti.json");
-  const known = existsSync(idFile) ? (JSON.parse(readFileSync(idFile, "utf8")) as { agent?: string }).agent : undefined;
+  const record = existsSync(idFile) ? (JSON.parse(readFileSync(idFile, "utf8")) as { agent?: string; slackDenied?: boolean }) : {};
   const cwd = join(home, "sulti");
   mkdirSync(cwd, { recursive: true });
-  const { id, created } = await liveOrCreate(known, { cwd, env: { [SULTI_SESSION_ENV]: "1" }, title: "Sulti", labels: { kind: "sulti" } }, ports);
-  if (created) writeFileSync(idFile, JSON.stringify({ agent: id }));
+  const spec = { cwd, env: { [SULTI_SESSION_ENV]: "1" }, title: "Sulti", labels: { kind: "sulti" } };
+  const { id, created } = await liveOrCreate(record.agent, spec, ports);
+  if (!created && record.slackDenied) return id;
+  if (!created) {
+    // A live session made before the Slack deny can't be reconfigured: archive it (a failure doesn't stop the replacement)
+    // and create a fresh one under the deny.
+    await ports.agents.ref(id).archive?.().catch(() => undefined);
+    const fresh = await liveOrCreate(undefined, spec, ports);
+    writeFileSync(idFile, JSON.stringify({ agent: fresh.id, slackDenied: true }));
+    return fresh.id;
+  }
+  writeFileSync(idFile, JSON.stringify({ agent: id, slackDenied: true }));
   return id;
 }
 

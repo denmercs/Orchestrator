@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DASHBOARD_ROUTER } from "./sulti-router";
-import { createSultiStrip, latestReply } from "./sulti-strip";
+import { chatMessages, createSultiStrip, latestReply } from "./sulti-strip";
 
 const said = (text: string, timestamp: string) => ({ item: { type: "assistant_message", text }, timestamp });
 const typed = (text: string, timestamp: string) => ({ item: { type: "user_message", text }, timestamp });
@@ -103,4 +103,68 @@ test("send rejects blank text without routing", async () => {
   await assert.rejects(() => strip.send("   "));
   await assert.rejects(() => strip.send(""));
   assert.equal(routed, 0);
+});
+
+const noRoute = async () => ({ spoken: [], note: null });
+
+test("chatMessages keeps user, assistant and [system] steers oldest first and drops tool calls", () => {
+  const entries = [
+    typed("Hi", "t1"),
+    tool("t2"),
+    said("Hello.", "t3"),
+    typed("[system] orchestrator factory: ready.", "t4"),
+  ];
+  assert.deepEqual(chatMessages(entries), [
+    { role: "user", text: "Hi" },
+    { role: "assistant", text: "Hello." },
+    { role: "system", text: "[system] orchestrator factory: ready." },
+  ]);
+});
+
+test("chatMessages keeps only the last N messages", () => {
+  const entries = Array.from({ length: 5 }, (_, i) => typed(`m${i}`, `t${i}`));
+  assert.deepEqual(chatMessages(entries, 2).map((m) => m.text), ["m3", "m4"]);
+  assert.equal(chatMessages(Array.from({ length: 60 }, (_, i) => typed(`m${i}`, "t"))).length, 50);
+});
+
+test("chatMessages cuts text over 4000 characters with an ellipsis", () => {
+  const [long, exact] = chatMessages([said("x".repeat(5000), "t1"), said("y".repeat(4000), "t2")]);
+  assert.equal(long.text, `${"x".repeat(4000)}…`);
+  assert.equal(exact.text, "y".repeat(4000));
+});
+
+test("chatMessages gives [] for no entries or only tool calls", () => {
+  assert.deepEqual(chatMessages([]), []);
+  assert.deepEqual(chatMessages([tool("t1")]), []);
+});
+
+test("messages gives the Sulti id and its chat messages", async () => {
+  const strip = createSultiStrip({ sulti: async () => "sulti-1", timeline: async () => [typed("Hi", "t1"), said("Hello.", "t2")], route: noRoute });
+  assert.deepEqual(await strip.messages(), {
+    sultiId: "sulti-1",
+    messages: [
+      { role: "user", text: "Hi" },
+      { role: "assistant", text: "Hello." },
+    ],
+    error: null,
+  });
+});
+
+test("messages gives the error text and never throws when sulti() or the timeline fails", async () => {
+  const noSulti = createSultiStrip({
+    sulti: async () => {
+      throw new Error("no paseo");
+    },
+    timeline: async () => [],
+    route: noRoute,
+  });
+  assert.deepEqual(await noSulti.messages(), { sultiId: null, messages: [], error: "no paseo" });
+  const noTimeline = createSultiStrip({
+    sulti: async () => "sulti-1",
+    timeline: async () => {
+      throw new Error("timeline down");
+    },
+    route: noRoute,
+  });
+  assert.deepEqual(await noTimeline.messages(), { sultiId: "sulti-1", messages: [], error: "timeline down" });
 });

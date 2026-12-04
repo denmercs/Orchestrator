@@ -5,6 +5,7 @@ import { PromotePanel } from "./client/promote-panel";
 import { contributePromoteEntry } from "./client/promote-entry";
 import { contributeSessionRolePills } from "./client/session-role-pills";
 import { contributeSultiSidebar } from "./client/sulti-sidebar-entry";
+import { SULTI_PANEL, SultiPanel } from "./client/sulti-panel";
 import { SLACK_DRAWER_PANEL, SlackDrawerPanel } from "./client/slack-drawer-panel";
 import { attachSkill } from "./shared/pipeline";
 import { INSTALL_LABEL } from "./shared/install";
@@ -97,6 +98,26 @@ export default function contribute(client: PluginClientContext) {
     },
   });
 
+  // Sulti panel: the Sulti conversation with a text box and Send, in the Explorer (right-hand) pane.
+  const offSultiPanel = client.addWorkspacePanel({
+    id: SULTI_PANEL,
+    title: "Sulti",
+    icon: "MessageSquare",
+    context: "workspace",
+    locations: ["explorer"],
+    Component: SultiPanel,
+  });
+  const offSultiCommand = client.addCommandCenterItem({
+    id: "open-sulti-panel",
+    title: "Open Sulti panel",
+    icon: "MessageSquare",
+    keywords: ["sulti", "panel", "chat", "manager"],
+    context: "workspace",
+    onSelect({ openPanel }) {
+      openPanel(SULTI_PANEL, { location: "explorer" });
+    },
+  });
+
   // Composer "Skills": attach a skill from a connected source to a running agent.
   const offAttach = client.addAttachmentSource({
     id: "skills",
@@ -124,6 +145,8 @@ export default function contribute(client: PluginClientContext) {
       offPromoteScreen(),
       offSlackPanel(),
       offSlackCommand(),
+      offSultiPanel(),
+      offSultiCommand(),
       ...offThemes.map((off) => off()),
     ]);
   };
