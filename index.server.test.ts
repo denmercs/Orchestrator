@@ -6,7 +6,7 @@ import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
 import { startMemoryReplay } from "./shared/replay-rpc";
 import { defaultTree } from "./shared/loop-tree";
 import { pipelineSettings } from "./shared/pipeline";
-import { sultiPanelRead, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
+import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
 import { voiceEvents, voiceHelperStart, voiceHelperStop, voiceHelperSwitch, voiceInterpret, voiceSpeak, voiceStatus } from "./shared/voice-rpc";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -978,6 +978,25 @@ test("sultiPanelRead returns the Sulti conversation oldest first, without tool c
       ],
       error: null,
     });
+  } finally {
+    stop();
+  }
+});
+
+test("sultiRephrase returns the model's rewrite and never steers the Sulti session", async () => {
+  const asked: [string, string][] = [];
+  const rephraseAsk = async (system: string, prompt: string) => {
+    asked.push([system, prompt]);
+    return { text: " What is the status? ", costUsd: 0 };
+  };
+  const { handlers, stop } = wired([], true, undefined, undefined, undefined, { rephraseAsk });
+  try {
+    const sent: [string, string][] = [];
+    const out = await handlers.get(sultiRephrase.name)!({ text: "status??", context: "Alex: ship Friday?" }, { paseo: stripPaseo(sent) });
+    assert.deepEqual(out, { text: "What is the status?" });
+    assert.equal(asked.length, 1);
+    assert.ok(asked[0][1].includes("status??") && asked[0][1].includes("Alex: ship Friday?"));
+    assert.equal(sent.length, 0);
   } finally {
     stop();
   }

@@ -5,7 +5,7 @@ import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { cardFromItem } from "./ask-sulti-card-model";
 import { SlackTray } from "./slack-tray";
 import { useSlackTray } from "./use-slack-tray";
-import { bodyState, roleLabel } from "./sulti-panel-model";
+import { bodyState, contextPill, rephrasePill, roleLabel } from "./sulti-panel-model";
 import { useSultiPanel } from "./use-sulti-panel";
 
 export const SULTI_PANEL = "sulti-panel";
@@ -28,6 +28,8 @@ function createStyles(theme: Theme, compact: boolean) {
     pills: { flexDirection: "row" as const, alignItems: "center" as const, justifyContent: "space-between" as const, marginTop: 8 },
     pill: { flexDirection: "row" as const, alignItems: "center" as const, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: c.surface2 },
     pillText: { color: c.foreground, fontSize: 12 },
+    pillOff: { opacity: 0.5 },
+    right: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
     send: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 6, backgroundColor: c.surface2 },
     tray: { height: "40%" as const, marginTop: 8, borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" as const },
     card: { flexDirection: "row" as const, padding: 8, marginTop: 8, borderRadius: 8, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border },
@@ -40,11 +42,15 @@ function createStyles(theme: Theme, compact: boolean) {
 
 export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelProps) {
   const styles = useMemo(() => createStyles(theme, layout.compact), [theme, layout.compact]);
-  const { reading, text, setText, card, setCard, clearCard, busy, status, sendEnabled, submit } = useSultiPanel();
+  const { reading, text, setText, card, setCard, clearCard, busy, status, sendEnabled, submit, rephrase, rephraseOrUndo, context } = useSultiPanel();
   const tray = useSlackTray();
   const scroll = useRef<ScrollView>(null);
   const body = bodyState(reading);
   const sultiId = reading?.sultiId ?? null;
+  const rephrasing = rephrasePill(rephrase, text);
+  const meter = contextPill(context);
+  const c = theme.colors;
+  const toneColor = { ok: c.statusSuccess, amber: c.statusWarning, red: c.statusDanger, unknown: c.foregroundMuted }[meter.tone];
 
   return (
     <View style={styles.root}>
@@ -115,15 +121,30 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
         ) : (
           <View />
         )}
-        <Pressable
-          style={[styles.send, sendEnabled ? null : styles.sendOff]}
-          accessibilityRole="button"
-          accessibilityLabel="Send to Sulti"
-          disabled={!sendEnabled}
-          onPress={() => void submit()}
-        >
-          <Text style={styles.pillText}>{busy ? "Sending…" : "Send"}</Text>
-        </Pressable>
+        <View style={styles.right}>
+          <View style={styles.pill} accessibilityLabel={`Sulti context ${meter.text}`}>
+            <Text style={[styles.pillText, { color: toneColor }]}>●</Text>
+            <Text style={styles.pillText}> {meter.text}</Text>
+          </View>
+          <Pressable
+            style={[styles.pill, rephrasing.disabled ? styles.pillOff : null]}
+            accessibilityRole="button"
+            accessibilityLabel={rephrase.kind === "rewritten" ? "Undo rephrase" : "Rephrase message"}
+            disabled={rephrasing.disabled}
+            onPress={() => void rephraseOrUndo()}
+          >
+            <Text style={styles.pillText}>{rephrasing.label}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.send, sendEnabled ? null : styles.sendOff]}
+            accessibilityRole="button"
+            accessibilityLabel="Send to Sulti"
+            disabled={!sendEnabled}
+            onPress={() => void submit()}
+          >
+            <Text style={styles.pillText}>{busy ? "Sending…" : "Send"}</Text>
+          </Pressable>
+        </View>
       </View>
     </View>
   );
