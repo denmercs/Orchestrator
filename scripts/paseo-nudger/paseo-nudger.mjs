@@ -277,10 +277,11 @@ function shouldSendOutbound(key) {
   return true;
 }
 
-function postJson(url, body) {
+function postJson(url, body, key) {
   const bin = plat === "win32" ? "curl.exe" : "curl";
   // -f: an HTTP error status counts as a failed send.
-  const r = spawnSync(bin, ["-sf", "-m", "10", "-X", "POST", "-H", "content-type: application/json", "-d", body, url], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+  const auth = key ? ["-H", "Authorization: Bearer " + key] : [];
+  const r = spawnSync(bin, ["-sf", "-m", "10", "-X", "POST", "-H", "content-type: application/json", ...auth, "-d", body, url], { encoding: "utf8", windowsHide: true, timeout: 15000 });
   if (r.status !== 0) log("ERROR", "outbound post failed", { urlHost: (() => { try { return new URL(url).host; } catch { return "invalid"; } })(), status: r.status, err: String(r.stderr || r.error || "").slice(0, 200) });
   return r.status === 0;
 }
@@ -337,7 +338,7 @@ function sendSupervisor(kind, text) {
   try {
     if (SUPERVISOR.via === "webhook") {
       const body = { at: new Date().toISOString(), source: "factory-watcher", kind, message: text, rules: SUPERVISOR_RULES, ...(SUPERVISOR.id ? { botId: SUPERVISOR.id } : {}) };
-      if (!postJson(SUPERVISOR.webhook, JSON.stringify(body))) throw new Error("webhook post failed");
+      if (!postJson(SUPERVISOR.webhook, JSON.stringify(body), String(SUPERVISOR.webhookKey || process.env.PASEO_SUPERVISOR_WEBHOOK_KEY || "").trim())) throw new Error("webhook post failed");
     } else {
       paseo(["send", SUPERVISOR.paseoAgent, prompt, "--no-wait"]);
     }
