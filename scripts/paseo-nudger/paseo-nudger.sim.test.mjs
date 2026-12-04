@@ -194,6 +194,118 @@ test("dedupe: first stall alert sends immediately; repeat inside 30 min is held;
   cleanup(w);
 });
 
+function mission(w, fm) {
+  const file = join(w.root, ".harness", "factory", "missions", "m1", "mission.md");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, "---\n" + Object.entries(fm).map(([k, v]) => k + ": " + v).join("\n") + "\n---\nOutcome.\n");
+}
+
+test("stuck: a held slice the manager turned back on is switched off again, and is not reported as a stall", () => {
+  const w = world();
+  slice(w, "held", { kind: "ship", phase: "build", run: "on", hold: "stuck", stuck_reason: "rounds" }, 15);
+  const r = run(w);
+  assert.match(r.out, /would re-apply stuck hold/);
+  assert.ok(!kinds(r).includes("stall"), r.out);
+  note("stuck re-apply", "hold: stuck turned back on by the manager", /would re-apply stuck hold/.test(r.out), true);
+  cleanup(w);
+});
+
+test("stuck: resolve: retry from the human is left for the plugin to release", () => {
+  const w = world();
+  slice(w, "held", { kind: "ship", phase: "build", run: "on", hold: "stuck", resolve: "retry" }, 1);
+  const r = run(w);
+  assert.doesNotMatch(r.out, /would re-apply stuck hold/);
+  cleanup(w);
+});
+
+test("round_cap: a mission that caps rounds no longer holds on the raw attempt count", () => {
+  const capped = world();
+  mission(capped, { round_cap: 3 });
+  slice(capped, "busy", { kind: "ship", phase: "build", run: "on", attempt: 9 }, 1);
+  assert.doesNotMatch(run(capped).out, /would apply attempt-cap/);
+  cleanup(capped);
+  const legacy = world();
+  slice(legacy, "busy", { kind: "ship", phase: "build", run: "on", attempt: 9 }, 1);
+  assert.match(run(legacy).out, /would apply attempt-cap \(attempt-cap\)/);
+  cleanup(legacy);
+});
+
+const grok = { id: "grok-1", name: "Grok bot" };
+const withGrok = (w) => setAgents(w, [{ id: "mgr-1", name: "Factory manager m1", status: "idle" }, { id: "grok-1", name: "Grok bot", status: "idle" }]);
+function stuckSlice(w, extra = {}) {
+  slice(w, "held", { kind: "ship", phase: "build", run: "off", hold: "stuck", stuck_reason: "stalls", stuck_at: "2026-12-03T10:00:00.000Z", ...extra }, 1);
+  writeFileSync(join(w.root, ".harness", "factory", "missions", "m1", "slices", "held", "stuck.md"), "# Stuck: held\n\n- Reason: stalls: 2 seat restarts\n");
+}
+
+test("supervisor: a new stuck slice goes to the Grok bot with stuck.md, not straight to Den's phone", () => {
+  const w = world({ supervisor: grok });
+  withGrok(w);
+  stuckSlice(w);
+  const r = run(w);
+  assert.match(r.out, /SIMULATED supervisor send.*"kind":"stuck"/);
+  assert.match(r.out, /Reason: stalls/);
+  assert.doesNotMatch(r.out, /SIMULATED outbound send.*"kind":"stuck"/);
+  note("supervisor stuck", "new hold: stuck, Grok bot present", /SIMULATED supervisor send/.test(r.out), true);
+  const again = run(w);
+  assert.doesNotMatch(again.out, /SIMULATED supervisor send.*"kind":"stuck"/, "sent once per hold");
+  cleanup(w);
+});
+
+test("supervisor: a stall alert reaches the Grok bot instead of the phone", () => {
+  const w = world({ supervisor: grok });
+  withGrok(w);
+  slice(w, "busy", { kind: "ship", phase: "build", run: "on", phase_since: new Date(Date.now() - 15 * MIN).toISOString() }, 15);
+  const r = run(w);
+  assert.match(r.out, /SIMULATED supervisor send.*"kind":"stall"/);
+  assert.doesNotMatch(r.out, /SIMULATED outbound send.*"kind":"stall"/);
+  cleanup(w);
+});
+
+test("supervisor: a missing Grok bot sends the stuck slice straight to Den", () => {
+  const w = world({ supervisor: grok });
+  stuckSlice(w);
+  const r = run(w);
+  assert.match(r.out, /SIMULATED outbound send.*"kind":"supervisor-missing"/);
+  assert.match(r.out, /SIMULATED outbound send.*"kind":"stuck"/);
+  assert.doesNotMatch(r.out, /SIMULATED supervisor send/);
+  cleanup(w);
+});
+
+test("supervisor: stuck with no answer past escalateMinutes pings Den directly; an answer stops it", () => {
+  const w = world({ supervisor: { ...grok, escalateMinutes: 30 } });
+  withGrok(w);
+  stuckSlice(w);
+  run(w);
+  const stateFile = join(w.logDir, "supervisor-stuck.json");
+  const st = JSON.parse(readFileSync(stateFile, "utf8"));
+  for (const k of Object.keys(st)) st[k].sentAt = Date.now() - 31 * MIN;
+  writeFileSync(stateFile, JSON.stringify(st));
+  const late = run(w);
+  assert.match(late.out, /SIMULATED outbound send.*"kind":"stuck-unanswered"/);
+  note("stuck unanswered", "Grok bot silent 31 min on a stuck slice", /stuck-unanswered/.test(late.out), true);
+  cleanup(w);
+
+  const answered = world({ supervisor: grok });
+  withGrok(answered);
+  stuckSlice(answered, { escalated: "human" });
+  run(answered);
+  const file = join(answered.logDir, "supervisor-stuck.json");
+  const st2 = JSON.parse(readFileSync(file, "utf8"));
+  for (const k of Object.keys(st2)) st2[k].sentAt = Date.now() - 31 * MIN;
+  writeFileSync(file, JSON.stringify(st2));
+  assert.doesNotMatch(run(answered).out, /stuck-unanswered/);
+  cleanup(answered);
+});
+
+test("supervisor: a retry the plugin refused goes straight to Den", () => {
+  const w = world({ supervisor: grok });
+  withGrok(w);
+  stuckSlice(w, { stuck_reason: "rounds", escalated: "refused" });
+  const r = run(w);
+  assert.match(r.out, /SIMULATED outbound send.*"kind":"stuck-refused"/);
+  cleanup(w);
+});
+
 test.after(() => {
   console.log("\nPROOF TABLE (detector | simulated stall | alert produced | expected)");
   for (const p of proof) console.log("  " + p.detector.padEnd(34) + " | " + p.stall.padEnd(62) + " | " + p["alert produced"].padEnd(3) + " | " + p.expected);

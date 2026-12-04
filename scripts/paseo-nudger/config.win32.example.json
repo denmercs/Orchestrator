@@ -22,5 +22,10 @@
   "ntfyServer": "https://ntfy.sh",
   "dedupeMinutes": 30,
   "finishedIdleMinutes": 10,
-  "heartbeatMaxMinutes": 6
+  "heartbeatMaxMinutes": 6,
+  "supervisor": {
+    "id": null,
+    "name": "Grok bot",
+    "escalateMinutes": 30
+  }
 }

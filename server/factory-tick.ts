@@ -49,6 +49,7 @@ import {
 } from "./factory-phases";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { toHuman } from "./factory-report";
+import { noteRespawn, roundCapGate, stuckHoldGate } from "./factory-stuck-cap";
 import { quickpressNoteQaSpawn, quickpressOnQaTurnEnded, quickpressProofGuard, quickpressQaSpawnGate, quickpressReaStartGate, quickpressSeatLines } from "./quickpress-rea-factory";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
@@ -444,6 +445,14 @@ function seatTitle(seat: string, slice: FactorySlice): string {
 
 async function passSlice(root: string, started: FactorySlice, ports: TickPaseo): Promise<TickResult> {
   let slice = started;
+  // A stuck slice waits even at `run: on` until the human writes `resolve: retry`; a slice the manager put back after
+  // its last allowed round (cleared `ready`) stops here instead of starting another.
+  const held = await stuckHoldGate(root, slice, ports);
+  if (held) return held;
+  if (["build", "test", "review"].includes(slice.state.phase)) {
+    const capped = await roundCapGate(root, slice, ports);
+    if (capped) return capped;
+  }
   const oversized = await quickpressProofGuard(root, slice, ports);
   if (oversized) return oversized;
   const moved = await advanceSlice(root, slice, ports);
@@ -454,6 +463,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   if (!state.worktree || !existsSync(state.worktree)) return { kind: "waiting", slice: slice.id, why: "its worktree is missing" };
 
   const now = ports.now ?? (() => Date.now());
+  // Set when the seat below replaces an agent that stopped: the new one is a restart, not a new round.
+  let replaced = false;
   if (state.agent) {
     const session = (await ports.agents.ref(state.agent).refresh())?.agent;
     touchIdleSince(root, slice, now, session);
@@ -479,6 +490,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
       if (slice.state.phase === "test" && seat === "qa" && prior) await quickpressOnQaTurnEnded(root, slice, ports);
       slice = { ...slice, state: { ...slice.state, agent: "", seat: "" } };
       state = slice.state;
+      replaced = true;
     } else if (!(await confirmDead(ports.agents, state.agent, session))) {
       const ref = ports.agents.ref(state.agent);
       await answerSeatPrompts(root, slice, session, {
@@ -504,6 +516,10 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   if (qpGate) return qpGate;
   const qpReaGate = await quickpressReaStartGate(root, slice, seat, ports);
   if (qpReaGate) return qpReaGate;
+  if (replaced) {
+    const stuck = await noteRespawn(root, slice, ports);
+    if (stuck) return stuck;
+  }
 
   const factory = readFactory(root);
   const mission = factory.missions.find((item) => item.id === slice.mission);

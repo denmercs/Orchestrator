@@ -1,6 +1,6 @@
 # Paseo factory nudger
 
-Portable local watcher for the Orchestrator factory. It keeps configured managers alive, auto-approves safe slice-scoped permissions, and enforces the **attempt cap**. It is not the Paseo Orchestrator plugin; do not edit plugin source to change this policy.
+Portable local watcher for the Orchestrator factory. It keeps configured managers alive, auto-approves safe slice-scoped permissions, enforces the **attempt cap**, and carries stuck slices up to the supervisor (Grok bot) and Den. It is not the Paseo Orchestrator plugin; the round cap and stuck hold themselves live in the plugin (`server/factory-stuck-cap.ts`).
 
 Policy (staged rounds + attempt cap): `docs/factory/staged-rounds-and-attempt-cap.md`.
 
@@ -46,6 +46,18 @@ The script logs every tick. It only tries to **wake Den or the QuickPress bot** 
 - a closed manager is woken with a stay-alive send (3-minute throttle; more than 6 wakes an hour alerts `manager-flapping`)
 
 The same kinds can cover other factory missions later by listing them in `attemptCapMissions` (a config-only change; it does not edit other repos). Default is `quickpress-rea` only. Do not point this at Hearthplay unless that mission lives in this factory home and its own webhook is set.
+
+### Supervisor (Grok bot) and stuck slices
+
+The escalation chain is worker (plugin) > manager > supervisor (Grok bot) > Den. Set `supervisor` in the machine overlay to a Paseo agent id running on `cursor/grok-4.7`:
+
+```json
+"supervisor": { "id": "<grok bot agent id>", "name": "Grok bot", "escalateMinutes": 30 }
+```
+
+With a supervisor present, every alert goes to it with `paseo send` (a send wakes a closed session), plus its standing rules. It keeps Den posted in its own Paseo session. Each new `hold: stuck` slice (written by the plugin's round cap) goes to it once with the slice's `stuck.md`. Den's phone (ntfy or webhook below) gets only the kinds that mean the chain broke: `supervisor-missing`, `supervisor-send-failed`, `stuck-unanswered` (no `resolve` or `escalated` after `escalateMinutes`), `stuck-refused` (the plugin refused a supervisor retry), `manager-missing`, `manager-flapping`, `watcher-gap` and `watcher-stalled`. Without a `supervisor` id, every alert goes straight to Den as before.
+
+A `hold: stuck` slice that the manager turns back on is switched off again and its seats stopped, unless it carries `resolve: retry` (the plugin decides whether that retry is allowed). With `round_cap` in a mission's frontmatter, the raw `attempt` cap is skipped for that mission.
 
 Outbound delivery (first existing value, never invent an endpoint):
 

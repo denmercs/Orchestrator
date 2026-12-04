@@ -77,6 +77,20 @@ const NUDGE_THROTTLE_MS = 10 * 60 * 1000;
 let OUTBOUND_ALERT_STATE = "";
 let SEAT_SEEN_STATE = "";
 let OUTBOUND_DEDUPE_MS = 30 * 60 * 1000;
+// The supervisor (Grok bot) between the manager and Den: { id, name, escalateMinutes }. No id: alerts go straight to Den.
+let SUPERVISOR = null;
+let SUPERVISOR_ESCALATE_MS = 30 * 60 * 1000;
+let SUPERVISOR_STATE = "";
+// Set each tick from `paseo ls`: whether the supervisor session exists (closed is fine; a send wakes it).
+let SUPERVISOR_PRESENT = false;
+// With a live supervisor, only these go straight to Den's phone too: the watcher itself failing, a missing manager or
+// supervisor, and stuck slices nobody answered.
+const DIRECT_KINDS = new Set(["watcher-stalled", "watcher-gap", "manager-missing", "manager-flapping", "supervisor-missing", "supervisor-send-failed", "stuck-unanswered", "stuck-refused"]);
+const SUPERVISOR_RULES =
+  "You are the Grok bot, the factory supervisor between the factory manager and Den. Keep Den posted: answer in this session with one or two plain sentences he can read in Paseo. " +
+  "For a slice with hold: stuck, read stuck.md in its slice folder. If stuck_reason is stalls and the slice has no supervisor_retries yet, you may fix the setup (preview site, Brave CDP :9444, a waiting permission prompt, a seat running the wrong steps), then write resolve: retry, resolved_by: supervisor and run: on in its state.md; the plugin allows that once. " +
+  "Otherwise do not retry: tell Den what is stuck, what is proven and his choices (retry, split, human capture, park), then write escalated: human in its state.md. " +
+  "Never clear hold, never set run: on except for that one stalls retry, never edit product code, never open or merge a PR, never echo credentials.";
 
 function readJsonSafe(file) {
   try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
@@ -189,6 +203,10 @@ function applyConfig() {
   NUDGE_STATE = join(LOG_DIR, "manager-nudge.state.json");
   OUTBOUND_ALERT_STATE = join(LOG_DIR, "outbound-alerts.json");
   SEAT_SEEN_STATE = join(LOG_DIR, "seat-seen.json");
+  SUPERVISOR_STATE = join(LOG_DIR, "supervisor-stuck.json");
+  const sup = { ...(repoMgr.supervisor || {}), ...(fileCfg.supervisor || {}) };
+  SUPERVISOR = sup.id ? sup : null;
+  SUPERVISOR_ESCALATE_MS = mins(sup.escalateMinutes, 30);
   mkdirSync(LOG_DIR, { recursive: true });
 }
 
@@ -289,6 +307,10 @@ function alertBot(kind, message, extra) {
   }
   const title = "QuickPress factory";
   const text = message + (slice ? " (" + slice + ")" : "");
+  const viaSupervisor = !!(SUPERVISOR && SUPERVISOR_PRESENT);
+  if (viaSupervisor) sendSupervisor(kind, text);
+  // With a reachable supervisor, Den's phone only gets the kinds that mean the chain itself broke.
+  if (viaSupervisor && !DIRECT_KINDS.has(kind)) return;
   if (simulate) {
     log("INFO", "SIMULATED outbound send", { kind, key: key.slice(0, 160), ntfy: !!NTFY_TOPIC, webhook: !!BOT_WEBHOOK, text: text.slice(0, 200) });
     return;
@@ -296,6 +318,72 @@ function alertBot(kind, message, extra) {
   try { if (NTFY_TOPIC) postNtfy(title, text); } catch (e) { log("ERROR", "ntfy send error", { error: String(e).slice(0, 200) }); }
   try { if (BOT_WEBHOOK) postJson(BOT_WEBHOOK, JSON.stringify(rec)); } catch (e) { log("ERROR", "webhook send error", { error: String(e).slice(0, 200) }); }
   if (!NTFY_TOPIC && !BOT_WEBHOOK) log("INFO", "alert stored locally only (no ntfyTopic or botWebhook configured)");
+}
+
+// One line to the supervisor session (a send wakes it if closed). Its rules ride along so a fresh session knows its job.
+function sendSupervisor(kind, text) {
+  const prompt = "[factory watcher] " + kind + ": " + text + "\n\n" + SUPERVISOR_RULES;
+  if (simulate) {
+    log("INFO", "SIMULATED supervisor send", { kind, supervisor: String(SUPERVISOR.id).slice(0, 8), text: text.slice(0, 200) });
+    return;
+  }
+  try {
+    paseo(["send", SUPERVISOR.id, prompt, "--no-wait"]);
+    log("INFO", "sent supervisor", { kind });
+  } catch (e) {
+    log("ERROR", "supervisor send failed", { kind, error: String(e).slice(0, 200) });
+    if (kind !== "supervisor-send-failed") {
+      SUPERVISOR_PRESENT = false;
+      alertBot("supervisor-send-failed", "Could not reach the supervisor (" + (SUPERVISOR.name || "Grok bot") + "): " + text, { dedupeKey: "supervisor-send-failed|" + kind });
+    }
+  }
+}
+
+function loadSupervisorState() {
+  try { return JSON.parse(readFileSync(SUPERVISOR_STATE, "utf8")); } catch { return {}; }
+}
+
+// Stuck slices up the chain: each new hold (keyed by stuck_at) goes to the supervisor with its stuck.md (or straight to Den
+// without one). Still held with no answer (no resolve, no escalated) after escalateMinutes: Den's phone directly. A retry
+// the plugin refused (escalated: refused) goes to Den directly too.
+function superviseStuck(agents) {
+  const cfg = loadConfig();
+  const factoryHome = cfg.factoryHome;
+  SUPERVISOR_PRESENT = !!(SUPERVISOR && (Array.isArray(agents) ? agents : []).some((a) => a.id === SUPERVISOR.id && !a.archivedAt));
+  if (SUPERVISOR && !SUPERVISOR_PRESENT) alertBot("supervisor-missing", "Supervisor " + (SUPERVISOR.name || "Grok bot") + " is missing or archived; stuck slices go straight to Den.", { dedupeKey: "supervisor-missing" });
+  const st = loadSupervisorState();
+  const now = Date.now();
+  const live = new Set();
+  for (const missionId of listCapMissions(factoryHome)) {
+    for (const sl of readMissionSlices(factoryHome, missionId)) {
+      const f = sl.fields;
+      if (f.hold !== "stuck") continue;
+      const key = missionId + "/" + sl.id + "@" + (f.stuck_at || "unknown");
+      live.add(key);
+      const rec = st[key] || {};
+      if (!rec.sentAt) {
+        const stuckFile = join(factoryHome, ".harness", "factory", "missions", missionId, "slices", sl.id, "stuck.md");
+        let report = "";
+        try { report = readFileSync(stuckFile, "utf8").slice(0, 3000); } catch {}
+        alertBot("stuck", missionId + "/" + sl.id + " is held as stuck (" + (f.stuck_reason || "?") + "). stuck.md:\n" + (report || "(missing)"), { mission: missionId, slice: sl.id, dedupeKey: "stuck|" + key });
+        rec.sentAt = now;
+      }
+      if (f.escalated === "refused" && !rec.refusedAt) {
+        alertBot("stuck-refused", missionId + "/" + sl.id + ": the supervisor's retry was refused; it needs you. See stuck.md.", { mission: missionId, slice: sl.id, dedupeKey: "stuck-refused|" + key });
+        rec.refusedAt = now;
+      }
+      const answered = f.resolve === "retry" || !!f.escalated;
+      if (!answered && !rec.unansweredAt && now - rec.sentAt >= SUPERVISOR_ESCALATE_MS) {
+        alertBot("stuck-unanswered", missionId + "/" + sl.id + " has been stuck (" + (f.stuck_reason || "?") + ") for " + Math.round((now - rec.sentAt) / 60000) + " minutes with no answer. See stuck.md.", { mission: missionId, slice: sl.id, dedupeKey: "stuck-unanswered|" + key });
+        rec.unansweredAt = now;
+      }
+      st[key] = rec;
+    }
+  }
+  for (const key of Object.keys(st)) if (!live.has(key)) delete st[key];
+  // A plain dry run sends nothing, so it records nothing either.
+  if (dryRun && !simulate) return;
+  try { writeFileSync(SUPERVISOR_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
 }
 
 function notify(title, body) {
@@ -624,10 +712,14 @@ function shouldAlertCap(sliceId, reason) {
 // created LOG_DIR/attempt-cap-released/<slice-id>.
 function missionCapSettings(factoryHome, missionId) {
   const file = join(factoryHome, ".harness", "factory", "missions", missionId, "mission.md");
-  const out = { attemptCap: ATTEMPT_CAP, reviewFailCap: REVIEW_FAIL_CAP, disabled: false };
+  const out = { attemptCap: ATTEMPT_CAP, reviewFailCap: REVIEW_FAIL_CAP, disabled: false, roundCap: false };
   if (!existsSync(file)) return out;
   let fields = {};
   try { fields = parseSliceFrontmatter(file).fields; } catch { return out; }
+  // With round_cap set the plugin counts real rounds and seat restarts itself (hold: stuck), so the raw
+  // `attempt` count (every seat started, restarts included) is no longer used as a cap here.
+  const rc = Number.parseInt(String(fields.round_cap || "").trim(), 10);
+  if (Number.isFinite(rc) && rc >= 1) out.roundCap = true;
   const raw = String(fields.attempt_cap || "").trim().toLowerCase();
   if (raw === "off" || raw === "0" || raw === "false") return { ...out, disabled: true };
   if (raw) {
@@ -685,10 +777,30 @@ function enforceAttemptCap(agents) {
       }
       const attempt = Number.parseInt(fields.attempt, 10) || 0;
       const runOn = fields.run === "on";
+      // The plugin's stuck hold: keep it off and stop its seats if the manager turns it back on. Den releases it
+      // with `resolve: retry` in state.md, which the plugin clears on its next pass.
+      if (fields.hold === "stuck") {
+        if (!runOn || fields.resolve === "retry") continue;
+        if (dryRun) {
+          log("INFO", "would re-apply stuck hold", { mission: missionId, slice: sliceId });
+          continue;
+        }
+        try {
+          writeSliceFrontmatter(stateFile, { run: "off" });
+          const stopped = stopSliceSeats(agents, sliceId, fields.agent);
+          log("INFO", "re-applied stuck hold", { mission: missionId, slice: sliceId, stopped: stopped.map((id) => id.slice(0, 8)) });
+          if (shouldAlertCap(sliceId, "stuck-reapply")) {
+            alertBot("stuck", missionId + "/" + sliceId + " is held as stuck (" + (fields.stuck_reason || "?") + ") and was turned back on; set run: off again. See stuck.md.", { mission: missionId, slice: sliceId });
+          }
+        } catch (e) {
+          log("ERROR", "stuck re-apply failed", { missionId, sliceId, error: String(e).slice(0, 300) });
+        }
+        continue;
+      }
       const held = fields.hold === "attempt-cap";
       const reviewFails = countConsecutiveReviewFails(join(slicesDir, sliceId, "proof.md"));
       const cap = sliceAttemptCap(sliceId, caps.attemptCap);
-      const overAttempts = attempt >= cap;
+      const overAttempts = !caps.roundCap && attempt >= cap;
       const overReviews = reviewFails > caps.reviewFailCap;
       // Only act on slices that are currently run: on. Finished/archived slices keep their history.
       if (!runOn) continue;
@@ -825,7 +937,7 @@ function enforceStalls(agents) {
       const f = sl.fields;
       const key = missionId + "/" + sl.id;
       if (f.run !== "on") { delete seen[key]; continue; }
-      if (f.hold === "attempt-cap") continue;
+      if (f.hold === "attempt-cap" || f.hold === "stuck") continue;
       if (sliceHasLiveSeat(agents, sl.id, f.agent)) { seen[key] = now; continue; }
       // Last sign of life: latest of last live seat seen, phase_since, and the state file's own mtime.
       const last = Math.max(seen[key] || 0, Date.parse(f.phase_since || "") || 0, sl.mtimeMs);
@@ -852,7 +964,7 @@ function enforceFinishedIdle(agents) {
   for (const missionId of listCapMissions(factoryHome)) {
     const slices = readMissionSlices(factoryHome, missionId);
     if (!slices.length) continue;
-    if (slices.some((sl) => sl.fields.run === "on" && sl.fields.hold !== "attempt-cap")) continue;
+    if (slices.some((sl) => sl.fields.run === "on" && sl.fields.hold !== "attempt-cap" && sl.fields.hold !== "stuck")) continue;
     const byId = Object.fromEntries(slices.map((sl) => [sl.id, sl]));
     const workable = slices.filter((sl) => sliceWorkable(sl.fields, byId));
     const mergePending = slices.filter((sl) => sliceMergePending(sl.fields));
@@ -915,6 +1027,7 @@ async function tick() {
   }
   if (!Array.isArray(agents)) agents = [];
 
+  superviseStuck(agents);
   enforceAttemptCap(agents);
   enforceStalls(agents);
   enforceFinishedIdle(agents);

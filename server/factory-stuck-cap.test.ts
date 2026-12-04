@@ -1,0 +1,229 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
+import { DEFAULT_PHASES } from "../shared/pipeline";
+import { type FactorySlice, parseSliceState } from "../shared/factory";
+import { sliceDir } from "./factory-layout";
+import {
+  STUCK_HOLD,
+  missionStuckCaps,
+  noteFailedRound,
+  noteRespawn,
+  roundCapGate,
+  stuckHoldGate,
+} from "./factory-stuck-cap";
+import { runFactoryTick, type TickPaseo } from "./factory-tick";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const put = (file: string, text: string) => {
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, text);
+};
+
+// A factory with one slice; `mission` is the mission.md frontmatter (none: no caps).
+function setup({ mission = "round_cap: 3", state = "", kind = "ship", phase = "build", proof = "" } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "stuck-"));
+  roots.push(root);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@denmercs/orchestrator" }));
+  const worktree = join(root, "wt");
+  mkdirSync(join(worktree, ".harness"), { recursive: true });
+  const home = join(root, ".harness", "factory");
+  put(join(home, "project.md"), "Ship the thing.\n");
+  put(join(home, "missions", "m1", "mission.md"), `${mission ? `---\n${mission}\n---\n` : ""}Outcome: one slice lands.\n`);
+  const dir = sliceDir(root, "m1", "s1");
+  put(join(dir, "spec.md"), "Add the widget.\n");
+  put(join(dir, "proof.md"), proof);
+  put(join(dir, "state.md"), `---\nphase: ${phase}\nrun: on\nkind: ${kind}\nworktree: ${worktree}\n${state}\n---\n`);
+  return { root, worktree, dir, stateFile: join(dir, "state.md") };
+}
+
+const readSlice = (root: string, dir: string): FactorySlice => ({
+  id: "s1",
+  mission: "m1",
+  state: parseSliceState(frontmatter(readFileSync(join(dir, "state.md"), "utf8"))),
+  spec: "Add the widget.",
+  design: "",
+  proof: readFileSync(join(dir, "proof.md"), "utf8"),
+});
+
+const fields = (stateFile: string) => frontmatter(readFileSync(stateFile, "utf8"));
+
+function lines() {
+  const said: string[] = [];
+  return { said, ports: { steer: async (line: string) => void said.push(line) } };
+}
+
+test("caps are off unless the mission sets round_cap", () => {
+  const off = setup({ mission: "" });
+  assert.equal(missionStuckCaps(off.root, "m1"), null);
+  const disabled = setup({ mission: "round_cap: off" });
+  assert.equal(missionStuckCaps(disabled.root, "m1"), null);
+  const on = setup({ mission: "round_cap: 3\nrespawn_cap: 4" });
+  assert.deepEqual(missionStuckCaps(on.root, "m1"), { rounds: 3, respawns: 4, scoutReviews: 2 });
+});
+
+test("without caps nothing is counted or held", async () => {
+  const { root, dir, stateFile } = setup({ mission: "" });
+  for (let i = 0; i < 5; i++) noteFailedRound(root, readSlice(root, dir), "test");
+  assert.equal(fields(stateFile).failed_rounds, undefined);
+  assert.equal(await roundCapGate(root, readSlice(root, dir), {}), null);
+  assert.equal(await noteRespawn(root, readSlice(root, dir), {}), null);
+});
+
+test("the third failed round holds the slice as stuck, writes stuck.md and tells the manager once", async () => {
+  const { root, dir, stateFile, worktree } = setup({ proof: "# proof\n\n- builder round 1: login form renders\n- build-done\n" });
+  writeFileSync(join(worktree, ".harness", "state.md"), "# S\n\n## Status\ntest-failed\nlogin submit returns 500\n");
+  const { said, ports } = lines();
+  noteFailedRound(root, readSlice(root, dir), "test");
+  noteFailedRound(root, readSlice(root, dir), "review");
+  assert.equal(await roundCapGate(root, readSlice(root, dir), ports), null, "two failed rounds still allow a third");
+  noteFailedRound(root, readSlice(root, dir), "block");
+  const result = await roundCapGate(root, readSlice(root, dir), ports);
+  assert.deepEqual(result, { kind: "waiting", slice: "s1", why: "it is stuck (rounds)" });
+  const after = fields(stateFile);
+  assert.equal(after.run, "off");
+  assert.equal(after.hold, STUCK_HOLD);
+  assert.equal(after.stuck_reason, "rounds");
+  const report = readFileSync(join(dir, "stuck.md"), "utf8");
+  assert.match(report, /Reason: rounds: 3 failed rounds \(cap 3\)/);
+  assert.match(report, /login form renders/);
+  assert.match(report, /- QA: login submit returns 500/);
+  assert.match(report, /resolve: retry/);
+  assert.equal(said.length, 1);
+  assert.match(said[0], /Slice s1 is stuck \(rounds\).*The supervisor reviews it and the human decides/);
+});
+
+test("a scout whose evidence pack fails review twice is held for a human capture", async () => {
+  const { root, dir, stateFile } = setup({ kind: "scout" });
+  const { ports } = lines();
+  noteFailedRound(root, readSlice(root, dir), "review");
+  assert.equal(await roundCapGate(root, readSlice(root, dir), ports), null);
+  noteFailedRound(root, readSlice(root, dir), "review");
+  const result = await roundCapGate(root, readSlice(root, dir), ports);
+  assert.equal(result?.kind, "waiting");
+  assert.equal(fields(stateFile).stuck_reason, "needs-human");
+  assert.match(readFileSync(join(dir, "stuck.md"), "utf8"), /Capture the behavior by hand/);
+});
+
+test("restarts are capped per round, and a new round starts the count over", async () => {
+  const { root, dir, stateFile } = setup({ state: "stall: seat idle 10+ minutes without a phase change" });
+  const { ports } = lines();
+  assert.equal(await noteRespawn(root, readSlice(root, dir), ports), null);
+  assert.equal(await noteRespawn(root, readSlice(root, dir), ports), null);
+  noteFailedRound(root, readSlice(root, dir), "test");
+  assert.equal(fields(stateFile).respawns, undefined, "a failed round clears the restart count");
+  assert.equal(await noteRespawn(root, readSlice(root, dir), ports), null);
+  assert.equal(await noteRespawn(root, readSlice(root, dir), ports), null);
+  const result = await noteRespawn(root, readSlice(root, dir), ports);
+  assert.equal(result?.kind, "waiting");
+  assert.equal(fields(stateFile).stuck_reason, "stalls");
+  assert.match(readFileSync(join(dir, "stuck.md"), "utf8"), /Last stall: seat idle 10\+ minutes/);
+});
+
+test("a held slice waits even at run: on; resolve: retry releases it for exactly one more round", async () => {
+  const { root, dir, stateFile } = setup();
+  const { ports } = lines();
+  for (let i = 0; i < 3; i++) noteFailedRound(root, readSlice(root, dir), "test");
+  await roundCapGate(root, readSlice(root, dir), ports);
+  writeFrontmatter(stateFile, { run: "on" });
+  assert.deepEqual(await stuckHoldGate(root, readSlice(root, dir)), { kind: "waiting", slice: "s1", why: "it is held as stuck (rounds)" });
+
+  writeFrontmatter(stateFile, { resolve: "retry" });
+  assert.equal(await stuckHoldGate(root, readSlice(root, dir)), null);
+  const released = fields(stateFile);
+  assert.equal(released.hold, undefined);
+  assert.equal(released.resolve, undefined);
+  assert.equal(released.round_allow, "1");
+  assert.equal(await roundCapGate(root, readSlice(root, dir), ports), null, "the extra round may run");
+  noteFailedRound(root, readSlice(root, dir), "test");
+  assert.equal((await roundCapGate(root, readSlice(root, dir), ports))?.kind, "waiting", "failing it holds the slice again");
+});
+
+test("the supervisor may retry a stalls hold once; a second stall or any other hold needs the human", async () => {
+  const { root, dir, stateFile } = setup();
+  const reports: string[] = [];
+  const ports = { steer: async () => undefined, report: async (line: string) => void reports.push(line) };
+  const stallOut = async () => {
+    await noteRespawn(root, readSlice(root, dir), ports);
+    await noteRespawn(root, readSlice(root, dir), ports);
+    return noteRespawn(root, readSlice(root, dir), ports);
+  };
+  assert.equal((await stallOut())?.kind, "waiting");
+  writeFrontmatter(stateFile, { resolve: "retry", resolved_by: "supervisor", run: "on" });
+  assert.equal(await stuckHoldGate(root, readSlice(root, dir), ports), null, "the first supervisor retry of a stalls hold is allowed");
+  assert.equal(fields(stateFile).supervisor_retries, "1");
+
+  assert.equal((await stallOut())?.kind, "waiting", "it stalls again");
+  writeFrontmatter(stateFile, { resolve: "retry", resolved_by: "supervisor", run: "on" });
+  const refused = await stuckHoldGate(root, readSlice(root, dir), ports);
+  assert.equal(refused?.kind, "waiting");
+  const after = fields(stateFile);
+  assert.equal(after.hold, STUCK_HOLD);
+  assert.equal(after.run, "off");
+  assert.equal(after.escalated, "refused");
+  assert.equal(after.resolve, undefined);
+  assert.match(reports.at(-1) ?? "", /supervisor's retry was refused \(it already used its one supervisor retry\)/);
+
+  writeFrontmatter(stateFile, { resolve: "retry", run: "on" });
+  assert.equal(await stuckHoldGate(root, readSlice(root, dir), ports), null, "the human may still retry");
+});
+
+test("the supervisor may not retry a rounds or needs-human hold", async () => {
+  const { root, dir, stateFile } = setup();
+  const reports: string[] = [];
+  const ports = { report: async (line: string) => void reports.push(line) };
+  for (let i = 0; i < 3; i++) noteFailedRound(root, readSlice(root, dir), "test");
+  await roundCapGate(root, readSlice(root, dir), ports);
+  writeFrontmatter(stateFile, { resolve: "retry", resolved_by: "supervisor", run: "on" });
+  assert.equal((await stuckHoldGate(root, readSlice(root, dir), ports))?.kind, "waiting");
+  assert.equal(fields(stateFile).escalated, "refused");
+  assert.match(reports.at(-1) ?? "", /a rounds hold needs the human/);
+});
+
+test("the tick leaves a held slice alone, and holds a builder that keeps stopping without progress", async () => {
+  const { root, dir, stateFile } = setup({ mission: "round_cap: 3\nrespawn_cap: 2", state: "agent: a0" });
+  const known: Record<string, { status: string; attentionReason?: string }> = { a0: { status: "idle", attentionReason: "finished" } };
+  const created: string[] = [];
+  const said: string[] = [];
+  const paseo: TickPaseo = {
+    steps: {
+      api: {} as NonNullable<TickPaseo["steps"]>["api"],
+      readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+      readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    },
+    steer: async (line) => void said.push(line),
+    agents: {
+      ref: (id) => ({ refresh: async () => (known[id] ? { agent: known[id] } : null) }),
+      create: async () => {
+        const id = `new-${created.length + 1}`;
+        created.push(id);
+        // Each fresh builder ends its turn with nothing done.
+        known[id] = { status: "idle", attentionReason: "finished" };
+        return { id };
+      },
+    },
+  };
+  await runFactoryTick(root, paseo);
+  await runFactoryTick(root, paseo);
+  assert.equal(created.length, 2, "two restarts are allowed");
+  const third = await runFactoryTick(root, paseo);
+  assert.equal(created.length, 2, "the third restart does not start");
+  assert.equal(third.kind, "waiting");
+  assert.equal(fields(stateFile).hold, STUCK_HOLD);
+  assert.equal(fields(stateFile).stuck_reason, "stalls");
+  assert.ok(existsSync(join(dir, "stuck.md")));
+  assert.equal(said.filter((line) => line.includes("is stuck")).length, 1);
+
+  // The manager turns it back on: the tick still starts nothing.
+  writeFrontmatter(stateFile, { run: "on" });
+  await runFactoryTick(root, paseo);
+  assert.equal(created.length, 2);
+});
