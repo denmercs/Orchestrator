@@ -91,7 +91,10 @@ import { commitStory } from "./server/story-git";
 import { MARK } from "./server/story-steps";
 import { namedStories } from "./server/factory-layout";
 import { createSultiStrip } from "./server/sulti-strip";
-import { sultiPanelRead, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
+import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
+import { claudeCli, CLI_ENV, runClaudeWith, type Ask } from "./server/claude-cli";
+import { MODEL } from "./server/corrections";
+import { createRephrase, REPHRASE_TIMEOUT_MS } from "./server/sulti-rephrase";
 import { createSultiRouter, MAC_ROUTER, voiceSessionCreator } from "./server/sulti-router";
 import { createMorningBrief, fetchWeather } from "./server/morning-brief";
 import { splitSessions, type VoiceEvent } from "./shared/voice-loop";
@@ -199,6 +202,8 @@ export default function contribute(
     hubPorts?: HubPorts;
     // The Slack drawer's CLI runner and key file (tests stand in for `claude` and ~/.orchestrator).
     slackDrawer?: SlackDrawerDeps;
+    // The panel's Rephrase model call (tests stand in for the `claude` CLI).
+    rephraseAsk?: Ask;
   } = {},
 ) {
   // Paseo 0.11.0+ only; on an older host Kiro stays "unavailable" in the stats strip.
@@ -964,6 +969,9 @@ export default function contribute(
     helperPaseo = paseo;
     return strip.messages();
   });
+  // Panel only: a no-tools Haiku call that never touches the Sulti session or the router.
+  const rephrase = createRephrase(deps.rephraseAsk ?? claudeCli(runClaudeWith(CLI_ENV, REPHRASE_TIMEOUT_MS), MODEL));
+  server.handle(sultiRephrase, async (input) => ({ text: await rephrase(input) }));
   server.handle(sultiStripSend, async ({ text }, { paseo }) => {
     helperPaseo = paseo;
     return strip.send(text);

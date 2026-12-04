@@ -8,7 +8,9 @@ import {
   SEARCH_TOOL,
   SLACK_WRITE_TOOLS,
   buildClaudeArgs,
+  RECENT_MAX,
   buildPrompt,
+  capRecent,
   dedupeAndSort,
   isWorkTime,
   newItems,
@@ -26,6 +28,7 @@ const item = (over: Partial<SlackItem> = {}): SlackItem => ({
   from: "Alex",
   summary: "Asks for a review",
   ts: "1700000000.000100",
+  needsReply: true,
   ...over,
 });
 
@@ -178,4 +181,110 @@ test("poller: outside work hours it pauses instead of running", async () => {
   poller.stop();
   assert.equal(poller.digest().status, "paused");
   assert.equal(runs, 0);
+});
+
+test("the lock flags stay the same and the schema and prompt carry the new fields", () => {
+  const args = buildClaudeArgs();
+  assert.deepEqual(flagValues(args, "--tools"), ["ToolSearch"]);
+  assert.deepEqual(flagValues(args, "--allowedTools"), ["ToolSearch", SEARCH_TOOL]);
+  assert.deepEqual(flagValues(args, "--permission-mode"), ["dontAsk"]);
+  assert.deepEqual(flagValues(args, "--disallowedTools"), SLACK_WRITE_TOOLS);
+  const schema = JSON.parse(flagValues(args, "--json-schema")[0]);
+  const itemSchema = schema.properties.items.items;
+  for (const name of ["needsReply", "preview", "replies"]) assert.ok(name in itemSchema.properties, name);
+  assert.ok(itemSchema.required.includes("needsReply"));
+  assert.ok(!itemSchema.required.includes("preview"));
+  const prompt = buildPrompt(new Date("2026-12-04T15:00:00Z"), 24);
+  assert.match(prompt, /You:/);
+  assert.match(prompt, /Recent/);
+  assert.match(prompt, new RegExp(`at most ${RECENT_MAX}\\b`));
+  assert.match(prompt, /last 24 hours/);
+  assert.match(buildPrompt(new Date("2026-12-04T15:00:00Z"), 6), /last 6 hours/);
+  assert.doesNotMatch(buildPrompt(new Date("2026-12-04T15:00:00Z"), 6), /24 hours/);
+  assert.equal("minimum" in itemSchema.properties.replies, false);
+  assert.equal(itemSchema.properties.replies.type, "integer");
+  assert.doesNotMatch(prompt, /Skip messages sent by ME/);
+});
+
+test("parseCliOutput applies defaults to older output and drops invalid new fields", () => {
+  const { needsReply: _n, ...old } = item();
+  const run = parseCliOutput(
+    cliReply([
+      old,
+      item({ ts: "2.2", needsReply: "yes" as unknown as boolean }),
+      item({ ts: "3.3", replies: -1 }),
+      item({ ts: "4.4", replies: 1.5 }),
+      item({ ts: "5.5", needsReply: false, preview: "ok thanks", replies: 3 }),
+    ]),
+  );
+  assert.deepEqual(run.items.map((i) => i.ts), ["1700000000.000100", "5.5"]);
+  const legacy = run.items.find((i) => i.ts === "1700000000.000100")!;
+  assert.equal(legacy.needsReply, true);
+  assert.equal(legacy.preview, undefined);
+  assert.equal(legacy.replies, undefined);
+  assert.equal(run.items[1].replies, 3);
+});
+
+test("parseCliOutput truncates a long preview to 200 characters and keeps the item", () => {
+  const run = parseCliOutput(cliReply([item({ preview: "x".repeat(500) })]));
+  assert.equal(run.items.length, 1);
+  assert.equal(run.items[0].preview?.length, 200);
+});
+
+test("dedupeAndSort prefers the needsReply copy of the same message", () => {
+  const out = dedupeAndSort([
+    item({ kind: "dm", ts: "1.1", needsReply: false }),
+    item({ kind: "thread", ts: "1.1", needsReply: true }),
+  ]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].needsReply, true);
+  assert.equal(out[0].kind, "thread");
+});
+
+test("capRecent keeps every needsReply item and the 10 newest Recent ones", () => {
+  assert.equal(RECENT_MAX, 10);
+  const recent = Array.from({ length: 12 }, (_, i) => item({ ts: `${100 + i}.0`, needsReply: false }));
+  const need = [item({ ts: "1.0" }), item({ ts: "2.0" })];
+  const out = capRecent([...recent, ...need]);
+  assert.equal(out.filter((i) => i.needsReply).length, 2);
+  const kept = out.filter((i) => !i.needsReply).map((i) => i.ts);
+  assert.equal(kept.length, 10);
+  assert.ok(!kept.includes("100.0") && !kept.includes("101.0"));
+  assert.ok(kept.includes("111.0"));
+  const run = parseCliOutput(cliReply(recent));
+  assert.equal(run.items.length, 10);
+});
+
+test("newItems ignores Recent items", () => {
+  const a = item({ ts: "1.1", needsReply: false });
+  const b = item({ ts: "2.2" });
+  assert.deepEqual(newItems([a, b], new Set()), [b]);
+});
+
+test("poller: Recent items never notify and the store holds no preview or summary text", async () => {
+  const file = storeFile();
+  const replies = [
+    cliReply([item({ ts: "1.1" })]),
+    cliReply([
+      item({ ts: "1.1" }),
+      item({ ts: "2.2", from: "Rae", needsReply: false, preview: "You: secret-preview-text", summary: "recent-summary" }),
+      item({ ts: "3.3", from: "Sam", preview: "secret-preview-2" }),
+    ]),
+    cliReply([item({ ts: "2.2", from: "Rae" })]),
+  ];
+  const sent: string[] = [];
+  const poller = new SlackDrawerPoller({
+    run: async () => replies.shift()!,
+    storeFile: file,
+    notify: { send: async (note) => void sent.push(note.title) },
+    now: WORKDAY,
+  });
+  await poller.refresh();
+  await poller.refresh();
+  assert.deepEqual(sent, ["Slack: Sam (DM)"]);
+  const disk = readFileSync(file, "utf8");
+  assert.doesNotMatch(disk, /secret-preview|recent-summary|Asks for a review/);
+  assert.doesNotMatch(disk, /D1:2\.2/);
+  await poller.refresh(); // Recent item reclassified as needsReply still counts as new
+  assert.deepEqual(sent, ["Slack: Sam (DM)", "Slack: Rae (DM)"]);
 });

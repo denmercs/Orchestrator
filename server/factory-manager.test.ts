@@ -6,6 +6,7 @@ import { afterEach, test } from "node:test";
 import {
   applyFactoryManager,
   ensureManager,
+  managerModels,
   FACTORY_MANAGER_ENV,
   MANAGER_SESSION_MODELS,
   REPO_MANAGER_MODELS,
@@ -253,7 +254,7 @@ for (const [name, agent, known] of dead) {
     const { paseo, created } = fakePaseo(known);
     assert.equal(await ensureManager(root, paseo), "new-1");
     assert.deepEqual(created, [
-      { cwd: root, config: MANAGER_SESSION_MODELS[0], env: { [FACTORY_MANAGER_ENV]: "1" }, title: "Factory manager", labels: { kind: "factory-manager" } },
+      { cwd: root, config: REPO_MANAGER_MODELS[0], env: { [FACTORY_MANAGER_ENV]: "1" }, title: "Factory manager", labels: { kind: "factory-manager" } },
     ]);
     assert.match(managerFile(root), /^agent: new-1$/m);
   });
@@ -269,15 +270,11 @@ test("another repo's manager runs on Cursor Composer 2.5 only, and a failed crea
   assert.deepEqual(failing.created.map((request) => request.config), REPO_MANAGER_MODELS);
 });
 
-test("ensureManager falls back to Cursor Composer 2.5 when the Claude create fails", async () => {
+test("this repo's manager runs on Cursor Composer 2.5 only, never on Sonnet", async () => {
   const root = tempRoot(true);
-  const { paseo, created } = fakePaseo({}, ["claude"]);
-  assert.equal(await ensureManager(root, paseo), "new-2");
-  assert.deepEqual(created.map((request) => request.config), [
-    { provider: "claude/claude-sonnet-5-5", modeId: "auto" },
-    { provider: "cursor/composer-2.5" },
-  ]);
-  assert.match(managerFile(root), /^agent: new-2$/m);
+  const { paseo, created } = fakePaseo({}, ["cursor"]);
+  await assert.rejects(ensureManager(root, paseo), /cursor is unavailable/);
+  assert.deepEqual(created.map((request) => request.config), REPO_MANAGER_MODELS);
 });
 
 const withModel = (root: string, model: string) => writeFileSync(join(root, ".harness", "factory", "manager.md"), `---\nmodel: ${model}\n---\n`);
@@ -299,10 +296,65 @@ test("ensureManager creates on manager.md's model, then that provider's defaults
 
 test("ensureManager runs a Claude model from manager.md in auto mode, with no Cursor fallback", async () => {
   const root = tempRoot(true);
-  withModel(root, "claude/claude-sonnet-5-5");
+  withModel(root, "claude/claude-opus-5-5");
   const { paseo, created } = fakePaseo({}, ["claude"]);
   await assert.rejects(ensureManager(root, paseo), /claude is unavailable/);
-  assert.deepEqual(created.map((request) => request.config), [{ provider: "claude/claude-sonnet-5-5", modeId: "auto" }]);
+  assert.deepEqual(created.map((request) => request.config), [{ provider: "claude/claude-opus-5-5", modeId: "auto" }]);
+});
+
+test("ensureManager ignores a Sonnet model in manager.md and creates on Composer", async () => {
+  const root = tempRoot(true);
+  withModel(root, "claude/claude-sonnet-5-5");
+  const { paseo, created } = fakePaseo();
+  assert.equal(await ensureManager(root, paseo), "new-1");
+  assert.deepEqual(created.map((request) => request.config), REPO_MANAGER_MODELS);
+});
+
+test("managerModels drops Sonnet from every list", () => {
+  assert.deepEqual(managerModels("", MANAGER_SESSION_MODELS), [{ provider: "cursor/composer-2.5" }]);
+  assert.deepEqual(managerModels("claude/claude-sonnet-5-5", REPO_MANAGER_MODELS), REPO_MANAGER_MODELS);
+});
+
+type Listed = { id: string; status?: string; archivedAt?: string | null; cwd?: string; provider?: string; model?: string | null; labels?: Record<string, string> };
+
+// A fake Paseo whose `agents.list` returns `listed` (cwd defaults to root), each also known to `refresh`.
+function listingPaseo(root: string, listed: Listed[]) {
+  const fake = fakePaseo(Object.fromEntries(listed.map((agent) => [agent.id, { status: agent.status ?? "idle", archivedAt: agent.archivedAt ?? null }])));
+  fake.paseo.agents.list = async () => ({ entries: listed.map((agent) => ({ agent: { cwd: root, ...agent } })) });
+  return fake;
+}
+
+test("ensureManager adopts a live manager Paseo already runs when manager.md's id is dead, and records it", async () => {
+  const root = tempRoot(true, "gone");
+  const { paseo, created } = listingPaseo(root, [
+    { id: "seat", labels: { kind: "factory-seat" } },
+    { id: "running-mgr", status: "running", provider: "cursor", model: "composer-2.5", labels: { kind: "factory-manager" } },
+  ]);
+  assert.equal(await ensureManager(root, paseo), "running-mgr");
+  assert.equal(created.length, 0);
+  assert.match(managerFile(root), /^agent: running-mgr$/m);
+});
+
+test("ensureManager never adopts a Sonnet manager, another repo's, a mission's or an archived one", async () => {
+  const root = tempRoot(true);
+  const { paseo, created } = listingPaseo(root, [
+    { id: "sonnet-mgr", provider: "claude", model: "claude-sonnet-5-5", labels: { kind: "factory-manager" } },
+    { id: "other-repo", cwd: join(tmpdir(), "elsewhere"), provider: "cursor", labels: { kind: "factory-manager" } },
+    { id: "mission-mgr", provider: "cursor", labels: { kind: "factory-manager", "factory-mission": "m1" } },
+    { id: "archived", provider: "cursor", archivedAt: "2026-01-01T00:00:00Z", labels: { kind: "factory-manager" } },
+  ]);
+  assert.equal(await ensureManager(root, paseo), "new-1");
+  assert.equal(created.length, 1);
+});
+
+test("ensureManager keeps manager.md's live manager even when Paseo lists another", async () => {
+  const root = tempRoot(true, "mine");
+  const { paseo, created } = listingPaseo(root, [
+    { id: "other", provider: "cursor", labels: { kind: "factory-manager" } },
+    { id: "mine", provider: "cursor", labels: { kind: "factory-manager" } },
+  ]);
+  assert.equal(await ensureManager(root, paseo), "mine");
+  assert.equal(created.length, 0);
 });
 
 test("ensureManager throws instead of creating a second manager when Paseo does not answer", async () => {
@@ -422,4 +474,24 @@ test("steerManager can reach two mission managers and the repo manager in one se
   await steerManager(root, "Slice s2 held.", paseo, "m2");
   await steerManager(root, "Sweep done.", paseo);
   assert.deepEqual(sent.map((item) => item.id), ["mgr-one", "mgr-two", "repo-mgr"]);
+});
+
+test("ensureManager starts the manager in the workspace already open on the root, so a failed create adds no workspace", async () => {
+  const root = tempRoot(true);
+  const { paseo, created } = fakePaseo({}, ["cursor"]);
+  const inWorkspace: { workspace: string; provider: string }[] = [];
+  paseo.workspaces = {
+    list: async () => ({ entries: [{ id: "wks-root", workspaceDirectory: `${root}/` }] }),
+    ref: (workspace) => ({
+      agents: {
+        create: async (options) => {
+          inWorkspace.push({ workspace, provider: options.config.provider });
+          throw new Error("cursor is unavailable");
+        },
+      },
+    }),
+  };
+  await assert.rejects(ensureManager(root, paseo), /cursor is unavailable/);
+  assert.deepEqual(created, []);
+  assert.deepEqual(inWorkspace, [{ workspace: "wks-root", provider: REPO_MANAGER_MODELS[0].provider }]);
 });
