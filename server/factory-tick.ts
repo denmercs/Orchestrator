@@ -322,9 +322,10 @@ async function leaveSpec(root: string, slice: FactorySlice, ports: TickPaseo): P
   if (ensured.mode !== "unchanged" || state.worktree !== worktree || state.workspace !== workspace) {
     writeSliceState(root, mission, id, { worktree, workspace });
   }
+  // The build step writes <worktree>/.harness/state.md, so the folder is made even when the story lives elsewhere (a filed slice).
+  mkdirSync(join(worktree, ".harness"), { recursive: true });
   if (!state.story || !existsSync(state.story)) {
     const story = join(worktree, ".harness", "story.md");
-    mkdirSync(join(worktree, ".harness"), { recursive: true });
     writeFileSync(story, `---\ntitle: ${id}\nstatus: todo\nworktree: ${worktree}\n${workspace ? `workspace: ${workspace}\n` : ""}---\n\n${slice.spec}\n`);
     writeSliceState(root, mission, id, { story });
   } else {
