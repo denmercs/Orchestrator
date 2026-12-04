@@ -4,6 +4,7 @@ import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { cardFromItem } from "./ask-sulti-card-model";
 import { SlackTray } from "./slack-tray";
+import { useSlackReply } from "./use-slack-reply";
 import { useSlackTray } from "./use-slack-tray";
 import { bodyState, contextPill, rephrasePill, roleLabel } from "./sulti-panel-model";
 import { useSultiPanel } from "./use-sulti-panel";
@@ -44,6 +45,7 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
   const styles = useMemo(() => createStyles(theme, layout.compact), [theme, layout.compact]);
   const { reading, text, setText, card, setCard, clearCard, busy, status, sendEnabled, submit, rephrase, rephraseOrUndo, context } = useSultiPanel();
   const tray = useSlackTray();
+  const reply = useSlackReply(tray.items);
   const scroll = useRef<ScrollView>(null);
   const body = bodyState(reading);
   const sultiId = reading?.sultiId ?? null;
@@ -77,6 +79,7 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
           <SlackTray
             theme={theme}
             tray={tray}
+            reply={reply}
             onAskSulti={(item) => {
               setCard(cardFromItem(item));
               tray.collapse();

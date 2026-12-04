@@ -98,3 +98,12 @@ export function whereLine(item: SlackItem): string {
   if (item.kind === "dm") return "Direct message";
   return item.kind === "mention" ? `Mentioned you in #${channel}` : `Thread in #${channel}`;
 }
+
+/** True for an https link. Slack output carries the permalink, so it is checked before the app opens it. */
+export function isHttps(link: string): boolean {
+  try {
+    return new URL(link).protocol === "https:";
+  } catch {
+    return false;
+  }
+}

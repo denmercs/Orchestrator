@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SlackItem } from "../shared/slack-drawer";
-import { CHIPS, ago, rowText, repliesLabel, splitSections, AVATAR_COLORS, avatarColor, filterItems, initials, markSeen, statusLine, unreadCount, whereLine } from "./slack-drawer-model";
+import { CHIPS, ago, rowText, repliesLabel, splitSections, AVATAR_COLORS, avatarColor, filterItems, initials, isHttps, markSeen, statusLine, unreadCount, whereLine } from "./slack-drawer-model";
 
 const item = (kind: SlackItem["kind"]): SlackItem => ({ kind, channelId: "C", channel: "c", from: "A", summary: "s", ts: "1.0", needsReply: true });
 
@@ -132,4 +132,11 @@ test("search also matches the preview", () => {
 test("unreadCount ignores Recent items", () => {
   const items = [at("1.0"), { ...at("2.0"), needsReply: false }];
   assert.equal(unreadCount(items, new Set()), 1);
+});
+
+test("isHttps accepts https links only", () => {
+  assert.equal(isHttps("https://slack.example/archives/C1/p1"), true);
+  for (const link of ["http://slack.example/p1", "javascript:alert(1)", "file:///etc/passwd", "not a url", ""]) {
+    assert.equal(isHttps(link), false, link);
+  }
 });

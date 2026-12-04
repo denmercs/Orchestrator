@@ -5,17 +5,8 @@ import { contextSessionsRpc, type ContextStatus } from "../shared/context";
 import { sultiPanelRead, sultiRephrase, sultiStripSend } from "../shared/sulti-strip";
 import { SULTI_STRIP_POLL_MS } from "../shared/timing";
 import { canSendWith, sentText, type SultiCard } from "./ask-sulti-card-model";
-import {
-  applyRewrite,
-  editText,
-  IDLE_REPHRASE,
-  nextReading,
-  type PanelReading,
-  rephraseFailed,
-  type RephraseState,
-  startRephrase,
-  undoRephrase,
-} from "./sulti-panel-model";
+import { IDLE_REPHRASE, nextReading, type PanelReading } from "./sulti-panel-model";
+import { useRephrase } from "./use-rephrase";
 import { statusLine } from "./sulti-strip-model";
 
 export function useSultiPanel() {
@@ -24,31 +15,14 @@ export function useSultiPanel() {
   const rephraseRpc = useRpc(sultiRephrase);
   const sessions = useRpc(contextSessionsRpc);
   const toast = useToast();
+  const { text, rephrase, setText, put, rephraseOrUndo } = useRephrase(rephraseRpc);
   const [reading, setReading] = useState<PanelReading | null>(null);
-  const [text, setTextState] = useState("");
-  const [rephrase, setRephrase] = useState<RephraseState>(IDLE_REPHRASE);
   const [context, setContext] = useState<ContextStatus | null>(null);
-  // The latest text and rephrase state, so a rewrite that lands later can tell whether the box changed while it ran.
-  const textRef = useRef("");
-  const rephraseRef = useRef<RephraseState>(IDLE_REPHRASE);
-  const runId = useRef(0);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [card, setCard] = useState<SultiCard | null>(null);
   const mounted = useRef(true);
   const sendEnabled = canSendWith(text, card, busy);
-
-  const put = useCallback((nextText: string, nextState: RephraseState) => {
-    textRef.current = nextText;
-    rephraseRef.current = nextState;
-    setTextState(nextText);
-    setRephrase(nextState);
-  }, []);
-
-  const setText = useCallback(
-    (next: string) => put(next, editText(rephraseRef.current, next)),
-    [put],
-  );
 
   const refresh = useCallback(async () => {
     try {
@@ -98,34 +72,6 @@ export function useSultiPanel() {
   }, [text, card, busy, send, refresh, toast, put]);
 
   const clearCard = useCallback(() => setCard(null), []);
-
-  // The Rephrase pill: rewrite the draft, or Undo a rewrite. A rewrite for text the user changed meanwhile is dropped.
-  const rephraseOrUndo = useCallback(async () => {
-    const state = rephraseRef.current;
-    if (state.kind === "busy") return;
-    if (state.kind === "rewritten") {
-      const undone = undoRephrase(state, textRef.current);
-      put(undone.text, undone.state);
-      return;
-    }
-    const sent = textRef.current;
-    if (!sent.trim()) return;
-    const id = ++runId.current;
-    put(sent, startRephrase(sent, id));
-    try {
-      const result = await rephraseRpc({ text: sent });
-      if (!mounted.current) return;
-      const applied = applyRewrite(rephraseRef.current, textRef.current, result.text, id);
-      put(applied.text, applied.state);
-    } catch (cause) {
-      if (!mounted.current) return;
-      const current = rephraseRef.current;
-      // Only the latest run may reset the pill or toast; an older failure leaves a newer run alone.
-      if (id !== runId.current) return;
-      put(textRef.current, rephraseFailed(current));
-      toast.error(cause instanceof Error ? cause.message : "Could not rephrase.");
-    }
-  }, [rephraseRpc, toast, put]);
 
   return { reading, text, setText, card, setCard, clearCard, busy, status, sendEnabled, submit, rephrase, rephraseOrUndo, context };
 }
