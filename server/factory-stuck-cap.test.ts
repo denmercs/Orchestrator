@@ -9,7 +9,12 @@ import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
 import {
   STUCK_HOLD,
+  failureLines,
   failureSignature,
+  humanOnlyReason,
+  sameFailure,
+  shipProvenLines,
+  shipProvenRefusal,
   openFindings,
   missionStuckCaps,
   noteFailedRound,
@@ -100,7 +105,7 @@ test("the third failed round holds the slice as stuck, writes stuck.md and tells
   assert.match(report, /- QA: login submit returns 500/);
   assert.match(report, /resolve: retry/);
   assert.equal(said.length, 1);
-  assert.match(said[0], /Slice s1 is stuck \(rounds\).*The supervisor reviews it and the human decides/);
+  assert.match(said[0], /Slice s1 is stuck \(rounds\).*Default: ship the proven part/);
 });
 
 test("a scout whose evidence pack fails review twice is held for a human capture", async () => {
@@ -310,4 +315,85 @@ test("a capture: human slice is held for the human before any seat starts; the h
   assert.equal(fields(stateFile).capture, "done");
   assert.equal(fields(stateFile).hold, undefined);
   assert.equal(created.length, 1, "agent rounds go on from the capture");
+});
+
+test("a reworded repeat is no progress; fewer failing items always counts as progress", () => {
+  const before = failureLines("- [ ] sticky header does not stay pinned after scrolling 400px\n- [ ] sticky offset ignores admin bar height");
+  const reworded = failureLines("- [ ] the sticky header doesn't stay pinned after scrolling 400px\n- [ ] sticky offset still ignores the admin bar height");
+  assert.equal(sameFailure(before, reworded), true);
+  assert.equal(sameFailure(before, failureLines("- [ ] sticky header does not stay pinned after scrolling 400px")), false, "one item fixed is progress");
+  assert.equal(sameFailure(before, failureLines("- [ ] group position resets on save\n- [ ] undo restores wrong parent")), false);
+  assert.equal(sameFailure([], reworded), false);
+});
+
+test("a reworded repeat stops the slice at round 2", async () => {
+  const { root, dir, stateFile } = setup();
+  const { ports } = lines();
+  noteFailedRound(root, readSlice(root, dir), "review", "- [ ] sticky header does not stay pinned after scrolling");
+  noteFailedRound(root, readSlice(root, dir), "review", "- [ ] the sticky header still doesn't stay pinned after scrolling");
+  assert.equal((await roundCapGate(root, readSlice(root, dir), ports))?.kind, "waiting");
+  assert.equal(fields(stateFile).stuck_reason, "no-progress");
+});
+
+test("a scout whose spec describes human-only behavior is held up front; capture: agent overrides", () => {
+  const scout = setup({ kind: "scout" });
+  const spec = (root: string, dir: string, text: string) => ({ ...readSlice(root, dir), spec: text });
+  assert.match(humanOnlyReason(scout.root, spec(scout.root, scout.dir, "Capture Bricks behavior on hover over a structure row.")) ?? "", /"hover"/);
+  assert.match(humanOnlyReason(scout.root, spec(scout.root, scout.dir, "Record the Ctrl+Shift+D keyboard shortcut.")) ?? "", /Ctrl\+|keyboard shortcut/i);
+  assert.equal(humanOnlyReason(scout.root, spec(scout.root, scout.dir, "Measure the group position geometry.")), null);
+  writeFrontmatter(scout.stateFile, { capture: "agent" });
+  assert.equal(humanOnlyReason(scout.root, spec(scout.root, scout.dir, "Capture behavior on hover.")), null);
+
+  const ship = setup({ kind: "ship" });
+  assert.equal(humanOnlyReason(ship.root, spec(ship.root, ship.dir, "Capture behavior on hover.")), null, "only scouts are matched by spec");
+  const uncapped = setup({ kind: "scout", mission: "" });
+  assert.equal(humanOnlyReason(uncapped.root, spec(uncapped.root, uncapped.dir, "Capture behavior on hover.")), null, "only in capped missions");
+});
+
+function stuckShip(extra: Record<string, string> = {}) {
+  const made = setup({ kind: "ship" });
+  for (let i = 0; i < 3; i++) noteFailedRound(made.root, readSlice(made.root, made.dir), "test", `check ${i} failed`);
+  return made;
+}
+
+test("ship-proven releases a stuck ship slice for one last round, once, with its follow-up linked", async () => {
+  const { root, dir, stateFile } = stuckShip();
+  const { said, ports } = lines();
+  await roundCapGate(root, readSlice(root, dir), ports);
+  assert.match(said[0], /Default: ship the proven part/);
+  put(join(sliceDir(root, "m1", "s1-e2e"), "state.md"), "---\nphase: spec\nrun: off\nkind: ship\n---\n");
+  writeFrontmatter(stateFile, { resolve: "ship-proven", follow_up: "s1-e2e", run: "on" });
+  assert.equal(await stuckHoldGate(root, readSlice(root, dir), ports), null);
+  const after = fields(stateFile);
+  assert.equal(after.hold, undefined);
+  assert.equal(after.ship_proven, "on");
+  assert.equal(frontmatter(readFileSync(join(sliceDir(root, "m1", "s1-e2e"), "state.md"), "utf8")).follow_up_of, "s1");
+  assert.equal(await roundCapGate(root, readSlice(root, dir), ports), null, "one more round may run");
+
+  const builder = shipProvenLines(readFileSync(stateFile, "utf8"), "builder").join("\n");
+  assert.match(builder, /TODO\(s1-e2e\)/);
+  assert.match(builder, /passes on the base branch and now fails is a regression/);
+  assert.match(shipProvenLines(readFileSync(stateFile, "utf8"), "qa").join("\n"), /full browser \(e2e\) suite/);
+  assert.match(shipProvenLines(readFileSync(stateFile, "utf8"), "reviewer").join("\n"), /must not close the ticket/);
+
+  noteFailedRound(root, readSlice(root, dir), "test", "something else broke");
+  await roundCapGate(root, readSlice(root, dir), ports);
+  writeFrontmatter(stateFile, { resolve: "ship-proven", follow_up: "s1-e2e", run: "on" });
+  assert.equal((await stuckHoldGate(root, readSlice(root, dir), ports))?.kind, "waiting", "only once per slice");
+  assert.equal(fields(stateFile).escalated, "refused");
+});
+
+test("ship-proven is refused without an existing follow-up, on a scout, on a follow-up, and for other holds", async () => {
+  const { ports } = lines();
+  const noFollowUp = stuckShip();
+  await roundCapGate(noFollowUp.root, readSlice(noFollowUp.root, noFollowUp.dir), ports);
+  writeFrontmatter(noFollowUp.stateFile, { resolve: "ship-proven", follow_up: "missing-slice", run: "on" });
+  assert.equal((await stuckHoldGate(noFollowUp.root, readSlice(noFollowUp.root, noFollowUp.dir), ports))?.kind, "waiting");
+  assert.equal(shipProvenRefusal(noFollowUp.root, readSlice(noFollowUp.root, noFollowUp.dir), { stuck_reason: "rounds", follow_up: "missing-slice" }), "the follow-up slice missing-slice does not exist yet");
+
+  const scout = setup({ kind: "scout" });
+  assert.match(shipProvenRefusal(scout.root, readSlice(scout.root, scout.dir), { stuck_reason: "rounds", follow_up: "x" }) ?? "", /only a ship slice/);
+  const ship = setup({ kind: "ship" });
+  assert.match(shipProvenRefusal(ship.root, readSlice(ship.root, ship.dir), { stuck_reason: "rounds", follow_up: "x", follow_up_of: "parent" }) ?? "", /itself the follow-up of parent/);
+  assert.match(shipProvenRefusal(ship.root, readSlice(ship.root, ship.dir), { stuck_reason: "stalls", follow_up: "x" }) ?? "", /stalls hold is not one to ship from/);
 });

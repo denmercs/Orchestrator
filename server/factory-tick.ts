@@ -49,7 +49,7 @@ import {
 } from "./factory-phases";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { toHuman } from "./factory-report";
-import { humanCaptureGate, noteRespawn, roundCapGate, stuckHoldGate } from "./factory-stuck-cap";
+import { humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
 import { quickpressNoteQaSpawn, quickpressOnQaTurnEnded, quickpressProofGuard, quickpressQaSpawnGate, quickpressReaStartGate, quickpressSeatLines } from "./quickpress-rea-factory";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
@@ -167,6 +167,7 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
       : []),
     ...(seat === "qa" ? qaLines() : []),
     ...quickpressSeatLines(slice),
+    ...shipProvenLines(existsSync(join(home, "state.md")) ? readFileSync(join(home, "state.md"), "utf8") : "", seat),
     REFOCUS,
   ].join("\n");
 }
