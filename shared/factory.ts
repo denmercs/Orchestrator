@@ -1,6 +1,6 @@
 // The factory's files read into types. No Node imports here: server/factory-layout.ts does the file work.
 export type FactoryPhase = "spec" | "design" | "build" | "test" | "review" | "ship";
-export type FactoryKind = "scout" | "ship";
+export type FactoryKind = "scout" | "scout-fix" | "ship";
 // Set when the slice has gone as far as the factory takes it: after a clean review (scout) or green CI (ship), or `blocked`
 // when it cannot go on without the manager.
 export type SliceReady = "" | "review" | "ci" | "blocked";
@@ -98,7 +98,7 @@ export function parseSliceState(fields: Record<string, string>): SliceState {
     worktree: fields.worktree ?? "",
     workspace: fields.workspace ?? "",
     story: fields.story ?? "",
-    kind: fields.kind === "ship" ? "ship" : "scout",
+    kind: fields.kind === "ship" ? "ship" : fields.kind === "scout-fix" ? "scout-fix" : "scout",
     depends: list(fields.depends),
     run: fields.run === "on",
     design: fields.design === "on",

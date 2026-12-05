@@ -748,7 +748,7 @@ export async function leaveReview(
     }
     return launch("implement", round + 1);
   }
-  if (state.kind === "scout") {
+  if (isReaScout(root, slice)) {
     // QuickPress-only: a real scout/audit may not go ready: review without a passing evidence pack.
     const packHold = await quickpressReaReviewGate(root, slice, ports);
     if (packHold) return packHold;

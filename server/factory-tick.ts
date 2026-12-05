@@ -206,7 +206,7 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
     `Spec: ${slice.spec}`,
     `Mission outcome: ${mission}`,
     `Project intent: ${project}`,
-    ...(slice.state.kind === "scout" && seat === "builder"
+    ...((slice.state.kind === "scout" || slice.state.kind === "scout-fix") && seat === "builder"
       ? [
           "You coordinate factory slices: never write `agent:`, `seat:` or `worktree:` into another slice's `state.md`. Only flip `run` and `phase` and clear `held` when appropriate.",
         ]

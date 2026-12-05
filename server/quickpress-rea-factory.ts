@@ -309,8 +309,8 @@ export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip =
     `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
     "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
     ...(seat === "builder" ? [FORMAT_LINE] : []),
-    ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE, PACK_GUARD_LINE, CAPTURE_STAMP_LINE] : []),
-    ...(seat === "reviewer" && slice.state.kind === "scout" ? [REVIEW_STAMP_LINE] : []),
+    ...(seat === "builder" && reaScoutSliceKind(slice.state.kind) ? [PACK_RULES_LINE, PACK_GUARD_LINE, CAPTURE_STAMP_LINE] : []),
+    ...(seat === "reviewer" && reaScoutSliceKind(slice.state.kind) ? [REVIEW_STAMP_LINE] : []),
     ...(seat === "builder" && ship ? [BUILDER_E2E_LINE] : []),
     ...(rib088 && (seat === "builder" || seat === "qa")
       ? [
@@ -349,10 +349,16 @@ export const PACK_GUARD_LINE =
 export const BROWSER_EVIDENCE_LINE =
   "When a browser (Playwright) check fails, copy its error context and trace (`error-context.md`, `trace.zip`, and a DOM snapshot of the element it waited for) under `logs/` in the slice folder and name that file on the failing line, so the next round can see the cause instead of guessing.";
 
+// REA scout slices: full scouts and supervisor follow-ups (`scout-fix`) that finish a proven pack.
+export function reaScoutSliceKind(kind: string): boolean {
+  const k = kind.trim();
+  return k === "scout" || k === "scout-fix";
+}
+
 // An REA scout of the QuickPress mission: its build is evidence capture by the tick's builder seat, never the loop's Plan or
-// Implement steps. Only an explicit `kind: scout` counts (a slice with no kind defaults to scout elsewhere).
+// Implement steps. Only explicit `kind: scout` or `kind: scout-fix` counts (a slice with no kind defaults to scout elsewhere).
 export function isReaScout(root: string, slice: FactorySlice): boolean {
-  return rawSliceKind(root, slice.mission, slice.id) === "scout" && quickpressReaGateApplies(root, slice);
+  return reaScoutSliceKind(rawSliceKind(root, slice.mission, slice.id)) && quickpressReaGateApplies(root, slice);
 }
 
 // The evidence pack problems of a scout, checked before its review starts. Empty when the pack passes.
@@ -399,7 +405,7 @@ export async function quickpressReaStartGate(
 ): Promise<QuickpressTickResult | null> {
   if (!quickpressReaGateApplies(root, slice)) return null;
   const kind = rawSliceKind(root, slice.mission, slice.id);
-  if (kind === "scout") return null;
+  if (reaScoutSliceKind(kind)) return null;
   const dir = sliceDir(root, slice.mission, slice.id);
   const own = reaWaiver([
     { label: "spec.md", text: readText(join(dir, "spec.md")) },
@@ -416,7 +422,7 @@ export async function quickpressReaStartGate(
   for (const id of depends) {
     const dep = mission?.slices.find((item) => item.id === id);
     if (!dep) continue;
-    if (rawSliceKind(root, slice.mission, id) !== "scout") continue;
+    if (!reaScoutSliceKind(rawSliceKind(root, slice.mission, id))) continue;
     scoutIds.push(id);
     if (!sliceIsDone(dep.proof, dep.state.ready)) continue;
     const depFields = frontmatter(readText(join(sliceDir(root, slice.mission, id), "state.md")));
@@ -449,7 +455,7 @@ export async function quickpressReaReviewGate(
 ): Promise<QuickpressTickResult | null> {
   if (!quickpressReaGateApplies(root, slice)) return null;
   const kind = rawSliceKind(root, slice.mission, slice.id);
-  if (kind !== "scout") return null;
+  if (!reaScoutSliceKind(kind)) return null;
   const pack = checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira));
   const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
   if (pack.ok) {
