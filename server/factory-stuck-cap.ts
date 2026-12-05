@@ -6,6 +6,7 @@ import { readMarker, statusSection } from "../shared/story-method";
 import { factoryDir, sliceDir, writeSliceState } from "./factory-layout";
 import { alsoReport } from "./factory-report";
 import type { TickPaseo, TickResult } from "./factory-tick";
+import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
 // The round cap and stuck hold. Opt-in per mission: a mission.md with `round_cap` set turns it on.
@@ -170,7 +171,8 @@ export function noteFailedRound(root: string, slice: FactorySlice, kind: "test" 
     no_progress: sameFailure(previous, current) || blindRetry ? "on" : null,
     diag_seen: String(diagnoses),
   };
-  if (kind === "review" && slice.state.kind === "scout") patch.scout_review_fails = String(count(fields.scout_review_fails) + 1);
+  if (kind === "review" && (slice.state.kind === "scout" || slice.state.kind === "scout-fix"))
+    patch.scout_review_fails = String(count(fields.scout_review_fails) + 1);
   writeFrontmatter(stateFile(root, slice), patch);
   writeFileSync(lastFile, current.join("\n"), "utf8");
 }
@@ -183,7 +185,8 @@ export const HUMAN_ONLY = /\b(hover(s|ing|ed)?|mouse ?over|key ?press(es)?|keyst
 export function humanOnlyReason(root: string, slice: FactorySlice): string | null {
   const capture = fieldsOf(root, slice).capture;
   if (capture === "human") return "its spec flags behavior only a person can perform (`capture: human`)";
-  if (capture || slice.state.kind !== "scout" || !missionStuckCaps(root, slice.mission)) return null;
+  if (capture || (slice.state.kind !== "scout" && slice.state.kind !== "scout-fix") || !missionStuckCaps(root, slice.mission))
+    return null;
   const match = HUMAN_ONLY.exec(slice.spec);
   return match ? `its spec describes behavior only a person can perform ("${match[0]}"; write \`capture: agent\` if agents can do it)` : null;
 }
@@ -220,7 +223,10 @@ export async function roundCapGate(root: string, slice: FactorySlice, ports: Pic
   const fields = fieldsOf(root, slice);
   const rounds = count(fields.failed_rounds);
   const allowRounds = caps.rounds + count(fields.round_allow);
-  if (slice.state.kind === "scout" && count(fields.scout_review_fails) >= caps.scoutReviews + count(fields.scout_review_allow)) {
+  if (
+    (slice.state.kind === "scout" || slice.state.kind === "scout-fix") &&
+    count(fields.scout_review_fails) >= caps.scoutReviews + count(fields.scout_review_allow)
+  ) {
     return applyStuck(root, slice, ports, "needs-human", `${count(fields.scout_review_fails)} failed reviews of the evidence pack`);
   }
   if (fields.no_progress === "on") return applyStuck(root, slice, ports, "no-progress", `round ${rounds} failed the same way as the round before.`);
@@ -337,8 +343,8 @@ function proofHighlights(proof: string): string[] {
   return lines.slice(-PROVEN_LINES).map((line) => (line.length > 240 ? `${line.slice(0, 237)}...` : line));
 }
 
-function openItems(slice: FactorySlice): string[] {
-  const worktreeState = slice.state.worktree ? readText(join(slice.state.worktree, ".harness", "state.md")) : "";
+function openItems(slice: FactorySlice, fields: Record<string, string>): string[] {
+  const worktreeState = slice.state.worktree ? readText(sliceHarnessStateFile(slice.state.worktree, slice.id, fields)) : "";
   const findings = /## Review findings\n([\s\S]*?)(\n## |$)/.exec(worktreeState)?.[1] ?? "";
   const open = findings.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("- [ ]"));
   const status = statusSection(worktreeState).split("\n").map((line) => line.trim()).filter(Boolean);
@@ -348,7 +354,7 @@ function openItems(slice: FactorySlice): string[] {
 
 export function stuckReport(slice: FactorySlice, fields: Record<string, string>, reason: StuckReason, detail: string, now: Date): string {
   const proven = proofHighlights(slice.proof);
-  const open = openItems(slice);
+  const open = openItems(slice, fields);
   return [
     `# Stuck: ${slice.id}`,
     "",

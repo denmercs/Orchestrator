@@ -241,6 +241,8 @@ test("only an explicit kind: scout in the QuickPress mission gets the REA scout 
   const noKind = factory();
   put(noKind.stateFile, readFileSync(noKind.stateFile, "utf8").replace("kind: scout\n", ""));
   assert.equal(isReaScout(noKind.root, as(noKind)), false, "a slice with no kind is not routed as an REA scout");
+  const scoutFix = factory({ kind: "scout-fix" });
+  assert.equal(isReaScout(scoutFix.root, as(scoutFix)), true, "kind: scout-fix is an REA scout follow-up");
 });
 
 test("a setup that does not answer starts no seat and spends no round; it clears itself once it answers", async () => {
@@ -543,8 +545,10 @@ test("tool records: a pass row cannot rest on a file that records no capture, an
 });
 
 test("tool records: the scout builder is told to write only what a tool did", () => {
-  const scout = { mission: "quickpress-rea", state: { kind: "scout" } } as FactorySlice;
+  const scout = { mission: "quickpress-rea", id: "rib-143-borders-scout", state: { kind: "scout" } } as FactorySlice;
+  const scoutFix = { mission: "quickpress-rea", id: "rib-143-borders-scout-fix", state: { kind: "scout-fix" } } as FactorySlice;
   assert.ok(quickpressSeatLines(scout, "builder").includes(TOOL_RECORD_LINE));
+  assert.ok(quickpressSeatLines(scoutFix, "builder").includes(TOOL_RECORD_LINE));
   assert.ok(!quickpressSeatLines(scout, "reviewer").includes(TOOL_RECORD_LINE));
   assert.match(TOOL_RECORD_LINE, /invoked: false/);
   assert.match(TOOL_RECORD_LINE, /D1/);
@@ -566,7 +570,7 @@ test("capture stamps: the scout builder is told to use the helper and the review
   assert.ok(created[0]!.prompt.includes(CAPTURE_STAMP_LINE));
   assert.match(CAPTURE_STAMP_LINE, /write-facts\.mjs/);
   assert.match(REVIEW_STAMP_LINE, /typed or edited by hand, not captured/);
-  const scout = { mission: "quickpress-rea", state: { kind: "scout" } } as FactorySlice;
+  const scout = { id: "s1", mission: "quickpress-rea", state: { kind: "scout" } } as FactorySlice;
   assert.ok(quickpressSeatLines(scout, "reviewer").includes(REVIEW_STAMP_LINE));
   assert.ok(!quickpressSeatLines(scout, "builder").includes(REVIEW_STAMP_LINE));
 });
