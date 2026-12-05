@@ -6,7 +6,16 @@ import { afterEach, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
-import { type E2ePorts, type E2eRun, nightlySuite, parseE2eLog, shipSuite, suiteRunning } from "./factory-e2e";
+import {
+  type E2ePorts,
+  type E2eRun,
+  noteMergeForFullSuite,
+  nightlySuite,
+  parseE2eLog,
+  readFullSchedule,
+  shipSuite,
+  suiteRunning,
+} from "./factory-e2e";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
 import { frontmatter } from "./harness-layout";
@@ -38,6 +47,19 @@ const LOG_FAILED = [
   "  1 passed (2.1m)",
 ].join("\n");
 const STICKY = "e2e/quick-builder.inspector.spec.ts › Feature: Group position › sticky persists";
+
+test("noteMergeForFullSuite queues a full run every N merges", () => {
+  const root = mkdtempSync(join(tmpdir(), "e2e-sched-"));
+  roots.push(root);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@denmercs/orchestrator" }));
+  const home = factoryDir(root);
+  mkdirSync(join(home, "missions", "m1"), { recursive: true });
+  noteMergeForFullSuite(root, "m1", 3);
+  noteMergeForFullSuite(root, "m1", 3);
+  assert.equal(readFullSchedule(root, "m1").merges_since_full, 2);
+  noteMergeForFullSuite(root, "m1", 3);
+  assert.equal(readFullSchedule(root, "m1").pending_full, true);
+});
 
 test("the Playwright summary gives counts and the failing tests without line numbers", () => {
   assert.deepEqual(parseE2eLog(LOG_FAILED), { passed: 1, failed: 1, flaky: 1, skipped: 0, failing: [STICKY] });
@@ -72,7 +94,8 @@ function fakeE2e() {
   return { e2e, runs, statuses, ready, finish, kill };
 }
 
-const MISSION = "e2e_full: npx playwright test\ne2e_cwd: quickpress-builder\ne2e_before: yarn build:builder";
+const MISSION =
+  "e2e_ship: node scripts/run-e2e-ship-gate.mjs --watchdog\ne2e_full: npx playwright test\ne2e_cwd: quickpress-builder\ne2e_before: yarn build:builder";
 
 function factory({ mission = MISSION, phase = "ship", state = "", kind = "ship" } = {}) {
   const root = mkdtempSync(join(tmpdir(), "e2e-"));
@@ -114,7 +137,7 @@ test("the full suite starts once per PR head, posts pending, and reports the fai
   assert.equal(fake.runs.length, 1);
   assert.equal(fake.runs[0]!.cwd, join(worktree, "quickpress-builder"));
   assert.equal(fake.runs[0]!.before, "yarn build:builder");
-  assert.deepEqual(fake.statuses.at(-1), { sha: pr.headSha, state: "pending", description: "full browser suite running locally" });
+  assert.deepEqual(fake.statuses.at(-1), { sha: pr.headSha, state: "pending", description: "ship smoke+story e2e running locally" });
   assert.ok(suiteRunning(root, "m1", fake.e2e), "it holds the shared site");
 
   assert.equal((await shipSuite(root, sliceOf(root, dir), ports, pr)).state, "running");
@@ -214,7 +237,7 @@ test("ship opens a draft PR, waits for the local suite even with CI green, then 
   assert.equal(opened[0]?.draft, true, "a draft while the suite runs");
 
   const waiting = await runFactoryTick(root, paseo);
-  assert.match((waiting as { why: string }).why, /CI is green; the full suite started/);
+  assert.match((waiting as { why: string }).why, /CI is green; the ship e2e gate started/);
   assert.equal(fields(stateFile).ready, undefined, "not ready on CI alone");
 
   fake.finish("Running 3 tests using 1 worker\n  3 passed (2.0m)\n", 0);
