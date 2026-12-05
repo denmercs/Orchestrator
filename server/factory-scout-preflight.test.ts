@@ -18,7 +18,7 @@ import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGa
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { checkReaEvidencePack, consistencyProblems } from "./quickpress-rea-pack-check";
-import { CAPTURE_STAMP_LINE, FORMAT_LINE, PACK_GUARD_LINE, PACK_RULES_LINE, REVIEW_STAMP_LINE, checkSliceReaPack, isReaScout, quickpressSeatLines } from "./quickpress-rea-factory";
+import { CAPTURE_STAMP_LINE, FORMAT_LINE, PACK_GUARD_LINE, PACK_RULES_LINE, REVIEW_STAMP_LINE, TOOL_RECORD_LINE, checkSliceReaPack, isReaScout, quickpressSeatLines } from "./quickpress-rea-factory";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -421,6 +421,8 @@ function stamp(packDir: string, file: string, data: unknown) {
   assert.equal(run.status, 0, run.stderr);
   return run.stdout.trim();
 }
+// Write the exported bundle through the helper, the way the scout is told to.
+const stampBundle = (packDir: string) => stamp(packDir, "rea-evidence-bundle.json", JSON.parse(readFileSync(join(packDir, "rea-evidence-bundle.json"), "utf8")));
 
 test("capture stamps: off by default, so a pack with no manifest passes as before", () => {
   const dir = pack();
@@ -432,28 +434,35 @@ test("capture stamps: the helper writes the file and a manifest entry, and a sta
   const dir = pack();
   const out = stamp(dir, "settings-after.json", { settings: { _cssId: "rib158-anchor" } });
   assert.match(out, /^settings-after\.json [0-9a-f]{64}$/);
+  assert.match(checkReaEvidencePack({ packDir: dir }).reasons.join("\n"), /rea-evidence-bundle\.json has no stamp in capture-manifest\.json, so its ev_\* ids do not count/);
+  stampBundle(dir);
   const manifest = JSON.parse(readFileSync(join(dir, "capture-manifest.json"), "utf8")) as { file: string; sha256: string; script: string; written_at: string }[];
-  assert.equal(manifest.length, 1);
+  assert.equal(manifest.length, 2);
   assert.equal(manifest[0]!.file, "settings-after.json");
   assert.equal(manifest[0]!.script, "capture-settings.mjs");
   assert.ok(Date.parse(manifest[0]!.written_at));
   assert.equal(checkReaEvidencePack({ packDir: dir }).ok, true, "the manifest's presence turns the check on, and the stamp matches");
   stamp(dir, "settings-after.json", { settings: { _cssId: "again" } });
-  assert.equal(JSON.parse(readFileSync(join(dir, "capture-manifest.json"), "utf8")).length, 1, "a re-capture replaces the stamp");
+  assert.equal(JSON.parse(readFileSync(join(dir, "capture-manifest.json"), "utf8")).length, 2, "a re-capture replaces the stamp");
   assert.equal(checkReaEvidencePack({ packDir: dir }).ok, true);
 });
 
 test("capture stamps: a hand edit after capture, or a typed file, fails and is named", () => {
   const edited = pack();
   stamp(edited, "settings-after.json", { settings: { _cssId: "captured" } });
+  stampBundle(edited);
   writeFileSync(join(edited, "settings-after.json"), JSON.stringify({ settings: { _cssId: "typed-by-hand" } }));
+  writeFileSync(join(edited, "rea-evidence-bundle.json"), JSON.stringify({ records: [{ evidence_id: EV }, { evidence_id: EV2 }, { evidence_id: "ev_" + "e".repeat(64) }] }));
   const reasons = checkReaEvidencePack({ packDir: edited }).reasons.join("\n");
   assert.match(reasons, /settings-after\.json no longer matches its stamp in capture-manifest\.json \(edited after capture\)/);
+  assert.match(reasons, /rea-evidence-bundle\.json no longer matches its stamp in capture-manifest\.json \(edited after export\)/);
 
   // Stamps required by the mission (captureStamps) even with no manifest at all.
   const typed = pack();
-  assert.equal(checkReaEvidencePack({ packDir: typed, captureStamps: true }).reasons.length, 1);
-  assert.match(checkReaEvidencePack({ packDir: typed, captureStamps: true }).reasons[0]!, /settings-after\.json has no stamp in capture-manifest\.json, so it was typed, not captured/);
+  const typedReasons = checkReaEvidencePack({ packDir: typed, captureStamps: true }).reasons;
+  assert.equal(typedReasons.length, 2);
+  assert.match(typedReasons[0]!, /settings-after\.json has no stamp in capture-manifest\.json, so it was typed, not captured/);
+  assert.match(typedReasons[1]!, /rea-evidence-bundle\.json has no stamp/);
 
   // A manifest that stamps some other file leaves the cited one unstamped.
   const other = pack();
@@ -461,10 +470,85 @@ test("capture stamps: a hand edit after capture, or a typed file, fails and is n
   assert.match(checkReaEvidencePack({ packDir: other }).reasons.join("\n"), /settings-after\.json has no stamp/);
 });
 
-test("capture stamps: pack bookkeeping files need no stamp", () => {
-  const dir = pack({ contractText: contract({ extra: "Bookkeeping: `unknowns.json`, `rea-evidence-bundle.json`, `capture-viewports.json`, `capture-manifest.json`." }) });
+test("capture stamps: pack bookkeeping files need no stamp, but the bundle does even when the contract does not name it", () => {
+  const dir = pack({ contractText: contract({ extra: "Bookkeeping: `unknowns.json`, `capture-viewports.json`, `capture-manifest.json`." }) });
   stamp(dir, "settings-after.json", { settings: { _cssId: "x" } });
+  assert.deepEqual(checkReaEvidencePack({ packDir: dir }).reasons.map((reason) => reason.split(" ")[0]), ["rea-evidence-bundle.json"]);
+  stampBundle(dir);
   assert.equal(checkReaEvidencePack({ packDir: dir }).ok, true);
+});
+
+// ---- No ran or pass stamp without a real tool record: what the Navigation, Typography, Spacing and Borders reviews sent back. ----
+
+const reasonsOf = (dir: string) => checkReaEvidencePack({ packDir: dir }).reasons.join("\n");
+
+test("tool records: a tool written as run needs its record in the bundle, of that tool, and no error", () => {
+  // Borders: the CLI was missing, yet the facts said the correlate ran.
+  const missingCli = pack();
+  put(join(missingCli, "correlate-static-runtime.json"), JSON.stringify({ tool: "correlate_static_and_runtime", invoked: true, status: "rejected", record_evidence_id: null }));
+  assert.match(reasonsOf(missingCli), /correlate-static-runtime\.json \(correlate_static_and_runtime\) says the tool ran \(invoked: true\) but names no record of the run/);
+
+  const withError = pack();
+  put(join(withError, "correlate-static-runtime.json"), JSON.stringify({ tool: "correlate_static_and_runtime", invoked: true, record_evidence_id: EV, error: "COMMAND_NOT_FOUND" }));
+  assert.match(reasonsOf(withError), /says the tool ran \(invoked: true\) but records its error in error; a step that errored did not run/);
+
+  // Navigation: the cited record was some other tool's (a record_unknown), not a correlate run.
+  const wrongRecord = pack();
+  put(join(wrongRecord, "rea-evidence-bundle.json"), JSON.stringify({ records: [{ evidence_id: EV, operation: "record_unknown" }, { evidence_id: EV2 }] }));
+  put(join(wrongRecord, "correlate-static-runtime.json"), JSON.stringify({ tool: "correlate-static-and-runtime", invoked: true, record_evidence_id: EV }));
+  assert.match(reasonsOf(wrongRecord), new RegExp(`says correlate-static-and-runtime ran, but its record ${EV} is a record_unknown record`));
+
+  const honest = pack();
+  put(join(honest, "rea-evidence-bundle.json"), JSON.stringify({ records: [{ evidence_id: EV, operation: "correlate_static_and_runtime" }, { evidence_id: EV2 }] }));
+  put(join(honest, "correlate-static-runtime.json"), JSON.stringify({ tool: "correlate-static-and-runtime", invoked: true, record_evidence_id: EV }));
+  put(join(honest, "stability-recapture.json"), JSON.stringify({ tool: "compare_web_captures", invoked: false, overall_status: "unknown", evidence_id: null, compare_error: "exit 1" }));
+  assert.equal(checkReaEvidencePack({ packDir: honest }).ok, true, reasonsOf(honest));
+});
+
+test("tool records: a result status needs a record and no error; placeholder ids fail", () => {
+  // Typography: the compare errored, yet the facts said the DOM was unchanged, with a made-up id.
+  const unchanged = pack();
+  put(join(unchanged, "stability-recapture.json"), JSON.stringify({ dom_structure_status: "unchanged", evidence_id: "ev_pending_stability" }));
+  const reasons = reasonsOf(unchanged);
+  assert.match(reasons, /stability-recapture\.json reports dom_structure_status: unchanged but its evidence_id \("ev_pending_stability"\) is not a record/);
+  assert.match(reasons, /placeholder evidence id ev_pending_stability \(stability-recapture\.json\)/);
+
+  const errored = pack();
+  put(join(errored, "logs", "stability.json"), JSON.stringify({ status: "unchanged", compare_error: "Unknown flag: --mode" }));
+  assert.match(reasonsOf(errored), /logs\/stability\.json reports status: unchanged but records the tool's error in compare_error/);
+
+  const inContract = pack({ contractText: contract({ extra: "Stability: `ev_pending_front_b`." }) });
+  assert.match(reasonsOf(inContract), /placeholder evidence id ev_pending_front_b \(contract\)/);
+});
+
+test("tool records: a pass row cannot rest on a file that records no capture, and D1 needs C1's editor capture", () => {
+  const deferred = pack({ contractText: contract({ b1: `pass | builder panel \`${EV2}\`, \`border-panel-facts.json\`` }) });
+  put(join(deferred, "border-panel-facts.json"), JSON.stringify({ status: "deferred", panel_controls: { width: null } }));
+  assert.match(reasonsOf(deferred), /sign-off B1 is marked pass but rests on border-panel-facts\.json, which records status: deferred/);
+
+  const blocked = pack({ contractText: contract({ b1: `pass | builder \`${EV2}\`, \`builder-access.json\`` }) });
+  put(join(blocked, "builder-access.json"), JSON.stringify({ landed_url: "http://localhost:8888/", blocked: true }));
+  assert.match(reasonsOf(blocked), /rests on builder-access\.json, which records blocked: true/);
+
+  // Borders: D1 marked pass from the front witness while the editor capture (C1) was still unknown.
+  const d1 = pack({
+    contractText: contract()
+      .replace(`| C1 editor shows slice | pass | \`${EV}\` |`, `| C1 editor shows slice | unknown | \`${UNK}\` |`)
+      .replace(`| D1 static vs runtime | unknown | \`${UNK}\` |`, `| D1 meta text vs visible | pass | front witness \`${EV}\` |`),
+  });
+  assert.match(reasonsOf(d1), /sign-off D1 is marked pass but C1 \(the VF-REF-EDITOR capture\) is unknown/);
+
+  const both = pack({ contractText: contract().replace(`| D1 static vs runtime | unknown | \`${UNK}\` |`, `| D1 meta text vs visible | pass | \`${EV}\` |`) });
+  assert.doesNotMatch(reasonsOf(both), /sign-off D1/, "D1 may pass once C1 has the editor capture");
+});
+
+test("tool records: the scout builder is told to write only what a tool did", () => {
+  const scout = { mission: "quickpress-rea", state: { kind: "scout" } } as FactorySlice;
+  assert.ok(quickpressSeatLines(scout, "builder").includes(TOOL_RECORD_LINE));
+  assert.ok(!quickpressSeatLines(scout, "reviewer").includes(TOOL_RECORD_LINE));
+  assert.match(TOOL_RECORD_LINE, /invoked: false/);
+  assert.match(TOOL_RECORD_LINE, /D1/);
+  assert.match(CAPTURE_STAMP_LINE, /rea-evidence-bundle\.json/);
 });
 
 test("capture stamps: the mission's capture_stamps: on enforces them; the mission without it does not", () => {
