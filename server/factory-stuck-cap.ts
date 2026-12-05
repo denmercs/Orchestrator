@@ -6,6 +6,7 @@ import { readMarker, statusSection } from "../shared/story-method";
 import { factoryDir, sliceDir, writeSliceState } from "./factory-layout";
 import { alsoReport } from "./factory-report";
 import type { TickPaseo, TickResult } from "./factory-tick";
+import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
 // The round cap and stuck hold. Opt-in per mission: a mission.md with `round_cap` set turns it on.
@@ -337,8 +338,8 @@ function proofHighlights(proof: string): string[] {
   return lines.slice(-PROVEN_LINES).map((line) => (line.length > 240 ? `${line.slice(0, 237)}...` : line));
 }
 
-function openItems(slice: FactorySlice): string[] {
-  const worktreeState = slice.state.worktree ? readText(join(slice.state.worktree, ".harness", "state.md")) : "";
+function openItems(slice: FactorySlice, fields: Record<string, string>): string[] {
+  const worktreeState = slice.state.worktree ? readText(sliceHarnessStateFile(slice.state.worktree, slice.id, fields)) : "";
   const findings = /## Review findings\n([\s\S]*?)(\n## |$)/.exec(worktreeState)?.[1] ?? "";
   const open = findings.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("- [ ]"));
   const status = statusSection(worktreeState).split("\n").map((line) => line.trim()).filter(Boolean);
@@ -348,7 +349,7 @@ function openItems(slice: FactorySlice): string[] {
 
 export function stuckReport(slice: FactorySlice, fields: Record<string, string>, reason: StuckReason, detail: string, now: Date): string {
   const proven = proofHighlights(slice.proof);
-  const open = openItems(slice);
+  const open = openItems(slice, fields);
   return [
     `# Stuck: ${slice.id}`,
     "",

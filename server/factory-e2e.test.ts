@@ -271,30 +271,34 @@ test("while a full run holds the site, a test seat waits", async () => {
   assert.match((result as { why: string }).why, /full browser suite run \(s9@abc\) is using the preview site/);
 });
 
-test("the nightly run starts once after its time on the mission repo, and reports new failures to the manager", async () => {
-  const { root } = factory({ mission: `${MISSION}\ne2e_nightly: 02:00` });
+test("the scheduled full run starts on weekly slot or merge queue and opens one new-failure slice", async () => {
+  const { root } = factory({ mission: `${MISSION}\ne2e_full_weekly: Sun 23:00\ne2e_full_tz: America/Chicago\ne2e_merge_full_every: 5` });
   const repo = join(root, "main-checkout");
   mkdirSync(repo, { recursive: true });
-  put(join(factoryDir(root), "missions", "m1", "e2e-nightly.json"), JSON.stringify({ date: "2026-12-02", state: "done", failing: [] }));
+  put(join(factoryDir(root), "missions", "m1", "e2e-nightly.json"), JSON.stringify({ state: "done", failing: [] }));
   const fake = fakeE2e();
   const said: string[] = [];
-  const at = (h: number) => ({ e2e: fake.e2e, steer: async (line: string) => void said.push(line), now: () => new Date(2026, 11, 4, h, 30).getTime() });
+  // Saturday evening CST — not due
+  const sat = new Date("2026-12-06T04:00:00.000Z");
+  await nightlySuite(root, "m1", repo, { e2e: fake.e2e, steer: async (line: string) => void said.push(line), now: () => sat.getTime() });
+  assert.equal(fake.runs.length, 0);
 
-  await nightlySuite(root, "m1", repo, at(1));
-  assert.equal(fake.runs.length, 0, "not before 02:00");
-  await nightlySuite(root, "m1", repo, at(2));
+  // Sunday 11:30 PM CST on 2026-12-06 (2026-12-07T05:30:00Z)
+  const sun = new Date("2026-12-07T05:30:00.000Z");
+  await nightlySuite(root, "m1", repo, { e2e: fake.e2e, steer: async (line: string) => void said.push(line), now: () => sun.getTime() });
   assert.equal(fake.runs.length, 1);
   assert.equal(fake.runs[0]!.cwd, join(repo, "quickpress-builder"));
-  await nightlySuite(root, "m1", repo, at(3));
-  assert.equal(fake.runs.length, 1, "once a night");
+  assert.ok(fake.runs[0]!.env?.E2E_FULL_REPORT);
 
+  const nightlyPath = join(factoryDir(root), "missions", "m1", "e2e-nightly.json");
+  const running = JSON.parse(readFileSync(nightlyPath, "utf8")) as { log: string; report: string };
   fake.finish(LOG_FAILED, 1);
-  await nightlySuite(root, "m1", repo, at(4));
-  assert.match(said[0]!, /Nightly full browser suite on main \(main0000\): 1 failed, 1 passed\. New since last night: e2e\/quick-builder\.inspector/);
-  const saved = JSON.parse(readFileSync(join(factoryDir(root), "missions", "m1", "e2e-nightly.json"), "utf8")) as { failing: string[] };
+  writeFileSync(running.report, JSON.stringify({ failing: [STICKY], new: [STICKY], flaky: [] }), "utf8");
+  await nightlySuite(root, "m1", repo, { e2e: fake.e2e, steer: async (line: string) => void said.push(line), now: () => sun.getTime() + 60_000 });
+  assert.match(said[0]!, /Scheduled full suite on main/);
+  assert.match(said[0]!, /quickpress-e2e-full-new-failures/);
+  const saved = JSON.parse(readFileSync(nightlyPath, "utf8")) as { failing: string[] };
   assert.deepEqual(saved.failing, [STICKY]);
-  await nightlySuite(root, "m1", repo, at(5));
-  assert.equal(fake.runs.length, 1, "no second run the same night");
 });
 
 test("seat lines tier the browser tests: builder runs its own test, QA its area, the full suite waits for ship", () => {

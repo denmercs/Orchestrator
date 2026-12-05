@@ -21,10 +21,18 @@ import { launchStep, nudgePrompt } from "./story-steps";
 import { budgetMoney } from "../shared/stats-strip";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from "../shared/round-nudge";
 import { maybeRoundNudge } from "./round-nudge";
-import { isReaScout, quickpressReaReviewGate, quickpressSeatLines, reaScoutGuard, reaScoutPackProblems } from "./quickpress-rea-factory";
+import {
+  filterQuickpressTestFailures,
+  isReaScout,
+  quickpressReaReviewGate,
+  quickpressSeatLines,
+  reaScoutGuard,
+  reaScoutPackProblems,
+} from "./quickpress-rea-factory";
 import { setupGate } from "./factory-preflight";
 import { defaultE2ePorts, e2eBusyFor, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
 import { buildGateProblems } from "./factory-build-gate";
+import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { failsOnBaseGate, noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
 
 const execFileAsync = promisify(execFile);
@@ -105,7 +113,8 @@ export async function finishBuildSeat(
   if (state.phase !== "build" || !state.worktree || !existsSync(state.worktree)) return null;
   if (!buildDoneSignal(slice, session)) return null;
 
-  const worktreeState = readText(join(state.worktree, ".harness", "state.md"));
+  const harnessFile = sliceHarnessPath(root, slice);
+  const worktreeState = readText(harnessFile);
   const subject = commitSubject(worktreeState, ctx.title);
   await (ports.commit ?? commitStory)(state.worktree, subject);
   let head = "";
@@ -132,7 +141,7 @@ export async function finishBuildSeat(
     const marker = readMarker(worktreeState).marker;
     // Also clears last round's test verdict, so QA's new one is the only one read.
     if (marker !== MARKERS.implementDone) {
-      writeFileSync(join(state.worktree, ".harness", "state.md"), writeMarker(worktreeState, MARKERS.implementDone), "utf8");
+      writeFileSync(harnessFile, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
     }
   }
   if (scout) {
@@ -244,6 +253,11 @@ export function logStall(root: string, slice: FactorySlice, line: string) {
 }
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+
+function sliceHarnessPath(root: string, slice: FactorySlice): string {
+  const fields = frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")));
+  return sliceHarnessStateFile(slice.state.worktree, slice.id, fields);
+}
 
 // The QA seat's verdicts. Local to the factory: the loop never reads them, so `MARKERS` doesn't list them.
 export const TEST_DONE = "test-done";
@@ -542,7 +556,8 @@ export async function leaveBuild(
   if (session?.status === "running" || session?.status === "initializing") return null;
   const advanced = await finishBuildSeat(root, slice, ports, ctx, session);
   if (advanced) return advanced;
-  const worktreeState = readText(join(state.worktree, ".harness", "state.md"));
+  const harnessFile = sliceHarnessPath(root, slice);
+  const worktreeState = readText(harnessFile);
   const { marker } = readMarker(worktreeState);
   // The factory has no `subagentCycles` setting, so it acts as if it were on: round 1 is one parent for the open cycles.
   if (step !== "implement" && (marker === MARKERS.planDone || marker === MARKERS.diagnoseDone)) return launch("implement", 1, implementStart(worktreeState, 1, true));
@@ -629,7 +644,8 @@ export async function leaveTest(
   if (!ports.steps || !state.agent || !state.story || !existsSync(state.story) || !state.worktree) return null;
   const session = (await ports.agents.ref(state.agent).refresh())?.agent;
   if (session?.status === "running" || session?.status === "initializing") return null;
-  const worktreeState = readText(join(state.worktree, ".harness", "state.md"));
+  const harnessFile = sliceHarnessPath(root, slice);
+  const worktreeState = readText(harnessFile);
   const { marker } = readMarker(worktreeState);
   const scout = isReaScout(root, slice);
   if (marker === TEST_DONE) {
@@ -644,6 +660,7 @@ export async function leaveTest(
     }
     if (!packProblems.length) {
       writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null });
+      writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { verdict: TEST_DONE });
       return { kind: "advanced", slice: id, phase: "review" };
     }
     const detail = ["Evidence pack check (before review):", ...packProblems.map((reason) => `- ${reason}`)].join("\n");
@@ -652,14 +669,22 @@ export async function leaveTest(
   }
   if (marker !== TEST_FAILED) return null;
   // Back to build as the next Implement round, told what failed. `fix` stays the CI step's.
-  const failing = statusSection(worktreeState).split("\n").map((line) => line.trim()).filter(Boolean).slice(1).join("\n");
+  let failing = statusSection(worktreeState).split("\n").map((line) => line.trim()).filter(Boolean).slice(1).join("\n");
+  const filtered = filterQuickpressTestFailures(root, slice, failing);
+  if (filtered.setupOnly) {
+    writeFileSync(harnessFile, writeMarker(worktreeState, TEST_DONE), "utf8");
+    writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null });
+    writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { verdict: TEST_DONE });
+    return { kind: "advanced", slice: id, phase: "review" };
+  }
+  failing = filtered.failing;
   const round = (Number(frontmatter(readText(state.story)).round) || 1) + 1;
   const detail = failing || "(the QA seat gave no detail; see `proof.md`)";
   // Every failing check fails on the base branch too: the environment or an existing test, not this story. Held, no round
   // spent, and the verdict is cleared so a retry runs QA again.
   const onBase = await failsOnBaseGate(root, slice, ports, failing);
   if (onBase) {
-    writeFileSync(join(state.worktree, ".harness", "state.md"), writeMarker(worktreeState, MARKERS.implementDone), "utf8");
+    writeFileSync(harnessFile, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
     return onBase;
   }
   noteFailedRound(root, slice, "test", detail);
@@ -696,7 +721,8 @@ export async function leaveReview(
 
   const session = state.agent ? (await ports.agents.ref(state.agent).refresh())?.agent : undefined;
   if (session?.status === "running" || session?.status === "initializing") return null;
-  const worktreeState = readText(join(state.worktree, ".harness", "state.md"));
+  const harnessFile = sliceHarnessPath(root, slice);
+  const worktreeState = readText(harnessFile);
   const { marker } = readMarker(worktreeState);
   if (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed) {
     const gone = await confirmDead(ports.agents, state.agent, session);
@@ -750,7 +776,7 @@ export async function leaveShip(
   const { id, mission, state } = slice;
   if (!ports.steps || !state.story || !existsSync(state.story) || !state.worktree || !existsSync(state.worktree)) return null;
   const meta = frontmatter(readText(state.story));
-  const stateFile = join(state.worktree, ".harness", "state.md");
+  const stateFile = sliceHarnessPath(root, slice);
   const worktreeState = readText(stateFile);
   const { marker } = readMarker(worktreeState);
 
