@@ -23,7 +23,7 @@ import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from 
 import { maybeRoundNudge } from "./round-nudge";
 import { isReaScout, quickpressReaReviewGate, quickpressSeatLines, reaScoutGuard, reaScoutPackProblems } from "./quickpress-rea-factory";
 import { setupGate } from "./factory-preflight";
-import { defaultE2ePorts, e2eBusyFor, missionE2e, shipSuite } from "./factory-e2e";
+import { defaultE2ePorts, e2eBusyFor, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
 import { buildGateProblems } from "./factory-build-gate";
 import { failsOnBaseGate, noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
 
@@ -835,6 +835,8 @@ export async function leaveShip(
   }
   if (action.kind === "closed") return block(root, slice, ports, `PR #${pr.number} was closed without merging.`);
   if (action.kind === "merged") {
+    const e2e = missionE2e(root, mission);
+    if (e2e?.mergeFullEvery) noteMergeForFullSuite(root, mission, e2e.mergeFullEvery);
     writeSliceState(root, mission, id, { ready: "ci" });
     return { kind: "waiting", slice: id, why: `PR #${pr.number} is merged` };
   }

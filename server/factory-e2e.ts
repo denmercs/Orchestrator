@@ -11,11 +11,15 @@ import { gh } from "./pr-checks";
 
 // The full browser (e2e) suite, run by the plugin as a plain background command: no agent waits on it and no usage is spent.
 // Opt-in per mission, in mission.md:
-//   e2e_full: npx playwright test        the full-suite command
+//   e2e_ship: node scripts/run-e2e-ship-gate.mjs --watchdog   per-PR gate (smoke + story); posts e2e-local
+//   e2e_full: node scripts/run-e2e-full.mjs                 full suite (nightly + every N merges); not per PR
+//   e2e_full: npx playwright test        legacy: same command for ship and full when e2e_ship is omitted
 //   e2e_cwd: quickpress-builder          where it runs, relative to the checkout (default: the checkout)
 //   e2e_before: yarn build:builder       optional, run first at the checkout root (build, mount the preview site)
 //   e2e_status: e2e-local                the GitHub commit status it posts (default e2e-local)
 //   e2e_timeout_minutes: 90              a run older than this is treated as dead
+//   e2e_watchdog_idle_minutes: 10         ship gate idle kill (passed as E2E_WATCHDOG_IDLE_MS)
+//   e2e_merge_full_every: 3               run e2e_full on main after this many merges
 //   e2e_nightly: 02:00                   optional: run the suite on the mission repo's checkout once a night after this time
 //
 // At ship the PR opens as a draft and the suite starts on its head commit while GitHub CI runs. The result is posted as a
@@ -24,9 +28,19 @@ import { gh } from "./pr-checks";
 // story's regression: with only those failing, the status passes and says so. All browser tests share the preview site and
 // its post, so one full run at a time per mission (`e2e.lock`), and no QA seat starts while it runs.
 
-export type E2eConfig = { command: string; cwd: string; before: string; context: string; timeoutMs: number; nightly: string };
+export type E2eConfig = {
+  command: string;
+  shipCommand: string;
+  cwd: string;
+  before: string;
+  context: string;
+  timeoutMs: number;
+  nightly: string;
+  watchdogIdleMs: number;
+  mergeFullEvery: number;
+};
 export type E2eSummary = { passed: number; failed: number; flaky: number; skipped: number; failing: string[] };
-export type E2eRun = { cwd: string; command: string; beforeCwd: string; before: string; log: string; exit: string };
+export type E2eRun = { cwd: string; command: string; beforeCwd: string; before: string; log: string; exit: string; env?: Record<string, string> };
 export type E2ePorts = {
   start(run: E2eRun): number;
   alive(pid: number): boolean;
@@ -40,17 +54,83 @@ const missionFile = (root: string, mission: string) => join(factoryDir(root), "m
 
 export function missionE2e(root: string, mission: string): E2eConfig | null {
   const meta = frontmatter(readText(missionFile(root, mission)));
-  const command = (meta.e2e_full ?? "").trim();
-  if (!command || command === "off") return null;
+  const fullSuite = (meta.e2e_full_suite ?? meta.e2e_full ?? "").trim();
+  const full = (meta.e2e_full ?? "").trim();
+  const ship = (meta.e2e_ship ?? full).trim();
+  if ((!full && !ship && !fullSuite) || [full, ship, fullSuite].every((c) => c === "off")) return null;
   const minutes = Number(meta.e2e_timeout_minutes);
+  const idleMin = Number(meta.e2e_watchdog_idle_minutes);
+  const mergeEvery = Number(meta.e2e_merge_full_every);
   return {
-    command,
+    command: fullSuite || full || ship,
+    shipCommand: ship || full,
     cwd: (meta.e2e_cwd ?? "").trim(),
     before: (meta.e2e_before ?? "").trim(),
     context: (meta.e2e_status ?? "").trim() || "e2e-local",
     timeoutMs: (Number.isFinite(minutes) && minutes > 0 ? minutes : 90) * 60_000,
     nightly: /^\d{1,2}:\d{2}$/.test((meta.e2e_nightly ?? "").trim()) ? meta.e2e_nightly!.trim() : "",
+    watchdogIdleMs: (Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 10) * 60_000,
+    mergeFullEvery: Number.isFinite(mergeEvery) && mergeEvery > 0 ? mergeEvery : 0,
   };
+}
+
+const scheduleFile = (root: string, mission: string) => join(factoryDir(root), "missions", mission, "e2e-full-schedule.json");
+
+type FullSchedule = { merges_since_full?: number; pending_full?: boolean };
+
+export function readFullSchedule(root: string, mission: string): FullSchedule {
+  try {
+    return JSON.parse(readText(scheduleFile(root, mission))) as FullSchedule;
+  } catch {
+    return {};
+  }
+}
+
+/** After a story merges, bump counter; when it hits e2e_merge_full_every, queue a full run on main. */
+export function noteMergeForFullSuite(root: string, mission: string, every: number): void {
+  if (every <= 0) return;
+  const file = scheduleFile(root, mission);
+  const prev = readFullSchedule(root, mission);
+  const merges = (Number(prev.merges_since_full) || 0) + 1;
+  const pending = merges >= every;
+  writeFileSync(file, JSON.stringify({ merges_since_full: pending ? 0 : merges, pending_full: pending || prev.pending_full }, null, 2), "utf8");
+}
+
+export function shipE2eEnv(sliceFields: Record<string, string>, config: E2eConfig, log: string): Record<string, string> {
+  const env: Record<string, string> = {
+    E2E_WATCHDOG_IDLE_MS: String(config.watchdogIdleMs),
+    E2E_SHIP_LOG: log,
+  };
+  const story = (sliceFields.e2e_story_specs ?? "").trim();
+  if (story) env.E2E_STORY_SPECS = story;
+  return env;
+}
+
+function shipCommand(config: E2eConfig, sliceFields: Record<string, string>): string {
+  const base = config.shipCommand;
+  const story = (sliceFields.e2e_story_specs ?? "").trim();
+  if (!story) return base;
+  const flags = story
+    .split(/[;,]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((spec) => `--story ${spec}`)
+    .join(" ");
+  return flags ? `${base} ${flags}` : base;
+}
+
+function writeShipStoryList(worktree: string, cwd: string, story: string) {
+  const specs = story
+    .split(/[;,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const file = join(worktree, cwd, "e2e", ".ship-story.list");
+  if (!specs.length) {
+    rmSync(file, { force: true });
+    return;
+  }
+  mkdirSync(join(worktree, cwd, "e2e"), { recursive: true });
+  writeFileSync(file, `${specs.join("\n")}\n`, "utf8");
 }
 
 // Playwright's list reporter summary: the counts, and the failing tests as `file › title` (line and column dropped, so the
@@ -81,7 +161,8 @@ export const normalizeTest = (test: string) => test.replace(/\\/g, "/").replace(
 const RUNNER = `const { spawnSync } = require("node:child_process"); const fs = require("node:fs");
 const run = JSON.parse(process.argv[1]);
 const out = fs.openSync(run.log, "a");
-const step = (cmd, cwd) => spawnSync(cmd, { cwd, shell: true, stdio: ["ignore", out, out], windowsHide: true }).status;
+const baseEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1", CI: "", E2E_HEADLESS: "true", ...(run.env || {}) };
+const step = (cmd, cwd) => spawnSync(cmd, { cwd, shell: true, stdio: ["ignore", out, out], windowsHide: true, env: baseEnv }).status;
 let code = run.before ? step(run.before, run.beforeCwd) : 0;
 if (code === 0) code = step(run.command, run.cwd);
 fs.writeFileSync(run.exit, String(code === null ? 1 : code));`;
@@ -179,6 +260,16 @@ export async function shipSuite(root: string, slice: FactorySlice, ports: Ports,
     if (fields.e2e_state === "passed" || fields.e2e_state === "failed") {
       return { state: fields.e2e_state, why: fields.e2e_summary ?? "", report: readText(join(dir, "logs", `e2e-${short(pr.headSha)}-failing.txt`)) };
     }
+    if (fields.e2e_state === "failed-hang") {
+      const hangReruns = Number(fields.e2e_hang_reruns) || 0;
+      if (hangReruns < 1) {
+        dropLock(root, slice.mission, owner);
+        writeFrontmatter(stateFile, { e2e_hang_reruns: "1", e2e_state: null, e2e_pid: null, e2e_summary: null });
+      } else {
+        const why = fields.e2e_summary ?? "ship e2e hung twice (watchdog)";
+        return { state: "failed", why, report: why };
+      }
+    }
     const log = join(dir, "logs", fields.e2e_log || `e2e-${short(pr.headSha)}.log`);
     if (existsSync(`${log}.exit`)) {
       dropLock(root, slice.mission, owner);
@@ -188,6 +279,11 @@ export async function shipSuite(root: string, slice: FactorySlice, ports: Ports,
     const dead = !e2e.alive(Number(fields.e2e_pid)) || !Number.isFinite(started) || now.getTime() - started > config.timeoutMs;
     if (!dead) return { state: "running", why: `the full suite is running on ${short(pr.headSha)}` };
     dropLock(root, slice.mission, owner);
+    const hangExit = existsSync(`${log}.exit`) && readText(`${log}.exit`).trim() === "124";
+    if (hangExit) {
+      writeFrontmatter(stateFile, { e2e_state: "failed-hang", e2e_summary: "watchdog hang (exit 124); harness setup, not a fix round", e2e_pid: null });
+      return { state: "waiting", why: "ship e2e hung (watchdog); one restart if allowed" };
+    }
     // Rerun a dead run, twice at most; then it fails and the manager hears.
     const reruns = Number(fields.e2e_reruns) || 0;
     if (reruns >= 2) {
@@ -214,12 +310,22 @@ export async function shipSuite(root: string, slice: FactorySlice, ports: Ports,
   mkdirSync(join(dir, "logs"), { recursive: true });
   const log = join(dir, "logs", logName);
   rmSync(`${log}.exit`, { force: true });
-  writeFileSync(log, `full suite on ${pr.headSha}, ${now.toISOString()}\n`, "utf8");
-  const pid = e2e.start({ cwd, command: config.command, beforeCwd: worktree, before: config.before, log, exit: `${log}.exit` });
+  writeFileSync(log, `ship e2e gate on ${pr.headSha}, ${now.toISOString()}\n`, "utf8");
+  writeShipStoryList(worktree, config.cwd || "", (fields.e2e_story_specs ?? "").trim());
+  const command = shipCommand(config, fields);
+  const pid = e2e.start({
+    cwd,
+    command,
+    beforeCwd: worktree,
+    before: config.before,
+    log,
+    exit: `${log}.exit`,
+    env: shipE2eEnv(fields, config, log),
+  });
   takeLock(root, slice.mission, owner, pid, now);
   writeFrontmatter(stateFile, { e2e_sha: pr.headSha, e2e_state: "running", e2e_pid: String(pid), e2e_started: now.toISOString(), e2e_log: logName });
-  await e2e.postStatus(worktree, pr.headSha, "pending", config.context, "full browser suite running locally").catch(() => undefined);
-  return { state: "running", why: `the full suite started on ${short(pr.headSha)}` };
+  await e2e.postStatus(worktree, pr.headSha, "pending", config.context, "ship smoke+story e2e running locally").catch(() => undefined);
+  return { state: "running", why: `the ship e2e gate started on ${short(pr.headSha)}` };
 }
 
 async function finishShipSuite(
@@ -233,6 +339,12 @@ async function finishShipSuite(
 ): Promise<ShipSuite> {
   const dir = sliceDir(root, slice.mission, slice.id);
   const code = readText(`${log}.exit`).trim();
+  if (code === "124") {
+    const why = "watchdog: no new test output (hang); not a story fix round";
+    writeFrontmatter(join(dir, "state.md"), { e2e_state: "failed-hang", e2e_summary: why, e2e_pid: null });
+    await e2e.postStatus(worktree, pr.headSha, "error", config.context, why).catch(() => undefined);
+    return { state: "waiting", why: `${why}; restarting once` };
+  }
   const summary = parseE2eLog(readText(log));
   const known = knownMainFailures(root, slice.mission);
   const fresh = summary.failing.filter((test) => !known.has(test));
@@ -297,8 +409,11 @@ export async function nightlySuite(root: string, mission: string, repo: string, 
   }
 
   const [hour, minute] = config.nightly.split(":").map(Number);
-  const due = now.getHours() * 60 + now.getMinutes() >= hour! * 60 + minute!;
-  if (!due || nightly.date === today || suiteRunning(root, mission, e2e)) return null;
+  const schedule = readFullSchedule(root, mission);
+  const dueTime = now.getHours() * 60 + now.getMinutes() >= hour! * 60 + minute!;
+  const dueMerge = Boolean(schedule.pending_full);
+  if (suiteRunning(root, mission, e2e)) return null;
+  if (!dueMerge && (!dueTime || nightly.date === today)) return null;
   mkdirSync(dir, { recursive: true });
   const log = join(dir, `e2e-nightly-${today}.log`);
   rmSync(`${log}.exit`, { force: true });
@@ -307,6 +422,9 @@ export async function nightlySuite(root: string, mission: string, repo: string, 
   const pid = e2e.start({ cwd: config.cwd ? join(repo, config.cwd) : repo, command: config.command, beforeCwd: repo, before: config.before, log, exit: `${log}.exit` });
   takeLock(root, mission, owner, pid, now);
   writeFileSync(file, JSON.stringify({ ...nightly, date: today, state: "running", pid, started: now.toISOString(), log, sha }, null, 2), "utf8");
+  if (dueMerge) {
+    writeFileSync(scheduleFile(root, mission), JSON.stringify({ merges_since_full: 0, pending_full: false }, null, 2), "utf8");
+  }
   return null;
 }
 
