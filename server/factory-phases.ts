@@ -14,7 +14,7 @@ import { APPROVE_MESSAGE } from "./gate-actions";
 import { storyCost } from "./context-telemetry";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { storyCap, type ReadCost } from "./initiative-loop";
-import { failureReport, prStatus } from "./pr-checks";
+import { type PrStatus, failureReport, prStatus } from "./pr-checks";
 import { repoMaxFixes, repoPipelineConfig } from "./repo-pipeline";
 import { commitStory, failureText, openStoryPr, pushStoryFix } from "./story-git";
 import { launchStep, nudgePrompt } from "./story-steps";
@@ -745,6 +745,7 @@ export async function leaveShip(
   slice: FactorySlice,
   ports: TickPaseo,
   ctx: Parameters<typeof launchStep>[0]["ctx"],
+  knownPr: PrStatus | null | undefined = undefined,
 ): Promise<TickResult | null> {
   const { id, mission, state } = slice;
   if (!ports.steps || !state.story || !existsSync(state.story) || !state.worktree || !existsSync(state.worktree)) return null;
@@ -797,7 +798,7 @@ export async function leaveShip(
     writeSliceState(root, mission, id, { seat: null, agent: null });
   }
 
-  const pr = await (ports.prStatus ?? prStatus)(cwd, state.pr);
+  const pr = knownPr ?? (await (ports.prStatus ?? prStatus)(cwd, state.pr));
   if (!pr) return { kind: "waiting", slice: id, why: `PR #${state.pr} can't be read` };
   // The local full browser suite runs on the PR head alongside GitHub CI and posts its result as a commit status, which the
   // CI watch below reads like any check.
@@ -816,8 +817,10 @@ export async function leaveShip(
   // A PR that can't merge as it stands is the manager's to sort out: no Fix agent, no "ready" report.
   if (pr.conflicting && pr.state !== "merged" && pr.state !== "closed") {
     const why = `PR #${pr.number} conflicts with its base and needs the branch updated`;
-    await toHuman(ports)?.(`Slice ${id}: ${why}. PR ${pr.url} needs you.`, mission);
-    writeSliceState(root, mission, id, { ready: "ci" });
+    if (state.ready !== "ci") {
+      await toHuman(ports)?.(`Slice ${id}: ${why}. PR ${pr.url} needs you.`, mission);
+      writeSliceState(root, mission, id, { ready: "ci" });
+    }
     return { kind: "waiting", slice: id, why };
   }
   // A Fix agent that died mid-step starts again on the same head, not as a new attempt.
@@ -836,8 +839,10 @@ export async function leaveShip(
     return { kind: "waiting", slice: id, why: `PR #${pr.number} is merged` };
   }
   if (action.kind === "skip" || action.kind === "give-up") {
-    await toHuman(ports)?.(`Slice ${id}: ${action.reason}. PR ${pr.url} needs you.`, mission);
-    writeSliceState(root, mission, id, { ready: "ci" });
+    if (state.ready !== "ci") {
+      await toHuman(ports)?.(`Slice ${id}: ${action.reason}. PR ${pr.url} needs you.`, mission);
+      writeSliceState(root, mission, id, { ready: "ci" });
+    }
     return { kind: "waiting", slice: id, why: action.reason };
   }
   if (action.kind === "wait" && action.ci === "green") {
@@ -849,13 +854,17 @@ export async function leaveShip(
       return { kind: "waiting", slice: id, why: `the full suite failed: ${suite.why}` };
     }
     if (suite.state === "passed") {
-      await (ports.e2e ?? defaultE2ePorts).markReady(cwd, String(pr.number)).catch(() => undefined);
-      await toHuman(ports)?.(`Slice ${id} is ready for you: PR ${pr.url} is open, CI is green and the full browser suite passed locally (${suite.why}). It is not merged.`, mission);
-      writeSliceState(root, mission, id, { ready: "ci" });
+      if (state.ready !== "ci") {
+        await (ports.e2e ?? defaultE2ePorts).markReady(cwd, String(pr.number)).catch(() => undefined);
+        await toHuman(ports)?.(`Slice ${id} is ready for you: PR ${pr.url} is open, CI is green and the full browser suite passed locally (${suite.why}). It is not merged.`, mission);
+        writeSliceState(root, mission, id, { ready: "ci" });
+      }
       return { kind: "waiting", slice: id, why: "CI and the full suite are green and the PR awaits a merge" };
     }
-    await toHuman(ports)?.(`Slice ${id} is ready for you: PR ${pr.url} is open and CI is green. It is not merged.`, mission);
-    writeSliceState(root, mission, id, { ready: "ci" });
+    if (state.ready !== "ci") {
+      await toHuman(ports)?.(`Slice ${id} is ready for you: PR ${pr.url} is open and CI is green. It is not merged.`, mission);
+      writeSliceState(root, mission, id, { ready: "ci" });
+    }
     return { kind: "waiting", slice: id, why: "CI is green and the PR awaits a merge" };
   }
   return { kind: "waiting", slice: id, why: `CI is ${action.kind === "wait" ? action.ci : "unknown"}` };

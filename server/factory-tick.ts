@@ -372,13 +372,12 @@ async function seatConfigs(
 async function pass(root: string, ports: TickPaseo): Promise<TickResult> {
   const results: TickResult[] = [];
   const failures: unknown[] = [];
-  for (const note of [noteHeld, noteMerged]) {
-    try {
-      await note(root, ports);
-    } catch (error) {
-      failures.push(error);
-    }
+  try {
+    await noteHeld(root, ports);
+  } catch (error) {
+    failures.push(error);
   }
+  await noteMerged(root, ports, results);
   try {
     await closeSlices(root, ports);
   } catch (error) {
@@ -442,25 +441,30 @@ async function noteHeld(root: string, ports: TickPaseo) {
 // the manager hears once, which also takes the slice out of the watch. Open changes nothing; closed unmerged blocks the slice.
 // A slice whose worktree is gone (removed after the merge, or archived) is read from the repo root, which `gh pr view` needs
 // only for the repo. Each slice has its own try: one slice's failure warns and is tried again next pass, and the others still run.
-async function noteMerged(root: string, ports: TickPaseo) {
+async function noteMerged(root: string, ports: TickPaseo, results: TickResult[] = []) {
   for (const slice of mergeWatch(readFactory(root))) {
     try {
-      await noteMergedSlice(root, slice, ports);
+      const { state } = slice;
+      const cwd = state.worktree && existsSync(state.worktree) ? state.worktree : sliceRepoFolder(root, slice);
+      const pr = await (ports.prStatus ?? prStatus)(cwd, state.pr);
+      const merged = await noteMergedSlice(root, slice, ports, cwd, pr);
+      if (merged) continue;
+      if (!slice.state.worktree || !existsSync(slice.state.worktree)) continue;
+      const watched = await leaveShip(root, slice, ports, buildContext(slice), pr);
+      if (watched) results.push(watched);
     } catch (error) {
       console.warn(`Slice ${slice.id}: could not check its merge: ${String(error)}`);
     }
   }
 }
 
-async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPaseo) {
+async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPaseo, cwd: string, pr: PrStatus | null): Promise<boolean> {
   const { id, mission, state } = slice;
-  const cwd = state.worktree && existsSync(state.worktree) ? state.worktree : sliceRepoFolder(root, slice);
-  const pr = await (ports.prStatus ?? prStatus)(cwd, state.pr);
   if (pr?.state === "closed") {
     await block(root, slice, ports, `PR #${pr.number} was closed without merging.`);
-    return;
+    return true;
   }
-  if (pr?.state !== "merged") return;
+  if (pr?.state !== "merged") return false;
   const key = sliceTicket(slice);
   let closed = false;
   if (key && ports.closeTicket && (await ports.closeOnMerge?.(cwd))) {
@@ -468,7 +472,7 @@ async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPas
     const result = await ports.closeTicket(key).catch((error: unknown) => ({ ok: false, error: String(error) }));
     if (!result.ok) {
       console.warn(`Slice ${id}: could not close ${key}: ${result.error}`);
-      return;
+      return true;
     }
     closed = true;
   }
@@ -479,6 +483,7 @@ async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPas
   await Promise.resolve()
     .then(() => toHuman(ports)?.(`Slice ${id} merged: PR ${pr.url} is on the base branch.${closed ? ` ${key} closed.` : ""}`, mission))
     .catch(() => undefined);
+  return true;
 }
 
 const SEAT_STEPS: Record<string, string> = { design: "Design", qa: "Test" };
