@@ -625,6 +625,17 @@ async function scoutBackToBuild(root: string, slice: FactorySlice, ports: TickPa
   writeFileSync(join(sliceDir(root, mission, id), FIX_LIST), `${list}\n`, "utf8");
   writeSliceState(root, mission, id, { phase: "build", seat: null, agent: null, idle_since: null, build_nudged: false });
   if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { step: "rea-scout", status: "rea-scouting", agent: null, failing: JSON.stringify(list) });
+  if (state.worktree && existsSync(state.worktree)) {
+    const harnessFile = sliceHarnessPath(root, slice);
+    if (existsSync(harnessFile)) {
+      const worktreeState = readText(harnessFile);
+      const { marker } = readMarker(worktreeState);
+      if (marker === TEST_DONE || marker === TEST_FAILED) {
+        writeFileSync(harnessFile, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
+      }
+    }
+  }
+  writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null });
   const stuck = await roundCapGate(root, slice, ports);
   if (stuck) return stuck;
   return { kind: "advanced", slice: id, phase: "build" };
@@ -634,6 +645,23 @@ async function scoutBackToBuild(root: string, slice: FactorySlice, ports: TickPa
 // `## Status` (the same place the loop steps write theirs): `test-done`, or `test-failed` with the failing checks on the
 // lines after it. A verdict moves the slice only once the seat's turn has ended. Null while there is no verdict, the seat
 // is mid-turn, or this handle can't launch steps: the pass falls through to seat supervision (which starts a QA seat).
+// A QA verdict still recorded in the harness after the branch moved to a new commit (no QA at that HEAD).
+async function staleTestVerdict(root: string, slice: FactorySlice, harnessFile: string, worktreeState: string): Promise<boolean> {
+  const { mission, id, state } = slice;
+  if (!state.worktree) return false;
+  let head = "";
+  try {
+    head = await headSha(state.worktree);
+  } catch {
+    return false;
+  }
+  const atTest = (frontmatter(readText(join(sliceDir(root, mission, id), "state.md"))).head || "").trim();
+  if (!head || !atTest || head === atTest) return false;
+  writeFileSync(harnessFile, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
+  writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null });
+  return true;
+}
+
 export async function leaveTest(
   root: string,
   slice: FactorySlice,
@@ -641,13 +669,18 @@ export async function leaveTest(
   ctx: Parameters<typeof launchStep>[0]["ctx"],
 ): Promise<TickResult | null> {
   const { id, mission, state } = slice;
-  if (!ports.steps || !state.agent || !state.story || !existsSync(state.story) || !state.worktree) return null;
-  const session = (await ports.agents.ref(state.agent).refresh())?.agent;
-  if (session?.status === "running" || session?.status === "initializing") return null;
+  if (!ports.steps || !state.story || !existsSync(state.story) || !state.worktree) return null;
+  if (state.agent) {
+    const session = (await ports.agents.ref(state.agent).refresh())?.agent;
+    if (session?.status === "running" || session?.status === "initializing") return null;
+  }
   const harnessFile = sliceHarnessPath(root, slice);
   const worktreeState = readText(harnessFile);
   const { marker } = readMarker(worktreeState);
   const scout = isReaScout(root, slice);
+  if (marker === TEST_DONE || marker === TEST_FAILED) {
+    if (await staleTestVerdict(root, slice, harnessFile, worktreeState)) return null;
+  }
   if (marker === TEST_DONE) {
     if (!slice.proof) return { kind: "waiting", slice: id, why: "proof.md is empty" };
     // A scout's pack must agree with itself before a review round is spent on it.
@@ -659,8 +692,13 @@ export async function leaveTest(
       packProblems.push(...guard.problems);
     }
     if (!packProblems.length) {
-      writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null });
-      writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { verdict: TEST_DONE });
+      let head = "";
+      try {
+        head = await headSha(state.worktree);
+      } catch {
+      }
+      writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null, ...(head ? { head } : {}) });
+      writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { verdict: TEST_DONE, qa_verdict_head: head || null });
       return { kind: "advanced", slice: id, phase: "review" };
     }
     const detail = ["Evidence pack check (before review):", ...packProblems.map((reason) => `- ${reason}`)].join("\n");
@@ -749,6 +787,25 @@ export async function leaveReview(
     return launch("implement", round + 1);
   }
   if (slice.state.kind === "scout" || slice.state.kind === "scout-fix") {
+    if (isReaScout(root, slice)) {
+      let head = "";
+      try {
+        head = await headSha(state.worktree);
+      } catch {
+      }
+      const fields = frontmatter(readText(join(sliceDir(root, mission, id), "state.md")));
+      const verdictHead = (fields.qa_verdict_head || "").trim();
+      if (head && verdictHead && head !== verdictHead) {
+        const harnessFile = sliceHarnessPath(root, slice);
+        if (existsSync(harnessFile)) {
+          const worktreeState = readText(harnessFile);
+          writeFileSync(harnessFile, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
+        }
+        writeSliceState(root, mission, id, { phase: "test", seat: null, agent: null });
+        writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null });
+        return { kind: "advanced", slice: id, phase: "test" };
+      }
+    }
     // QuickPress REA scouts/audit follow-ups may not go ready: review without a passing evidence pack.
     if (isReaScout(root, slice)) {
       const packHold = await quickpressReaReviewGate(root, slice, ports);

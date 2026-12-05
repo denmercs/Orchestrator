@@ -9,6 +9,7 @@ import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
 import {
   STUCK_HOLD,
+  factorySeatBlocked,
   failureLines,
   failureSignature,
   humanOnlyReason,
@@ -181,6 +182,14 @@ test("the supervisor may retry a stalls hold once; a second stall or any other h
 
   writeFrontmatter(stateFile, { resolve: "retry", run: "on" });
   assert.equal(await stuckHoldGate(root, readSlice(root, dir), ports), null, "the human may still retry");
+});
+
+test("factorySeatBlocked refuses escalated and stuck slices another seat", () => {
+  const { root, dir } = setup({ state: "escalated: human\nhold: stuck" });
+  const slice = { mission: "m1", id: "s1", state: parseSliceState(fields(join(dir, "state.md"))), spec: "", design: "", proof: "" } as FactorySlice;
+  assert.match(factorySeatBlocked(root, slice) ?? "", /escalated to human/);
+  writeFrontmatter(join(dir, "state.md"), { escalated: null });
+  assert.match(factorySeatBlocked(root, slice) ?? "", /held as stuck/);
 });
 
 test("the supervisor may not retry a rounds or needs-human hold", async () => {

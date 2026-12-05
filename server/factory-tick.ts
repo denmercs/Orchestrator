@@ -55,7 +55,7 @@ import { setupGate } from "./factory-preflight";
 import { e2eBusyFor, nightlySuite } from "./factory-e2e";
 import { expandHome } from "./factory-repo";
 import { toHuman } from "./factory-report";
-import { humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
+import { factorySeatBlocked, humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
 import {
   ensureQuickpressWorktreeDeps,
   quickpressNoteQaSpawn,
@@ -601,6 +601,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
     }
   }
 
+  const seatBlocked = factorySeatBlocked(root, slice);
+  if (seatBlocked) return { kind: "waiting", slice: slice.id, why: seatBlocked };
   const qpGate = await quickpressQaSpawnGate(root, slice, seat, ports);
   if (qpGate) return qpGate;
   const qpReaGate = await quickpressReaStartGate(root, slice, seat, ports);

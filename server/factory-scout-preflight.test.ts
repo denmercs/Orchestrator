@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_PHASES } from "../shared/pipeline";
+import { readMarker } from "../shared/story-method";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
 import { type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
@@ -212,6 +213,47 @@ test("a scout whose pack disagrees with itself goes back to its builder with the
   assert.match(created[0]!.prompt, /fixes only what the last round left open/);
   assert.match(created[0]!.prompt, /B1 is marked pass/);
   assert.equal(fields(stateFile).phase, "build");
+});
+
+test("a scout test-done is processed after the QA agent is cleared so the tick does not respawn another Test seat", async () => {
+  const packDir = pack({ contractText: contract({ b1: "pass | default export matches the scaffold" }) });
+  const { root, worktree, dir, stateFile } = factory({
+    phase: "test",
+    state: `evidence: ${packDir}\nbuild_done_seen: 1\nhead: abc111`,
+    proof: "build-done\nQA round.\n",
+    story: "id: s1\nstep: rea-scout",
+  });
+  put(join(worktree, ".harness", "state.md"), "# S\n\n## Status\ntest-done\n");
+  const { paseo, created } = ports();
+  const back = await runFactoryTick(root, paseo);
+  assert.deepEqual(back, { kind: "advanced", slice: "s1", phase: "build" });
+  assert.equal(created.length, 0, "no extra Test seat after a verdict the factory can read");
+  assert.match(readMarker(readFileSync(join(worktree, ".harness", "state.md"), "utf8")).marker ?? "", /implement-done/);
+});
+
+test("a stale test-done at the wrong HEAD waits for QA instead of advancing to review", async () => {
+  const packDir = pack();
+  const { root, worktree, stateFile } = factory({
+    phase: "test",
+    state: `evidence: ${packDir}`,
+    proof: "ok\n",
+    story: "id: s1\nstep: rea-scout",
+  });
+  put(join(worktree, ".harness", "state.md"), "# S\n\n## Status\ntest-done\n");
+  put(join(worktree, "tracked.txt"), "v1\n");
+  spawnSync("git", ["init"], { cwd: worktree });
+  spawnSync("git", ["config", "user.email", "test@test"], { cwd: worktree });
+  spawnSync("git", ["config", "user.name", "test"], { cwd: worktree });
+  spawnSync("git", ["add", "tracked.txt"], { cwd: worktree });
+  spawnSync("git", ["commit", "-m", "one"], { cwd: worktree });
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: worktree }).stdout.toString().trim();
+  writeFrontmatter(stateFile, { head: `${head}0` });
+  const { paseo, created } = ports();
+  const result = await runFactoryTick(root, paseo);
+  assert.equal(result.kind, "restarted");
+  assert.equal(created.length, 1);
+  assert.match(created[0]!.prompt, /You are the qa seat/i);
+  assert.equal(fields(stateFile).phase, "test");
 });
 
 test("a scout's failed review goes back to its builder seat, not to an Implement round", async () => {
