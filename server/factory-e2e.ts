@@ -8,6 +8,7 @@ import { alsoReport } from "./factory-report";
 import type { TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { gh } from "./pr-checks";
+import { applyFullSuiteReport, weeklyFullDue, type FullSuiteReport } from "./factory-e2e-full-schedule";
 
 // The full browser (e2e) suite, run by the plugin as a plain background command: no agent waits on it and no usage is spent.
 // Opt-in per mission, in mission.md:
@@ -19,8 +20,9 @@ import { gh } from "./pr-checks";
 //   e2e_status: e2e-local                the GitHub commit status it posts (default e2e-local)
 //   e2e_timeout_minutes: 90              a run older than this is treated as dead
 //   e2e_watchdog_idle_minutes: 10         ship gate idle kill (passed as E2E_WATCHDOG_IDLE_MS)
-//   e2e_merge_full_every: 3               run e2e_full on main after this many merges
-//   e2e_nightly: 02:00                   optional: run the suite on the mission repo's checkout once a night after this time
+//   e2e_merge_full_every: 5               queue e2e_full_suite on main after this many merges
+//   e2e_full_weekly: Sun 23:00            weekly full suite (with e2e_full_tz, default America/Chicago)
+//   e2e_nightly: 02:00                   legacy daily slot; omitted when using e2e_full_weekly only
 //
 // At ship the PR opens as a draft and the suite starts on its head commit while GitHub CI runs. The result is posted as a
 // commit status, so the CI watch treats it like any check: pending keeps the PR from being green, a failure starts the Fix
@@ -36,6 +38,8 @@ export type E2eConfig = {
   context: string;
   timeoutMs: number;
   nightly: string;
+  fullWeekly: string;
+  fullTz: string;
   watchdogIdleMs: number;
   mergeFullEvery: number;
 };
@@ -69,6 +73,8 @@ export function missionE2e(root: string, mission: string): E2eConfig | null {
     context: (meta.e2e_status ?? "").trim() || "e2e-local",
     timeoutMs: (Number.isFinite(minutes) && minutes > 0 ? minutes : 90) * 60_000,
     nightly: /^\d{1,2}:\d{2}$/.test((meta.e2e_nightly ?? "").trim()) ? meta.e2e_nightly!.trim() : "",
+    fullWeekly: (meta.e2e_full_weekly ?? "").trim(),
+    fullTz: (meta.e2e_full_tz ?? "America/Chicago").trim() || "America/Chicago",
     watchdogIdleMs: (Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 10) * 60_000,
     mergeFullEvery: Number.isFinite(mergeEvery) && mergeEvery > 0 ? mergeEvery : 0,
   };
@@ -368,65 +374,119 @@ async function finishShipSuite(
   return { state: passed ? "passed" : "failed", why, report };
 }
 
-// The nightly full run on the mission repo's checkout (main): once a night after `e2e_nightly`, never while a ship run holds the
-// site. Its failing tests are written to e2e-nightly.json (ship runs treat them as known), and the manager hears once with the
-// tests that are new since the night before, to make follow-up slices.
+// Scheduled full suite on main: every `e2e_merge_full_every` merges and/or `e2e_full_weekly` (e.g. Sun 23:00 CST).
+// No fail-fast in the runner; baseline vs new failures → one fix slice + separate baseline backlog. Story queue is not blocked between runs.
 export async function nightlySuite(root: string, mission: string, repo: string, ports: Ports): Promise<string | null> {
   const config = missionE2e(root, mission);
-  if (!config?.nightly || !repo || !existsSync(repo)) return null;
+  if ((!config?.fullWeekly && !config?.nightly && !config?.mergeFullEvery) || !repo || !existsSync(repo)) return null;
   const e2e = ports.e2e ?? defaultE2ePorts;
   const now = new Date((ports.now ?? Date.now)());
   const file = join(factoryDir(root), "missions", mission, "e2e-nightly.json");
   const dir = join(factoryDir(root), "missions", mission, "logs");
-  type Nightly = { date?: string; state?: string; pid?: number; started?: string; log?: string; sha?: string; failing?: string[]; summary?: string };
-  let nightly: Nightly = {};
+  type RunState = {
+    date?: string;
+    state?: string;
+    pid?: number;
+    started?: string;
+    log?: string;
+    sha?: string;
+    failing?: string[];
+    summary?: string;
+    last_weekly_key?: string;
+    report?: string;
+  };
+  let run: RunState = {};
   try {
-    nightly = JSON.parse(readText(file)) as Nightly;
+    run = JSON.parse(readText(file)) as RunState;
   } catch {}
   const today = localDate(now);
-  const owner = `nightly@${today}`;
+  const owner = `full@${today}`;
 
-  if (nightly.state === "running" && nightly.log) {
-    if (existsSync(`${nightly.log}.exit`)) {
-      dropLock(root, mission, owner);
-      const summary = parseE2eLog(readText(nightly.log));
-      const before = new Set(nightly.failing ?? []);
-      const fresh = summary.failing.filter((test) => !before.has(test));
-      const why = `${summary.failed} failed, ${summary.passed} passed`;
-      writeFileSync(file, JSON.stringify({ ...nightly, state: "done", failing: summary.failing, summary: why }, null, 2), "utf8");
-      const line = summary.failing.length
-        ? `Nightly full browser suite on main (${short(nightly.sha ?? "")}): ${why}.${fresh.length ? ` New since last night: ${fresh.join("; ")}. Make a follow-up slice for each new failure.` : " No new failures since last night."}`
-        : `Nightly full browser suite on main (${short(nightly.sha ?? "")}): all ${summary.passed} passed.`;
-      await ports.steer?.(line, mission);
-      await alsoReport(ports, line, mission);
-      return line;
-    }
-    const started = Date.parse(nightly.started ?? "");
-    if (e2e.alive(Number(nightly.pid)) && Number.isFinite(started) && now.getTime() - started <= config.timeoutMs) return null;
+  const finishRun = async () => {
     dropLock(root, mission, owner);
-    writeFileSync(file, JSON.stringify({ ...nightly, state: "died" }, null, 2), "utf8");
+    const logText = readText(run.log!);
+    const summary = parseE2eLog(logText);
+    let report: FullSuiteReport = { failing: summary.failing };
+    const reportFile = run.report ?? (run.log ? join(run.log.replace(/\.log$/, "-report.json")) : "");
+    if (reportFile && existsSync(reportFile)) {
+      try {
+        report = JSON.parse(readText(reportFile)) as FullSuiteReport;
+      } catch {}
+    }
+    if (!report.failing?.length && summary.failing.length) report = { ...report, failing: summary.failing };
+    const why = `${summary.failed} failed, ${summary.passed} passed`;
+    writeFileSync(file, JSON.stringify({ ...run, state: "done", failing: report.failing ?? summary.failing, summary: why }, null, 2), "utf8");
+    const line = applyFullSuiteReport(root, mission, run.sha ?? "", report, why);
+    await ports.steer?.(line, mission);
+    await alsoReport(ports, line, mission);
+    return line;
+  };
+
+  if (run.state === "running" && run.log) {
+    if (existsSync(`${run.log}.exit`)) return finishRun();
+    const started = Date.parse(run.started ?? "");
+    if (e2e.alive(Number(run.pid)) && Number.isFinite(started) && now.getTime() - started <= config.timeoutMs) return null;
+    dropLock(root, mission, owner);
+    writeFileSync(file, JSON.stringify({ ...run, state: "died" }, null, 2), "utf8");
     return null;
   }
 
-  const [hour, minute] = config.nightly.split(":").map(Number);
   const schedule = readFullSchedule(root, mission);
-  const dueTime = now.getHours() * 60 + now.getMinutes() >= hour! * 60 + minute!;
   const dueMerge = Boolean(schedule.pending_full);
+  let dueWeekly = config.fullWeekly ? weeklyFullDue(config.fullWeekly, config.fullTz, now, run.last_weekly_key) : false;
+  let dueNightly = false;
+  if (!dueMerge && !dueWeekly && config.nightly) {
+    const [hour, minute] = config.nightly.split(":").map(Number);
+    dueNightly = now.getHours() * 60 + now.getMinutes() >= hour! * 60 + minute! && run.date !== today;
+  }
   if (suiteRunning(root, mission, e2e)) return null;
-  if (!dueMerge && (!dueTime || nightly.date === today)) return null;
+  if (!dueMerge && !dueWeekly && !dueNightly) return null;
+
   mkdirSync(dir, { recursive: true });
-  const log = join(dir, `e2e-nightly-${today}.log`);
+  const log = join(dir, `e2e-full-${today}.log`);
+  const reportOut = join(dir, `e2e-full-${today}-report.json`);
   rmSync(`${log}.exit`, { force: true });
-  writeFileSync(log, `nightly full suite, ${now.toISOString()}\n`, "utf8");
+  writeFileSync(log, `scheduled full suite, ${now.toISOString()}\n`, "utf8");
   const sha = await e2e.head(repo).catch(() => "");
-  const pid = e2e.start({ cwd: config.cwd ? join(repo, config.cwd) : repo, command: config.command, beforeCwd: repo, before: config.before, log, exit: `${log}.exit` });
+  const fullCommand = config.command.includes("--watchdog") ? config.command : `${config.command} --watchdog`;
+  const baselinePath = file.replace(/\\/g, "/");
+  const pid = e2e.start({
+    cwd: config.cwd ? join(repo, config.cwd) : repo,
+    command: fullCommand,
+    beforeCwd: repo,
+    before: config.before,
+    log,
+    exit: `${log}.exit`,
+    env: {
+      E2E_WATCHDOG_IDLE_MS: String(config.watchdogIdleMs),
+      E2E_FULL_LOG: log,
+      E2E_FULL_REPORT: reportOut,
+      E2E_FULL_BASELINE: baselinePath,
+    },
+  });
   takeLock(root, mission, owner, pid, now);
-  writeFileSync(file, JSON.stringify({ ...nightly, date: today, state: "running", pid, started: now.toISOString(), log, sha }, null, 2), "utf8");
+  const weekKey = config.fullWeekly ? `${now.getFullYear()}-W${localWeek(now, config.fullTz)}` : undefined;
+  writeFileSync(
+    file,
+    JSON.stringify(
+      { ...run, date: today, state: "running", pid, started: now.toISOString(), log, sha, report: reportOut, last_weekly_key: dueWeekly ? weekKey : run.last_weekly_key },
+      null,
+      2,
+    ),
+    "utf8",
+  );
   if (dueMerge) {
     writeFileSync(scheduleFile(root, mission), JSON.stringify({ merges_since_full: 0, pending_full: false }, null, 2), "utf8");
   }
   return null;
 }
+
+const localWeek = (date: Date, tz: string) => {
+  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  const d = new Date(`${fmt}T12:00:00Z`);
+  const onejan = new Date(d.getUTCFullYear(), 0, 1);
+  return String(Math.ceil(((d.getTime() - onejan.getTime()) / 86400000 + onejan.getUTCDay() + 1) / 7)).padStart(2, "0");
+};
 
 const localDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
