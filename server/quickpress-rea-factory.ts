@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
@@ -7,6 +7,8 @@ import { sliceRepoRoot } from "./factory-manager";
 import { type PackGuardOutcome, type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
 import { resolveSliceRepo } from "./factory-repo";
 import { toHuman } from "./factory-report";
+import { sliceHarnessStateFile } from "./factory-slice-harness";
+import { readMarker } from "../shared/story-method";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
 type QuickpressTickPorts = {
@@ -26,6 +28,7 @@ import { checkReaEvidencePack, locateReaEvidencePack, reaWaiver } from "./quickp
 export const QUICKPRESS_REA_MISSION = "quickpress-rea";
 const DEFAULT_QA_FAIL_CAP = 3;
 const DEFAULT_QA_SPAWN_CAP = 3;
+const YARN_INSTALL_FLAGS = process.platform === "win32" ? "--frozen-lockfile --prefer-offline --ignore-scripts" : "--frozen-lockfile --prefer-offline";
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
@@ -98,13 +101,24 @@ function qaFailuresBlocked(fields: Record<string, string>, cap: number): boolean
 export async function quickpressOnQaTurnEnded(root: string, slice: FactorySlice, ports: QuickpressTickPorts): Promise<void> {
   if (slice.mission !== QUICKPRESS_REA_MISSION || slice.state.phase !== "test") return;
   const fields = sliceFields(root, slice);
-  const verdict = (fields.verdict || "").trim();
+  let verdict = (fields.verdict || "").trim();
+  if (!verdict && slice.state.worktree) {
+    const harness = readText(sliceHarnessStateFile(slice.state.worktree, slice.id, fields));
+    const marker = readMarker(harness).marker;
+    if (marker === "test-done" || marker === "test-failed") verdict = marker;
+  }
   if (verdict !== "test-failed" && verdict !== "test-done") return;
   const head = headOf(fields, slice);
   const cap = resolveQuickpressQaFailCap(root, slice);
   const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
   if (verdict === "test-done") {
-    writeFrontmatter(stateFile, { qa_fail_streak: "0", qa_fail_head: head, qa_cap_hold: null, qa_resume: null });
+    writeFrontmatter(stateFile, {
+      qa_fail_streak: "0",
+      qa_fail_head: head,
+      qa_cap_hold: null,
+      qa_resume: null,
+      verdict: "test-done",
+    });
     return;
   }
   const priorHead = (fields.qa_fail_head || "").trim();
@@ -253,16 +267,56 @@ export async function quickpressProofGuard(root: string, slice: FactorySlice, po
 }
 
 // Extra seat-prompt lines for quickpress-rea slices: logs, not proof.md, hold command and checker output.
+/** Monorepo worktrees need root + quickpress-builder node_modules before Implement (wp-scripts, jest, etc.). */
+export function ensureQuickpressWorktreeDeps(worktree: string): void {
+  if (!worktree || !existsSync(worktree)) return;
+  const rootModules = join(worktree, "node_modules");
+  const builderModules = join(worktree, "quickpress-builder", "node_modules");
+  if (existsSync(rootModules) && existsSync(builderModules)) return;
+  if (!existsSync(join(worktree, "package.json"))) return;
+  execSync(`yarn install ${YARN_INSTALL_FLAGS}`, { cwd: worktree, stdio: "pipe", timeout: 20 * 60_000, windowsHide: true });
+  if (existsSync(join(worktree, "quickpress-builder", "package.json"))) {
+    execSync(`yarn install ${YARN_INSTALL_FLAGS}`, { cwd: join(worktree, "quickpress-builder"), stdio: "pipe", timeout: 20 * 60_000, windowsHide: true });
+  }
+}
+
+const SETUP_SKIP = /\bsetup-skip\b/i;
+
+/** QA lines tagged setup-skip (e.g. PHP on PC without WSL) are not story failures and do not spend a round. */
+export function filterQuickpressTestFailures(root: string, slice: FactorySlice, failing: string): { failing: string; setupOnly: boolean } {
+  if (!quickpressReaGateApplies(root, slice) || !failing.trim()) return { failing, setupOnly: false };
+  const lines = failing.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const kept = lines.filter((line) => !SETUP_SKIP.test(line));
+  const setupLines = lines.filter((line) => SETUP_SKIP.test(line));
+  return { failing: kept.join("\n"), setupOnly: setupLines.length > 0 && kept.length === 0 };
+}
+
+export const WORKTREE_BOOTSTRAP_LINE =
+  "Before the first `build-done` on a new worktree, run `yarn install` at the **repo root** and in `quickpress-builder/` so `node_modules` exists (the factory also runs this before Implement when missing).";
+export const PC_PHP_SETUP_SKIP_LINE =
+  "On this PC (no WSL/bash for PHP): do **not** fail the story on `yarn test:php`. Record one QA line like `yarn test:php setup-skip (GitHub CI runs PHP)` — the plugin ignores setup-skip lines.";
+export const POWERSHELL_E2E_LINE =
+  "Under PowerShell, yarn/playwright may print `NativeCommandError` on stderr while exiting 0. Judge browser checks **only** by process exit code and the Playwright result block (passed/failed counts), not stderr wrappers.";
+
 export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip = false): string[] {
   if (slice.mission !== QUICKPRESS_REA_MISSION) return [];
   const ship = slice.state.kind === "ship";
+  const rib088 = slice.id.includes("rib-088");
   return [
+    WORKTREE_BOOTSTRAP_LINE,
+    PC_PHP_SETUP_SKIP_LINE,
+    POWERSHELL_E2E_LINE,
     `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
     "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
     ...(seat === "builder" ? [FORMAT_LINE] : []),
     ...(seat === "builder" && slice.state.kind === "scout" ? [PACK_RULES_LINE, PACK_GUARD_LINE, CAPTURE_STAMP_LINE] : []),
     ...(seat === "reviewer" && slice.state.kind === "scout" ? [REVIEW_STAMP_LINE] : []),
     ...(seat === "builder" && ship ? [BUILDER_E2E_LINE] : []),
+    ...(rib088 && (seat === "builder" || seat === "qa")
+      ? [
+          "RIB-088 rounds: run only `e2e/quick-builder.reference-import-navigation.spec.ts` plus cheap checks (`yarn lint`/`type-check`/`test` on touched files, or `yarn ci:local --only=lint,builder` without full suite).",
+        ]
+      : []),
     ...(seat === "qa" && ship ? [qaE2eLine(fullAtShip)] : []),
     ...(seat === "qa" ? [BROWSER_EVIDENCE_LINE] : []),
   ];

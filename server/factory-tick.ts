@@ -21,6 +21,7 @@ import { resolveSliceRepo, sliceRepoFolder } from "./factory-repo";
 import { ensureSliceWorkspace } from "./factory-slice-workspace";
 import { answerSeatPrompts, type PromptAnswer, type SeatPrompt } from "./factory-prompts";
 import { factoryDir, factoryTick, readFactory, sliceDir, writeSliceState } from "./factory-layout";
+import { sliceHarnessStateRel } from "./factory-slice-harness";
 import {
   FIX_LIST,
   deltaReviewLines,
@@ -55,7 +56,17 @@ import { e2eBusyFor, nightlySuite } from "./factory-e2e";
 import { expandHome } from "./factory-repo";
 import { toHuman } from "./factory-report";
 import { humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
-import { quickpressNoteQaSpawn, quickpressOnQaTurnEnded, quickpressProofGuard, quickpressQaSpawnGate, quickpressReaStartGate, quickpressSeatLines } from "./quickpress-rea-factory";
+import {
+  ensureQuickpressWorktreeDeps,
+  quickpressNoteQaSpawn,
+  quickpressOnQaTurnEnded,
+  quickpressProofGuard,
+  quickpressQaSpawnGate,
+  quickpressReaGateApplies,
+  quickpressReaStartGate,
+  quickpressSeatLines,
+  QUICKPRESS_REA_MISSION,
+} from "./quickpress-rea-factory";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
 import type { ReadCost } from "./initiative-loop";
@@ -155,10 +166,12 @@ export const isDead = (session: { status?: string; archivedAt?: string | null } 
 
 // The QA seat's brief: run the checks the spec names (they're in the spec above), fill proof.md, and give a verdict where the
 // loop steps write theirs, the `## Status` of `.harness/state.md` in the worktree. The tick reads the verdict once the turn ends.
-const qaLines = () => [
+const qaLines = (statusRel: string) => [
   "Run the checks the spec names, and no others. Write what you ran and what it showed in `proof.md` in the slice folder.",
-  `Then set \`## Status\` in \`.harness/state.md\` in the worktree to \`${TEST_DONE}\` when every check passes. If any fails, set it to \`${TEST_FAILED}\` and put one failing check per line below it, with what you saw. Do not fix the code.`,
+  `Then set \`## Status\` in \`${statusRel}\` in the worktree to \`${TEST_DONE}\` when every check passes. If any fails, set it to \`${TEST_FAILED}\` and put one failing check per line below it, with what you saw. Do not fix the code.`,
   "For each failing check that already exists on the base branch (origin/main), run it once on a clean checkout of the base (`git worktree add <temp folder> origin/main`, never your working tree) and end its failing line with `base: fail` or `base: pass`. When every failing check also fails on base, the plugin holds the slice for its setup instead of spending a round.",
+  "Checks that cannot run on this PC (e.g. `yarn test:php` without WSL): one line ending with `setup-skip` and a short reason — not a story failure.",
+  "For yarn/playwright under PowerShell: trust exit code and the Playwright summary only; ignore `NativeCommandError` stderr noise when exit code is 0.",
 ];
 
 // A scout sent back to build by a failed test, pack check or review gets what is still open (`fix-list.md` in its slice
@@ -179,6 +192,12 @@ const fullAtShip = (home: string) => {
 // The prompt a fresh seat agent gets: the shared instructions first (so the provider can cache them), the slice
 // projection last. Refocus is the slice spec, the mission outcome, the project intent and one question.
 export function seatPrompt(seat: string, slice: FactorySlice, mission: string, project: string, home: string): string {
+  const sliceStatePath = join(home, "state.md");
+  const sliceFields = existsSync(sliceStatePath) ? frontmatter(readFileSync(sliceStatePath, "utf8")) : {};
+  const statusRel =
+    slice.state.worktree && existsSync(slice.state.worktree)
+      ? sliceHarnessStateRel(slice.state.worktree, slice.id, sliceFields)
+      : ".harness/state.md";
   return [
     `You are the ${seat} seat of a software factory. The plan is under \`${home}\`; open only your slice's files.`,
     "Do the work for the current phase and stop. If the spec looks wrong, say so in `proof.md` and stop; never edit the spec, `culture.md` or seat notes.",
@@ -196,7 +215,7 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
     ...(seat === "builder"
       ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
       : []),
-    ...(seat === "qa" ? qaLines() : []),
+    ...(seat === "qa" ? qaLines(statusRel) : []),
     ...(seat === "reviewer" ? deltaReviewLines(home) : []),
     ...(seat === "builder" ? fixListLines(home) : []),
     ...quickpressSeatLines(slice, seat, fullAtShip(home)),
@@ -322,8 +341,20 @@ async function leaveSpec(root: string, slice: FactorySlice, ports: TickPaseo): P
   if (ensured.mode !== "unchanged" || state.worktree !== worktree || state.workspace !== workspace) {
     writeSliceState(root, mission, id, { worktree, workspace });
   }
+  if (mission === QUICKPRESS_REA_MISSION && ensured.mode !== "unchanged") {
+    try {
+      ensureQuickpressWorktreeDeps(worktree);
+    } catch {
+      return { kind: "waiting", slice: id, why: "worktree yarn install (root + quickpress-builder) failed or is still running" };
+    }
+  }
   // The build step writes <worktree>/.harness/state.md, so the folder is made even when the story lives elsewhere (a filed slice).
   mkdirSync(join(worktree, ".harness"), { recursive: true });
+  const sliceStatePath = join(sliceDir(root, mission, id), "state.md");
+  const specFields = frontmatter(existsSync(sliceStatePath) ? readFileSync(sliceStatePath, "utf8") : "");
+  if ((specFields.follow_up_of ?? "").trim()) {
+    mkdirSync(join(worktree, ".harness", "factory-slices", id), { recursive: true });
+  }
   if (!state.story || !existsSync(state.story)) {
     const story = join(worktree, ".harness", "story.md");
     writeFileSync(story, `---\ntitle: ${id}\nstatus: todo\nworktree: ${worktree}\n${workspace ? `workspace: ${workspace}\n` : ""}---\n\n${slice.spec}\n`);
@@ -574,6 +605,13 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   if (qpGate) return qpGate;
   const qpReaGate = await quickpressReaStartGate(root, slice, seat, ports);
   if (qpReaGate) return qpReaGate;
+  if (quickpressReaGateApplies(root, slice) && slice.state.phase === "build" && seat === "builder" && slice.state.worktree) {
+    try {
+      ensureQuickpressWorktreeDeps(slice.state.worktree);
+    } catch {
+      return { kind: "waiting", slice: slice.id, why: "worktree yarn install (root + quickpress-builder) failed" };
+    }
+  }
   // A broken preview site or browser port is the setup's problem: no seat starts and no round is spent on it.
   const setup = await setupGate(root, slice, ports);
   if (setup) return setup;
