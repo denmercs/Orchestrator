@@ -748,10 +748,12 @@ export async function leaveReview(
     }
     return launch("implement", round + 1);
   }
-  if (isReaScout(root, slice)) {
-    // QuickPress-only: a real scout/audit may not go ready: review without a passing evidence pack.
-    const packHold = await quickpressReaReviewGate(root, slice, ports);
-    if (packHold) return packHold;
+  if (slice.state.kind === "scout" || slice.state.kind === "scout-fix") {
+    // QuickPress REA scouts/audit follow-ups may not go ready: review without a passing evidence pack.
+    if (isReaScout(root, slice)) {
+      const packHold = await quickpressReaReviewGate(root, slice, ports);
+      if (packHold) return packHold;
+    }
     // The manager hears once: `ready` takes the slice out of the runnable set, so no later pass steers again.
     await toHuman(ports)?.(`Slice ${id} passed review and is ready for you. Nothing was pushed and no PR was opened.`, mission);
     writeSliceState(root, mission, id, { ready: "review" });
