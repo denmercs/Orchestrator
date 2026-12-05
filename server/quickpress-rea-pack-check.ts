@@ -147,8 +147,40 @@ function packProblems(packDir: string, captureStamps = false): string[] {
     if (!resolveExisting(packDir, ref)) reasons.push(`cited screenshot does not exist: ${ref}`);
   }
   if (contract) reasons.push(...consistencyProblems(packDir, contract, signed));
-  if (contract && (captureStamps || existsSync(join(packDir, MANIFEST)))) reasons.push(...stampProblems(packDir, contract));
+  if (contract && (captureStamps || existsSync(join(packDir, MANIFEST)))) {
+    reasons.push(...stampProblems(packDir, contract));
+    if (existsSync(bundlePath)) reasons.push(...bundleStampProblems(packDir));
+  }
   return reasons;
+}
+
+// The bundle holds every ev_* id the sign-off cites, so a typed or edited bundle would make any pass row look captured.
+// When stamps are checked, it is stamped like a facts file: the exported bundle goes through the capture helper.
+export function bundleStampProblems(packDir: string): string[] {
+  const file = "rea-evidence-bundle.json";
+  const stamp = manifestStamps(packDir)?.get(file);
+  if (!stamp) {
+    return [
+      `${file} has no stamp in ${MANIFEST}, so its ev_* ids do not count as captured; write the exported bundle through the capture helper (\`node write-facts.mjs <packDir> ${file} <export-script> < exported.json\`)`,
+    ];
+  }
+  const actual = createHash("sha256").update(readFileSync(join(packDir, file))).digest("hex");
+  return actual === stamp ? [] : [`${file} no longer matches its stamp in ${MANIFEST} (edited after export); re-export it through the capture helper`];
+}
+
+// file base name -> sha256 from capture-manifest.json; null when the manifest is missing or not a list.
+function manifestStamps(packDir: string): Map<string, string> | null {
+  const manifestPath = join(packDir, MANIFEST);
+  if (!existsSync(manifestPath)) return null;
+  const parsed = readJson(manifestPath);
+  const list = Array.isArray(parsed) ? parsed : (parsed as { entries?: unknown } | undefined)?.entries;
+  if (!Array.isArray(list)) return null;
+  const stamps = new Map<string, string>();
+  // The last stamp for a file wins, the way the helper replaces an earlier one.
+  for (const entry of list as { file?: unknown; sha256?: unknown }[]) {
+    if (typeof entry?.file === "string" && typeof entry.sha256 === "string") stamps.set(baseName(entry.file), entry.sha256.toLowerCase());
+  }
+  return stamps;
 }
 
 export const MANIFEST = "capture-manifest.json";
@@ -160,17 +192,9 @@ const UNSTAMPED = new Set(["unknowns.json", "rea-evidence-bundle.json", "capture
 export function stampProblems(packDir: string, contract: string): string[] {
   const cited = citedFactsFiles(contract).filter((file) => !UNSTAMPED.has(baseName(file)));
   if (!cited.length) return [];
-  const manifestPath = join(packDir, MANIFEST);
-  const stamps = new Map<string, string>();
-  if (existsSync(manifestPath)) {
-    const parsed = readJson(manifestPath);
-    const list = Array.isArray(parsed) ? parsed : (parsed as { entries?: unknown } | undefined)?.entries;
-    if (!Array.isArray(list)) return [`${MANIFEST} is not valid JSON or not a list of stamps; re-run the capture so the helper rewrites it`];
-    // The last stamp for a file wins, the way the helper replaces an earlier one.
-    for (const entry of list as { file?: unknown; sha256?: unknown }[]) {
-      if (typeof entry?.file === "string" && typeof entry.sha256 === "string") stamps.set(baseName(entry.file), entry.sha256.toLowerCase());
-    }
-  }
+  const hasManifest = existsSync(join(packDir, MANIFEST));
+  const stamps = hasManifest ? manifestStamps(packDir) : new Map<string, string>();
+  if (!stamps) return [`${MANIFEST} is not valid JSON or not a list of stamps; re-run the capture so the helper rewrites it`];
   const reasons: string[] = [];
   for (const file of cited) {
     const path = resolveExisting(packDir, file) ?? resolveExisting(packDir, baseName(file));
@@ -286,6 +310,139 @@ export function consistencyProblems(packDir: string, contract: string, signed = 
 
   reasons.push(...screenshotSizeProblems(packDir, contract));
   reasons.push(...contradictionProblems(packDir));
+  reasons.push(...passRestsProblems(packDir, rows));
+  reasons.push(...toolRunProblems(packDir, signed));
+  return reasons;
+}
+
+// A "pass" or "ran" stamp with no real tool record behind it: what every scout review sent back, round after round.
+// - a sign-off pass row may not rest on a facts file that records the step as deferred, blocked or failed;
+// - D1 compares meta with the VF-REF-EDITOR copy, so it cannot pass unless C1 (that editor capture) passes;
+// - a facts object that says a tool ran (`invoked`/`ran`/`executed: true`) names its ev_* record, which is in the bundle,
+//   is a record of that tool, and carries no error from the run;
+// - a result status (`unchanged`, `pass`, `ok`, ...) is never written next to the tool's error, or next to a record id
+//   that is empty or not in the bundle;
+// - no placeholder evidence id (`ev_pending_*`) anywhere in the contract or the facts files.
+const NOT_CAPTURED = /^(deferred|blocked|unknown|fail|failed|error|rejected|skipped|not[-_ ]?run|not[-_ ]?captured|pending|todo)$/i;
+const RAN_KEYS = ["invoked", "ran", "executed"];
+const RECORD_KEYS = ["record_evidence_id", "evidence_id", "evidenceId", "record_id"];
+const ERROR_KEY = /(^|_)error$/i;
+const STATUS_KEY = /(^|_)status$/i;
+const RESULT_WORD = /^(pass|passed|ok|ran|done|success|succeeded|unchanged|changed|accepted|confirmed|match|matched|equal|supported|verified|complete|completed)$/i;
+const PLACEHOLDER_EV = /\bev_[A-Za-z0-9_]*?(pending|placeholder|todo|tbd|fake|dummy|xxx|missing|none|null)\w*/gi;
+const SIGN_OFF_ROW = /^\s*\|\s*([A-D]\d)\b[^|]*\|\s*(pass|fail|unknown)\s*\|/i;
+
+function passRestsProblems(packDir: string, rows: string[]): string[] {
+  const reasons: string[] = [];
+  const results = new Map<string, string>();
+  for (const row of rows) {
+    const match = SIGN_OFF_ROW.exec(row);
+    if (!match?.[1] || !match[2]) continue;
+    const check = match[1].toUpperCase();
+    results.set(check, match[2].toLowerCase());
+    if (match[2].toLowerCase() !== "pass") continue;
+    for (const file of citedFactsFiles(row)) {
+      if (UNSTAMPED.has(baseName(file))) continue;
+      const path = resolveExisting(packDir, file) ?? resolveExisting(packDir, baseName(file));
+      const why = path ? notCapturedWhy(readJson(path)) : null;
+      if (why) reasons.push(`sign-off ${check} is marked pass but rests on ${file}, which records ${why}; mark ${check} unknown with an unk_* id until it is captured`);
+    }
+  }
+  const c1 = results.get("C1");
+  if (results.get("D1") === "pass" && c1 !== undefined && c1 !== "pass") {
+    reasons.push(`sign-off D1 is marked pass but C1 (the VF-REF-EDITOR capture) is ${c1}; D1 compares meta with the editor copy, so it stays unknown until that capture exists`);
+  }
+  return reasons;
+}
+
+// Why a facts file says its step was not captured (`status: deferred`, `blocked: true`, ...), or null.
+function notCapturedWhy(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const top = value as Record<string, unknown>;
+  for (const key of ["status", "overall_status"]) {
+    if (typeof top[key] === "string" && NOT_CAPTURED.test(top[key] as string)) return `${key}: ${top[key] as string}`;
+  }
+  if (top.blocked === true) return "blocked: true";
+  if (top.captured === false) return "captured: false";
+  for (const key of RAN_KEYS) if (top[key] === false) return `${key}: false`;
+  return null;
+}
+
+// The pack's facts files (top level and logs/), with the bookkeeping the capture helper and REA write left out.
+function factsFiles(packDir: string): string[] {
+  const list = (dir: string, prefix: string) => {
+    try {
+      return readdirSync(dir).filter((name) => name.endsWith(".json") && name !== MANIFEST && name !== "rea-evidence-bundle.json").map((name) => prefix + name);
+    } catch {
+      return [];
+    }
+  };
+  return [...list(packDir, ""), ...list(join(packDir, "logs"), "logs/")];
+}
+
+// ev_* id -> its record's operation (or "" when the record names none).
+function bundleRecords(packDir: string): Map<string, string> {
+  const records = new Map<string, string>();
+  const walk = (value: unknown) => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (!value || typeof value !== "object") return;
+    const entry = value as Record<string, unknown>;
+    if (typeof entry.evidence_id === "string" && entry.evidence_id.startsWith("ev_")) {
+      records.set(entry.evidence_id, typeof entry.operation === "string" ? entry.operation : "");
+    }
+    for (const child of Object.values(entry)) walk(child);
+  };
+  walk(readJson(join(packDir, "rea-evidence-bundle.json")));
+  return records;
+}
+
+const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+
+function toolRunProblems(packDir: string, signed: string): string[] {
+  const reasons: string[] = [];
+  const records = bundleRecords(packDir);
+  const placeholders = new Set<string>();
+  for (const match of signed.matchAll(PLACEHOLDER_EV)) placeholders.add(`${match[0]} (contract)`);
+
+  for (const file of factsFiles(packDir)) {
+    const text = read(join(packDir, file));
+    for (const match of text.matchAll(PLACEHOLDER_EV)) placeholders.add(`${match[0]} (${file})`);
+    const walk = (value: unknown) => {
+      if (Array.isArray(value)) return value.forEach(walk);
+      if (!value || typeof value !== "object") return;
+      const obj = value as Record<string, unknown>;
+      const tool = [obj.tool, obj.operation, obj.command].find((name): name is string => typeof name === "string" && name.trim() !== "");
+      const label = tool ? `${file} (${tool})` : file;
+      const errorKey = Object.keys(obj).find((key) => ERROR_KEY.test(key) && typeof obj[key] === "string" && (obj[key] as string).trim() !== "");
+      const recordKey = RECORD_KEYS.find((key) => key in obj);
+      const record = recordKey ? obj[recordKey] : undefined;
+      const recordOp = typeof record === "string" ? records.get(record) : undefined;
+
+      const ranKey = RAN_KEYS.find((key) => obj[key] === true);
+      if (ranKey) {
+        if (errorKey) {
+          reasons.push(`${label} says the tool ran (${ranKey}: true) but records its error in ${errorKey}; a step that errored did not run: set ${ranKey}: false and mark what rests on it unknown`);
+        } else if (recordOp === undefined) {
+          reasons.push(`${label} says the tool ran (${ranKey}: true) but names no record of the run in rea-evidence-bundle.json; put the run's ev_* id in record_evidence_id, or set ${ranKey}: false`);
+        } else if (tool && recordOp && toolKey(recordOp) !== toolKey(tool)) {
+          reasons.push(`${label} says ${tool} ran, but its record ${String(record)} is a ${recordOp} record; cite the record the ${tool} run produced, or set ${ranKey}: false`);
+        }
+      }
+
+      const statusKey = Object.keys(obj).find((key) => STATUS_KEY.test(key) && typeof obj[key] === "string" && RESULT_WORD.test(obj[key] as string));
+      if (statusKey) {
+        const status = `${statusKey}: ${obj[statusKey] as string}`;
+        if (errorKey) {
+          reasons.push(`${label} reports ${status} but records the tool's error in ${errorKey}; write what happened (unknown, failed), not a result`);
+        } else if (recordKey && recordOp === undefined) {
+          reasons.push(`${label} reports ${status} but its ${recordKey} (${JSON.stringify(record)}) is not a record in rea-evidence-bundle.json; a result needs the tool's record behind it, else write unknown`);
+        }
+      }
+      for (const child of Object.values(obj)) walk(child);
+    };
+    walk(readJson(join(packDir, file)));
+  }
+  for (const id of placeholders) reasons.push(`placeholder evidence id ${id}; cite a real ev_* record from the bundle, or mark the claim unknown`);
   return reasons;
 }
 

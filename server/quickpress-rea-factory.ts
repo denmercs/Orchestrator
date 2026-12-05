@@ -301,7 +301,7 @@ export const POWERSHELL_E2E_LINE =
 export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip = false): string[] {
   if (slice.mission !== QUICKPRESS_REA_MISSION) return [];
   const ship = slice.state.kind === "ship";
-  const rib088 = slice.id.includes("rib-088");
+  const rib088 = slice.id?.includes("rib-088") ?? false;
   return [
     WORKTREE_BOOTSTRAP_LINE,
     PC_PHP_SETUP_SKIP_LINE,
@@ -309,7 +309,9 @@ export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip =
     `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
     "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
     ...(seat === "builder" ? [FORMAT_LINE] : []),
-    ...(seat === "builder" && reaScoutSliceKind(slice.state.kind) ? [PACK_RULES_LINE, PACK_GUARD_LINE, CAPTURE_STAMP_LINE] : []),
+    ...(seat === "builder" && reaScoutSliceKind(slice.state.kind)
+      ? [PACK_RULES_LINE, PACK_GUARD_LINE, CAPTURE_STAMP_LINE, TOOL_RECORD_LINE]
+      : []),
     ...(seat === "reviewer" && reaScoutSliceKind(slice.state.kind) ? [REVIEW_STAMP_LINE] : []),
     ...(seat === "builder" && ship ? [BUILDER_E2E_LINE] : []),
     ...(rib088 && (seat === "builder" || seat === "qa")
@@ -335,11 +337,15 @@ export const qaE2eLine = (fullAtShip: boolean) =>
 export const FORMAT_LINE =
   "Before you write `build-done`, run the repo's formatter and linter on every file you changed (in `quickpress-builder`: `npx biome check --write <files>`) and commit the result, so the changed-files check passes.";
 export const PACK_RULES_LINE =
-  "Before review the plugin checks the pack agrees with itself: every sign-off check marked pass cites an `ev_*` id (else mark it unknown with an `unk_*`), every cited `unk_*` is in `unknowns.json` and the Open unknowns count matches the ids listed, every cited facts file exists, every cited PNG is listed in `capture-viewports.json` with its real size, and no unknown says a field was not written while a facts file stores a value for it. `unknowns.json` (`[]` when none) and, with PNGs cited, `capture-viewports.json` are required, and the Open unknowns row states its count. Every file and key the spec's `## Pack must show` lists must be in the pack with a value, or named by an unknown; the plugin checks that for you, so no per-story pack spec file is needed.";
+  "Before review the plugin checks the pack agrees with itself: every sign-off check marked pass cites an `ev_*` id (else mark it unknown with an `unk_*`), every cited `unk_*` is in `unknowns.json` and the Open unknowns count matches the ids listed, every cited facts file exists, every cited PNG is listed in `capture-viewports.json` with its real size, no unknown says a field was not written while a facts file stores a value for it, and no ran or pass claim lacks a real tool record behind it. `unknowns.json` (`[]` when none) and, with PNGs cited, `capture-viewports.json` are required, and the Open unknowns row states its count. Every file and key the spec's `## Pack must show` lists must be in the pack with a value, or named by an unknown; the plugin checks that for you, so no per-story pack spec file is needed.";
 // Capture provenance: the helper ships in the `rea-capture` skill; the pack check enforces the stamps when the mission sets
 // `capture_stamps: on` or the pack already has a capture-manifest.json.
 export const CAPTURE_STAMP_LINE =
-  "Write every facts `*.json` your capture script produces through the capture helper (the `rea-capture` skill: `.claude/skills/rea-capture/scripts/write-facts.mjs`, `writeFacts({ packDir, file, data, script })`; copy it next to your script if it is not on the import path). It writes the file and stamps it in `capture-manifest.json` with its sha256. Never type a facts file by hand or edit one after capture: re-run the capture. When the mission sets `capture_stamps: on`, or the pack has a `capture-manifest.json`, the pack check fails any cited facts file with no matching stamp (`unknowns.json`, `rea-evidence-bundle.json`, `capture-viewports.json` and `capture-manifest.json` are exempt).";
+  "Write every facts `*.json` your capture script produces through the capture helper (the `rea-capture` skill: `.claude/skills/rea-capture/scripts/write-facts.mjs`, `writeFacts({ packDir, file, data, script })`; copy it next to your script if it is not on the import path). It writes the file and stamps it in `capture-manifest.json` with its sha256. Never type a facts file by hand or edit one after capture: re-run the capture. Write the exported `rea-evidence-bundle.json` through the same helper (`node write-facts.mjs <packDir> rea-evidence-bundle.json <export-script> < exported.json`). When the mission sets `capture_stamps: on`, or the pack has a `capture-manifest.json`, the pack check fails any cited facts file, and the bundle, with no matching stamp (`unknowns.json`, `capture-viewports.json` and `capture-manifest.json` are exempt).";
+// Every scout before this line (Navigation, Typography, Spacing, Borders) spent its rounds on evidence marked done that was not:
+// a correlate written as run when the CLI was missing, a compare written as "unchanged" when it errored, a pass with no capture.
+export const TOOL_RECORD_LINE =
+  "Write only what a tool actually did. A step that errored or whose command is missing did not run: write `invoked: false` with its error, and mark every sign-off row that rests on it unknown with an `unk_*` id; never write `invoked: true`, `ran: true` or a result status (`unchanged`, `pass`, `ok`) unless `record_evidence_id` names that run's `ev_*` record from the bundle, of that tool's operation. Never write a placeholder id (`ev_pending_*`). A sign-off row is pass only when its own capture exists: not when a cited facts file records `status: deferred`/`blocked`/`failed`, and D1 (meta vs the VF-REF-EDITOR copy) never while C1 (the editor capture) is not pass. The plugin's pack check fails each of these by name before review, so a round spent on them is wasted.";
 export const REVIEW_STAMP_LINE =
   "A facts file the pack's `capture-manifest.json` does not list with a matching sha256 was typed or edited by hand, not captured: report it as typed, and do not count its values as captured behavior or accept a sign-off pass that rests on it.";
 // The scout builder's own pack guard spec (a test in the target repo) once stayed green with evidence files missing, because it
