@@ -13,7 +13,13 @@ import { budgetMoney } from "../shared/stats-strip";
 import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { DEFAULT_PHASES, STEP_PHASES, stepSkills, type Phase, type SkillSource } from "../shared/pipeline";
 import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig, type RunnerProfiles } from "./agent-runner";
-import { isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "./factory-manager";
+import {
+  claudeOnlyStepConfig,
+  isOrchestratorRepo,
+  loopRepoRoot,
+  orchestratorStepConfig,
+  usesProductPlanReviewDefaults,
+} from "./factory-manager";
 import { repoAutoMerge, repoMaxFixes, repoReviewMode } from "./repo-pipeline";
 import type { ToolItem } from "../shared/exploration";
 import { midTurnCheck, toolRunningSince, type TimelineEntry } from "../shared/stuck";
@@ -338,6 +344,7 @@ export function createInitiativeLoop(
     step: LoopStep,
     cwd: string | null,
     loopRepo: string | null = null,
+    slug: string | null = null,
   ) {
     let fallback: AgentCreateConfig;
     try {
@@ -372,6 +379,7 @@ export function createInitiativeLoop(
         // keep earlier config
       }
     }
+    agentConfig = claudeOnlyStepConfig(step, loopRepo ?? root, slug) ?? agentConfig;
     return agentConfig.provider.split("/")[0] || null;
   }
 
@@ -384,10 +392,11 @@ export function createInitiativeLoop(
     step: LoopStep,
     cwd: string | null = null,
     loopRepo: string | null = null,
+    slug: string | null = null,
   ) {
     if (!limits.size) return null;
-    const key = `${step}\0${cwd ?? ""}\0${loopRepo ?? ""}`;
-    if (!stepProviders.has(key)) stepProviders.set(key, await stepProviderId(loopHost, config, step, cwd, loopRepo));
+    const key = `${step}\0${cwd ?? ""}\0${loopRepo ?? ""}\0${slug ?? ""}`;
+    if (!stepProviders.has(key)) stepProviders.set(key, await stepProviderId(loopHost, config, step, cwd, loopRepo, slug));
     const provider = stepProviders.get(key);
     const limit = provider ? limits.get(provider) : undefined;
     // A limit that has reset no longer gates, even if the usage read hasn't confirmed it yet.
@@ -504,7 +513,7 @@ export function createInitiativeLoop(
     const step = fresh.meta.track === "diagnose" ? "diagnose" : "plan";
     // The worktree's pipeline file is the one this step runs with. Recheck here: the gate in advance
     // ran before this checkout existed, against the repo root.
-    const limit = await limitFor(loopHost, config, step, worktree, init.root);
+    const limit = await limitFor(loopHost, config, step, worktree, init.root, init.slug);
     if (limit) {
       writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider });
       return null;
@@ -767,7 +776,7 @@ export function createInitiativeLoop(
     for (const story of ready.slice(0, Math.max(0, config.parallel - inFlight))) {
       // Its first step's provider is at its plan limit: starting it would only hit the wall.
       // No worktree yet: the repo's pipeline file is the one this story will branch off with.
-      const limit = await limitFor(loopHost, config, story.meta.track === "diagnose" ? "diagnose" : "plan", init.root);
+      const limit = await limitFor(loopHost, config, story.meta.track === "diagnose" ? "diagnose" : "plan", init.root, null, init.slug);
       if (limit) {
         paused = `paused for the ${providerName(limit.provider)} limit until ${clockTime(limit.until)}`;
         continue;
@@ -848,7 +857,7 @@ export function createInitiativeLoop(
     if (!dead && !meta.stalled && !resuming && !waitedOut) return;
     // Its provider is at its plan limit (or still is, past an earlier pause): wait out the reset rather
     // than nudge or restart into it. Not a retry.
-    const limit = await limitFor(loopHost, config, step, meta.worktree || null, init.root);
+    const limit = await limitFor(loopHost, config, step, meta.worktree || null, init.root, init.slug);
     if (limit) {
       writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider, stalled: null });
       return;
@@ -995,7 +1004,7 @@ export function createInitiativeLoop(
     const step = meta.step as LoopStep;
     if (meta.status !== "blocked" || meta.block_kind !== "retry-limit" || !SUPERVISED_STEPS.has(step)) return false;
     const blockedAt = Date.parse(meta.blocked_at ?? "");
-    const limit = Number.isNaN(blockedAt) ? null : await limitFor(loopHost, config, step, meta.worktree || null, init.root);
+    const limit = Number.isNaN(blockedAt) ? null : await limitFor(loopHost, config, step, meta.worktree || null, init.root, init.slug);
     if (!limit || blockedAt < limit.since - LIMIT_GRACE_MS) return false;
     // Once per limit episode: a story that blocks again in the same one is broken, not caught by it.
     const episode = new Date(limit.since).toISOString();

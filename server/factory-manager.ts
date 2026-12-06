@@ -15,7 +15,7 @@ import { createAgentInFolder, type FolderAgentPaseo } from "../shared/folder-age
 import type { LoopStep } from "../shared/story-method";
 import type { VoiceRequest } from "../shared/voice-session";
 import { factoryDir, readFactory } from "./factory-layout";
-import { writeFrontmatter } from "./harness-layout";
+import { frontmatter, initiativesDir, writeFrontmatter } from "./harness-layout";
 
 export const HEARTHPLAY_E4_MISSION = "hearthplay-e4";
 
@@ -64,6 +64,38 @@ export async function orchestratorStepConfig(
   if (step === "review" || step === "diagnose") return { provider: "cursor/grok-4.7" };
   if (step === "implement" || step === "fix") return { provider: "cursor/composer-2.5" };
   return fallback;
+}
+
+// The Claude model each loop step runs on for an initiative whose initiative.md sets `models: claude`: Opus plans,
+// diagnoses and reviews, Sonnet implements, Haiku fixes CI. The PR step starts no agent. Never Cursor.
+export const CLAUDE_ONLY_STEP_MODELS: Partial<Record<LoopStep, string>> = {
+  plan: "claude-opus-5-5",
+  diagnose: "claude-opus-5-5",
+  review: "claude-opus-5-5",
+  implement: "claude-sonnet-5-5",
+  fix: "claude-haiku-5-5",
+};
+
+const INITIATIVE_SLUG = /^[a-z0-9][a-z0-9-]*$/;
+
+// True when the initiative's initiative.md frontmatter has `models: claude`.
+export function claudeOnlyInitiative(repo: string | null | undefined, slug: string | null | undefined): boolean {
+  if (!repo || !slug || !INITIATIVE_SLUG.test(slug)) return false;
+  const file = join(initiativesDir(repo), slug, "initiative.md");
+  if (!existsSync(file)) return false;
+  return frontmatter(readFileSync(file, "utf8")).models?.toLowerCase() === "claude";
+}
+
+// The step's Claude config when the initiative opts into `models: claude`; null otherwise (or for the PR step), so
+// the caller keeps the config it already had. It wins over pipeline phases, product defaults and Orchestrator's Cursor.
+export function claudeOnlyStepConfig(
+  step: LoopStep,
+  repo: string | null | undefined,
+  slug: string | null | undefined,
+): AgentCreateConfig | null {
+  const model = CLAUDE_ONLY_STEP_MODELS[step];
+  if (!model || !claudeOnlyInitiative(repo, slug)) return null;
+  return { provider: `claude/${model}`, modeId: "auto" };
 }
 
 // Env marker the factory puts on the manager session it creates; the agent.create hook looks for it.

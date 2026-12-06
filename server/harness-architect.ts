@@ -8,6 +8,7 @@ import { refreshPlanFromJira, syncPlanFromStories } from "./plan-status";
 import { withMcpScope } from "./mcp-scope";
 import { PHASE_FILE, epicDirFor, frontmatter, initiativeTitle, initiativeTracker, initiativesDir } from "./harness-layout";
 import { createAgentInFolder } from "../shared/folder-agent";
+import { claudeOnlyStepConfig } from "./factory-manager";
 
 // The plugin's own architecture step. Creating a phase starts one agent in the repo that
 // explores the code, writes the phase's architecture.md and a story file per stage, then
@@ -94,7 +95,8 @@ export async function startPhaseArchitect(
     const agent = await withMcpScope(root, tracker === "jira" ? "jira" : "none", () =>
       createAgentInFolder(paseo, root, {
         title: `${ARCHITECT_MARK} ${phase} architecture — ${title}`.slice(0, 60),
-        config: agentConfig,
+        // An initiative with `models: claude` plans on Claude's Plan model, never Cursor.
+        config: claudeOnlyStepConfig("plan", root, slug) ?? agentConfig,
         prompt: architectPrompt({
           epicPath,
           initiativePath: relative(root, initiativeDir).split(sep).join("/"),

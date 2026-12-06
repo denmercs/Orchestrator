@@ -14,7 +14,13 @@ import {
   type StoryContext,
 } from "../shared/story-method";
 import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig, type RunnerProfiles } from "./agent-runner";
-import { isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "./factory-manager";
+import {
+  claudeOnlyStepConfig,
+  isOrchestratorRepo,
+  loopRepoRoot,
+  orchestratorStepConfig,
+  usesProductPlanReviewDefaults,
+} from "./factory-manager";
 import { briefTag, installBrief } from "./brief-install";
 import { writeFrontmatter } from "./harness-layout";
 import { withMcpScope } from "./mcp-scope";
@@ -139,6 +145,8 @@ export async function launchStep(input: LaunchInput): Promise<string> {
       console.warn("orchestrator: loop step models", ctx.id, error);
     }
   }
+  // An initiative with `models: claude` runs on Claude only, whatever the pipeline or the repo would pick.
+  agentConfig = claudeOnlyStepConfig(step, labels["loop-repo"], labels["loop-initiative"]) ?? agentConfig;
   // A repo's light Review drops the full-diff review skills after round 1 (shared/pipeline.ts reviewRoundSkills).
   const reviewMode = step === "review" ? repoReviewMode(worktree) : "full";
   const extras = stepSkills(step, phases, { mode: reviewMode, round });
