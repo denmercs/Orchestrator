@@ -12,7 +12,9 @@ import type { TickPaseo } from "./factory-tick";
 // The loop's registry lives under the home folder, so this file gets its own.
 const home = mkdtempSync(join(tmpdir(), "parallel-home-"));
 process.env.HOME = home;
-const { createInitiativeLoop } = await import("./initiative-loop");
+const { createInitiativeLoop, initiativeLoopsFile } = await import("./initiative-loop");
+// The loop is handed this registry: HOME alone doesn't move homedir() on Windows.
+const registry = initiativeLoopsFile(home);
 const { paseoLoopHost } = await import("./loop-host-paseo");
 const { runFactoryTick } = await import("./factory-tick");
 const { sliceDir } = await import("./factory-layout");
@@ -42,7 +44,7 @@ test("a loop at its parallel cap of 1 starts nothing, and the factory still star
   put(waiting, "---\nid: S2\ntitle: Next\nstatus: todo\n---\n\n## Goal\n\nLater.\n");
   mkdirSync(join(root, "busy", ".harness"), { recursive: true });
   put(join(root, "busy", ".harness", "state.md"), "# S1\n\n## Status\nimplement-running\n");
-  put(join(home, ".orchestrator", "initiative-loops.json"), JSON.stringify([root]));
+  put(registry, JSON.stringify([root]));
 
   // Arrange: three build slices with dead agents, each in its own worktree.
   put(join(root, ".harness", "factory", "project.md"), "Ship the thing.\n");
@@ -87,6 +89,12 @@ test("a loop at its parallel cap of 1 starts nothing, and the factory still star
     async () => FALLBACK_AGENT_CONFIG,
     async () => ({ phases: DEFAULT_PHASES, sources: [] }),
     async () => null,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    registry,
   );
   initiative.rememberHost(paseoLoopHost(loopApi));
   assert.equal(DEFAULT_LOOP_CONFIG.parallel, 1);
