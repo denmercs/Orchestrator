@@ -117,8 +117,9 @@ type Initiative = { root: string; slug: string; dir: string };
 
 const KIND = LOOP_AGENT_KIND;
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
-// Repos with an initiative that has been started, so the tick knows where to look.
-const REGISTRY = join(homedir(), ".orchestrator", "initiative-loops.json");
+// Repos with an initiative that has been started, so the tick knows where to look. Each loop gets its
+// file from `createInitiativeLoop`, so a test can point it away from the real home folder.
+export const initiativeLoopsFile = (home = homedir()) => join(home, ".orchestrator", "initiative-loops.json");
 const ACTIVE = new Set(["planning", "awaiting-approval", "implementing", "reviewing", "pr-open"]);
 // The statuses whose step session the loop supervises. awaiting-approval waits on you and pr-open
 // has its own watcher.
@@ -153,20 +154,20 @@ const profilesOf = (host: LoopHost): RunnerProfiles => ({ config: { get: () => h
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
-function readRegistry(): string[] {
+function readRegistry(file: string): string[] {
   try {
-    const parsed: unknown = JSON.parse(readText(REGISTRY) || "[]");
+    const parsed: unknown = JSON.parse(readText(file) || "[]");
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
   } catch {
     return [];
   }
 }
 
-function register(root: string) {
-  const repos = readRegistry();
+function register(file: string, root: string) {
+  const repos = readRegistry(file);
   if (repos.includes(root)) return;
-  mkdirSync(dirname(REGISTRY), { recursive: true });
-  writeFileSync(REGISTRY, JSON.stringify([...repos, root], null, 2), "utf8");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify([...repos, root], null, 2), "utf8");
 }
 
 export function initiativeAt(repo: string, slug: string): Initiative {
@@ -280,6 +281,8 @@ export function createInitiativeLoop(
   // Told when a story's review is about to start round 3 (and again each tick until it says it reached someone),
   // with the agent whose turn it is and the line to say. Returns true once the line was delivered (Voice is live).
   onRoundNudge?: (agentId: string, line: string, spend?: string) => boolean | Promise<boolean>,
+  // The registry of started repos the tick sweeps. Absent, `~/.orchestrator/initiative-loops.json`; tests pass a temp file.
+  registryFile: string = initiativeLoopsFile(),
 ) {
   let host: LoopHost | null = null;
   // Providers at their plan limit, from the last read of live plan usage: since when the loop has seen
@@ -1090,7 +1093,7 @@ export function createInitiativeLoop(
       return serial(async () => {
         try {
           const init = initiativeAt(input.repo, input.initiative);
-          register(init.root);
+          register(registryFile, init.root);
           writeFrontmatter(join(init.dir, "initiative.md"), { loop: "on" });
           await refreshLimits(loopHost);
           const result = await sweep(loopHost, await readConfig(), init);
@@ -1477,7 +1480,7 @@ export function createInitiativeLoop(
       return serial(async () => {
         const config = await readConfig();
         await refreshLimits(loopHost);
-        for (const root of readRegistry()) {
+        for (const root of readRegistry(registryFile)) {
           for (const slug of dirsIn(initiativesDir(root))) {
             try {
               const init = initiativeAt(root, slug);

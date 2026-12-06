@@ -23,6 +23,8 @@ import { RESTART_LINE } from "./story-steps";
 import type { StoryWorkspaceCreate } from "../shared/loop-host";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 
+// The loops here never read or write ~/.orchestrator's registry of started repos.
+const loopRegistry = () => join(mkdtempSync(join(tmpdir(), "loop-registry-")), "initiative-loops.json");
 const roots: string[] = [];
 afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -1596,6 +1598,8 @@ test("after a fresh compact hands the story to the new agent, the next pass star
     undefined,
     undefined,
     async () => ctx.root,
+    undefined,
+    loopRegistry(),
   );
   await initiative.handOver(sliceLabels("implement"), "a1", "f1");
   assert.equal(field(story, "agent"), "f1");
@@ -1725,6 +1729,8 @@ test("a story the factory writes in spec carries its worktree, so the context wa
     undefined,
     undefined,
     async () => ctx.root,
+    undefined,
+    loopRegistry(),
   );
   assert.equal(started.length, 1);
   assert.equal(field(ctx.stateFile, "agent"), "n1");
@@ -1747,6 +1753,8 @@ test("a slice naming an existing todo story with no worktree line gets the slice
     undefined,
     undefined,
     async () => ctx.root,
+    undefined,
+    loopRegistry(),
   );
   assert.equal(started.length, 1);
   assert.equal(field(ctx.stateFile, "agent"), "n1");
