@@ -15,6 +15,7 @@
     "client/**/*.tsx",
     "client/**/*.ts",
     "server/**/*.ts",
-    "shared/**/*.ts"
+    "shared/**/*.ts",
+    "test-orchestrator/**/*.ts"
   ]
 }

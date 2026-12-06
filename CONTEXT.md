@@ -4,7 +4,7 @@ This file defines the words the plugin code uses: the Skills drawer, the Story p
 
 ## How to read this file
 
-It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief · Slack drawer.
+It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief · Slack drawer · Test orchestrator.
 
 ## Phase 1 rule
 
@@ -556,3 +556,23 @@ A read-only list of the Slack messages that need the user: direct messages, ment
 - **Store**: `~/.orchestrator/slack-drawer.json` holds keys only (seen, dismissed, primed), never summaries or previews, and `seen` holds needsReply keys only, so a Recent item that later needs a reply still notifies. Summaries and previews live in the poller's memory.
 
 _Avoid_: inbox, Slack feed, notifications panel (for the Slack drawer).
+
+## Test orchestrator
+
+The agentic test orchestrator is the deterministic module behind one agent call, "test this": it picks the affected Vitest and Playwright tests, runs them in order, ties unit and end-to-end failures to shared root causes, and hands back a compact, scrubbed summary with detail on demand. It lives in the top-level `test-orchestrator/` folder, runs with Node type stripping, is in `tsconfig.json`'s `include` and stays out of `package.json`'s `files` (guarded by `test-orchestrator/placement.test.ts`). It is not the plugin: nothing under `server/`, `shared/` or `client/` imports it. "Phase 1" below means the test orchestrator's own Phase 1, not **Phase 1 rule**.
+
+- **Orchestrator core**: the module with four calls: `testChanges(req) → Summary`, `explain(failureId) → FailureDetail`, `flakeCheck(testId, runs?)` and `coverageFor(file, symbol?)`. Configured by repo root. Test failures are data; it throws only on an unusable repo or runner config.
+- **Runner adapter**: one per test framework (Vitest for the unit layer, Playwright for the e2e layer) behind the runner seam. It detects the framework in a repo and runs the chosen tests, returning results and per-test coverage.
+- **Test map**: which tests execute which functions, at function level with line ranges kept. Stored as JSON files, one storage adapter, no seam.
+- **Diff analyzer**: turns a git diff into the functions that changed. Changed functions no test executes are reported as uncovered.
+- **Selector and scheduler**: from the changed functions and the **Test map**, picks the tests to run and sets their order (unit before e2e).
+- **Correlator**: groups failures from both layers into **Root cause** entries, linking a unit failure to the e2e failures that execute the same function. A link through a shared utility only is low confidence.
+- **Results history**: the stored record of past runs, in JSON files. It gives a failure the same id across runs and tells flaky tests from broken ones.
+- **Reporter**: the only way text leaves the core, so scrubbing and the token budget live in one place.
+- **Summary**: the compact text `testChanges` returns: counts, root causes and failures with ids, shortened to the token budget without dropping any failure.
+- **Failure detail**: what `explain(failureId)` returns for one failure: the full trace without framework frames.
+- **Root cause**: one underlying fault that several failures share, as the **Correlator** finds it.
+
+File naming: Node's default `--test` globs also match `test-*.ts`, `*-test.ts`, `*_test.ts` and anything under a `test/` folder. A module file named `test-map.ts` would run as a test, and fixture apps must not contain such names. Name module files by role (`map.ts`, `history.ts`).
+
+_Avoid_: gate, brief (both mean something else here), status reporter, debrief (for the **Reporter**), digest, report (for the **Summary**).
