@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type FactoryPhase, type FactorySeat, type FactorySlice, heldBy, mergeWatch } from "../shared/factory";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -37,7 +37,10 @@ import {
   leaveReview,
   leaveShip,
   leaveTest,
+  listedSeatAgent,
   logStall,
+  noteSeatStart,
+  retireAgent,
   retryRoundNudge,
   seatLabelMismatch,
   seatTurnIdle,
@@ -148,7 +151,7 @@ export type TickPaseo = {
       respondToPermission?(answer: PromptAnswer): Promise<unknown>;
     };
     // The daemon's non-archived agents, as `paseo.agents.list`: a second opinion on a dead read. Absent: two reads decide.
-    list?(request: { filter: { includeArchived: boolean }; page: { limit: number } }): Promise<{ entries: { agent: { id: string; status?: string; archivedAt?: string | null } }[] }>;
+    list?(request: { filter: { includeArchived: boolean }; page: { limit: number } }): Promise<{ entries: { agent: { id: string; status?: string; archivedAt?: string | null; labels?: Record<string, string> } }[] }>;
     create(request: Omit<Parameters<ManagerPaseo["agents"]["create"]>[0], "config"> & { prompt: string; config: AgentCreateConfig }): Promise<{ id: string }>;
   };
 };
@@ -226,6 +229,61 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
 
 let running = false;
 
+// Ticks from more than one plugin process (two Paseo daemons, a reload that left the old timer running) share the factory's
+// files: each would start its own seat for the same slice. A lock file in the factory folder lets one tick run at a time. A
+// lock whose process is gone, or that is older than an hour (a tick never takes that long), is taken over.
+const TICK_LOCK = ".tick.lock";
+const TICK_LOCK_MAX_MS = 60 * 60_000;
+
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+// The release function, or null when another live tick holds the lock. No factory folder: nothing to guard.
+export function acquireTickLock(root: string, now = Date.now()): (() => void) | null {
+  const dir = factoryDir(root);
+  if (!existsSync(dir)) return () => undefined;
+  const file = join(dir, TICK_LOCK);
+  const take = () => {
+    const fd = openSync(file, "wx");
+    try {
+      writeSync(fd, JSON.stringify({ pid: process.pid, at: new Date(now).toISOString() }));
+    } finally {
+      closeSync(fd);
+    }
+  };
+  try {
+    take();
+  } catch {
+    let held: { pid?: number; at?: string } = {};
+    try {
+      held = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+    }
+    const age = now - Date.parse(held.at ?? "");
+    const live = typeof held.pid === "number" && pidAlive(held.pid) && Number.isFinite(age) && age < TICK_LOCK_MAX_MS;
+    if (live) return null;
+    try {
+      rmSync(file, { force: true });
+      take();
+    } catch {
+      return null;
+    }
+  }
+  return () => {
+    try {
+      const held = JSON.parse(readFileSync(file, "utf8")) as { pid?: number };
+      if (held.pid === process.pid) rmSync(file, { force: true });
+    } catch {
+    }
+  };
+}
+
 // One factory pass: walks every runnable slice and, when its seat's agent is missing, archived, closed or in error,
 // starts one fresh agent in the slice's worktree and records its id. A live agent is left alone, except that its permission
 // prompts in the slice's folders are answered and the rest reported (`answerSeatPrompts`), and so is a story whose loop
@@ -233,6 +291,11 @@ let running = false;
 export async function runFactoryTick(root: string, ports: TickPaseo): Promise<TickResult> {
   if (running) return { kind: "idle" };
   running = true;
+  const release = acquireTickLock(root);
+  if (!release) {
+    running = false;
+    return { kind: "idle" };
+  }
   try {
     // Telemetry attributes the managers' turns from this list; a failure to write it never stops the tick.
     try {
@@ -241,6 +304,7 @@ export async function runFactoryTick(root: string, ports: TickPaseo): Promise<Ti
     }
     return await pass(root, ports);
   } finally {
+    release();
     running = false;
   }
 }
@@ -527,6 +591,21 @@ function seatTitle(seat: string, slice: FactorySlice): string {
   return `${MARK} ${id} · ${step} — ${title}`.slice(0, 60);
 }
 
+// A QA seat idle with no verdict: one message telling it where the verdict goes (once per agent, `qa_nudged`), then it waits
+// for the stall timeout. Null when the agent is really gone, so the caller replaces it.
+async function nudgeIdleQa(root: string, slice: FactorySlice, ports: TickPaseo, agentId: string): Promise<TickResult | null> {
+  if (await confirmDead(ports.agents, agentId, (await ports.agents.ref(agentId).refresh())?.agent)) return null;
+  const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
+  const fields = frontmatter(readFileSync(stateFile, "utf8"));
+  if (fields.qa_nudged !== agentId && ports.send) {
+    const statusRel = sliceHarnessStateRel(slice.state.worktree, slice.id, fields);
+    const ask = `Your turn ended with no verdict. Set \`## Status\` in \`${statusRel}\` in the worktree to \`${TEST_DONE}\`, or \`${TEST_FAILED}\` with one failing check per line below it, then stop.`;
+    await ports.send(agentId, ask).catch(() => undefined);
+    writeFrontmatter(stateFile, { qa_nudged: agentId });
+  }
+  return { kind: "waiting", slice: slice.id, why: `its QA seat ${agentId} is idle with no verdict; it is not replaced before ${STALL_MINUTES} idle minutes` };
+}
+
 async function passSlice(root: string, started: FactorySlice, ports: TickPaseo): Promise<TickResult> {
   let slice = started;
   // A stuck slice waits even at `run: on` until the human writes `resolve: retry`; a slice the manager put back after
@@ -570,7 +649,14 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
           if (empty) return empty;
         }
       }
+      // A QA seat whose turn ended with no verdict still owns the phase: it gets one nudge and the stall timeout before it is
+      // replaced. Replacing it on the next pass started a second and third Test seat in minutes, each spending an attempt.
+      if (slice.state.phase === "test" && seat === "qa" && !timedOut && seatTurnIdle(session) && !seatLabelMismatch(slice, seat, session)) {
+        const waiting = await nudgeIdleQa(root, slice, ports, state.agent);
+        if (waiting) return waiting;
+      }
       const prior = state.agent;
+      retireAgent(root, slice, prior);
       writeSliceState(root, slice.mission, slice.id, { agent: null, seat: null, idle_since: null });
       if (prior && state.story && existsSync(state.story)) {
         const storyMeta = frontmatter(readFileSync(state.story, "utf8"));
@@ -599,6 +685,15 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
       const loop = (await ports.agents.ref(meta.agent).refresh())?.agent;
       if (!(await confirmDead(ports.agents, meta.agent, loop))) return { kind: "waiting", slice: slice.id, why: "the initiative loop still supervises its story" };
     }
+  }
+
+  // At most one seat per slice, phase and round: a live seat the daemon lists for it (running, or idle between turns) that
+  // the state lost track of, or that another tick started, is adopted instead of starting another.
+  const round = (state.story && existsSync(state.story) ? frontmatter(readFileSync(state.story, "utf8")).round : "") || "1";
+  const adopt = await listedSeatAgent(root, slice, ports, { seat, phase: slice.state.phase, round, idle: true });
+  if (adopt) {
+    writeSliceState(root, slice.mission, slice.id, { seat, agent: adopt, idle_since: null });
+    return { kind: "alive", slice: slice.id, agent: adopt };
   }
 
   const qpGate = await quickpressQaSpawnGate(root, slice, seat, ports);
@@ -632,13 +727,24 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   let failure: unknown;
   const configs = await seatConfigs(factory.seats.find((item) => item.role === seat), seat, root, state.worktree, ports);
   if (!configs.length) return { kind: "waiting", slice: slice.id, why: `no model of its provider is set for the ${seat} seat` };
+  // The head the seat starts on: its verdict is checked against the branch head before the slice moves on it.
+  await noteSeatStart(root, slice, seat);
   for (const config of configs) {
     try {
       const { id } = await startSeat(slice, ports, {
         config,
         prompt,
         title: seatTitle(seat, slice),
-        labels: { kind: "factory-seat", seat, slice: slice.id, mission: slice.mission, "loop-initiative": spend.initiative, "loop-story": spend.story },
+        labels: {
+          kind: "factory-seat",
+          seat,
+          slice: slice.id,
+          mission: slice.mission,
+          "factory-phase": slice.state.phase,
+          "loop-round": round,
+          "loop-initiative": spend.initiative,
+          "loop-story": spend.story,
+        },
       });
       // A prompt the old seat waited on went with it.
       writeSliceState(root, slice.mission, slice.id, { seat, agent: id, attempt: state.attempt + 1, prompt: null, prompt_what: null, prompt_since: null, prompt_steered: null });
