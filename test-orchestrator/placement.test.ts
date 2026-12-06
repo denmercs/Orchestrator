@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+// An import (static, re-export or dynamic) whose path goes into test-orchestrator/.
+const orchestratorImport = /(?:from|import)\s*\(?\s*["'][^"']*test-orchestrator\//;
 const root = process.cwd();
 const readJson = (file: string) => JSON.parse(readFileSync(join(root, file), "utf8"));
 
@@ -22,21 +24,40 @@ test("test-orchestrator/ is type-checked and stays out of the published package"
   );
 });
 
+test("the import guard matches real imports of test-orchestrator/ and nothing else", () => {
+  // Arrange: samples a regex typo would get wrong, so the guard below cannot pass on an empty match.
+  const imports = [
+    'import { x } from "../test-orchestrator/core.ts";',
+    'export * from "../test-orchestrator/core.ts";',
+    'const m = await import("../test-orchestrator/core.ts");',
+  ];
+  const others = ['import { x } from "../shared/test-orchestrator-notes.ts";', 'const dir = "test-orchestrator";'];
+
+  // Assert: every import form is caught; look-alikes are not.
+  for (const line of imports) assert.ok(orchestratorImport.test(line), `should match: ${line}`);
+  for (const line of others) assert.ok(!orchestratorImport.test(line), `should not match: ${line}`);
+});
+
 test("plugin code never imports from test-orchestrator/", () => {
-  // Arrange: every source file the plugin ships from server/, shared/ and client/.
-  const sources = ["server", "shared", "client"].flatMap((dir) =>
-    (readdirSync(join(root, dir), { recursive: true }) as string[])
-      .filter((file) => /\.tsx?$/.test(file))
-      .map((file) => join(dir, file)),
+  // Arrange: every source file the plugin ships: the root entry files plus server/, shared/ and client/.
+  const rootEntries = ["index.client.ts", "index.client.tsx", "index.server.ts", "index.server.tsx"].filter((file) =>
+    existsSync(join(root, file)),
   );
+  const sources = [
+    ...rootEntries,
+    ...["server", "shared", "client"].flatMap((dir) =>
+      (readdirSync(join(root, dir), { recursive: true }) as string[])
+        .filter((file) => /\.tsx?$/.test(file))
+        .map((file) => join(dir, file)),
+    ),
+  ];
 
   // Act: find those that mention the folder in an import path.
-  const importers = sources.filter((file) =>
-    /(?:from|import)\s*\(?\s*["'][^"']*test-orchestrator\//.test(readFileSync(join(root, file), "utf8")),
-  );
+  const importers = sources.filter((file) => orchestratorImport.test(readFileSync(join(root, file), "utf8")));
 
   // Assert: there are sources to check, and none import the orchestrator.
   assert.ok(sources.length > 0, "expected to find plugin sources to scan");
+  assert.ok(rootEntries.length > 0, "expected to scan the root entry files");
   assert.deepEqual(importers, []);
 });
 
@@ -59,7 +80,7 @@ test("CONTEXT.md names the test orchestrator and bolds each of its terms", () =>
 
   // Act: cut out the section, from its heading to the next `## ` heading.
   const section = context.split(/^## Test orchestrator$/m)[1]?.split(/^## /m)[0] ?? "";
-  const index = context.split("\n").find((line) => line.startsWith("It is long.")) ?? "";
+  const index = context.split("\n").find((line) => line.includes("Sections, in order:")) ?? "";
 
   // Assert: the section exists, is in the index, and bolds every term.
   assert.ok(section.length > 0, "CONTEXT.md needs a `## Test orchestrator` section");
