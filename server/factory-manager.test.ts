@@ -495,3 +495,37 @@ test("ensureManager starts the manager in the workspace already open on the root
   assert.deepEqual(created, []);
   assert.deepEqual(inWorkspace, [{ workspace: "wks-root", provider: REPO_MANAGER_MODELS[0].provider }]);
 });
+
+const initiativeRoot = (models: string | null) => {
+  const root = tempRoot(false);
+  const dir = join(root, ".harness", "initiatives", "test-orchestrator");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "initiative.md"), `---\ntracker: local\n${models === null ? "" : `models: ${models}\n`}---\n\n# Initiative\n`);
+  return root;
+};
+
+test("claudeOnlyStepConfig: Opus plans, diagnoses and reviews, Sonnet implements, Haiku fixes CI, no Cursor", async () => {
+  const { claudeOnlyStepConfig } = await import("./factory-manager");
+  const root = initiativeRoot("claude");
+  const at = (step: Parameters<typeof claudeOnlyStepConfig>[0]) => claudeOnlyStepConfig(step, root, "test-orchestrator");
+  assert.deepEqual(at("plan"), { provider: "claude/claude-opus-5-5", modeId: "auto" });
+  assert.deepEqual(at("diagnose"), { provider: "claude/claude-opus-5-5", modeId: "auto" });
+  assert.deepEqual(at("review"), { provider: "claude/claude-opus-5-5", modeId: "auto" });
+  assert.deepEqual(at("implement"), { provider: "claude/claude-sonnet-5-5", modeId: "auto" });
+  assert.deepEqual(at("fix"), { provider: "claude/claude-haiku-5-5", modeId: "auto" });
+  assert.equal(at("pr"), null);
+  for (const step of ["plan", "diagnose", "review", "implement", "fix"] as const) {
+    assert.doesNotMatch(at(step)?.provider ?? "", /cursor/);
+  }
+});
+
+test("claudeOnlyStepConfig: null without the opt-in, for another initiative, or a bad slug", async () => {
+  const { claudeOnlyStepConfig, claudeOnlyInitiative } = await import("./factory-manager");
+  assert.equal(claudeOnlyStepConfig("plan", initiativeRoot(null), "test-orchestrator"), null);
+  assert.equal(claudeOnlyStepConfig("plan", initiativeRoot("cursor"), "test-orchestrator"), null);
+  const root = initiativeRoot("Claude");
+  assert.equal(claudeOnlyInitiative(root, "test-orchestrator"), true);
+  assert.equal(claudeOnlyInitiative(root, "other"), false);
+  assert.equal(claudeOnlyInitiative(root, "../test-orchestrator"), false);
+  assert.equal(claudeOnlyInitiative(null, "test-orchestrator"), false);
+});
