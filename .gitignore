@@ -8,6 +8,10 @@ node_modules/
 scripts/paseo-nudger/config.json
 scripts/paseo-nudger/config.win32.json
 scripts/paseo-nudger/config.darwin.json
+
+# Per-repo test map written by the orchestrator
+.test-orchestrator/
+
 # Claude Code subagent worktrees (temporary copies of the repo)
 .claude/worktrees/
 

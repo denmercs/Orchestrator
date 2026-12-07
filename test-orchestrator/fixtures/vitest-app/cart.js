@@ -13,3 +13,7 @@ export function label(status) {
 export function authHeader() {
   return `Bearer ${process.env.FIXTURE_API_TOKEN}`;
 }
+
+export function shippingFee(weightKg) {
+  return weightKg > 10 ? 15 : 5;
+}

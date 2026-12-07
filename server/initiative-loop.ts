@@ -181,6 +181,10 @@ export function initiativeAt(repo: string, slug: string): Initiative {
 
 const phaseDirs = (init: Initiative) => dirsIn(join(init.dir, PHASES_DIR)).map((name) => join(init.dir, PHASES_DIR, name));
 const phaseMeta = (phaseDir: string) => frontmatter(readText(join(phaseDir, PHASE_FILE)));
+// A worktree the loop can still use: the folder is there and is a git checkout. An archived workspace can leave the
+// folder behind without its `.git`, and git or gh run there would fail, so it counts as gone.
+const isCheckout = (worktree: string | undefined): worktree is string => Boolean(worktree) && existsSync(join(worktree as string, ".git"));
+
 const isMerged = (story: StoryFile) => story.meta.status === "merged";
 
 // The first phase with unmerged work. A phase with no stories stops the loop there: it isn't planned yet.
@@ -707,7 +711,7 @@ export function createInitiativeLoop(
   // An open story PR: record merges and CI, and start a Fix CI agent for a new failure.
   async function watchPr(loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, story: StoryFile) {
     const { meta } = story;
-    const cwd = meta.worktree && existsSync(meta.worktree) ? meta.worktree : init.root;
+    const cwd = isCheckout(meta.worktree) ? meta.worktree : init.root;
     const pr = await prStatus(cwd, meta.pr || meta.branch || "");
     if (!pr) return;
     // The repo's `.orchestrator/pipeline.json` maxFixes wins over the host loop setting.
@@ -851,7 +855,7 @@ export function createInitiativeLoop(
     const { meta } = story;
     const step = meta.step as LoopStep;
     if (!meta.worktree || !meta.agent || !SUPERVISED.has(meta.status ?? "") || !SUPERVISED_STEPS.has(step)) return;
-    if (!existsSync(meta.worktree)) {
+    if (!isCheckout(meta.worktree)) {
       await worktreeGone(loopHost, config, init, phaseDir, story);
       return;
     }
@@ -1046,6 +1050,18 @@ export function createInitiativeLoop(
     return true;
   }
 
+  // A story blocked on its PR (a conflict) goes back to pr-open once the PR merged elsewhere or no longer conflicts,
+  // so a branch someone updated or a PR someone merged by hand is picked up without a click. A closed PR stays blocked.
+  async function recheckPrBlock(loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, story: StoryFile) {
+    const { meta } = story;
+    const cwd = isCheckout(meta.worktree) ? meta.worktree : init.root;
+    const pr = await prStatus(cwd, meta.pr || "");
+    if (!pr || pr.state === "closed" || (pr.state !== "merged" && pr.conflicting)) return;
+    writeFrontmatter(story.path, { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null });
+    const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id);
+    if (fresh) await watchPr(loopHost, config, init, phaseDir, fresh);
+  }
+
   // Everything the loop does for one initiative on a tick: PRs, in-flight steps, then free slots.
   async function sweep(loopHost: LoopHost, config: LoopConfig, init: Initiative) {
     // A story a factory slice names belongs to the factory tick: one owner per story.
@@ -1055,7 +1071,9 @@ export function createInitiativeLoop(
         if (owned.has(storyKey(story.path))) continue;
         try {
           if (story.meta.status === "pr-open") await watchPr(loopHost, config, init, phaseDir, story);
-          else if (initiativeLoopState(init.dir) === "on") {
+          else if (story.meta.status === "blocked" && story.meta.block_kind === "pr" && story.meta.pr) {
+            await recheckPrBlock(loopHost, config, init, phaseDir, story);
+          } else if (initiativeLoopState(init.dir) === "on") {
             await reconcile(loopHost, config, init, phaseDir, story, false);
             let fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id);
             if (fresh && (await recoverLimitBlock(loopHost, config, init, fresh))) {

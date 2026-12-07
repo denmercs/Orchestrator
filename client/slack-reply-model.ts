@@ -14,6 +14,8 @@ export interface ReplyDraft {
   key: string;
   /** The key of the row the draft sits under now. It differs from `key` after a DM row moved to its conversation's newer message. */
   rowKey: string;
+  /** The `ts` of the row the draft sits under now. A DM draft follows only to a message newer than this. */
+  rowTs: string;
   channelId: string;
   kind: SlackItem["kind"];
   to: string;
@@ -31,7 +33,7 @@ export interface ReplyDraft {
 /** The only two things a reply does outside the panel. Rephrase is not here: it runs through useRephrase, and its context never holds the permalink. */
 export interface ReplyEffects {
   copy: (text: string) => Promise<void>;
-  open: (url: string) => void;
+  open: (url: string) => Promise<void>;
 }
 
 /** Where the current draft lives. An async step re-reads it after each await, so a draft that was closed or replaced meanwhile is left alone. */
@@ -44,6 +46,7 @@ export function openDraft(item: SlackItem): ReplyDraft {
   return {
     key: itemKey(item),
     rowKey: itemKey(item),
+    rowTs: item.ts,
     channelId: item.channelId,
     kind: item.kind,
     to: item.from,
@@ -73,7 +76,7 @@ export function closeDraft(_draft: ReplyDraft): null {
 
 /**
  * After a refresh, for a draft whose row is no longer listed under `rowKey`:
- * - A DM draft follows its conversation to the newest listed DM message in the same channel. Slack's `ts` is the
+ * - A DM draft follows its conversation to the newest listed DM message in the same channel, only if it is newer than the row the draft sits under. Slack's `ts` is the
  *   message's own, so a new message gives the row a new key. A thread or mention has no thread id in the item, so it cannot follow.
  * - Otherwise an empty draft closes, and one with text stays, marked detached.
  * A row that comes back clears detached. A chip or search filter does not call this.
@@ -83,19 +86,71 @@ export function pruneDraft(draft: ReplyDraft | null, items: readonly SlackItem[]
   if (!draft) return null;
   if (items.some((item) => itemKey(item) === draft.rowKey)) return draft.detached ? { ...draft, detached: false } : draft;
   if (draft.kind === "dm") {
-    const latest = items.filter((item) => item.kind === "dm" && item.channelId === draft.channelId).sort((a, b) => Number(b.ts) - Number(a.ts))[0];
-    if (latest) return { ...draft, rowKey: itemKey(latest), where: whereLine(latest), summary: latest.summary, permalink: latest.permalink, detached: false };
+    const latest = items
+      .filter((item) => item.kind === "dm" && item.channelId === draft.channelId && Number(item.ts) > Number(draft.rowTs))
+      .sort((a, b) => Number(b.ts) - Number(a.ts))[0];
+    if (latest) return { ...draft, rowKey: itemKey(latest), rowTs: latest.ts, where: whereLine(latest), summary: latest.summary, permalink: latest.permalink, detached: false };
   }
   if (!draft.text.trim()) return null;
   return draft.detached ? draft : { ...draft, detached: true };
 }
 
-/** Where the tray shows the draft: under its row, or above the sections with a note when the row is not on screen. */
-export function draftPlacement(draft: ReplyDraft | null, visible: readonly SlackItem[]): { where: "none" | "row" | "above"; note: string | null } {
+/** The draft's identity when it sits under `rowKey`, else null. The tray captures this before an await, because the draft may follow to another row meanwhile. */
+export function draftKeyForRow(draft: ReplyDraft | null, rowKey: string): string | null {
+  return draft && draft.rowKey === rowKey ? draft.key : null;
+}
+
+/**
+ * Where the tray shows the draft: under its row, or above the sections with a note when the row is not on screen.
+ * A focused draft that is already above stays above when its row comes back, because React moves a focused node and
+ * Chromium can drop the focus; it moves once focus is lost. `previous` is where the last render put it.
+ */
+export function draftPlacement(
+  draft: ReplyDraft | null,
+  visible: readonly SlackItem[],
+  focus: { focused: boolean; previous: "none" | "row" | "above" } = { focused: false, previous: "none" },
+): { where: "none" | "row" | "above"; note: string | null } {
   if (!draft) return { where: "none", note: null };
   if (draft.detached) return { where: "above", note: "No longer in your Slack list" };
-  if (visible.some((item) => itemKey(item) === draft.rowKey)) return { where: "row", note: null };
+  if (visible.some((item) => itemKey(item) === draft.rowKey)) return focus.focused && focus.previous === "above" ? { where: "above", note: null } : { where: "row", note: null };
   return { where: "above", note: "Hidden by your filter" };
+}
+
+/**
+ * The focused draft key after the draft changed. A draft's key is the row it opened on, so if the draft closes while its
+ * input has focus (the input unmounts and `onBlur` may not fire), the next draft on that row would start out "focused".
+ * Any change of draft key, including to or from null, drops focus; otherwise it is kept.
+ */
+export function focusAfterDraft(focusedKey: string | null, previousDraftKey: string | null, draftKey: string | null): string | null {
+  return previousDraftKey === draftKey ? focusedKey : null;
+}
+
+/** One entry of the tray's flat list. The tray renders these as siblings, so moving the draft is a keyed move and its input stays mounted. */
+export type TrayEntry =
+  | { kind: "title"; key: string; section: "needs" | "recent" }
+  | { kind: "row"; key: string; item: SlackItem; muted: boolean }
+  | { kind: "draft"; key: string; note: string | null };
+
+/** Titles, rows and the draft in render order. The draft entry's key is `draft:<draft.key>` wherever it sits. */
+export function trayEntries(
+  sections: { needsReply: readonly SlackItem[]; recent: readonly SlackItem[] },
+  draft: ReplyDraft | null,
+  placement: { where: "none" | "row" | "above"; note: string | null },
+): TrayEntry[] {
+  const draftEntry: TrayEntry | null = draft && placement.where !== "none" ? { kind: "draft", key: `draft:${draft.key}`, note: placement.note } : null;
+  const entries: TrayEntry[] = [];
+  if (draftEntry && placement.where === "above") entries.push(draftEntry);
+  const add = (section: "needs" | "recent", items: readonly SlackItem[], muted: boolean) => {
+    if (items.length === 0) return;
+    entries.push({ kind: "title", key: `title:${section}`, section });
+    for (const item of items) {
+      entries.push({ kind: "row", key: itemKey(item), item, muted });
+      if (draftEntry && placement.where === "row" && draft?.rowKey === itemKey(item)) entries.push(draftEntry);
+    }
+  };
+  add("needs", sections.needsReply, false);
+  add("recent", sections.recent, true);
+  return entries;
 }
 
 /**
@@ -131,11 +186,15 @@ export async function copyDraft(store: ReplyStore, effects: Pick<ReplyEffects, "
   return markCopied(store, draft) ? "copied" : "stale";
 }
 
-/** Copies, then opens the permalink if the same draft with the same text is still open. A bad link, a failed copy or a changed draft opens nothing; a bad link copies nothing. */
+/**
+ * Copies, then opens the permalink the draft has after the copy (a DM follow can change it meanwhile).
+ * A bad link before the copy copies nothing; one that turns bad during the copy leaves the text on the clipboard and opens nothing.
+ * A failed copy, a changed draft or a failed open opens nothing, and Copied is set only after the open resolved.
+ */
 export async function openDraftInSlack(
   store: ReplyStore,
   effects: ReplyEffects,
-): Promise<"opened" | "stale" | "noop" | "copy-failed" | "bad-link"> {
+): Promise<"opened" | "stale" | "noop" | "copy-failed" | "bad-link" | "bad-link-after-copy" | "open-failed"> {
   const draft = store.get();
   if (!draft || !draft.permalink || !draft.text.trim()) return "noop";
   if (!isHttps(draft.permalink)) return "bad-link";
@@ -144,7 +203,14 @@ export async function openDraftInSlack(
   } catch {
     return "copy-failed";
   }
-  if (!markCopied(store, draft)) return "stale";
-  effects.open(draft.permalink);
+  const now = store.get();
+  if (!now || now.key !== draft.key || now.text !== draft.text) return "stale";
+  if (!now.permalink || !isHttps(now.permalink)) return "bad-link-after-copy";
+  try {
+    await effects.open(now.permalink);
+  } catch {
+    return "open-failed";
+  }
+  markCopied(store, draft);
   return "opened";
 }

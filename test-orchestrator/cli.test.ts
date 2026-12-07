@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
 import { runCli } from "./cli.ts";
-import { env, fakeCodeHash, fakeGit, orchestrator, root, secret, tempDataDir } from "./fixtures/replay.ts";
+import { defaultControls } from "./controls.ts";
+import { env, fakeCodeHash, fakeGit, orchestrator, root, secret, tempDataDir, tempDir } from "./fixtures/replay.ts";
 import { historyStore } from "./history.ts";
 import type { RunnerAdapter } from "./types.ts";
 
@@ -29,26 +30,27 @@ test("runCli(['test']) prints summary.text and returns 1; a bad command returns 
   for (const result of [bad, none]) {
     assert.equal(result.code, 2);
     assert.match(result.printed, /usage: testorch test/i);
-    assert.ok(!result.printed.includes("Ran 6 tests"));
+    assert.ok(!result.printed.includes("Ran 6/6 tests"));
   }
 });
 
 test("runCli(['test']) returns 0 when no test fails", async () => {
   // Arrange: an orchestrator whose run has no failing test.
-  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], flaky: [], baseline: { base: "main", commit: null }, text: "Ran 2 tests · 0.0s" }) };
+  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], mapTotal: 2, changedFunctions: 0, uncovered: [], rootCauses: [], controls: defaultControls, flaky: [], baseline: { base: "main", commit: null }, text: "Ran 2/2 tests · 0 changed functions · 0.0s" }) };
 
   // Act
   const result = await run(["test"], passing);
 
   // Assert: success exits 0 and still prints the summary.
   assert.equal(result.code, 0);
-  assert.equal(result.printed.trimEnd(), "Ran 2 tests · 0.0s");
+  assert.equal(result.printed.trimEnd(), "Ran 2/2 tests · 0 changed functions · 0.0s");
 });
 
 test("runCli(['test']) returns 0 when the only failing test is flaky, and still prints the FLAKY line", async () => {
   // Arrange: one test fails now; history holds a pass of it at the same code hash.
   const failing: RunnerAdapter = {
     name: "one-failure",
+    layer: "unit",
     detect: async () => true,
     run: async () => ({ results: [{ file: "cart.spec.js", line: 14, name: "cart discount", status: "failed", durationMs: 1, message: "expected 1 to be 2" }] }),
   };
@@ -66,7 +68,7 @@ test("runCli(['test']) returns 0 when the only failing test is flaky, and still 
 
 test("an unusable repo makes runCli return 2 with a scrubbed message", async () => {
   // Arrange: no adapter detects a runner under a root whose name carries a secret.
-  const bad = createOrchestrator({ root: `${root}/nope-${secret}`, env });
+  const bad = createOrchestrator({ root: `${root}/nope-${secret}`, dataDir: tempDir(), env });
 
   // Act
   const result = await run(["test"], bad);
@@ -76,4 +78,41 @@ test("an unusable repo makes runCli return 2 with a scrubbed message", async () 
   assert.match(result.printed, /root does not exist/);
   assert.ok(!result.printed.includes(secret));
   assert.ok(result.printed.includes("[redacted]"));
+});
+
+test("runCli(['test','--seed','42']) passes the seed to testChanges; a bad --seed exits 2 with usage and runs nothing", async () => {
+  // Arrange: an orchestrator that records the request it receives.
+  const requests: unknown[] = [];
+  const spy = { ...orchestrator(), testChanges: async (request?: unknown) => { requests.push(request); return orchestrator().testChanges(); } };
+
+  // Act
+  const spaced = await run(["test", "--seed", "42"], spy);
+  const joined = await run(["test", "--seed=7"], spy);
+  const bad = [await run(["test", "--seed", "x"], spy), await run(["test", "--seed"], spy), await run(["test", "--nope"], spy)];
+
+  // Assert: both forms reach testChanges with the number.
+  assert.deepEqual(requests, [{ controls: { seed: 42 } }, { controls: { seed: 7 } }]);
+  assert.equal(spaced.code, 1);
+  assert.equal(joined.code, 1);
+  // Assert: bad input exits 2 with usage, and no extra run happened.
+  for (const result of bad) {
+    assert.equal(result.code, 2);
+    assert.match(result.printed, /usage: testorch test \[--seed <n>\]/);
+  }
+  assert.equal(requests.length, 2);
+});
+
+test("a well-formed but out-of-range --seed exits 2 with the config error and runs nothing", async () => {
+  // Arrange: the real orchestrator, whose adapter would record a run.
+  let ran = false;
+  const adapter = { name: "spy", layer: "unit" as const, detect: async () => true, run: async () => ((ran = true), { results: [] }) };
+  const real = createOrchestrator({ root, dataDir: tempDir(), adapters: [adapter], env });
+
+  // Act: 2^32 parses as a number but is past the seed range.
+  const result = await run(["test", "--seed", "4294967296"], real);
+
+  // Assert: exit 2, the seed range is named, and no test ran.
+  assert.equal(result.code, 2);
+  assert.match(result.printed, /seed must be an integer from 0 to 4294967295/);
+  assert.equal(ran, false);
 });

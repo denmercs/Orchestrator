@@ -33,6 +33,7 @@ import { setupGate } from "./factory-preflight";
 import { defaultE2ePorts, e2eBusyFor, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
 import { buildGateProblems } from "./factory-build-gate";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
+import { infraRetry } from "./factory-infra";
 import { failsOnBaseGate, noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
 
 const execFileAsync = promisify(execFile);
@@ -47,6 +48,7 @@ export type SeatAgent = {
   lastMessage?: string | null;
   labels?: Record<string, string>;
   pendingPermissions?: unknown[] | null;
+  lastError?: string | null;
 };
 
 export const seatTurnIdle = (session: SeatAgent | undefined | null) =>
@@ -721,6 +723,10 @@ export async function leaveBuild(
       gone || (step !== "plan" && (session?.status === "idle" || session?.attentionReason === "finished"));
     if (ended) {
       const cycles = meta.cycles === "subagents" ? readCycles(worktreeState).filter((item) => !item.done) : undefined;
+      // A session that failed on the provider or network: continue in it, or start the step again with no attempt or restart spent.
+      const infra = state.agent ? await infraRetry(root, slice, state.agent, session, ports, (ports.now ?? Date.now)()) : null;
+      if (infra?.kind === "done") return infra.result;
+      if (infra?.kind === "replace") return launch(step, round, { cycles, failing: storedFailing(meta.failing) });
       return launch(step, round, { cycles, attempt: state.attempt + 1, failing: storedFailing(meta.failing) });
     }
   }

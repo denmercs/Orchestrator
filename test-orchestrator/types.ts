@@ -1,6 +1,11 @@
+import type { Uncovered } from "./select.ts";
+
 // The orchestrator's public shapes: the four calls, what they return, and the runner seam.
 
-export type TestChangesRequest = { tests?: string[]; controls?: Record<string, unknown>; tokenBudget?: number };
+// What the orchestrator pins for every run. Browser, viewport and network join when S3 applies them.
+export type Controls = { seed: number; clock: string; timeZone: string; locale: string };
+
+export type TestChangesRequest = { tests?: string[]; base?: string; controls?: Partial<Controls>; tokenBudget?: number };
 
 export type FailureSummary = {
   id: string;
@@ -15,17 +20,29 @@ export type FailureSummary = {
 export type FailureDetail = FailureSummary & { message: string; stack: string[] };
 
 export type Summary = {
+  controls: Controls;
   total: number;
   passed: number;
   failed: number;
   durationMs: number;
   failures: FailureSummary[];
+  /** Tests in the test map (the denominator of `Ran N/M`). */
+  mapTotal: number;
+  changedFunctions: number;
+  uncovered: Uncovered[];
+  /** Failures grouped by the unit failure that explains them; failures with no link are not listed here. */
+  rootCauses: RootCause[];
   flaky: FlakyTest[];
   baseline: Baseline;
   text: string;
 };
 
-// A failing test that also passed at the same code hash. passed / runs counts the last 20 runs there, this run included.
+export type Layer = "unit" | "e2e";
+export type RootCauseLink = { failure: string; confidence: "high" | "low"; via: string[] };
+/** `failure` is the anchoring unit failure's id; `functions` are those its links share with it, non-shared first. */
+export type RootCause = { failure: string; functions: string[]; links: RootCauseLink[] };
+
+// A test that both passed and failed at the same code hash. passed / runs counts the last 20 runs there, this run included.
 export type FlakyTest = { testId: string; passed: number; runs: number };
 
 // The main-branch run failures are compared with. commit is null when no clean run on the base was found.
@@ -52,24 +69,30 @@ export type TestResult = {
   line: number;
   name: string;
   status: "passed" | "failed" | "skipped";
+  /** Set by the core from the adapter that ran the test. */
+  layer?: Layer;
   durationMs: number;
   message?: string;
   stack?: string[];
 };
 
+// testNamePattern runs only matching test names; shuffleSeed shuffles the order with that seed (flake checks use both).
 export type RunRequest = {
   root: string;
   tests: string[];
   env: Record<string, string | undefined>;
+  controls: Controls;
+  coverage?: boolean;
   testNamePattern?: string;
   shuffleSeed?: number;
 };
 
 // `durationMs` is the run's wall time when the runner reports it; otherwise the reporter sums the tests.
-export type RunOutcome = { results: TestResult[]; durationMs?: number };
+export type RunOutcome = { results: TestResult[]; durationMs?: number; coverage?: TestCoverage[] };
 
 export type RunnerAdapter = {
   name: string;
+  layer: Layer;
   detect(root: string): Promise<boolean>;
   run(request: RunRequest): Promise<RunOutcome>;
 };
@@ -93,3 +116,6 @@ export type GitPort = {
   codeHash(): string | null;
   mergeBase(base: string): string | null;
 };
+
+// One test's coverage: the named functions (`file#name`) it ran.
+export type TestCoverage = { id: string; file: string; line: number; functions: string[] };

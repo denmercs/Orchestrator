@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { defaultControls } from "./controls.ts";
 import { createOrchestrator } from "./core.ts";
-import { env, orchestrator, root } from "./fixtures/replay.ts";
+import { env, orchestrator, root, tempDir } from "./fixtures/replay.ts";
+import { parseCoverageDump, vitestAdapter } from "./vitest.ts";
 
 // Live check of the spawn half (decision 4). Run with `npm run test:live`; never part of `npm test` or CI.
 const installed = existsSync(join(root, "node_modules", "vitest"));
@@ -16,10 +18,58 @@ test(
     const recorded = await orchestrator().testChanges();
 
     // Act: run the real Vitest with the default adapter (real spawn).
-    const live = await createOrchestrator({ root, env: { ...process.env, ...env } }).testChanges();
+    const live = await createOrchestrator({ root, dataDir: tempDir(), env: { ...process.env, ...env } }).testChanges();
 
     // Assert: same failing names, so a broken spawn (no report, wrong args) cannot pass.
     assert.ok(live.failures.length > 0);
     assert.deepEqual(live.failures.map((f) => f.name), recorded.failures.map((f) => f.name));
   },
 );
+
+const skip = installed ? false : "fixture app has no node_modules/vitest; run `npm install` in test-orchestrator/fixtures/vitest-app";
+const names = (coverage: { id: string; functions: string[] }[]) =>
+  Object.fromEntries(coverage.map((c) => [c.id, [...c.functions].sort()]));
+
+test("real per-test coverage on the fixture app records the same function sets per test as the recording", { skip }, async () => {
+  // Arrange: the recorded dump is the expected answer.
+  const recorded = parseCoverageDump(readFileSync(join(import.meta.dirname, "fixtures", "vitest-coverage.json"), "utf8"));
+
+  // Act: a real full run with coverage through the default adapter.
+  const live = await vitestAdapter().run({ root, tests: [], env: { ...process.env, ...env }, controls: defaultControls, coverage: true });
+
+  // Assert: same test ids and same functions per id, so a broken setup file or wrapper config cannot pass.
+  assert.ok(recorded.length > 0);
+  assert.deepEqual(names(live.coverage ?? []), names(recorded));
+});
+
+test("a file:line selection runs only the test that starts on that line", { skip }, async () => {
+  // Act: line 13 of cart.spec.js is the discount test.
+  const live = await vitestAdapter().run({ root, tests: ["cart.spec.js:13"], env: { ...process.env, ...env }, controls: defaultControls });
+
+  // Assert: exactly that one test ran (whatever its outcome); the rest are reported skipped.
+  assert.deepEqual(live.results.filter((r) => r.status !== "skipped").map((r) => r.name), ["cart applies a ten percent discount"]);
+});
+
+const determinismRoot = resolve(import.meta.dirname, "fixtures", "determinism-app");
+const determinismInstalled = existsSync(join(determinismRoot, "node_modules", "vitest"));
+const skipDeterminism = determinismInstalled ? false : "determinism app has no node_modules/vitest; run `npm install` in test-orchestrator/fixtures/determinism-app";
+
+test("two default runs of the determinism app pass: clock, random, zone and locale are pinned", { skip: skipDeterminism }, async () => {
+  // Act: run the real Vitest twice with default controls (each with a fresh map, so both runs run every test).
+  const first = await createOrchestrator({ root: determinismRoot, dataDir: tempDir() }).testChanges();
+  const second = await createOrchestrator({ root: determinismRoot, dataDir: tempDir() }).testChanges();
+
+  // Assert: every test passes both times, so the app read the same values each run.
+  assert.equal(first.total, 4);
+  assert.equal(second.total, 4);
+  assert.deepEqual([first.failed, second.failed], [0, 0]);
+  assert.match(first.text, /Pinned: seed 1 /);
+});
+
+test("a different seed fails only the random test", { skip: skipDeterminism }, async () => {
+  // Act: replay with seed 42.
+  const summary = await createOrchestrator({ root: determinismRoot, dataDir: tempDir() }).testChanges({ controls: { seed: 42 } });
+
+  // Assert: the seed changed random values and nothing else.
+  assert.deepEqual(summary.failures.map((f) => f.name), ["random values follow the seed"]);
+});

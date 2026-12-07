@@ -18,16 +18,24 @@ export type Thresholds = { amber: number; red: number };
 // A step's policy: warn and act as a percent of the session's window, and what act does.
 export type StepPolicy = { warn: number; act: number; mode: "compact" | "fresh" };
 
-// The step's policy, and `default`'s for a session that reports no window.
-export type MeterPolicy = { step: StepPolicy; fallback: StepPolicy };
+// The step's policy, and `default`'s for a session that reports no window. `actTokens` caps act at a token count
+// whatever the window (a factory manager's), with warn capped at the same share of it.
+export type MeterPolicy = { step: StepPolicy; fallback: StepPolicy; actTokens?: number };
 
 export const FALLBACK_WINDOW = 200_000;
 
-// Percent of the window as tokens: the step's of `max`, else the fallback's of 200k.
+// A factory manager compacts in place by this many tokens, on any window.
+export const MANAGER_ACT_TOKENS = 300_000;
+
+// Percent of the window as tokens: the step's of `max`, else the fallback's of 200k, then capped by `actTokens`.
 export function thresholdsFor(policy: MeterPolicy, max: number | null): Thresholds {
   const { warn, act } = max === null ? policy.fallback : policy.step;
   const window = max ?? FALLBACK_WINDOW;
-  return { amber: (window * warn) / 100, red: (window * act) / 100 };
+  const red = (window * act) / 100;
+  const amber = (window * warn) / 100;
+  const cap = policy.actTokens;
+  if (cap === undefined || cap >= red) return { amber, red };
+  return { amber: Math.min(amber, (cap * warn) / act), red: cap };
 }
 
 export type ContextReading = {

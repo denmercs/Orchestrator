@@ -1,6 +1,6 @@
 import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
-import type { MeterPolicy } from "./context-meter";
+import { MANAGER_ACT_TOKENS, type MeterPolicy } from "./context-meter";
 import { LOOP_STEPS, type LoopStep } from "./initiative-loop";
 import { STEP_PHASES } from "./pipeline";
 
@@ -61,7 +61,13 @@ const POLICY_KEYS = ["plan", "implement", "review"] as const;
 
 // The policy a session's meter reads: its loop step's (through the drawer phase), else `default`,
 // which is also what a missing window falls back to.
-export function meterPolicy(config: ContextConfig, labels: Record<string, string>): MeterPolicy {
+// A factory manager (`manager`, or a `kind: factory-manager` label) always compacts in place, never fresh (a fresh
+// start archives the session), by MANAGER_ACT_TOKENS at the latest.
+export function meterPolicy(config: ContextConfig, labels: Record<string, string>, manager = false): MeterPolicy {
+  if (manager || labels.kind === "factory-manager") {
+    const inPlace = { ...config.default, mode: "compact" as const };
+    return { step: inPlace, fallback: inPlace, actTokens: MANAGER_ACT_TOKENS };
+  }
   const label = labels["loop-step"];
   const phase = label !== undefined && (LOOP_STEPS as readonly string[]).includes(label) ? STEP_PHASES[label as LoopStep] : null;
   const key = POLICY_KEYS.find((candidate) => candidate === phase);
@@ -153,6 +159,8 @@ export const contextStatus = z.object({
   // Whether the session will compact on its own at red: false when skipped, on Ignore, for a replay
   // agent or with the setting off. A loop agent counts: it acts only while it owns its step.
   auto: z.boolean(),
+  // False only when Paseo reports no user message yet (a new session shows 0, not unknown); absent when unknown.
+  started: z.boolean().optional(),
 });
 
 export type ContextStatus = z.infer<typeof contextStatus>;
