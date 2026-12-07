@@ -8,13 +8,18 @@ export type HistoryStore = {
   readRuns(): HistoryRun[];
 };
 
+// Make the data folder and have it ignore itself, so nothing written there can reach a target repo's git.
+export function prepareDataDir(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, ".gitignore"), "*\n");
+}
+
 export function historyStore(dir: string): HistoryStore {
   const file = join(dir, "history.jsonl");
   return {
     appendRun(run) {
       try {
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, ".gitignore"), "*\n");
+        prepareDataDir(dir);
         appendFileSync(file, `${JSON.stringify(run)}\n`);
       } catch (error) {
         throw new OrchestratorConfigError(`Cannot write test history in ${dir}: ${(error as Error).message}`);

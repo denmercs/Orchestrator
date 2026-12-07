@@ -28,8 +28,11 @@ const call = async (client: Client, name: string, args: Record<string, unknown>)
 const textOf = (result: ToolResult) => result.content.map((c) => c.text).join("");
 
 test("tools/list shows the four tools with the draft input names", async () => {
+  // Arrange: a client on an in-memory server
   const client = await connect();
+  // Act
   const { tools } = await client.listTools();
+  // Assert: each tool's input names match the draft interface
   const names = Object.fromEntries(tools.map((tool) => [tool.name, Object.keys(tool.inputSchema.properties ?? {}).sort()]));
   assert.deepEqual(names, {
     test_changes: ["base", "platforms", "scope", "seed", "token_budget"],
@@ -41,33 +44,40 @@ test("tools/list shows the four tools with the draft input names", async () => {
 });
 
 test("test_changes returns the CLI's text, and explain, flake_check and coverage_for answer for that run", async () => {
+  // Arrange: the CLI's printed text for a run, and the summary whose ids the later tools are asked about
   const client = await connect(orchestrator());
   const out: string[] = [];
   await runCli(["test"], { orchestrator: orchestrator(), write: (text) => out.push(text) });
   const summary = await orchestrator().testChanges();
 
+  // Act: the four tools in order
   const tested = await call(client, "test_changes", {});
   const explained = await call(client, "explain", { failure_id: summary.failures[0].id });
   const flaky = await call(client, "flake_check", { test_id: summary.failures[0].id, runs: 2 });
   const covered = await call(client, "coverage_for", { file: "cart.js" });
 
+  // Assert: same text as the CLI, and each later tool answers with its detail, not "unknown"
   assert.equal(tested.isError, undefined);
   assert.equal(textOf(tested).trimEnd(), out.join("").trimEnd());
-  for (const result of [explained, flaky, covered]) assert.ok(!/unknown/i.test(textOf(result)), textOf(result));
+  assert.match(textOf(flaky), /^cart\.spec\.js > .* passed \d\/2 \(1 shuffled\)$/);
+  assert.ok(!/unknown/i.test(textOf(explained)), textOf(explained));
   assert.ok(textOf(explained).includes("cart.spec.js:14"));
   assert.ok(textOf(covered).includes("cart.js#applyDiscount"));
 });
 
 test("a bad input or a config error is an error result and a later call still works", async () => {
+  // Arrange: an orchestrator whose test_changes throws a config error
   const broken: Orchestrator = { ...orchestrator(), testChanges: async () => { throw new OrchestratorConfigError("bad config"); } };
   const client = await connect(broken);
 
+  // Act: three bad inputs, the config error, then a good call
   const wrongType = await call(client, "flake_check", { test_id: "x", runs: "many" });
   const missing = await call(client, "explain", {});
   const scope = await call(client, "test_changes", { scope: "nope" });
   const config = await call(client, "test_changes", {});
   const later = await call(client, "coverage_for", { file: "cart.js" });
 
+  // Assert: each is an error naming the problem, and the server still answers
   assert.equal(wrongType.isError, true);
   assert.match(textOf(wrongType), /runs/);
   assert.equal(missing.isError, true);

@@ -29,7 +29,7 @@ const answer = (text: string, exitCode = 0): CommandResult => ({ text, isError: 
 const testChangesSchema = z.object({
   base: z.string().min(1).optional(),
   scope: z.enum(["auto", "unit", "e2e", "all"]).optional(),
-  platforms: z.array(z.enum(["web"])).optional(),
+  platforms: z.array(z.enum(["web"], { error: "only web in Phase 1" })).optional(),
   token_budget: z.number().int().positive().optional(),
   seed: z.number().int().min(0).optional(),
 });

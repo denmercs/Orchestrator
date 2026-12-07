@@ -1,11 +1,11 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveControls } from "./controls.ts";
 import { correlate, sharedFunctions, testIdOf } from "./correlate.ts";
 import { gitDiff, parseDiff } from "./diff.ts";
 import { changedRanges, functionsIn, MODULE } from "./functions.ts";
 import { gitPort } from "./git.ts";
-import { historyStore } from "./history.ts";
+import { historyStore, prepareDataDir } from "./history.ts";
 import { buildMap, dropSpecs, loadMap, mergeMap, saveMap } from "./map.ts";
 import type { FunctionEntry, TestMap } from "./map.ts";
 import { buildDetails, buildSummary, coverageText, failuresOf, flakeText, scrubStrings } from "./reporter.ts";
@@ -113,7 +113,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const failuresFile = join(dataDir, "last-failures.json");
   function saveFailures(details: FailureDetail[]) {
     try {
-      mkdirSync(dataDir, { recursive: true });
+      prepareDataDir(dataDir);
       writeFileSync(failuresFile, JSON.stringify(details));
     } catch {
       // Best effort: explain still answers from memory.
@@ -126,6 +126,11 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     } catch {
       return undefined;
     }
+  }
+  // Memory holds this process's own run; without one, fall back to the file another process wrote.
+  function knownFailures(): { failures: FailureDetail[]; saved: boolean } {
+    const saved = hasRun ? undefined : savedFailures();
+    return { failures: saved ?? lastFailures, saved: saved !== undefined };
   }
   async function run(request: TestChangesRequest): Promise<Summary> {
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
@@ -285,7 +290,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const scrub = scrubber(env);
     if (!Number.isInteger(runs) || runs < 1) return { status: "unknown", reason: "runs must be a whole number of at least 1", testId: id };
     // A failure id from the last run stands for its test.
-    const failure = lastFailures.find((f) => f.id === id);
+    const failure = knownFailures().failures.find((f) => f.id === id);
     const testId = failure ? `${failure.file} > ${failure.name}` : id;
     const split = testId.indexOf(" > ");
     if (split < 1) return { status: "unknown", reason: `not a test id (file > name) or a failure id from the last run: ${scrub(id)}`, testId: id };
@@ -345,12 +350,11 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       }
     },
     async explain(id) {
-      // Memory holds this process's own run; without one, fall back to the file another process wrote.
-      const saved = hasRun ? undefined : savedFailures();
-      const found = (saved ?? lastFailures).find((failure) => failure.id === id);
+      const { failures, saved } = knownFailures();
+      const found = failures.find((failure) => failure.id === id);
       if (found) return found;
       // The id is caller input, so it is scrubbed before it is echoed.
-      const reason = hasRun || saved ?`no such failure: ${scrubber(env)(id)}` : "no run yet";
+      const reason = hasRun || saved ? `no such failure: ${scrubber(env)(id)}` : "no run yet";
       return { status: "unknown", reason, text: reason };
     },
     async flakeCheck(id, runs = 10) {

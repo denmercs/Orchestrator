@@ -1118,3 +1118,33 @@ test("explain works from a second orchestrator sharing the data folder, and a la
   const gone = await orchestrator(dataDir).explain(summary.failures[1].id);
   assert.ok("status" in gone && gone.status === "unknown", "emptied by the clean run");
 });
+
+test("flakeCheck in a second orchestrator on the same data folder resolves a failure id from the first one's run", async () => {
+  // Arrange: one orchestrator runs and fails the target; a second one on the same folder never runs (another process).
+  const dataDir = tempDataDir();
+  const first = createOrchestrator({ root, adapters: [scripted((_call, request) => flakyScript(2, request)).adapter], env, dataDir, git: fakeGit() });
+  const summary = await first.testChanges();
+  const { adapter, requests } = scripted(flakyScript);
+  const other = createOrchestrator({ root, adapters: [adapter], env, dataDir, git: fakeGit() });
+
+  // Act
+  const report = await other.flakeCheck(summary.failures[0].id, 2);
+
+  // Assert: the id stood for its test, so the check ran it instead of calling the id "not a test id".
+  assert.equal(report.status, "ok");
+  assert.equal(requests.length, 2);
+});
+
+test("a run that fails after saving the failures still leaves the data folder ignoring itself", async () => {
+  // Arrange: git fails after the failures are saved but before history writes anything.
+  const dataDir = tempDataDir();
+  const git: GitPort = { ...fakeGit(), mergeBase: () => { throw new Error("git broke"); } };
+  const run = createOrchestrator({ root, dataDir, adapters: [vitestAdapter({ spawn: replay })], env, git });
+
+  // Act
+  await assert.rejects(run.testChanges(), OrchestratorConfigError);
+
+  // Assert: the saved messages and traces cannot reach the repo's git.
+  assert.ok(existsSync(join(dataDir, "last-failures.json")));
+  assert.equal(readFileSync(join(dataDir, ".gitignore"), "utf8"), "*\n");
+});
