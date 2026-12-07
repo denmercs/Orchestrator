@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { controlsLine, defaultControls } from "./controls.ts";
 import { frameLine, frameworkFrame } from "./frames.ts";
 import type { Uncovered } from "./select.ts";
-import type { Controls, FailureDetail, FailureSummary, Summary, TestResult } from "./types.ts";
+import type { Controls, FailureDetail, FailureSummary, RootCause, Summary, TestResult } from "./types.ts";
 
 // What the run knew beyond the results: the map size, the diff's reach, and a note on why it ran everything.
-export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; note?: string };
+export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; note?: string };
 
 // "expected <actual> to be|equal|deeply equal <expected>", with any trailing "// Object.is equality" note dropped.
 const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*)?$/;
@@ -42,7 +42,7 @@ function failureOf(result: TestResult, id: string): FailureSummary {
 }
 
 // Failing tests with their ids; a repeat of the same id within one run gets -2, -3.
-function failuresOf(results: TestResult[], scrub: (text: string) => string): { result: TestResult; summary: FailureSummary }[] {
+export function failuresOf(results: TestResult[], scrub: (text: string) => string): { result: TestResult; summary: FailureSummary }[] {
   const seen = new Map<string, number>();
   return results
     .filter((result) => result.status === "failed")
@@ -71,25 +71,40 @@ const clip = (value: string, cap: number) => {
   return chars.length > cap ? `${chars.slice(0, Math.max(0, cap - 1)).join("")}…` : value;
 };
 
-// Shortening steps in the order they apply. The links and skipped/flaky-list steps have nothing to shorten yet (S2c, S2e).
-// Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays. No step drops a block,
+// Shortening steps in the order they apply: first low-confidence links lose their file, line and name (the id stays),
+// then the skipped/flaky-list step, which has nothing to shorten yet (S2e). Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays. No step drops a block,
 // and none drops the header, the Pinned line, the no-map note or an UNCOVERED line.
 const valueCaps = [80, 40, 20, 10];
 
-type TextOptions = { valueCap?: number; failLinesOnly?: boolean };
+type TextOptions = { valueCap?: number; failLinesOnly?: boolean; shortLowLinks?: boolean };
 type TextInput = {
   total: number;
   durationMs: number;
   failures: FailureSummary[];
+  rootCauses: RootCause[];
   controls: Controls;
   info: Required<Omit<RunInfo, "note">> & { note?: string };
 };
 
-function textOf({ total, durationMs, failures, controls, info }: TextInput, { valueCap = Infinity, failLinesOnly = false }: TextOptions = {}): string {
+function textOf({ total, durationMs, failures, rootCauses, controls, info }: TextInput, { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false }: TextOptions = {}): string {
   const header = `Ran ${total}/${info.mapTotal} tests · ${info.changedFunctions} changed functions · ${(durationMs / 1000).toFixed(2)}s`;
-  const blocks = failures.map((f) => {
+  const byId = new Map(failures.map((f) => [f.id, f]));
+  const causeOf = new Map(rootCauses.map((c) => [c.failure, c]));
+  const explained = new Set(rootCauses.flatMap((c) => c.links.map((l) => l.failure)));
+  const failBlock = (f: FailureSummary) => {
     const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]`;
     return failLinesOnly ? head : `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}`;
+  };
+  // A linked failure prints only as an explains line under its root cause, which sits at the unit failure's position.
+  const blocks = failures.filter((f) => !explained.has(f.id)).map((f) => {
+    const cause = causeOf.get(f.id);
+    if (!cause) return failBlock(f);
+    const explains = cause.links.map((l) => {
+      const e = byId.get(l.failure)!;
+      if (shortLowLinks && l.confidence === "low") return `  explains (low) [${e.id}]`;
+      return `  explains (${l.confidence}) ${e.file}:${e.line} ${e.name} [${e.id}]`;
+    });
+    return [`ROOT CAUSE  ${cause.functions.join(", ")}`, failBlock(f), ...explains].join("\n");
   });
   const uncovered = info.uncovered.map((u) => `UNCOVERED ${u.file}:${u.start}-${u.end} ${u.name} (no test executes this)`);
   return [header, controlsLine(controls), ...(info.note ? [info.note] : []), ...blocks, ...uncovered, `Failed: ${failures.length}`].join("\n");
@@ -99,7 +114,7 @@ function textOf({ total, durationMs, failures, controls, info }: TextInput, { va
 function fitText(input: TextInput, tokenBudget?: number): string {
   const full = textOf(input);
   if (!tokenBudget || !Number.isFinite(tokenBudget) || tokenBudget <= 0 || tokensOf(full) <= tokenBudget) return full;
-  const attempts: TextOptions[] = [...valueCaps.map((valueCap) => ({ valueCap })), { failLinesOnly: true }];
+  const attempts: TextOptions[] = [{ shortLowLinks: true }, ...valueCaps.map((valueCap) => ({ shortLowLinks: true, valueCap })), { shortLowLinks: true, failLinesOnly: true }];
   let text = full;
   for (const attempt of attempts) {
     text = textOf(input, attempt);
@@ -121,7 +136,7 @@ export function buildSummary(
   const failures = failuresOf(results, scrub).map(({ summary }) => summary);
   const controls = options.controls ?? defaultControls;
   const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
-  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], note: options.note };
+  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], rootCauses: options.rootCauses ?? [], note: options.note };
   const summary: Summary = {
     total: results.length,
     passed: results.filter((result) => result.status === "passed").length,
@@ -131,12 +146,13 @@ export function buildSummary(
     mapTotal: full.mapTotal,
     changedFunctions: full.changedFunctions,
     uncovered: full.uncovered,
+    rootCauses: full.rootCauses,
     controls,
     text: "",
   };
   // Scrub the fields first, then build and shorten the text from them, so a cut can never leave half a secret behind.
   const scrubbed = scrubStrings(summary, scrub);
-  const input = { total: results.length, durationMs, failures: scrubbed.failures, controls, info: { ...full, uncovered: scrubbed.uncovered } };
+  const input = { total: results.length, durationMs, failures: scrubbed.failures, controls, rootCauses: scrubbed.rootCauses, info: { ...full, uncovered: scrubbed.uncovered } };
   return { ...scrubbed, text: scrub(fitText(input, options.tokenBudget)) };
 }
 

@@ -29,8 +29,15 @@ export type Summary = {
   mapTotal: number;
   changedFunctions: number;
   uncovered: Uncovered[];
+  /** Failures grouped by the unit failure that explains them; failures with no link are not listed here. */
+  rootCauses: RootCause[];
   text: string;
 };
+
+export type Layer = "unit" | "e2e";
+export type RootCauseLink = { failure: string; confidence: "high" | "low"; via: string[] };
+/** `failure` is the anchoring unit failure's id; `functions` are those its links share with it, non-shared first. */
+export type RootCause = { failure: string; functions: string[]; links: RootCauseLink[] };
 
 export type FlakeReport = { status: "unknown"; reason: string };
 export type CoverageInfo = { status: "unknown"; reason: string };
@@ -40,6 +47,8 @@ export type TestResult = {
   line: number;
   name: string;
   status: "passed" | "failed" | "skipped";
+  /** Set by the core from the adapter that ran the test. */
+  layer?: Layer;
   durationMs: number;
   message?: string;
   stack?: string[];
@@ -52,6 +61,7 @@ export type RunOutcome = { results: TestResult[]; durationMs?: number; coverage?
 
 export type RunnerAdapter = {
   name: string;
+  layer: Layer;
   detect(root: string): Promise<boolean>;
   run(request: RunRequest): Promise<RunOutcome>;
 };

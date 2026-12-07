@@ -139,6 +139,7 @@ function lineIn(frame: string, path: string): number | undefined {
 export function vitestAdapter({ spawnProcess = runProcess, spawn = spawnVitestWith(spawnProcess) }: { spawn?: VitestSpawn; spawnProcess?: VitestProcess } = {}): RunnerAdapter {
   return {
     name: "vitest",
+    layer: "unit",
     // A vitest/vite config file, or vitest named in package.json.
     async detect(root) {
       if (readdirSync(root).some((file) => /^(vitest|vite)\.config\./.test(file))) return true;

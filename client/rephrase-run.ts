@@ -41,7 +41,7 @@ export function createRephraseRun(host: RephraseHost) {
         if (!host.isAlive() || id !== runId) return;
         const now = host.read();
         host.write(now.text, rephraseFailed(now.state));
-        host.fail(cause instanceof Error ? cause.message : "Could not rephrase.");
+        host.fail(cause instanceof Error ? cause.message : "Could not tighten.");
       }
     },
     /** Makes the run in flight (if any) land nowhere: no write and no toast. Call when the box is closed or given to another draft. */
