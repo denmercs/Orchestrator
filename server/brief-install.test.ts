@@ -141,3 +141,29 @@ test("briefScript keeps a multibyte character split across output chunks", () =>
   assert.equal(log, "✖\n");
   assert.match(run.stdout, /^✖$/m);
 });
+
+// Like `runBrief`, but starts the script through node so it also works on Windows (no shebang there).
+function runBriefViaNode(args: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "brief-node-"));
+  try {
+    const bin = join(dir, ".harness", "bin");
+    mkdirSync(bin, { recursive: true });
+    const script = join(bin, "brief");
+    writeFileSync(script, briefScript("implement-c1"));
+    return spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: "utf8", timeout: 20000 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("briefScript passes an argument with spaces and quotes through to the command unchanged", () => {
+  const run = runBriefViaNode([process.execPath, "-e", "console.log(process.argv[1])", 'a b "c"']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^a b "c"$/m);
+});
+
+test("briefScript runs npm on Windows", { skip: process.platform !== "win32" }, () => {
+  const run = runBriefViaNode(["npm", "--version"]);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /^\d+\.\d+\.\d+/m);
+});

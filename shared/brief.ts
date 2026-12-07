@@ -52,6 +52,18 @@ export function pickLines(output: string, max = 80): string[] {
   return [...picked.slice(0, room), ...summary, `… ${picked.length - room} more lines in the log`].slice(-max);
 }
 
+// How `brief` starts its command. Self-contained (no imports) because `briefScript` embeds its source.
+// On Windows `npm` is `npm.cmd`, which Node can only start through a shell, so the arguments are joined
+// into one quoted command line (MSVCRT rules, which node and npm parse). Known limit: cmd.exe still
+// expands `%VAR%` inside quotes.
+export function spawnPlan(args: string[], platform: string): { command: string; args: string[]; shell: boolean } {
+  if (args.length === 1 && args[0].includes(" ")) return { command: args[0], args: [], shell: true };
+  if (platform !== "win32") return { command: args[0], args: args.slice(1), shell: false };
+  const quote = (arg: string) =>
+    arg !== "" && !/[\s"&|<>^()]/.test(arg) ? arg : '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"';
+  return { command: args.map(quote).join(" "), args: [], shell: true };
+}
+
 // The runner half of `.harness/bin/brief`. Plain JS kept as a string so it ships inside the script.
 // Dynamic `import()` works whether the host repo's package.json makes the script CommonJS or ESM.
 const RUNNER = `(async () => {
@@ -64,9 +76,8 @@ const RUNNER = `(async () => {
     process.exit(2);
   }
   const stdio = ["ignore", "pipe", "pipe"];
-  const child = args.length === 1 && args[0].includes(" ")
-    ? spawn(args[0], { shell: true, stdio })
-    : spawn(args[0], args.slice(1), { stdio });
+  const plan = spawnPlan(args, process.platform);
+  const child = spawn(plan.command, plan.args, { shell: plan.shell, stdio });
   // A marker per brief process says a run is going, so a long test suite doesn't read as idle.
   const logs = path.resolve(path.dirname(process.argv[1]), "..", "logs");
   const marker = path.join(logs, STEP + "-" + process.pid + ".running");
@@ -121,5 +132,5 @@ const RUNNER = `(async () => {
 
 // The standalone `.harness/bin/brief` script for one step: shebang, the picker's own source, the runner.
 export function briefScript(step: string): string {
-  return `#!/usr/bin/env node\nconst STEP = ${JSON.stringify(step)};\n${pickLines.toString()}\n${RUNNER}`;
+  return `#!/usr/bin/env node\nconst STEP = ${JSON.stringify(step)};\n${pickLines.toString()}\n${spawnPlan.toString()}\n${RUNNER}`;
 }
