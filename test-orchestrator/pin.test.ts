@@ -65,6 +65,23 @@ test("the clock is frozen but Date still builds dates from arguments", () => {
   assert.equal(typeof Date(), "string");
 });
 
+test("a Date subclass built with no arguments is still the subclass, at the pinned instant", () => {
+  unpin = pin(resolveControls());
+  class MyDate extends Date {
+    label() {
+      return "mine";
+    }
+  }
+
+  // Act
+  const made = new MyDate();
+
+  // Assert: subclass methods and instanceof survive the freeze.
+  assert.ok(made instanceof MyDate);
+  assert.equal(made.label(), "mine");
+  assert.equal(made.toISOString(), "2026-01-01T00:00:00.000Z");
+});
+
 test("a pinned zone and locale apply as defaults, and an explicit argument still wins", () => {
   unpin = pin(resolveControls({ timeZone: "Asia/Tokyo", locale: "de-DE" }));
 

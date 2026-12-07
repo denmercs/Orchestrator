@@ -41,7 +41,7 @@ export function pin(controls: Pinnable): () => void {
   Math.random = mulberry32(controls.seed);
 
   const FrozenDate = new Proxy(realDate, {
-    construct: (target, args, newTarget) => (args.length === 0 ? new target(instant) : Reflect.construct(target, args, newTarget)),
+    construct: (target, args, newTarget) => Reflect.construct(target, args.length === 0 ? [instant] : args, newTarget),
     apply: () => new realDate(instant).toString(),
     get: (target, key, receiver) => (key === "now" ? () => instant : Reflect.get(target, key, receiver)),
   });

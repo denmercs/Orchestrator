@@ -79,3 +79,18 @@ test("runCli(['test','--seed','42']) passes the seed to testChanges; a bad --see
   }
   assert.equal(requests.length, 2);
 });
+
+test("a well-formed but out-of-range --seed exits 2 with the config error and runs nothing", async () => {
+  // Arrange: the real orchestrator, whose adapter would record a run.
+  let ran = false;
+  const adapter = { name: "spy", detect: async () => true, run: async () => ((ran = true), { results: [] }) };
+  const real = createOrchestrator({ root, adapters: [adapter], env });
+
+  // Act: 2^32 parses as a number but is past the seed range.
+  const result = await run(["test", "--seed", "4294967296"], real);
+
+  // Assert: exit 2, the seed range is named, and no test ran.
+  assert.equal(result.code, 2);
+  assert.match(result.printed, /seed must be an integer from 0 to 4294967295/);
+  assert.equal(ran, false);
+});
