@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { FreshPort } from "./compactor";
 import type { ContextAction, ContextConfig } from "../shared/context";
 import type { TelemetryRow } from "./context-telemetry";
-import { createContextWatch, MANAGER_STAYS, type TurnEnded, type WatchAgent, type WatchPort } from "./context-watch";
+import { createContextWatch, MANAGER_STAYS, paseoPort, type LoopHandover, type TurnEnded, type WatchAgent, type WatchPort } from "./context-watch";
 
 type Item = TurnEnded["timeline"][number];
 
@@ -507,7 +508,7 @@ test("act before any turn end still treats the first turn end as first sight", a
 });
 
 test("sessions: a seen agent's stored reading and memory, an unseen one read on demand, a gone one null", async () => {
-  const agents = { a: agent(160_000), new: agent(40_000, {}, []) };
+  const agents: Record<string, WatchAgent> = { a: { ...agent(160_000), started: false }, new: { ...agent(40_000, {}, []), started: false } };
   const { port } = fakePort(agents);
   const watch = createContextWatch(port);
   await watch.onTurnEnded(turn("a"));
@@ -523,6 +524,7 @@ test("sessions: a seen agent's stored reading and memory, an unseen one read on 
       mode: "remind",
       red: 150_000,
       auto: false,
+      started: true,
     },
     {
       agentId: "new",
@@ -531,9 +533,40 @@ test("sessions: a seen agent's stored reading and memory, an unseen one read on 
       mode: "normal",
       red: 150_000,
       auto: false,
+      started: false,
     },
     null,
   ]);
+});
+
+// "started" is only said when Paseo said it: a seen agent is started by definition; an unseen one reports what readAgent did.
+test("sessions: started is true for a seen agent, read from readAgent for an unseen one, absent when unknown", async () => {
+  const agents = { seen: { ...agent(10_000), started: false }, fresh: { ...agent(null, {}, []), started: false }, old: agent(null, {}, []) };
+  const { port } = fakePort(agents);
+  const watch = createContextWatch(port);
+  await watch.onTurnEnded(turn("seen"));
+
+  const [seen, fresh, old] = await watch.sessions(["seen", "fresh", "old"]);
+  assert.equal(seen?.started, true);
+  assert.equal(fresh?.started, false);
+  assert.equal(old !== null && "started" in old, false);
+});
+
+// The agent snapshot's lastUserMessageAt is null until the first user message.
+test("paseoPort.readAgent: started comes from lastUserMessageAt", async () => {
+  for (const [lastUserMessageAt, started] of [[null, false], ["2026-12-07T06:00:00.000Z", true]] as const) {
+    const api = {
+      agents: {
+        ref: () => ({
+          refresh: async () => ({ agent: { lastUserMessageAt, labels: {}, status: "idle", pendingPermissions: [] } }),
+          commands: async () => ({ commands: [] }),
+        }),
+      },
+    } as unknown as PluginHandlerContext["paseo"];
+    const loop = {} as LoopHandover;
+    const port = paseoPort(() => api, async () => ALL_HALF, async () => false, loop);
+    assert.equal((await port.readAgent("a"))?.started, started);
+  }
 });
 
 test("sessions: waits for that agent's in-flight turn end, so a new warning is not missed", async () => {

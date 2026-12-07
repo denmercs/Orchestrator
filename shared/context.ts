@@ -159,6 +159,8 @@ export const contextStatus = z.object({
   // Whether the session will compact on its own at red: false when skipped, on Ignore, for a replay
   // agent or with the setting off. A loop agent counts: it acts only while it owns its step.
   auto: z.boolean(),
+  // False only when Paseo reports no user message yet (a new session shows 0, not unknown); absent when unknown.
+  started: z.boolean().optional(),
 });
 
 export type ContextStatus = z.infer<typeof contextStatus>;

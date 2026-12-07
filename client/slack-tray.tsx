@@ -6,16 +6,18 @@ import { Icon, useToast } from "@getpaseo/plugin/client/react-native";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { type SlackItem, itemKey } from "../shared/slack-drawer";
 import { type Chip, CHIPS, ago, avatarColor, countBlue, filterItems, initials, isHttps, rowLinkLabel, rowMeta, rowText, SLACK_BLUE, splitSections, whereLine } from "./slack-drawer-model";
-import { draftKeyForRow, draftPlacement, REPLY_FOOTER, type ReplyDraft, trayEntries } from "./slack-reply-model";
-import { rephrasePill } from "./sulti-panel-model";
+import { draftKeyForRow, draftPlacement, focusAfterDraft, REPLY_FOOTER, type ReplyDraft, trayEntries } from "./slack-reply-model";
+import { rephraseA11y, rephrasePill } from "./sulti-panel-model";
 import type { SlackReplyState } from "./use-slack-reply";
 import type { SlackTrayState } from "./use-slack-tray";
 
 type Theme = PluginWorkspacePanelProps["theme"];
 
-// The × is 24 by 24 and the ghost buttons are about 28 high; these slops bring their touch targets to at least 44 by 44.
+// `hitSlop` widens touch targets on iOS and Android only; react-native-web drops it. So on desktop the × is 24 by 24 and
+// the ghost buttons about 32 high (their padding), which meets the WCAG 2.5.8 minimum of 24px. A 44px desktop target
+// would overlap the row link and the time, so desktop stays at that size. The row's 28px right gutter keeps the ×
+// slop off the time and the text.
 const HIT_SLOP_X = { top: 10, bottom: 10, left: 10, right: 10 };
-const HIT_SLOP_GHOST = { top: 8, bottom: 8, left: 6, right: 6 };
 
 const CHIP_LABEL: Record<Chip, string> = { all: "All", dm: "DMs", threads: "Threads", mentions: "Mentions" };
 
@@ -48,7 +50,7 @@ function createStyles(theme: Theme) {
     avatarText: { color: "#FFFFFF", fontSize: 13, fontWeight: "600" as const },
     rowBody: { flex: 1 },
     // Lines 1 to 3 leave a right gutter for the absolutely placed × and unread dot.
-    rowLines: { paddingRight: 24 },
+    rowLines: { paddingRight: 28 },
     rowTop: { ...row, alignItems: "baseline" as const, justifyContent: "space-between" as const },
     draftTop: { ...row, justifyContent: "space-between" as const },
     draftClose: { width: 24, height: 24, alignItems: "center" as const, justifyContent: "center" as const },
@@ -64,7 +66,7 @@ function createStyles(theme: Theme) {
     count: { ...row, gap: 6 },
     countText: { fontSize: 12 },
     inline: { ...row },
-    ghost: { paddingHorizontal: 6, paddingVertical: 6 },
+    ghost: { paddingHorizontal: 8, paddingVertical: 8 },
     ghostText: { color: c.foregroundMuted, fontSize: 12 },
     draftBox: { marginVertical: 2, marginHorizontal: 8, padding: 12, borderRadius: 10, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border },
     draftTo: { color: c.foregroundMuted, fontSize: 12, fontWeight: "600" as const, flex: 1 },
@@ -97,6 +99,29 @@ export function SlackTray({ theme, tray, reply, onAskSulti }: SlackTrayProps) {
   const draft = reply.draft;
   // The draft's input holds focus: its key is kept so a draft that closes cannot leave a stale flag for the next one.
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  // Adjust state while rendering (not in an effect) when the draft changes, so a new draft never starts out focused.
+  const [lastDraftKey, setLastDraftKey] = useState<string | null>(null);
+  const draftKey = draft?.key ?? null;
+  if (lastDraftKey !== draftKey) {
+    setLastDraftKey(draftKey);
+    setFocusedKey(focusAfterDraft(focusedKey, lastDraftKey, draftKey));
+  }
+  // Focus anywhere in the draft box keeps the draft in place. A blur from the input to a control (the mousedown
+  // that starts a click) must not show a released state, so the release waits one tick and a hold cancels it.
+  const releaseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelRelease = () => {
+    if (releaseTimer.current !== null) clearTimeout(releaseTimer.current);
+    releaseTimer.current = null;
+  };
+  const hold = (key: string) => {
+    cancelRelease();
+    setFocusedKey(key);
+  };
+  const release = () => {
+    cancelRelease();
+    releaseTimer.current = setTimeout(() => setFocusedKey(null), 0);
+  };
+  useEffect(() => cancelRelease, []);
   const previousWhere = useRef<"none" | "row" | "above">("none");
   const placement = draftPlacement(draft, rows, { focused: !!draft && focusedKey === draft.key, previous: previousWhere.current });
   useEffect(() => {
@@ -116,7 +141,7 @@ export function SlackTray({ theme, tray, reply, onAskSulti }: SlackTrayProps) {
           <Text style={styles.draftTo} numberOfLines={1}>
             To {current.to} · {current.where}
           </Text>
-          <Pressable accessibilityRole="button" style={styles.draftClose} accessibilityLabel="Close reply" hitSlop={HIT_SLOP_X} onPress={reply.close}>
+          <Pressable accessibilityRole="button" style={styles.draftClose} accessibilityLabel="Close reply" hitSlop={HIT_SLOP_X} onFocus={() => hold(current.key)} onBlur={release} onPress={reply.close}>
             <Text style={styles.dismissText}>×</Text>
           </Pressable>
         </View>
@@ -128,18 +153,18 @@ export function SlackTray({ theme, tray, reply, onAskSulti }: SlackTrayProps) {
           placeholder="Write your reply"
           placeholderTextColor={muted}
           multiline
-          onFocus={() => setFocusedKey(current.key)}
-          onBlur={() => setFocusedKey((key) => (key === current.key ? null : key))}
+          onFocus={() => hold(current.key)}
+          onBlur={release}
           accessibilityLabel="Slack reply draft"
         />
         <View style={styles.draftActions}>
-          <Pressable style={[styles.pill, pillState.disabled ? styles.off : null]} accessibilityRole="button" accessibilityLabel={current.rephrase.kind === "rewritten" ? "Undo rephrase" : "Rephrase reply"} disabled={pillState.disabled} onPress={() => void reply.rephrase()}>
+          <Pressable style={[styles.pill, pillState.disabled ? styles.off : null]} accessibilityRole="button" accessibilityLabel={rephraseA11y(current.rephrase, "reply")} disabled={pillState.disabled} onFocus={() => hold(current.key)} onBlur={release} onPress={() => void reply.rephrase()}>
             <Text style={styles.pillText}>{pillState.label}</Text>
           </Pressable>
-          <Pressable style={[styles.pill, hasText && !rephrasing ? null : styles.off]} accessibilityRole="button" accessibilityLabel="Copy reply" disabled={!hasText || rephrasing} onPress={() => void reply.copy()}>
+          <Pressable style={[styles.pill, hasText && !rephrasing ? null : styles.off]} accessibilityRole="button" accessibilityLabel="Copy reply" disabled={!hasText || rephrasing} onFocus={() => hold(current.key)} onBlur={release} onPress={() => void reply.copy()}>
             <Text style={styles.pillText}>{current.copied ? "Copied" : "Copy"}</Text>
           </Pressable>
-          <Pressable style={[styles.pill, hasText && canOpen && !rephrasing ? null : styles.off]} accessibilityRole="button" accessibilityLabel="Copy reply and open in Slack" disabled={!hasText || !canOpen || rephrasing} onPress={() => void reply.openInSlack()}>
+          <Pressable style={[styles.pill, hasText && canOpen && !rephrasing ? null : styles.off]} accessibilityRole="button" accessibilityLabel="Copy reply and open in Slack" disabled={!hasText || !canOpen || rephrasing} onFocus={() => hold(current.key)} onBlur={release} onPress={() => void reply.openInSlack()}>
             <Text style={styles.pillText}>Open in Slack</Text>
           </Pressable>
         </View>
@@ -191,13 +216,13 @@ export function SlackTray({ theme, tray, reply, onAskSulti }: SlackTrayProps) {
               ) : null}
             </View>
             <View style={styles.inline}>
-              <Pressable style={styles.ghost} hitSlop={HIT_SLOP_GHOST} accessibilityRole="button" accessibilityLabel={`Ask Sulti about ${item.from}`} onPress={() => onAskSulti(item)}>
+              <Pressable style={styles.ghost} accessibilityRole="button" accessibilityLabel={`Ask Sulti about ${item.from}`} onPress={() => onAskSulti(item)}>
                 <Text style={styles.ghostText}>Ask Sulti</Text>
               </Pressable>
               <Text style={styles.ghostText} aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 ·
               </Text>
-              <Pressable style={styles.ghost} hitSlop={HIT_SLOP_GHOST} accessibilityRole="button" accessibilityLabel={`Reply to ${item.from}`} onPress={() => reply.open(item)}>
+              <Pressable style={styles.ghost} accessibilityRole="button" accessibilityLabel={`Reply to ${item.from}`} onPress={() => reply.open(item)}>
                 <Text style={styles.ghostText}>Reply</Text>
               </Pressable>
             </View>
@@ -253,7 +278,7 @@ export function SlackTray({ theme, tray, reply, onAskSulti }: SlackTrayProps) {
           </Pressable>
         ))}
       </View>
-      <ScrollView>
+      <ScrollView keyboardShouldPersistTaps="handled">
         {/* One flat, keyed list of siblings: moving the draft is a keyed move, so its input stays mounted. */}
         <View style={styles.list}>
           {entries.map((entry) => {

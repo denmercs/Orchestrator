@@ -11,7 +11,9 @@ import {
   IDLE_REPHRASE,
   nextReading,
   rephraseFailed,
+  rephraseA11y,
   rephrasePill,
+  slackPill,
   roleLabel,
   startRephrase,
   undoRephrase,
@@ -85,23 +87,23 @@ test("nextReading keeps the earlier messages when a later read fails", () => {
 // Arrange: typed text. Act: press Rephrase, then the rewrite arrives with the text untouched. Assert: the box now holds the rewrite and the pill offers Undo.
 test("a rewrite replaces the text and the pill turns into Undo", () => {
   const busy = startRephrase("status of the thing??", 1);
-  assert.equal(rephrasePill(busy, "status of the thing??").label, "Rephrasing…");
+  assert.equal(rephrasePill(busy, "status of the thing??").label, "Tightening…");
   const done = applyRewrite(busy, "status of the thing??", "What is the status of the thing?", 1);
   assert.equal(done.text, "What is the status of the thing?");
   assert.deepEqual(rephrasePill(done.state, done.text), { label: "↶ Undo", disabled: false });
 });
 
-// Undo must hand back the exact original, whitespace included, and return the pill to Rephrase.
+// Undo must hand back the exact original, whitespace included, and return the pill to Tighten.
 test("Undo restores the exact original text", () => {
   const original = "  teh status?\n";
   const done = applyRewrite(startRephrase(original, 1), original, "The status?", 1);
   const undone = undoRephrase(done.state, done.text);
   assert.equal(undone.text, original);
-  assert.deepEqual(rephrasePill(undone.state, undone.text), { label: "✎ Rephrase", disabled: false });
+  assert.deepEqual(rephrasePill(undone.state, undone.text), { label: "✎ Tighten", disabled: false });
 });
 
-// Editing the rewrite makes Undo stale, so the pill goes back to Rephrase; re-typing the identical rewrite keeps Undo.
-test("an edit that differs from the rewrite returns the pill to Rephrase", () => {
+// Editing the rewrite makes Undo stale, so the pill goes back to Tighten; re-typing the identical rewrite keeps Undo.
+test("an edit that differs from the rewrite returns the pill to Tighten", () => {
   const done = applyRewrite(startRephrase("a", 1), "a", "A.", 1);
   assert.deepEqual(editText(done.state, "A.!"), IDLE_REPHRASE);
   assert.deepEqual(editText(done.state, "A."), done.state);
@@ -109,7 +111,7 @@ test("an edit that differs from the rewrite returns the pill to Rephrase", () =>
 
 // Nothing to rephrase: the pill is disabled for empty or blank text, and while a rewrite is running.
 test("the Rephrase pill is disabled for blank text and while busy", () => {
-  assert.deepEqual(rephrasePill(IDLE_REPHRASE, ""), { label: "✎ Rephrase", disabled: true });
+  assert.deepEqual(rephrasePill(IDLE_REPHRASE, ""), { label: "✎ Tighten", disabled: true });
   assert.equal(rephrasePill(IDLE_REPHRASE, "   ").disabled, true);
   assert.equal(rephrasePill(IDLE_REPHRASE, "hi").disabled, false);
   assert.equal(rephrasePill(startRephrase("hi", 1), "hi").disabled, true);
@@ -148,7 +150,7 @@ test("a failed rephrase returns to idle without touching the text", () => {
 });
 
 // --- Context pill ---
-function ctx(reading: Partial<ContextReading>): ContextStatus {
+function ctx(reading: Partial<ContextReading>, extra: Partial<ContextStatus> = {}): ContextStatus {
   return {
     agentId: "sulti-1",
     reading: { used: 182_400, max: 200_000, level: "amber", capability: "full", strategy: "native", ...reading },
@@ -156,6 +158,7 @@ function ctx(reading: Partial<ContextReading>): ContextStatus {
     mode: "normal",
     red: 150_000,
     auto: true,
+    ...extra,
   };
 }
 
@@ -173,4 +176,34 @@ test("contextPill drops the max when it is unknown", () => {
 test("contextPill says unknown without a reading", () => {
   assert.deepEqual(contextPill(null), { text: "unknown", tone: "unknown" });
   assert.deepEqual(contextPill(ctx({ used: null, max: null, level: "unknown" })), { text: "unknown", tone: "unknown" });
+});
+
+// Before the first user message Paseo reports no usage; that is "0", not "unknown".
+test("contextPill shows 0 for a session that has not started and has no usage", () => {
+  const empty = { used: null, max: null, level: "unknown" as const };
+  assert.deepEqual(contextPill(ctx(empty, { started: false })), { text: "0", tone: "ok" });
+  assert.deepEqual(contextPill(ctx({ ...empty, max: 200_000 }, { started: false })), { text: "0 / 200k", tone: "ok" });
+});
+
+// A started session with no usage (or one whose start is unknown) stays unknown; a real reading is untouched.
+test("contextPill keeps unknown for a started or unknown-start session, and real readings win", () => {
+  const empty = { used: null, max: null, level: "unknown" as const };
+  assert.deepEqual(contextPill(ctx(empty, { started: true })), { text: "unknown", tone: "unknown" });
+  assert.deepEqual(contextPill(ctx(empty)), { text: "unknown", tone: "unknown" });
+  assert.deepEqual(contextPill(ctx({}, { started: false })), { text: "182k / 200k", tone: "amber" });
+});
+
+// What a screen reader says: the noun is the thing being tightened, and Undo names the action it reverses.
+test("rephraseA11y names the action, the noun and Undo", () => {
+  assert.equal(rephraseA11y(IDLE_REPHRASE, "message"), "Tighten message");
+  assert.equal(rephraseA11y(IDLE_REPHRASE, "reply"), "Tighten reply");
+  assert.equal(rephraseA11y(startRephrase("hi", 1), "reply"), "Tighten reply");
+  const done = applyRewrite(startRephrase("hi", 1), "hi", "Hi.", 1);
+  assert.equal(rephraseA11y(done.state, "message"), "Undo tightening");
+});
+
+// The Slack pill shows an icon, so the text is just the count and the chevron; the label says the rest.
+test("slackPill gives the count with a chevron and a label with the unread count", () => {
+  assert.deepEqual(slackPill(3, false), { text: "3 ▾", label: "Slack, 3 unread" });
+  assert.deepEqual(slackPill(0, true), { text: "0 ▴", label: "Slack, 0 unread" });
 });

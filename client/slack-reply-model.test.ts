@@ -10,6 +10,7 @@ import {
   draftPlacement,
   COPIED_MS,
   editDraft,
+  focusAfterDraft,
   openDraft,
   openDraftInSlack,
   pruneDraft,
@@ -594,4 +595,40 @@ test("the tray shows a detached draft above the sections with a muted note", () 
   assert.ok(tray.includes("entry.note"));
   assert.ok(tray.includes("draftPlacement("));
   assert.ok(tray.includes("trayEntries("));
+});
+
+// A draft's key is the row it opened on. Focus belongs to one draft, so a close, a reopen or a move to another row drops it.
+test("focusAfterDraft clears focus when the draft key changes and keeps it otherwise", () => {
+  assert.equal(focusAfterDraft("a", "a", null), null, "closed while focused");
+  assert.equal(focusAfterDraft("a", null, "a"), null, "reopened");
+  assert.equal(focusAfterDraft("a", "a", "b"), null, "moved to another row");
+  assert.equal(focusAfterDraft("a", "a", "a"), "a", "same draft keeps focus");
+  assert.equal(focusAfterDraft(null, "a", "a"), null);
+  assert.equal(focusAfterDraft(null, null, null), null);
+});
+
+test("the tray applies focusAfterDraft during render, not in an effect", () => {
+  const tray = readFileSync(new URL("./slack-tray.tsx", import.meta.url), "utf8");
+  assert.ok(tray.includes("focusAfterDraft("));
+});
+
+// Mousedown on a draft control blurs the input first; if that released focus at once the draft would jump under its row mid-click.
+test("the draft box counts as focused while focus is inside it, and the release is deferred", () => {
+  const tray = readFileSync(new URL("./slack-tray.tsx", import.meta.url), "utf8");
+  // The input and the four controls (Close, Tighten, Copy, Open in Slack) all hold and release.
+  assert.equal(tray.match(/onFocus=\{\(\) => hold\(current\.key\)\}/g)?.length, 5);
+  assert.equal(tray.match(/onBlur=\{release\}/g)?.length, 5);
+  assert.ok(/setTimeout\(\(\) => setFocusedKey\(null\), 0\)/.test(tray), "release waits one tick");
+  assert.ok(tray.includes("clearTimeout("), "a hold cancels the pending release, and unmount clears it");
+  assert.ok(tray.includes('keyboardShouldPersistTaps="handled"'));
+});
+
+// react-native-web drops hitSlop, so on desktop the real padding is the target. The gutter keeps the × slop off the time and text.
+test("ghost buttons rely on their padding and the row keeps a 28px right gutter", () => {
+  const tray = readFileSync(new URL("./slack-tray.tsx", import.meta.url), "utf8");
+  assert.ok(!tray.includes("HIT_SLOP_GHOST"));
+  assert.ok(/rowLines:[^\n]*paddingRight: 28/.test(tray));
+  assert.ok(/ghost:[^\n]*paddingHorizontal: 8, paddingVertical: 8/.test(tray));
+  assert.ok(tray.includes("react-native-web drops it"));
+  assert.ok(!tray.includes("at least 44 by 44"));
 });

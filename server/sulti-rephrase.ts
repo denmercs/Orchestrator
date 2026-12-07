@@ -16,9 +16,9 @@ export function rephrasePrompt(text: string, context?: string): string {
 
 export function createRephrase(ask: Ask) {
   return async ({ text, context }: { text: string; context?: string }): Promise<string> => {
-    if (!text.trim()) throw new Error("Nothing to rephrase.");
+    if (!text.trim()) throw new Error("Nothing to tighten.");
     const reply = (await ask(REPHRASE_SYSTEM, rephrasePrompt(text, context))).text.trim();
-    if (!reply) throw new Error("Rephrase returned an empty reply.");
+    if (!reply) throw new Error("Tighten returned an empty reply.");
     return reply;
   };
 }

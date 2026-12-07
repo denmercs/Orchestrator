@@ -82,7 +82,7 @@ test("a failure resets to idle, keeps the text and toasts the error message, or 
   assert.deepEqual(host.failures, ["down"]);
   const plain = box("pls look", async () => Promise.reject("nope"));
   await createRephraseRun(plain).run();
-  assert.deepEqual(plain.failures, ["Could not rephrase."]);
+  assert.deepEqual(plain.failures, ["Could not tighten."]);
 });
 
 test("cancel drops a late success: nothing is written", async () => {
