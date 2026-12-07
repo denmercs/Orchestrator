@@ -91,6 +91,17 @@ test("a deleted spec selects nothing and is not a full run", () => {
   assert.deepEqual(result, { tests: [], filters: [], uncovered: [], changedFunctions: 0 });
 });
 
+test("a deleted spec's tests are never picked, even when a function they covered also changed", () => {
+  // Arrange: user.spec.js is deleted and login, which its test ran, changes in the same diff.
+  const result = select(map, [
+    { file: "user.spec.js", functions: [], removed: true },
+    { file: "user.js", functions: [f("login")] },
+  ]);
+
+  // Assert: only the surviving spec's test is filtered; no filter names the missing file.
+  assert.deepEqual(result, { tests: [t("cart.spec.js > totals", "cart.spec.js", 20)], filters: ["cart.spec.js:20"], uncovered: [], changedFunctions: 1 });
+});
+
 test("a deleted source file counts as a module change: every test that ran it is selected", () => {
   const result = select(map, [{ file: "user.js", functions: [], removed: true }]);
 

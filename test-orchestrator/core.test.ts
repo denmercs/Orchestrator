@@ -462,6 +462,24 @@ test("a deleted source file selects every test that ran it instead of running no
   assert.ok(summary.text.includes("1 changed functions"));
 });
 
+test("a deleted spec's tests leave the map and are never handed to the runner, even beside a change to a function they ran", async () => {
+  // Arrange: build the map, then delete cart.spec.js and edit applyDiscount in one diff.
+  const dataDir = tempDir();
+  await spied(dataDir).run.testChanges();
+  const gone = ["diff --git a/cart.spec.js b/cart.spec.js", "deleted file mode 100644", "--- a/cart.spec.js", "+++ /dev/null", "@@ -1,20 +0,0 @@"];
+  const edit = ["diff --git a/cart.js b/cart.js", "--- a/cart.js", "+++ b/cart.js", "@@ -6 +6 @@", ""];
+  const second = spied(dataDir, async () => [...gone, ...edit].join("\n"));
+
+  // Act
+  const summary = await second.run.testChanges();
+
+  // Assert: nothing was run (a line filter on the missing file would error), and the map no longer holds its tests.
+  assert.equal(second.requests.length, 0);
+  assert.ok(summary.text.startsWith("Ran 0/0 tests"));
+  const saved = JSON.parse(readFileSync(join(dataDir, "test-map.json"), "utf8"));
+  assert.deepEqual(Object.keys(saved.tests), []);
+});
+
 test("a changed code file that cannot be read still counts as a module change and is not dropped", async () => {
   // Arrange: a diff for a file that is not on disk.
   const dataDir = tempDir();

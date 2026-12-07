@@ -24,8 +24,12 @@ const fileOf = (id: string) => id.split(" > ")[0];
  */
 export function select(map: TestMap | undefined, changes: FileChange[]): Selection {
   if (!map) return { fullRun: "no test map yet" };
-  const ids = Object.keys(map.tests);
-  const testFiles = new Set(ids.map(fileOf));
+  const allIds = Object.keys(map.tests);
+  const testFiles = new Set(allIds.map(fileOf));
+  // A removed spec's tests stay in the map until the core prunes them; they must never be handed to the runner,
+  // because a line filter on a missing file makes Vitest throw.
+  const removedSpecs = new Set(changes.filter((c) => c.removed && testFiles.has(c.file)).map((c) => c.file));
+  const ids = allIds.filter((id) => !removedSpecs.has(fileOf(id)));
   const isSpec = (file: string) => testFiles.has(file) || SPEC.test(file);
 
   for (const c of changes) {

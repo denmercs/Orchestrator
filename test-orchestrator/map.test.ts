@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { buildMap, loadMap, mergeMap, saveMap } from "./map.ts";
+import { buildMap, dropSpecs, loadMap, mergeMap, saveMap } from "./map.ts";
 import type { TestCoverage } from "./types.ts";
 
 let dataDir: string;
@@ -23,6 +23,17 @@ const coverage: TestCoverage[] = [
   { id: "cart.spec.js > discount", file: "cart.spec.js", line: 13, functions: ["cart.js#applyDiscount"] },
   { id: "user.spec.js > login", file: "user.spec.js", line: 4, functions: ["user.js#login"] },
 ];
+
+test("dropping a spec removes only its tests, so a renamed test does not linger beside its fresh entry", () => {
+  // Arrange: the map knows "discount"; the spec was re-run whole and the test is now called "discount v2".
+  const map = buildMap(coverage, ranges);
+
+  // Act
+  const merged = mergeMap(dropSpecs(map, ["cart.spec.js"]), [{ id: "cart.spec.js > discount v2", file: "cart.spec.js", line: 14, functions: ["cart.js#applyDiscount"] }], []);
+
+  // Assert
+  assert.deepEqual(Object.keys(merged.tests), ["user.spec.js > login", "cart.spec.js > discount v2"]);
+});
 
 test("a built map saved to the data dir loads back identical, creating the dir on the way", async () => {
   const map = buildMap(coverage, ranges);

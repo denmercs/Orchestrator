@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gitDiff, parseDiff } from "./diff.ts";
 import { changedRanges, functionsIn, MODULE } from "./functions.ts";
-import { buildMap, loadMap, mergeMap, saveMap } from "./map.ts";
+import { buildMap, dropSpecs, loadMap, mergeMap, saveMap } from "./map.ts";
 import type { FunctionEntry, TestMap } from "./map.ts";
 import { buildDetails, buildSummary } from "./reporter.ts";
 import type { RunInfo } from "./reporter.ts";
@@ -69,13 +69,20 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     let info: RunInfo = {};
     let fullRun = !explicit;
     let skipRun = false;
+    // Spec files whose stored tests are stale: deleted specs always, specs that run whole once they have run.
+    let removedSpecs: string[] = [];
+    let wholeSpecs: string[] = [];
     if (!explicit && map) {
-      const selection = select(map, await changesFromDiff(root, await diff(root, request.base)));
+      const changes = await changesFromDiff(root, await diff(root, request.base));
+      const mapped = new Set(Object.keys(map.tests).map((id) => id.split(" > ")[0]));
+      removedSpecs = changes.filter((c) => c.removed && mapped.has(c.file)).map((c) => c.file);
+      const selection = select(map, changes);
       if ("fullRun" in selection) {
         info = { note: `Ran all tests: ${selection.fullRun}.` };
       } else {
         fullRun = false;
         tests = selection.filters;
+        wholeSpecs = selection.filters.filter((f) => !f.includes(":"));
         skipRun = selection.tests.length === 0;
         info = { changedFunctions: selection.changedFunctions, uncovered: selection.uncovered };
       }
@@ -103,10 +110,16 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     if (!detected) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
 
     // Fold the fresh coverage into the map: a full run rebuilds it, a selected run replaces just the tests it ran.
+    // Deleted specs leave the map even when nothing ran; a spec that ran whole is re-recorded from scratch,
+    // so tests it renamed or deleted do not linger with stale ids and lines.
     let current = map;
+    if (map && removedSpecs.length) {
+      current = dropSpecs(map, removedSpecs);
+      await saveMap(dataDir, current);
+    }
     if (!explicit && !skipRun && covered && coverage.length) {
       const ranges = rangesFor(root, new Set(coverage.flatMap((c) => c.functions.map((f) => f.split("#")[0]))));
-      current = fullRun || !map ? buildMap(coverage, ranges) : mergeMap(map, coverage, ranges);
+      current = fullRun || !current ? buildMap(coverage, ranges) : mergeMap(dropSpecs(current, wholeSpecs), coverage, ranges);
       await saveMap(dataDir, current);
     }
     const scrub = scrubber(env);
