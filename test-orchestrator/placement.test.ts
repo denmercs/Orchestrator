@@ -61,31 +61,46 @@ test("plugin code never imports from test-orchestrator/", () => {
   assert.deepEqual(importers, []);
 });
 
-test("CONTEXT.md names the test orchestrator and bolds each of its terms", () => {
-  // Arrange: the vocabulary file and the eleven names later stories must reuse.
-  const context = readFileSync(join(root, "CONTEXT.md"), "utf8");
-  const terms = [
-    "Orchestrator core",
-    "Runner adapter",
-    "Test map",
-    "Diff analyzer",
-    "Selector and scheduler",
-    "Correlator",
-    "Results history",
-    "Reporter",
-    "Summary",
-    "Failure detail",
-    "Root cause",
-  ];
+const contextTerms = [
+  "Orchestrator core",
+  "Runner adapter",
+  "Test map",
+  "Diff analyzer",
+  "Selector and scheduler",
+  "Correlator",
+  "Results history",
+  "Reporter",
+  "Summary",
+  "Failure detail",
+  "Root cause",
+];
 
+// Checks the vocabulary file for the test orchestrator section and the eleven names later stories must reuse.
+function checkContextPlacement(context: string) {
   // Act: cut out the section, from its heading to the next `## ` heading.
-  const section = context.split(/^## Test orchestrator$/m)[1]?.split(/^## /m)[0] ?? "";
-  const index = context.split("\n").find((line) => line.includes("Sections, in order:")) ?? "";
+  const section = context.split(/^## Test orchestrator\r?$/m)[1]?.split(/^## /m)[0] ?? "";
+  const index = context.split(/\r?\n/).find((line) => line.includes("Sections, in order:")) ?? "";
 
   // Assert: the section exists, is in the index, and bolds every term.
   assert.ok(section.length > 0, "CONTEXT.md needs a `## Test orchestrator` section");
   assert.ok(index.endsWith("Slack drawer · Test orchestrator."), "index line must list Test orchestrator last");
-  for (const term of terms) {
+  for (const term of contextTerms) {
     assert.ok(section.includes(`**${term}**`), `section must bold **${term}**`);
   }
+}
+
+test("CONTEXT.md names the test orchestrator and bolds each of its terms", () => {
+  // Arrange: the vocabulary file as checked out here (LF or CRLF).
+  const context = readFileSync(join(root, "CONTEXT.md"), "utf8");
+
+  // Act and assert: the placement check passes on it.
+  checkContextPlacement(context);
+});
+
+test("the CONTEXT.md placement check passes on CRLF line endings", () => {
+  // Arrange: the same file forced to CRLF, as a Windows checkout with core.autocrlf=true has it.
+  const context = readFileSync(join(root, "CONTEXT.md"), "utf8").replace(/\r?\n/g, "\r\n");
+
+  // Act and assert: CI checks out LF, so this copy is what keeps the check line-ending safe.
+  checkContextPlacement(context);
 });
