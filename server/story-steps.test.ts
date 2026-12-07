@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -173,6 +173,7 @@ test("launchStep copies the repo's kit rules into the worktree before the agent 
   } finally {
     if (saved === undefined) delete process.env.PASEO_HOME;
     else process.env.PASEO_HOME = saved;
+    rmSync(home, { recursive: true, force: true });
   }
   // Assert: both copies were on disk when the agent was created.
   assert.deepEqual(seen, [true, true]);

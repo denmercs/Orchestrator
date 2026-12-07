@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
@@ -251,6 +252,8 @@ test("pipeline review-done with an open non-blocking finding starts Implement ro
 
 test("a Story pipeline phase start copies the repo's kit rules into the worktree", async () => {
   const { cwd, labels } = fixture();
+  // startPhase remembers what it started per workspace, so a workspace id no other test uses keeps this one alone.
+  const workspaceId = `ws-${randomUUID()}`;
   const kit = mkdtempSync(join(tmpdir(), "pipeline-kit-"));
   mkdirSync(join(kit, "skills"), { recursive: true });
   mkdirSync(join(kit, "rules"), { recursive: true });
@@ -259,17 +262,18 @@ test("a Story pipeline phase start copies the repo's kit rules into the worktree
   writeFileSync(join(pluginHome, "config.json"), JSON.stringify({ plugins: { orchestrator: { path: kit } } }), "utf8");
   mkdirSync(join(cwd, ".orchestrator"), { recursive: true });
   writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ rules: ["react-patterns"] }), "utf8");
-  const { api, created } = fakePaseo([{ id: "r1", cwd, workspaceId: "ws-rules", labels }]);
+  const { api, created } = fakePaseo([{ id: "r1", cwd, workspaceId, labels }]);
   reviewed(cwd, "- [ ] non-blocking: b.ts:2 — unclear name — rename");
   const saved = process.env.PASEO_HOME;
   process.env.PASEO_HOME = pluginHome;
   try {
-    await advancePipeline(api, { agent: { id: "r1", cwd, workspaceId: "ws-rules" }, outcome: { kind: "completed" } } as never, readConfig, readAgentConfig);
+    await advancePipeline(api, { agent: { id: "r1", cwd, workspaceId }, outcome: { kind: "completed" } } as never, readConfig, readAgentConfig);
+    assert.equal(created.length, 1);
+    assert.equal(existsSync(join(cwd, ".claude", "rules", "orchestrator", "react-patterns.md")), true);
+    assert.equal(existsSync(join(cwd, ".kiro", "steering", "orchestrator", "react-patterns.md")), true);
   } finally {
     if (saved === undefined) delete process.env.PASEO_HOME;
     else process.env.PASEO_HOME = saved;
+    for (const folder of [kit, pluginHome, dirname(cwd)]) rmSync(folder, { recursive: true, force: true });
   }
-  assert.equal(created.length, 1);
-  assert.equal(existsSync(join(cwd, ".claude", "rules", "orchestrator", "react-patterns.md")), true);
-  assert.equal(existsSync(join(cwd, ".kiro", "steering", "orchestrator", "react-patterns.md")), true);
 });
