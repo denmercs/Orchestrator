@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { sliceStory } from "./factory-slice-story";
 import { namedStories, storyKey, writeSliceState } from "./factory-layout";
 import { promisify } from "node:util";
+import { APPROVE_MESSAGE } from "./gate-actions";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { LOOP_AGENT_KIND, type LoopConfig } from "../shared/initiative-loop";
 import { branchName } from "../shared/naming";
@@ -207,6 +208,11 @@ async function baseBranch(init: Initiative) {
   const set = frontmatter(readText(join(init.dir, "initiative.md"))).base;
   if (set) return set.startsWith("origin/") ? set : `origin/${set}`;
   return (await git(init.root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).catch(() => "")) || "origin/main";
+}
+
+// initiative.md `approve: auto` lets the loop approve each story's plan itself instead of waiting at the plan gate.
+function autoApprovesPlans(init: Initiative) {
+  return frontmatter(readText(join(init.dir, "initiative.md"))).approve?.toLowerCase() === "auto";
 }
 
 function storyContext(init: Initiative, phaseDir: string, story: StoryFile): StoryContext {
@@ -571,6 +577,19 @@ export function createInitiativeLoop(
 
     if (step === "plan") {
       if (marker === MARKERS.planDone) await nextImplement(1);
+      // An initiative with `approve: auto` approves its plans itself, once per story: the planner ended its turn (or the
+      // story already waits at the gate) and gets the same message the Approve button sends. A second ask after that
+      // waits for you, so a planner that keeps asking can't loop.
+      else if (
+        on &&
+        meta.agent &&
+        !meta.auto_approved &&
+        autoApprovesPlans(init) &&
+        ((turnEnded && meta.status === "planning") || meta.status === "awaiting-approval")
+      ) {
+        await loopHost.sendToStep(meta.agent, APPROVE_MESSAGE);
+        writeFrontmatter(story.path, { status: "planning", auto_approved: "plan" });
+      }
       // The planner ended its turn without approval: it is asking you.
       else if (turnEnded && meta.status === "planning") writeFrontmatter(story.path, { status: "awaiting-approval" });
     } else if (step === "diagnose") {

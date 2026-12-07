@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { resolveControls } from "./controls.ts";
 import { gitDiff, parseDiff } from "./diff.ts";
 import { changedRanges, functionsIn, MODULE } from "./functions.ts";
 import { buildMap, dropSpecs, loadMap, mergeMap, saveMap } from "./map.ts";
@@ -56,10 +57,12 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const dataDir = config.dataDir ?? join(root, ".test-orchestrator");
   const diff = config.diff ?? gitDiff;
   let lastFailures: FailureDetail[] = [];
+  let hasRun = false;
   async function run(request: TestChangesRequest): Promise<Summary> {
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
       throw new OrchestratorConfigError(`root does not exist: ${root}`);
     }
+    const controls = resolveControls(request.controls);
     const explicit = request.tests?.length ? request.tests : undefined;
     const loaded = await loadMap(dataDir);
     const map: TestMap | undefined = "map" in loaded ? loaded.map : undefined;
@@ -100,7 +103,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       if (!(await adapter.detect(root))) continue;
       detected = true;
       if (skipRun) continue;
-      const outcome = await adapter.run({ root, tests, env, coverage: !explicit });
+      const outcome = await adapter.run({ root, tests, env, controls, coverage: !explicit });
       results.push(...outcome.results);
       if (outcome.coverage) coverage.push(...outcome.coverage);
       else covered = false;
@@ -124,7 +127,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     }
     const scrub = scrubber(env);
     lastFailures = buildDetails(results, scrub);
-    return buildSummary(results, scrub, wallMs, { ...info, mapTotal: current ? Object.keys(current.tests).length : undefined });
+    hasRun = true;
+    return buildSummary(results, scrub, wallMs, { ...info, mapTotal: current ? Object.keys(current.tests).length : undefined, tokenBudget: request.tokenBudget, controls });
   }
   return {
     async testChanges(request = {}) {
@@ -139,7 +143,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     async explain(id) {
       const found = lastFailures.find((failure) => failure.id === id);
       if (found) return found;
-      const reason = lastFailures.length ? `no failure ${id} in the last run` : "no run yet, or the last run had no failures";
+      // The id is caller input, so it is scrubbed before it is echoed.
+      const reason = hasRun ? `no such failure: ${scrubber(env)(id)}` : "no run yet";
       return { status: "unknown", reason };
     },
     flakeCheck: async () => ({ status: "unknown", reason: "not implemented yet" }),

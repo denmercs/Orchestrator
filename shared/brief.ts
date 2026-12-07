@@ -52,6 +52,31 @@ export function pickLines(output: string, max = 80): string[] {
   return [...picked.slice(0, room), ...summary, `… ${picked.length - room} more lines in the log`].slice(-max);
 }
 
+// How `brief` starts its command. Self-contained (no imports) because `briefScript` embeds its source.
+// On Windows `npm` is `npm.cmd`, which Node can only start through a shell, so the arguments are joined
+// into one command line. Each argument is quoted the MSVCRT way (which node and npm parse), then every
+// cmd.exe metacharacter is caret-escaped, so cmd never sees an operator or a quote toggle inside an
+// argument (the cross-spawn approach). A `.cmd`/`.bat` shim re-parses its arguments through cmd a second
+// time, so for those the carets are doubled. `resolve` maps a bare command name to the file cmd would
+// run (PATH and PATHEXT), so the shim check sees `npm.cmd` for `npm`.
+export function spawnPlan(
+  args: string[],
+  platform: string,
+  resolve: (command: string) => string = (command) => command,
+): { command: string; args: string[]; shell: boolean } {
+  if (args.length === 1 && args[0].includes(" ")) return { command: args[0], args: [], shell: true };
+  if (platform !== "win32") return { command: args[0], args: args.slice(1), shell: false };
+  const escapeMeta = (text: string) => text.replace(/([()\][%!^"`<>&|;, *?])/g, "^$1");
+  const shim = /\.(cmd|bat)$/i.test(resolve(args[0]));
+  const escapeArg = (arg: string) => {
+    const quoted = '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"';
+    return shim ? escapeMeta(escapeMeta(quoted)) : escapeMeta(quoted);
+  };
+  // The command itself is plain-quoted when it needs it: a caret-escaped space still splits a path for cmd.
+  const file = /[()\][%!^"`<>&|;,\s*?]/.test(args[0]) ? `"${args[0]}"` : args[0];
+  return { command: [file, ...args.slice(1).map(escapeArg)].join(" "), args: [], shell: true };
+}
+
 // The runner half of `.harness/bin/brief`. Plain JS kept as a string so it ships inside the script.
 // Dynamic `import()` works whether the host repo's package.json makes the script CommonJS or ESM.
 const RUNNER = `(async () => {
@@ -64,9 +89,20 @@ const RUNNER = `(async () => {
     process.exit(2);
   }
   const stdio = ["ignore", "pipe", "pipe"];
-  const child = args.length === 1 && args[0].includes(" ")
-    ? spawn(args[0], { shell: true, stdio })
-    : spawn(args[0], args.slice(1), { stdio });
+  // The file cmd.exe would run for a bare command name: PATH order, each PATHEXT extension.
+  const resolve = (command) => {
+    if (/[\\\\/]/.test(command)) return command;
+    const exts = ["", ...(process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";")];
+    for (const dir of (process.env.PATH || "").split(path.delimiter)) {
+      for (const ext of exts) {
+        const file = path.join(dir, command + ext);
+        if (dir && ext !== "" && fs.existsSync(file)) return file;
+      }
+    }
+    return command;
+  };
+  const plan = spawnPlan(args, process.platform, resolve);
+  const child = spawn(plan.command, plan.args, { shell: plan.shell, stdio });
   // A marker per brief process says a run is going, so a long test suite doesn't read as idle.
   const logs = path.resolve(path.dirname(process.argv[1]), "..", "logs");
   const marker = path.join(logs, STEP + "-" + process.pid + ".running");
@@ -121,5 +157,5 @@ const RUNNER = `(async () => {
 
 // The standalone `.harness/bin/brief` script for one step: shebang, the picker's own source, the runner.
 export function briefScript(step: string): string {
-  return `#!/usr/bin/env node\nconst STEP = ${JSON.stringify(step)};\n${pickLines.toString()}\n${RUNNER}`;
+  return `#!/usr/bin/env node\nconst STEP = ${JSON.stringify(step)};\n${pickLines.toString()}\n${spawnPlan.toString()}\n${RUNNER}`;
 }

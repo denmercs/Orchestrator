@@ -1,5 +1,5 @@
 // The factory's files read into types. No Node imports here: server/factory-layout.ts does the file work.
-export type FactoryPhase = "spec" | "design" | "build" | "test" | "review" | "ship";
+export type FactoryPhase = "spec" | "design" | "build" | "test" | "review" | "ship" | "done";
 export type FactoryKind = "scout" | "scout-fix" | "ship";
 // Set when the slice has gone as far as the factory takes it: after a clean review (scout) or green CI (ship), or `blocked`
 // when it cannot go on without the manager.
@@ -83,7 +83,7 @@ export type Factory = {
   missions: FactoryMission[];
 };
 
-const PHASES: FactoryPhase[] = ["spec", "design", "build", "test", "review", "ship"];
+const PHASES: FactoryPhase[] = ["spec", "design", "build", "test", "review", "ship", "done"];
 // A Jira issue key: project letters or digits, a dash, the number.
 export const TICKET_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 const list = (value: string | undefined) => (value ? value.split(",").map((part) => part.trim()).filter(Boolean) : []);

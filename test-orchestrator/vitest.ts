@@ -2,15 +2,14 @@ import { spawn as spawnProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { frameLine, frameworkFrame } from "./frames.ts";
 import { quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { RunOutcome, RunRequest, RunnerAdapter, TestCoverage, TestResult } from "./types.ts";
+import type { Controls, RunOutcome, RunRequest, RunnerAdapter, TestCoverage, TestResult } from "./types.ts";
 
 // `coverage` is set when the request asked for it.
 export type VitestSpawn = (request: RunRequest) => Promise<{ report: string; coverage?: TestCoverage[] }>;
-
-const setupFile = join(import.meta.dirname, "vitest-coverage-setup.mjs");
 
 type AssertionResult = {
   fullName: string;
@@ -22,12 +21,10 @@ type AssertionResult = {
 type VitestReport = { startTime?: number; testResults: { name: string; endTime?: number; assertionResults: AssertionResult[] }[] };
 
 const posix = (path: string) => path.replaceAll("\\", "/");
-// Frames from the framework or the runtime say nothing about the repo's own code.
-const frameworkFrame = /node_modules\/|node:internal|@vitest|vitest\/dist/;
 
-// `tests` are positional filters (`file:line` selects one test).
-const vitestArgs = (outputFile: string, tests: string[], config?: string) =>
-  ["vitest", "run", "--reporter=json", `--outputFile=${outputFile}`, "--includeTaskLocation", ...(config ? ["--config", config] : []), ...tests];
+const setupFile = posix(fileURLToPath(new URL("./vitest-setup.ts", import.meta.url)));
+// Added only when the request asks for coverage: records, per test, the named repo functions it ran.
+const coverageSetupFile = posix(fileURLToPath(new URL("./vitest-coverage-setup.mjs", import.meta.url)));
 
 // The setup file's dump: JSON lines (one entry per test), or a JSON array as in the recording.
 export function parseCoverageDump(text: string): TestCoverage[] {
@@ -36,46 +33,74 @@ export function parseCoverageDump(text: string): TestCoverage[] {
   return trimmed.startsWith("[") ? (JSON.parse(trimmed) as TestCoverage[]) : trimmed.split("\n").map((line) => JSON.parse(line) as TestCoverage);
 }
 
-// A wrapper config: the repo's own config (if any) plus the coverage setup file.
-function wrapperConfig(root: string): string {
-  const own = readdirSync(root).find((file) => /^(vitest|vite)\.config\.[cm]?[jt]s$/.test(file));
-  const base = own ? `(await import(${JSON.stringify(pathToFileURL(join(root, own)).href)})).default` : "{}";
-  return [
-    `const base = ${base};`,
-    'const own = typeof base === "function" ? await base({ command: "serve", mode: "test" }) : await base;',
-    `const setup = [].concat(own.test?.setupFiles ?? []).concat(${JSON.stringify(setupFile)});`,
-    `export default { ...own, root: ${JSON.stringify(root)}, test: { ...own.test, setupFiles: setup } };`,
-    "",
-  ].join("\n");
-}
 
-// Runs Vitest in the repo with the JSON reporter; with `coverage`, also records per-test coverage through a wrapper config.
-const spawnVitest: VitestSpawn = ({ root, tests, env, coverage }) =>
+// Vitest 3 has no --setupFiles flag, so the setup file rides in a wrapper config that merges the repo's own config.
+const configNames = ["vitest.config", "vite.config"].flatMap((base) => ["ts", "mts", "js", "mjs", "cts", "cjs"].map((ext) => `${base}.${ext}`));
+
+// The repo config is loaded the way Vitest loads it (Vite bundles TS, extensionless imports and aliases), not with plain Node import().
+export const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles: string[] = [setupFile]): string =>
+  [
+    `import { createRequire } from "node:module";`,
+    `import { pathToFileURL } from "node:url";`,
+    `const rootRequire = createRequire(${JSON.stringify(posix(root) + "/")});`,
+    `const { mergeConfig } = rootRequire("vitest/config");`,
+    ...(repoConfig
+      ? [
+          `const vite = await import(pathToFileURL(createRequire(rootRequire.resolve("vitest/package.json")).resolve("vite")).href);`,
+          `const { loadConfigFromFile } = vite.loadConfigFromFile ? vite : vite.default;`,
+          `const loaded = await loadConfigFromFile({ command: "serve", mode: "test" }, ${JSON.stringify(posix(repoConfig))}, ${JSON.stringify(posix(root))});`,
+          `const base = loaded?.config ?? {};`,
+        ]
+      : ["const base = {};"]),
+    `export default mergeConfig({ root: ${JSON.stringify(posix(root))} }, mergeConfig(base, { test: { setupFiles: ${JSON.stringify(setupFiles)} } }));`,
+  ].join("\n");
+
+export const vitestArgs = (outputFile: string, tests: string[], controls: Controls, configFile: string) => [
+  "vitest",
+  "run",
+  "--reporter=json",
+  `--outputFile=${outputFile}`,
+  "--includeTaskLocation",
+  `--config=${posix(configFile)}`,
+  `--sequence.seed=${controls.seed}`,
+  ...tests,
+];
+
+// The child reads the controls as JSON in the setup file; TZ is set before the worker starts.
+// With coverage, the coverage setup file also learns where to write its dump and which root its paths are relative to.
+export const vitestEnv = (env: RunRequest["env"], controls: Controls, coverage?: { dump: string; root: string }): RunRequest["env"] => ({
+  ...env,
+  TESTORCH_CONTROLS: JSON.stringify(controls),
+  TZ: controls.timeZone,
+  ...(coverage ? { TEST_ORCHESTRATOR_COVERAGE_DUMP: coverage.dump, TEST_ORCHESTRATOR_ROOT: coverage.root } : {}),
+});
+
+// Starts the child process. Vitest exits non-zero when tests fail, so only a failure to start is an error.
+export type VitestProcess = (args: string[], options: { cwd: string; env: RunRequest["env"] }) => Promise<void>;
+
+const runProcess: VitestProcess = (args, { cwd, env }) =>
   new Promise((resolve, reject) => {
-    const dir = mkdtempSync(join(tmpdir(), "testorch-"));
+    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd, env, shell: process.platform === "win32", stdio: "ignore" });
+    child.on("error", reject);
+    child.on("close", () => resolve());
+  });
+
+// Runs Vitest in the repo with the JSON reporter and returns the report text; with `coverage`, also per-test coverage.
+const spawnVitestWith = (run: VitestProcess): VitestSpawn => async ({ root, tests, env, controls, coverage }) => {
+  const dir = mkdtempSync(join(tmpdir(), "testorch-"));
+  try {
     const outputFile = join(dir, "report.json");
     const dump = join(dir, "coverage.jsonl");
-    let config: string | undefined;
-    if (coverage) {
-      config = join(dir, "vitest.wrapper.config.mjs");
-      writeFileSync(config, wrapperConfig(root));
-      writeFileSync(dump, "");
-    }
-    const args = vitestArgs(outputFile, tests, config);
-    const childEnv = coverage ? { ...env, TEST_ORCHESTRATOR_COVERAGE_DUMP: dump, TEST_ORCHESTRATOR_ROOT: root } : env;
-    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd: root, env: childEnv, shell: process.platform === "win32", stdio: "ignore" });
-    child.on("error", reject);
-    // Vitest exits non-zero when tests fail; the report is what matters.
-    child.on("close", () => {
-      try {
-        resolve({ report: readFileSync(outputFile, "utf8"), coverage: coverage ? parseCoverageDump(readFileSync(dump, "utf8")) : undefined });
-      } catch (error) {
-        reject(error);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
-  });
+    if (coverage) writeFileSync(dump, "");
+    const repoConfig = configNames.map((name) => join(root, name)).find((file) => existsSync(file));
+    const configFile = join(dir, "vitest.testorch.config.mjs");
+    writeFileSync(configFile, wrapperConfig(root, repoConfig, coverage ? [setupFile, coverageSetupFile] : [setupFile]));
+    await run(vitestArgs(outputFile, tests, controls, configFile), { cwd: root, env: vitestEnv(env, controls, coverage ? { dump, root } : undefined) });
+    return { report: readFileSync(outputFile, "utf8"), coverage: coverage ? parseCoverageDump(readFileSync(dump, "utf8")) : undefined };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
 
 function parse(reportText: string, root: string, coverage?: TestCoverage[]): RunOutcome {
   const report = JSON.parse(reportText) as VitestReport;
@@ -84,8 +109,12 @@ function parse(reportText: string, root: string, coverage?: TestCoverage[]): Run
   const durationMs = report.startTime !== undefined && ends.length ? Math.max(0, Math.max(...ends) - report.startTime) : undefined;
   const results = report.testResults.flatMap((file) =>
     file.assertionResults.map((test): TestResult => {
-      const message = test.failureMessages[0];
-      const frames = message?.split("\n").slice(1).map((line) => line.trim()) ?? [];
+      const raw = test.failureMessages[0];
+      const lines = raw?.split("\n");
+      const frames = lines?.slice(1).map((line) => line.trim()) ?? [];
+      // The message is what the assertion said: everything before the first "at ..." frame line, but always its first line.
+      const cut = lines?.findIndex((line) => frameLine.test(line)) ?? -1;
+      const message = lines && (cut < 0 ? raw : lines.slice(0, Math.max(cut, 1)).join("\n"));
       const ownLine = frames.map((frame) => lineIn(posix(frame), posix(file.name))).find(Boolean);
       return {
         file: posix(relative(root, file.name)),
@@ -107,7 +136,7 @@ function lineIn(frame: string, path: string): number | undefined {
   return at < 0 ? undefined : Number(frame.slice(at + path.length + 1).split(":")[0]) || undefined;
 }
 
-export function vitestAdapter({ spawn = spawnVitest }: { spawn?: VitestSpawn } = {}): RunnerAdapter {
+export function vitestAdapter({ spawnProcess = runProcess, spawn = spawnVitestWith(spawnProcess) }: { spawn?: VitestSpawn; spawnProcess?: VitestProcess } = {}): RunnerAdapter {
   return {
     name: "vitest",
     // A vitest/vite config file, or vitest named in package.json.

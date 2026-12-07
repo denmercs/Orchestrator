@@ -239,3 +239,11 @@ test("actStrategy: compact mode without /compact falls back to fresh", () => {
   const reading = readContext(snapshot(150_000, []), THRESHOLDS);
   assert.deepEqual(actStrategy("compact", reading), { strategy: "fresh", fallback: true });
 });
+
+test("thresholdsFor: actTokens caps red, and warn at the same share of the cap, only when under the window's act", () => {
+  const step = { warn: 70, act: 85, mode: "compact" as const };
+  const policy = { step, fallback: step, actTokens: 300_000 };
+  assert.deepEqual(thresholdsFor(policy, 1_000_000), { amber: (300_000 * 70) / 85, red: 300_000 });
+  assert.deepEqual(thresholdsFor(policy, 200_000), { amber: 140_000, red: 170_000 });
+  assert.deepEqual(thresholdsFor(policy, null), { amber: 140_000, red: 170_000 });
+});

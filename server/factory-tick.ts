@@ -58,7 +58,7 @@ import { setupGate } from "./factory-preflight";
 import { e2eBusyFor, nightlySuite } from "./factory-e2e";
 import { expandHome } from "./factory-repo";
 import { toHuman } from "./factory-report";
-import { humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
+import { factorySeatBlocked, humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
 import {
   ensureQuickpressWorktreeDeps,
   quickpressNoteQaSpawn,
@@ -687,6 +687,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
     }
   }
 
+  const seatBlocked = factorySeatBlocked(root, slice);
+  if (seatBlocked) return { kind: "waiting", slice: slice.id, why: seatBlocked };
   // At most one seat per slice, phase and round: a live seat the daemon lists for it (running, or idle between turns) that
   // the state lost track of, or that another tick started, is adopted instead of starting another.
   const round = (state.story && existsSync(state.story) ? frontmatter(readFileSync(state.story, "utf8")).round : "") || "1";

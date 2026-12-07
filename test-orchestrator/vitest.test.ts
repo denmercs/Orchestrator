@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultControls } from "./controls.ts";
 import { replay, root } from "./fixtures/replay.ts";
 import type { RunRequest } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
@@ -15,7 +16,7 @@ test("a replayed run with coverage on returns each test's functions, and the fil
   };
 
   // Act: ask for one test by its file:line, with coverage.
-  const outcome = await vitestAdapter({ spawn }).run({ root, tests: ["cart.spec.js:13"], env: {}, coverage: true });
+  const outcome = await vitestAdapter({ spawn }).run({ root, tests: ["cart.spec.js:13"], env: {}, controls: defaultControls, coverage: true });
 
   // Assert: the spawn saw the filter and the flag untouched; the outcome carries one entry per recorded test.
   assert.deepEqual(requests[0].tests, ["cart.spec.js:13"]);
@@ -31,7 +32,7 @@ test("a replayed run with coverage on returns each test's functions, and the fil
 
 test("a run without coverage returns no coverage", async () => {
   // Act
-  const outcome = await vitestAdapter({ spawn: replay }).run({ root, tests: [], env: {} });
+  const outcome = await vitestAdapter({ spawn: replay }).run({ root, tests: [], env: {}, controls: defaultControls });
 
   // Assert: the report still parses, and nothing is invented.
   assert.equal(outcome.results.length, 6);

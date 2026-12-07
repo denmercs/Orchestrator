@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buildDetails, buildSummary } from "./reporter.ts";
+import type { TestResult } from "./types.ts";
+
+const failed = (name: string, message: string, line = 1): TestResult => ({
+  file: "cart.spec.js",
+  line,
+  name,
+  status: "failed",
+  durationMs: 1,
+  message,
+});
+const results = (): TestResult[] => [
+  failed("cart a", "AssertionError: expected 1 to be 2 // Object.is equality"),
+  failed("cart b", "AssertionError: expected 3 to be 4"),
+  { file: "cart.spec.js", line: 9, name: "cart ok", status: "passed", durationMs: 1 },
+];
+
+test("failure ids are stable for the same results and change only for the failure whose first message line changed", () => {
+  // Act: two runs over equal results, then one with a different assertion in the first failure.
+  const one = buildSummary(results());
+  const two = buildSummary(results());
+  const edited = results();
+  edited[0].message = "AssertionError: expected 1 to be 3";
+  const changed = buildSummary(edited);
+
+  // Assert: equal, well-formed ids across runs.
+  assert.deepEqual(one.failures.map((f) => f.id), two.failures.map((f) => f.id));
+  for (const { id } of one.failures) assert.match(id, /^f[0-9a-f]{8}$/);
+  assert.notEqual(one.failures[0].id, one.failures[1].id);
+  // Assert: only the edited failure gets a new id.
+  assert.notEqual(changed.failures[0].id, one.failures[0].id);
+  assert.equal(changed.failures[1].id, one.failures[1].id);
+});
+
+test("two failures with the same file, name and message line get a -2 suffix on the second", () => {
+  // Act
+  const summary = buildSummary([failed("cart a", "boom"), failed("cart a", "boom"), failed("cart a", "boom")]);
+  const [first, second, third] = summary.failures.map((f) => f.id);
+
+  // Assert: the ids stay distinct so explain can tell them apart.
+  assert.match(first, /^f[0-9a-f]{8}$/);
+  assert.equal(second, `${first}-2`);
+  assert.equal(third, `${first}-3`);
+});
+
+const long = (label: string) => `${label}-${"x".repeat(120)}`;
+const wide = (): TestResult[] =>
+  ["a", "b", "c"].map((name) => failed(`cart ${name}`, `AssertionError: expected ${long("got")}${name} to deeply equal ${long("want")}${name}`));
+const failLines = (text: string) => text.split("\n").filter((line) => line.startsWith("FAIL  "));
+
+test("without a token budget the text is the same as before", () => {
+  // Act
+  const plain = buildSummary(wide());
+  const huge = buildSummary(wide(), undefined, undefined, { tokenBudget: 100000 });
+
+  // Assert: a budget that already fits changes nothing, and long values are shown in full.
+  assert.equal(huge.text, plain.text);
+  assert.ok(plain.text.includes(long("want")));
+  assert.ok(!plain.text.includes("Over budget"));
+});
+
+test("a token budget shortens the values but keeps the header, every FAIL line with its id, and Failed: N", () => {
+  // Arrange: values long enough that the full text is well over 200 tokens.
+  const plain = buildSummary(wide());
+
+  // Act: a budget the shortened values can meet (about 4 characters per token).
+  const budget = Math.ceil(plain.text.length / 4) - 40;
+  const short = buildSummary(wide(), undefined, undefined, { tokenBudget: budget });
+
+  // Assert: shorter, no failure dropped, ids and header kept, and it fits so no over-budget line.
+  assert.ok(short.text.length < plain.text.length);
+  assert.ok(short.text.includes("…"));
+  assert.equal(failLines(short.text).length, 3);
+  for (const { id } of short.failures) assert.ok(short.text.includes(`[${id}]`));
+  assert.equal(short.text.split("\n")[0], plain.text.split("\n")[0]);
+  assert.equal(short.text.split("\n").filter((line) => line.startsWith("Failed: ")).join(), "Failed: 3");
+  assert.ok(Math.ceil(short.text.length / 4) <= budget);
+  assert.ok(!short.text.includes("Over budget"));
+  // Assert: only the text is shortened; the failure fields stay whole.
+  assert.deepEqual(short.failures, plain.failures);
+});
+
+test("a budget too small for even the FAIL lines keeps them all and adds an Over budget line", () => {
+  // Act
+  const tiny = buildSummary(wide(), undefined, undefined, { tokenBudget: 20 });
+  const lines = tiny.text.split("\n");
+
+  // Assert: every FAIL line, its id and the count survive; the values are gone; the overflow is said.
+  assert.equal(failLines(tiny.text).length, 3);
+  for (const { id } of tiny.failures) assert.ok(tiny.text.includes(`[${id}]`));
+  assert.ok(!tiny.text.includes("expected "));
+  assert.ok(lines.includes("Failed: 3"));
+  assert.match(lines.at(-1) ?? "", /^Over budget: ~\d+ tokens \(budget 20\); explain\(id\) has the detail$/);
+  assert.ok(tiny.text.length < buildSummary(wide()).text.length);
+});
+
+test("the Over budget count covers the whole text, including the Over budget line itself", () => {
+  // Act
+  const tiny = buildSummary(wide(), undefined, undefined, { tokenBudget: 20 });
+  const claimed = Number(/Over budget: ~(\d+) tokens/.exec(tiny.text)?.[1]);
+
+  // Assert: the number matches the final text, not the text before the line was added.
+  assert.equal(claimed, Math.ceil(tiny.text.length / 4));
+});
+
+test("a cap never splits an emoji in an expected value", () => {
+  // Arrange: values of emoji (two UTF-16 units each) that must be clipped.
+  const emoji = "😀".repeat(60);
+  const input = [failed("cart a", `AssertionError: expected ${emoji} to be ${emoji}`)];
+  const plain = buildSummary(input);
+
+  // Act: a budget that forces a value cap.
+  const short = buildSummary(input, undefined, undefined, { tokenBudget: Math.ceil(plain.text.length / 4) - 20 });
+
+  // Assert: clipped, and no lone surrogate is left (every high surrogate has its low one).
+  assert.ok(short.text.includes("…"));
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(short.text));
+});
+
+test("a budget of zero, a negative budget or a non-finite one is ignored", () => {
+  // Arrange
+  const plain = buildSummary(wide()).text;
+
+  // Act + Assert: none of these budgets shortens the text.
+  for (const tokenBudget of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(buildSummary(wide(), undefined, undefined, { tokenBudget }).text, plain);
+  }
+});
+
+test("buildDetails drops a framework frame line from the message but keeps an own-code frame line", () => {
+  // Arrange: a message carrying one framework frame and one frame in the repo's own code.
+  const message = [
+    "AssertionError: expected 1 to be 2",
+    "    at Object.<anonymous> (/repo/node_modules/vitest/dist/runner.js:10:5)",
+    "    at test (/repo/cart.spec.js:18:62)",
+  ].join("\n");
+
+  // Act
+  const [detail] = buildDetails([failed("cart a", message)]);
+
+  // Assert: the guard removes only the framework line.
+  assert.ok(detail.message.includes("expected 1 to be 2"));
+  assert.ok(detail.message.includes("cart.spec.js:18:62"));
+  assert.ok(!/node_modules|vitest\/dist/.test(detail.message));
+});
+
+test("the merged text keeps its line order, and a budget too small drops no header, Pinned, no-map, FAIL or UNCOVERED line", () => {
+  // Arrange: a run that knows the map, a no-map note and one uncovered function.
+  const info = {
+    mapTotal: 9,
+    changedFunctions: 2,
+    note: "No test map yet: ran all tests to build it.",
+    uncovered: [{ file: "cart.js", name: "shippingFee", start: 17, end: 19 }],
+  };
+
+  // Act
+  const plain = buildSummary(wide(), undefined, 1000, info);
+  const tiny = buildSummary(wide(), undefined, 1000, { ...info, tokenBudget: 20 });
+
+  // Assert: header, Pinned, note, FAIL blocks, UNCOVERED, Failed: N, in that order.
+  const kinds = (text: string) =>
+    text.split("\n").filter((line) => !line.startsWith("      ")).map((line) => line.split(/[ :]/)[0]);
+  assert.deepEqual(kinds(plain.text), ["Ran", "Pinned", "No", "FAIL", "FAIL", "FAIL", "UNCOVERED", "Failed"]);
+  assert.equal(plain.text.split("\n")[0], "Ran 3/9 tests · 2 changed functions · 1.00s");
+  // Assert: under a tiny budget only the detail lines go, and the Over budget note comes last.
+  assert.deepEqual(kinds(tiny.text), ["Ran", "Pinned", "No", "FAIL", "FAIL", "FAIL", "UNCOVERED", "Failed", "Over"]);
+  assert.ok(tiny.text.includes("UNCOVERED cart.js:17-19 shippingFee (no test executes this)"));
+  assert.ok(!tiny.text.includes("expected "));
+});
