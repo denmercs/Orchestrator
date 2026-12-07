@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRpc } from "@getpaseo/plugin/client";
 import { type Digest, dismissSlackItem, getSlackDrawer, refreshSlackDrawer } from "../shared/slack-drawer";
-import { markSeen, statusLine, unreadCount } from "./slack-drawer-model";
+import { headerSubtitle, markSeen, refreshLabel, unreadCount, workspaceName } from "./slack-drawer-model";
 
 const READ_POLL_MS = 60_000;
 
@@ -71,8 +71,8 @@ export function useSlackTray() {
     refresh,
     refreshing: refreshing || digest?.status === "running",
     dismiss,
-    status: digest ? statusLine(digest) : unreachable ? "Could not reach Orchestrator" : "Loading…",
-    statusIsError: digest?.status === "error",
+    subtitle: headerSubtitle(digest, unreachable, workspaceName(items), refreshing),
+    refreshLabel: refreshLabel(digest),
   };
 }
 
