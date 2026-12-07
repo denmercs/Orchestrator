@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { frameLine, frameworkFrame } from "./frames.ts";
 import type { FailureDetail, FailureSummary, Summary, TestResult } from "./types.ts";
 
 // "expected <actual> to be|equal|deeply equal <expected>", with any trailing "// Object.is equality" note dropped.
@@ -13,9 +14,8 @@ const assertionLine = (message: string | undefined) =>
   stripAnsi(message ?? "").split("\n")[0].replace(/ \/\/ .*$/, "").replace(/\s+/g, " ").trim();
 
 // Frame lines from the framework or runtime, kept out of a failure's message and stack as a guard.
-const frameworkFrame = /node_modules\/|node:internal|@vitest|vitest\/dist/;
 const withoutFrameworkFrames = (text: string) =>
-  text.split("\n").filter((line) => !(/^\s*at\s/.test(line) && frameworkFrame.test(line))).join("\n");
+  text.split("\n").filter((line) => !(frameLine.test(line) && frameworkFrame.test(line))).join("\n");
 
 // "f" + 8 hex chars over file, name and the scrubbed assertion line: the same failure keeps its id across runs.
 function failureId(result: TestResult, scrub: (text: string) => string): string {
@@ -60,16 +60,22 @@ export function buildDetails(results: TestResult[], scrub: (text: string) => str
 }
 
 const tokensOf = (text: string) => Math.ceil(text.length / 4);
-const clip = (value: string, cap: number) => (value.length > cap ? `${value.slice(0, Math.max(0, cap - 1))}…` : value);
+// Cuts by code point, so a cap never splits a surrogate pair (an emoji) in half.
+const clip = (value: string, cap: number) => {
+  const chars = Array.from(value);
+  return chars.length > cap ? `${chars.slice(0, Math.max(0, cap - 1)).join("")}…` : value;
+};
 
 // Shortening steps in the order they apply. The links and skipped/flaky-list steps have nothing to shorten yet (S2c, S2e).
 // Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays. No step drops a block.
 const valueCaps = [80, 40, 20, 10];
 
-function textOf(total: number, durationMs: number, failures: FailureSummary[], valueCap = Infinity, valuesShown = true): string {
+type TextOptions = { valueCap?: number; failLinesOnly?: boolean };
+
+function textOf(total: number, durationMs: number, failures: FailureSummary[], { valueCap = Infinity, failLinesOnly = false }: TextOptions = {}): string {
   const blocks = failures.map((f) => {
     const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]`;
-    return valuesShown ? `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}` : head;
+    return failLinesOnly ? head : `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}`;
   });
   return [`Ran ${total} tests · ${(durationMs / 1000).toFixed(2)}s`, ...blocks, `Failed: ${failures.length}`].join("\n");
 }
@@ -78,13 +84,17 @@ function textOf(total: number, durationMs: number, failures: FailureSummary[], v
 function fitText(total: number, durationMs: number, failures: FailureSummary[], tokenBudget?: number): string {
   const full = textOf(total, durationMs, failures);
   if (!tokenBudget || !Number.isFinite(tokenBudget) || tokenBudget <= 0 || tokensOf(full) <= tokenBudget) return full;
-  const attempts = [...valueCaps.map((cap) => () => textOf(total, durationMs, failures, cap)), () => textOf(total, durationMs, failures, 0, false)];
+  const attempts: TextOptions[] = [...valueCaps.map((valueCap) => ({ valueCap })), { failLinesOnly: true }];
   let text = full;
   for (const attempt of attempts) {
-    text = attempt();
+    text = textOf(total, durationMs, failures, attempt);
     if (tokensOf(text) <= tokenBudget) return text;
   }
-  return `${text}\nOver budget: ~${tokensOf(text)} tokens (budget ${tokenBudget}); explain(id) has the detail`;
+  // The count covers the Over budget line too (its own digits can change the length, so settle it in a few passes).
+  const withNote = (n: number) => `${text}\nOver budget: ~${n} tokens (budget ${tokenBudget}); explain(id) has the detail`;
+  let n = tokensOf(text);
+  for (let i = 0; i < 3 && tokensOf(withNote(n)) !== n; i++) n = tokensOf(withNote(n));
+  return withNote(n);
 }
 
 export function buildSummary(

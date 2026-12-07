@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildSummary } from "./reporter.ts";
+import { buildDetails, buildSummary } from "./reporter.ts";
 import type { TestResult } from "./types.ts";
 
 const failed = (name: string, message: string, line = 1): TestResult => ({
@@ -96,9 +96,52 @@ test("a budget too small for even the FAIL lines keeps them all and adds an Over
   assert.ok(tiny.text.length < buildSummary(wide()).text.length);
 });
 
+test("the Over budget count covers the whole text, including the Over budget line itself", () => {
+  // Act
+  const tiny = buildSummary(wide(), undefined, undefined, { tokenBudget: 20 });
+  const claimed = Number(/Over budget: ~(\d+) tokens/.exec(tiny.text)?.[1]);
+
+  // Assert: the number matches the final text, not the text before the line was added.
+  assert.equal(claimed, Math.ceil(tiny.text.length / 4));
+});
+
+test("a cap never splits an emoji in an expected value", () => {
+  // Arrange: values of emoji (two UTF-16 units each) that must be clipped.
+  const emoji = "😀".repeat(60);
+  const input = [failed("cart a", `AssertionError: expected ${emoji} to be ${emoji}`)];
+  const plain = buildSummary(input);
+
+  // Act: a budget that forces a value cap.
+  const short = buildSummary(input, undefined, undefined, { tokenBudget: Math.ceil(plain.text.length / 4) - 20 });
+
+  // Assert: clipped, and no lone surrogate is left (every high surrogate has its low one).
+  assert.ok(short.text.includes("…"));
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(short.text));
+});
+
 test("a budget of zero, a negative budget or a non-finite one is ignored", () => {
+  // Arrange
   const plain = buildSummary(wide()).text;
+
+  // Act + Assert: none of these budgets shortens the text.
   for (const tokenBudget of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.equal(buildSummary(wide(), undefined, undefined, { tokenBudget }).text, plain);
   }
+});
+
+test("buildDetails drops a framework frame line from the message but keeps an own-code frame line", () => {
+  // Arrange: a message carrying one framework frame and one frame in the repo's own code.
+  const message = [
+    "AssertionError: expected 1 to be 2",
+    "    at Object.<anonymous> (/repo/node_modules/vitest/dist/runner.js:10:5)",
+    "    at test (/repo/cart.spec.js:18:62)",
+  ].join("\n");
+
+  // Act
+  const [detail] = buildDetails([failed("cart a", message)]);
+
+  // Assert: the guard removes only the framework line.
+  assert.ok(detail.message.includes("expected 1 to be 2"));
+  assert.ok(detail.message.includes("cart.spec.js:18:62"));
+  assert.ok(!/node_modules|vitest\/dist/.test(detail.message));
 });

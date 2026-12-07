@@ -221,20 +221,6 @@ test("explain returns the scrubbed, ANSI-free FailureDetail of a failure from th
   assert.ok(second.stack.length > 0 && !second.stack.some((frame) => /node_modules|node:internal/.test(frame)), "no framework frame");
 });
 
-test("explain with an unknown id, or before any run, resolves to status unknown with a reason", async () => {
-  // Arrange: one orchestrator that never ran, one that ran.
-  const fresh = orchestrator();
-  const ran = orchestrator();
-  const summary = await ran.testChanges();
-
-  // Act + Assert: no throw, a marked result with a reason; a real id on the run that has it is a detail.
-  for (const result of [await fresh.explain("f1"), await ran.explain("fdeadbeef"), await ran.explain("")]) {
-    assert.equal((result as { status?: string }).status, "unknown");
-    assert.ok(typeof (result as { reason?: string }).reason === "string" && (result as { reason: string }).reason.length > 0);
-  }
-  assert.ok(!("status" in (await ran.explain(summary.failures[0].id))));
-});
-
 test("flakeCheck and coverageFor return status unknown with a reason and do not throw", async () => {
   // Arrange: after a run, so a known id exists.
   const run = orchestrator();
@@ -330,8 +316,10 @@ test("explain says 'no such failure' for an id the last run lacks, 'no run yet' 
   // Arrange
   const fresh = orchestrator();
   const ran = orchestrator();
-  await ran.testChanges();
+  const summary = await ran.testChanges();
 
+  // Assert: a real id on the run that has it is still a detail, not an unknown result.
+  assert.ok(!("status" in (await ran.explain(summary.failures[0].id))));
   // Act + Assert: an unknown hex id and the empty id after a run.
   for (const id of ["fdeadbeef", ""]) {
     const result = await ran.explain(id);
@@ -361,4 +349,19 @@ test("testChanges with a tokenBudget gives shorter text with the same FAIL lines
   const failLines = (text: string) => text.split("\n").filter((line) => line.startsWith("FAIL  "));
   assert.equal(failLines(short.text).length, failLines(plain.text).length);
   for (const { id } of short.failures) assert.ok(short.text.includes(`[${id}]`));
+});
+
+test("a failure whose message starts with a frame line keeps that first line, so its id is not hashed from an empty line", async () => {
+  // Arrange: a report whose only failure message begins with an "at ..." line.
+  const report = JSON.parse(await replay());
+  const failing = report.testResults.flatMap((file: { assertionResults: { status: string; failureMessages: string[] }[] }) => file.assertionResults).find((t: { status: string }) => t.status === "failed");
+  failing.failureMessages = ["    at test (/repo/cart.spec.js:1:1)"];
+  const run = createOrchestrator({ root, adapters: [vitestAdapter({ spawn: async () => JSON.stringify(report) })], env });
+
+  // Act
+  const summary = await run.testChanges();
+  const detail = await run.explain(summary.failures.find((f) => f.actual.includes("at test"))?.id ?? "");
+
+  // Assert: the first line survives as the message.
+  assert.ok("message" in detail && detail.message.includes("at test"), "first line kept");
 });
