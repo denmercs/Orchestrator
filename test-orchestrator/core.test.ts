@@ -261,6 +261,7 @@ test("an unexpected error from an adapter leaves the core as a scrubbed Orchestr
   // Arrange: detect fails with a raw filesystem-style error whose message holds a secret; and a run that does the same.
   const leaky = (where: "detect" | "run"): RunnerAdapter => ({
     name: "leaky",
+    layer: "unit",
     detect: async () => {
       if (where === "detect") throw new Error(`EACCES: permission denied, scandir '/repo/${secret}'`);
       return true;
@@ -486,6 +487,7 @@ test("the core hands resolved controls to the adapter, a request seed overrides 
   const seen: RunRequest[] = [];
   const spy: RunnerAdapter = {
     name: "spy",
+    layer: "unit",
     detect: async () => true,
     run: async (request) => (seen.push(request), { results: [] }),
   };
@@ -507,7 +509,7 @@ test("the core hands resolved controls to the adapter, a request seed overrides 
 test("a bad seed or time zone rejects with OrchestratorConfigError before any adapter runs", async () => {
   // Arrange: a spy adapter that would record a run.
   let ran = false;
-  const spy: RunnerAdapter = { name: "spy", detect: async () => true, run: async () => ((ran = true), { results: [] }) };
+  const spy: RunnerAdapter = { name: "spy", layer: "unit", detect: async () => true, run: async () => ((ran = true), { results: [] }) };
   const core = createOrchestrator({ root, dataDir: tempDir(), adapters: [spy], env });
 
   // Act + Assert: each bad control is a config error, and nothing ran.

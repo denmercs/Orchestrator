@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { resolveControls } from "./controls.ts";
+import { correlate, sharedFunctions, testIdOf } from "./correlate.ts";
 import { gitDiff, parseDiff } from "./diff.ts";
 import { changedRanges, functionsIn, MODULE } from "./functions.ts";
 import { buildMap, dropSpecs, loadMap, mergeMap, saveMap } from "./map.ts";
@@ -104,7 +105,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       detected = true;
       if (skipRun) continue;
       const outcome = await adapter.run({ root, tests, env, controls, coverage: !explicit });
-      results.push(...outcome.results);
+      results.push(...outcome.results.map((result) => ({ ...result, layer: adapter.layer })));
       if (outcome.coverage) coverage.push(...outcome.coverage);
       else covered = false;
       // One adapter without a wall time makes the total unknown, so the reporter falls back to summing tests.
@@ -127,8 +128,17 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     }
     const scrub = scrubber(env);
     lastFailures = buildDetails(results, scrub);
+    // The functions a failing test ran: this run's coverage first, else its test map entry.
+    const ran = new Map(coverage.map((c) => [c.id, c.functions]));
+    const functionsOf = (result: TestResult) => ran.get(testIdOf(result)) ?? current?.tests[testIdOf(result)]?.functions ?? [];
+    // buildDetails lists the failing results in order, so each detail's id belongs to the same-position failed result.
+    const failed = results.filter((result) => result.status === "failed");
+    const rootCauses = correlate(
+      failed.map((result, i) => ({ id: lastFailures[i].id, layer: result.layer!, functions: functionsOf(result) })),
+      sharedFunctions(current?.tests ?? {}),
+    );
     hasRun = true;
-    return buildSummary(results, scrub, wallMs, { ...info, mapTotal: current ? Object.keys(current.tests).length : undefined, tokenBudget: request.tokenBudget, controls });
+    return buildSummary(results, scrub, wallMs, { ...info, rootCauses, mapTotal: current ? Object.keys(current.tests).length : undefined, tokenBudget: request.tokenBudget, controls });
   }
   return {
     async testChanges(request = {}) {
