@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { FreshPort } from "./compactor";
 import type { ContextAction, ContextConfig } from "../shared/context";
 import type { TelemetryRow } from "./context-telemetry";
-import { createContextWatch, type TurnEnded, type WatchAgent, type WatchPort } from "./context-watch";
+import { createContextWatch, MANAGER_STAYS, type TurnEnded, type WatchAgent, type WatchPort } from "./context-watch";
 
 type Item = TurnEnded["timeline"][number];
 
@@ -1068,4 +1068,59 @@ test("onTurnEnded: a factory seat's row names its mission, role and slice; a man
   // Assert: the seat from its labels, the manager from the lookup, with its tokens
   assert.deepEqual([rows[0]?.story, rows[0]?.mission, rows[0]?.role], ["s1", "m1", "reviewer"]);
   assert.deepEqual([rows[1]?.story, rows[1]?.mission, rows[1]?.role, rows[1]?.tokens], [null, "m1", "manager", { input: 900, cached: 100, output: 50 }]);
+});
+
+// A session on a 1M window, so a manager's 300k cap sits well under the 75% act.
+function wide(used: number, labels: Record<string, string> = {}, commands = ["compact"]): WatchAgent {
+  return { ...agent(used, labels, commands), usage: { contextWindowUsedTokens: used, contextWindowMaxTokens: 1_000_000 } };
+}
+
+const MANAGER = { kind: "factory-manager" };
+
+test("manager: a labelled manager over 300k compacts in place, even with fresh mode and the setting off", async () => {
+  const { port, sent, fresh } = fakePort({ m1: wide(310_000, MANAGER) }, false, ALL_HALF);
+  await createContextWatch(port).onTurnEnded(turn("m1", [user, reply]));
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][0], "m1");
+  assert.match(sent[0][1], /^\/compact/);
+  assert.deepEqual(fresh, []);
+});
+
+test("manager: under 300k, and a plain session at 310k of 1M, send nothing", async () => {
+  const { port, sent, fresh } = fakePort({ m1: wide(290_000, MANAGER), p1: wide(310_000) }, true, ALL_COMPACT);
+  const watch = createContextWatch(port);
+  await watch.onTurnEnded(turn("m1", [user, reply]));
+  await watch.onTurnEnded(turn("p1", [user, reply]));
+  await settle();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(fresh, []);
+});
+
+test("manager: one named in the factory's manager list counts, labels or not", async () => {
+  const { port, sent } = fakePort({ m2: wide(310_000) }, false, ALL_HALF);
+  port.attribute = (id) => (id === "m2" ? { role: "manager", mission: null } : null);
+  await createContextWatch(port).onTurnEnded(turn("m2", [user, reply]));
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][0], "m2");
+});
+
+test("manager: never started fresh or archived, by the pill or by a session without /compact", async () => {
+  const { port, fresh, sent } = fakePort({ m1: wide(310_000, MANAGER), m3: wide(310_000, MANAGER, ["review"]) }, true, ALL_HALF);
+  const watch = createContextWatch(port);
+  const refused = { ok: false, error: MANAGER_STAYS, agentId: null };
+  assert.deepEqual(await watch.act({ agentId: "m1", action: "fresh" }), refused);
+  assert.deepEqual(await watch.act({ agentId: "m3", action: "compact" }), refused);
+  await watch.onTurnEnded(turn("m3", [user, reply]));
+  await settle();
+  assert.deepEqual(fresh, []);
+  assert.deepEqual(sent, []);
+});
+
+test("manager: sessions() shows the 300k red line and auto on, whatever the setting", async () => {
+  const { port } = fakePort({ m1: wide(100_000, MANAGER) }, false, ALL_HALF);
+  const [status] = await createContextWatch(port).sessions(["m1"]);
+  assert.equal(status?.red, 300_000);
+  assert.equal(status?.auto, true);
 });

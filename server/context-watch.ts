@@ -71,6 +71,9 @@ export type LoopHandover = Pick<FreshPort, "handOver"> & {
 // The handoff turn gets this long before the fresh compact gives up.
 const HANDOFF_TIMEOUT_MS = 10 * 60_000;
 
+// Why a fresh start on a factory manager is refused.
+export const MANAGER_STAYS = "A factory manager is never archived or replaced; it compacts in place.";
+
 function connected(paseo: () => PaseoApi | null): PaseoApi {
   const api = paseo();
   if (!api) throw new Error("Paseo is not connected yet.");
@@ -259,6 +262,10 @@ export function createContextWatch(port: WatchPort) {
   const autoPending = new Set<string>();
   // Turn ends still being processed, so a status read waits for the warning they may write.
   const turnEnds = new Map<string, Promise<void>>();
+  // A factory manager: labelled as one, or named in the factory's manager list. It compacts in place by
+  // MANAGER_ACT_TOKENS whatever the autoCompact setting, and is never replaced by a fresh session.
+  const isManager = (agentId: string, labels: Record<string, string>) =>
+    labels.kind === "factory-manager" || port.attribute?.(agentId)?.role === "manager";
 
   async function startFresh(
     agentId: string,
@@ -267,6 +274,8 @@ export function createContextWatch(port: WatchPort) {
     trigger?: "auto",
     fallback?: "fresh",
   ): Promise<ActResult> {
+    // A fresh start archives the old session; a factory manager is never archived, so it only compacts in place.
+    if (isManager(agentId, labels)) return { ok: false, error: MANAGER_STAYS, agentId: null };
     if (handingOver.has(agentId)) return { ok: false, error: "That session is already starting fresh.", agentId: null };
     handingOver.add(agentId);
     try {
@@ -321,7 +330,7 @@ export function createContextWatch(port: WatchPort) {
     if (event.turnId !== null && sessions.get(agentId)?.lastTurnId === event.turnId) return;
     const agent = await port.readAgent(agentId);
     if (!agent) return;
-    const policy = meterPolicy(await port.policy(), agent.labels);
+    const policy = meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels));
     const reading = readContext(agent, policy);
     const state: SessionState = sessions.get(agentId) ?? {
       provider: event.agent.provider,
@@ -411,7 +420,7 @@ export function createContextWatch(port: WatchPort) {
     const fire =
       !compaction &&
       shouldAutoCompact(state.memory, reading, {
-        enabled: await port.autoCompact(),
+        enabled: isManager(agentId, agent.labels) || (await port.autoCompact()),
         running: agent.running,
         pendingPermissions: agent.pendingPermissions,
         completed: event.outcome.kind === "completed",
@@ -466,16 +475,18 @@ export function createContextWatch(port: WatchPort) {
           const state = sessions.get(agentId);
           let reading = state?.reading ?? null;
           let replay = state?.replay ?? false;
-          let policy = meterPolicy(config, state?.labels ?? {});
+          let manager = isManager(agentId, state?.labels ?? {});
+          let policy = meterPolicy(config, state?.labels ?? {}, manager);
           if (!reading) {
             const agent = await port.readAgent(agentId);
             if (!agent) return null;
-            policy = meterPolicy(config, agent.labels);
+            manager = isManager(agentId, agent.labels);
+            policy = meterPolicy(config, agent.labels, manager);
             reading = readContext(agent, policy);
             replay = agent.labels["replay-step"] !== undefined;
           }
           const memory = state?.memory ?? { warned: [], mode: "normal", auto: "armed" };
-          const auto = enabled && !replay && memory.mode !== "ignore" && memory.auto !== "skipped";
+          const auto = (enabled || manager) && !replay && memory.mode !== "ignore" && memory.auto !== "skipped";
           return { agentId, reading, warned: [...memory.warned], mode: memory.mode, red: thresholdsFor(policy, reading.max).red, auto };
         }),
       );
@@ -489,7 +500,7 @@ export function createContextWatch(port: WatchPort) {
       const agent = await port.readAgent(agentId);
       if (!agent) return null;
       const state = sessions.get(agentId);
-      const reading = state?.reading ?? readContext(agent, meterPolicy(await port.policy(), agent.labels));
+      const reading = state?.reading ?? readContext(agent, meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels)));
       return { agentId, reading, labels: agent.labels, split: state?.split ? { ...state.split } : null };
     },
 
@@ -499,7 +510,7 @@ export function createContextWatch(port: WatchPort) {
     async act({ agentId, action }: { agentId: string; action: ContextAction }): Promise<ActResult> {
       const agent = await port.readAgent(agentId);
       if (!agent) return { ok: false, error: "That session is no longer running.", agentId: null };
-      const reading = readContext(agent, meterPolicy(await port.policy(), agent.labels));
+      const reading = readContext(agent, meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels)));
       if (action === "fresh" || (action === "compact" && reading.strategy === "fresh")) {
         const used = reading.used ?? sessions.get(agentId)?.reading?.used ?? null;
         return startFresh(agentId, agent.labels, used, undefined, action === "compact" ? "fresh" : undefined);
