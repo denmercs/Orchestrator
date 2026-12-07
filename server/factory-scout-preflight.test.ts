@@ -260,6 +260,35 @@ test("a scout whose review passes on commits that landed after QA passed goes ba
   assert.equal(readMarker(readFileSync(join(worktree, ".harness", "state.md"), "utf8")).marker, "implement-done");
 });
 
+test("a clean REA scout review closes audit-done: phase done, run off, the story marked and the manager told", async () => {
+  const packDir = pack();
+  const { root, worktree, stateFile, storyFile } = factory({
+    phase: "review",
+    state: `agent: rv1\nevidence: ${packDir}\nrea_pack: pass`,
+    proof: "build-done\nQA round.\n",
+    story: "id: s1\nstep: review\nround: 1",
+  });
+  put(join(worktree, ".harness", "state.md"), "# S\n\n## Review findings\n\n## Status\nreview-done\n");
+  const { paseo, created, said } = ports({ rv1: { status: "idle", attentionReason: "finished" } });
+
+  const back = await runFactoryTick(root, paseo);
+
+  assert.deepEqual(back, { kind: "advanced", slice: "s1", phase: "done" });
+  const state = fields(stateFile);
+  assert.equal(state.phase, "done");
+  assert.equal(state.run, "off");
+  assert.equal(state.ready, "ci");
+  assert.equal(state.verdict, "audit-done");
+  assert.equal(state.agent, undefined);
+  assert.equal(fields(storyFile).status, "audit-done");
+  assert.equal(created.length, 0);
+  assert.ok(said.some((line) => /audit-done/.test(line)), "the manager hears the scout closed");
+
+  // Closed is closed: the next pass starts nothing on it.
+  await runFactoryTick(root, paseo);
+  assert.equal(created.length, 0);
+});
+
 test("a scout's failed review goes back to its builder seat, not to an Implement round", async () => {
   const { root, worktree, dir, stateFile, storyFile } = factory({
     phase: "review",
