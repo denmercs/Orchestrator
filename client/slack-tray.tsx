@@ -13,11 +13,14 @@ import type { SlackTrayState } from "./use-slack-tray";
 
 type Theme = PluginWorkspacePanelProps["theme"];
 
-// `hitSlop` widens touch targets on iOS and Android only; react-native-web drops it. So on desktop the × is 24 by 24 and
-// the ghost buttons about 32 high (their padding), which meets the WCAG 2.5.8 minimum of 24px. A 44px desktop target
-// would overlap the row link and the time, so desktop stays at that size. The row's 28px right gutter keeps the ×
-// slop off the time and the text.
+// `hitSlop` works on iOS and Android only; react-native-web drops it. On desktop the × is 24 by 24 and each ghost
+// button is just its padding, about 32 high (WCAG 2.5.8 needs 24px). On native the × gains 10 on every side (44 by 44)
+// and each ghost button gains 4 above and 8 below (about 44 high) and nothing sideways, so the two never overlap. The 4
+// above stays inside the meta row's 5px top margin, so it does not reach the row link; the 8 below stays inside the
+// row's 12px bottom padding. The row's 28px right gutter keeps the × slop off the time and the text. A 44px desktop
+// target would overlap the row link and the time, so desktop stays at the AA size.
 const HIT_SLOP_X = { top: 10, bottom: 10, left: 10, right: 10 };
+const HIT_SLOP_GHOST = { top: 4, bottom: 8, left: 0, right: 0 };
 
 const CHIP_LABEL: Record<Chip, string> = { all: "All", dm: "DMs", threads: "Threads", mentions: "Mentions" };
 
@@ -216,13 +219,13 @@ export function SlackTray({ theme, tray, reply, onAskSulti }: SlackTrayProps) {
               ) : null}
             </View>
             <View style={styles.inline}>
-              <Pressable style={styles.ghost} accessibilityRole="button" accessibilityLabel={`Ask Sulti about ${item.from}`} onPress={() => onAskSulti(item)}>
+              <Pressable style={styles.ghost} hitSlop={HIT_SLOP_GHOST} accessibilityRole="button" accessibilityLabel={`Ask Sulti about ${item.from}`} onPress={() => onAskSulti(item)}>
                 <Text style={styles.ghostText}>Ask Sulti</Text>
               </Pressable>
               <Text style={styles.ghostText} aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 ·
               </Text>
-              <Pressable style={styles.ghost} accessibilityRole="button" accessibilityLabel={`Reply to ${item.from}`} onPress={() => reply.open(item)}>
+              <Pressable style={styles.ghost} hitSlop={HIT_SLOP_GHOST} accessibilityRole="button" accessibilityLabel={`Reply to ${item.from}`} onPress={() => reply.open(item)}>
                 <Text style={styles.ghostText}>Reply</Text>
               </Pressable>
             </View>
