@@ -20,16 +20,20 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       throw new OrchestratorConfigError(`root does not exist: ${root}`);
     }
     const results: TestResult[] = [];
+    let wallMs: number | undefined = 0;
     let detected = false;
     for (const adapter of adapters) {
       if (!(await adapter.detect(root))) continue;
       detected = true;
-      results.push(...(await adapter.run({ root, tests: [], env })));
+      const outcome = await adapter.run({ root, tests: [], env });
+      results.push(...outcome.results);
+      // One adapter without a wall time makes the total unknown, so the reporter falls back to summing tests.
+      wallMs = wallMs === undefined || outcome.durationMs === undefined ? undefined : wallMs + outcome.durationMs;
     }
     if (!detected) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
     const scrub = scrubber(env);
     lastFailures = buildDetails(results, scrub);
-    return buildSummary(results, scrub);
+    return buildSummary(results, scrub, wallMs);
   }
   return {
     async testChanges() {
@@ -37,8 +41,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         return await run();
       } catch (error) {
         // A config error can echo a path or a runner message, so it leaves the core scrubbed like the Summary.
-        if (error instanceof OrchestratorConfigError) throw new OrchestratorConfigError(scrubber(env)(error.message));
-        throw error;
+        // Any other error (EACCES from detect, an adapter bug) is wrapped too, so no raw message or stack escapes.
+        throw new OrchestratorConfigError(scrubber(env)(error instanceof Error ? error.message : String(error)));
       }
     },
     async explain(id) {

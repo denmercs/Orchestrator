@@ -16,8 +16,8 @@
   "scripts": {
     "test": "node --import ./test-support/register.mjs --test",
     "typecheck": "tsc --noEmit",
-    "testorch": "node test-orchestrator/cli.ts",
-    "test:live": "node test-orchestrator/vitest.live.ts",
+    "testorch": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test-orchestrator/cli.ts",
+    "test:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test-orchestrator/vitest.live.ts",
     "harness:push": "node scripts/harness-sync.mjs push",
     "harness:pull": "node scripts/harness-sync.mjs pull"
   },

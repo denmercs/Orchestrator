@@ -37,9 +37,9 @@ function textOf(total: number, durationMs: number, failures: FailureSummary[]): 
   return [`Ran ${total} tests · ${(durationMs / 1000).toFixed(2)}s`, ...blocks, `Failed: ${failures.length}`].join("\n");
 }
 
-export function buildSummary(results: TestResult[], scrub: (text: string) => string = (text) => text): Summary {
+export function buildSummary(results: TestResult[], scrub: (text: string) => string = (text) => text, wallMs?: number): Summary {
   const failures = results.filter((result) => result.status === "failed").map(failureOf);
-  const durationMs = results.reduce((sum, result) => sum + result.durationMs, 0);
+  const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
   const summary: Summary = {
     total: results.length,
     passed: results.filter((result) => result.status === "passed").length,

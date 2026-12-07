@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
-import { env, orchestrator, root } from "./replay.ts";
+import { env, orchestrator, root } from "./fixtures/replay.ts";
 
 // Live check of the spawn half (decision 4). Run with `npm run test:live`; never part of `npm test` or CI.
 const installed = existsSync(join(root, "node_modules", "vitest"));

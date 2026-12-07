@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { OrchestratorConfigError } from "./types.ts";
-import type { RunRequest, RunnerAdapter, TestResult } from "./types.ts";
+import type { RunOutcome, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
 
 export type VitestSpawn = (request: RunRequest) => Promise<string>;
 
@@ -14,19 +14,26 @@ type AssertionResult = {
   failureMessages: string[];
   location?: { line: number };
 };
-type VitestReport = { testResults: { name: string; assertionResults: AssertionResult[] }[] };
+type VitestReport = { startTime?: number; testResults: { name: string; endTime?: number; assertionResults: AssertionResult[] }[] };
 
 const posix = (path: string) => path.replaceAll("\\", "/");
 // Frames from the framework or the runtime say nothing about the repo's own code.
 const frameworkFrame = /node_modules\/|node:internal|@vitest|vitest\/dist/;
+
+export const vitestArgs = (outputFile: string, tests: string[]) =>
+  ["vitest", "run", "--reporter=json", `--outputFile=${outputFile}`, "--includeTaskLocation", ...tests];
+
+// With `shell: true` on Windows Node joins the args unquoted, so an arg with a space (a temp dir, a test path) would split.
+export const shellArgs = (args: string[], platform: string) =>
+  platform === "win32" ? args.map((arg) => (/[\s"]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg)) : args;
 
 // Runs Vitest in the repo with the JSON reporter and returns the report text.
 const spawnVitest: VitestSpawn = ({ root, tests, env }) =>
   new Promise((resolve, reject) => {
     const dir = mkdtempSync(join(tmpdir(), "testorch-"));
     const outputFile = join(dir, "report.json");
-    const args = ["vitest", "run", "--reporter=json", `--outputFile=${outputFile}`, "--includeTaskLocation", ...tests];
-    const child = spawnProcess("npx", args, { cwd: root, env, shell: process.platform === "win32", stdio: "ignore" });
+    const args = vitestArgs(outputFile, tests);
+    const child = spawnProcess("npx", shellArgs(args, process.platform), { cwd: root, env, shell: process.platform === "win32", stdio: "ignore" });
     child.on("error", reject);
     // Vitest exits non-zero when tests fail; the report is what matters.
     child.on("close", () => {
@@ -40,9 +47,12 @@ const spawnVitest: VitestSpawn = ({ root, tests, env }) =>
     });
   });
 
-function parse(reportText: string, root: string): TestResult[] {
+function parse(reportText: string, root: string): RunOutcome {
   const report = JSON.parse(reportText) as VitestReport;
-  return report.testResults.flatMap((file) =>
+  // Wall time from the report's own clock: run start to the last file's end (covers collection and parallel files).
+  const ends = report.testResults.map((file) => file.endTime).filter((end): end is number => typeof end === "number");
+  const durationMs = report.startTime !== undefined && ends.length ? Math.max(0, Math.max(...ends) - report.startTime) : undefined;
+  const results = report.testResults.flatMap((file) =>
     file.assertionResults.map((test): TestResult => {
       const message = test.failureMessages[0];
       const frames = message?.split("\n").slice(1).map((line) => line.trim()) ?? [];
@@ -58,6 +68,7 @@ function parse(reportText: string, root: string): TestResult[] {
       };
     }),
   );
+  return { results, durationMs };
 }
 
 // "at <path>:<line>:<col>" -> line, when the frame is in `path`.

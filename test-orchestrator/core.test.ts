@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
-import { env, orchestrator, replay, root, secret } from "./replay.ts";
+import { env, orchestrator, replay, root, secret } from "./fixtures/replay.ts";
 import { OrchestratorConfigError } from "./types.ts";
+import type { RunnerAdapter } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
 
 test("testChanges on the recorded Vitest run returns one failure per failing test with file, line, name, expected and actual, and no passing test", async () => {
@@ -30,6 +31,11 @@ test("testChanges on the recorded Vitest run returns one failure per failing tes
       { expected: "180", actual: "+0" },
       { expected: "2", actual: "1" },
     ],
+  );
+  // Assert: a Bearer value is treated as a credential on purpose, so even the harmless expected one reads redacted.
+  assert.deepEqual(
+    { expected: summary.failures[2].expected, actual: summary.failures[2].actual },
+    { expected: "'[redacted]'", actual: "'[redacted]'" },
   );
   // Assert: a passing test never shows up as a failure.
   assert.ok(!summary.failures.some((failure) => /totals line items|empty cart|free items/.test(failure.name)));
@@ -59,7 +65,7 @@ test("no ANSI code, no passing test name and no framework stack frame anywhere i
   const everything = JSON.stringify(summary);
 
   assert.ok(summary.failed > 0, "the run has failures, so there is output to check");
-  assert.ok(!/\u001b|\u001b|\[\d+m/.test(everything), "no ANSI escape");
+  assert.ok(!/\\u001b|\[\d+m/.test(everything), "no ANSI escape");
   assert.ok(!/totals line items|empty cart|free items/.test(everything), "no passing test name");
   assert.ok(!/node_modules|node:internal|@vitest|vitest\/dist|\s+at\s/.test(everything), "no framework stack frame");
   // Positive side: the coloured message still yields its readable parts.
@@ -78,7 +84,7 @@ test("a coloured failure message that is not a comparison leaves no ANSI code in
 
   // Assert: the words survive, the colour does not, and no stack frame follows them.
   assert.ok(summary.text.includes("cart exploded"));
-  assert.ok(!/\u001b|\u001b|\[\d+m/.test(everything));
+  assert.ok(!/\\u001b|\[\d+m/.test(everything));
   assert.ok(!/node_modules|node:internal|@vitest|vitest\/dist/.test(everything));
 });
 
@@ -206,7 +212,7 @@ test("explain returns the scrubbed, ANSI-free FailureDetail of a failure from th
   assert.deepEqual({ ...second, message: undefined, stack: undefined }, { ...summary.failures[1], message: undefined, stack: undefined });
   assert.ok(second.message.includes("one item: expected 1 to be 2"), "the full message, colour words kept");
   // Assert: no ANSI, no secret.
-  assert.ok(!/\u001b|\[\d+m/.test(JSON.stringify(second)), "no ANSI escape");
+  assert.ok(!/\\u001b|\[\d+m/.test(JSON.stringify(second)), "no ANSI escape");
   assert.ok(!JSON.stringify(third).includes(secret), "token scrubbed from message and stack");
   assert.ok(third.message.includes("[redacted]"));
   // Assert: the test's own frame is kept, framework and runtime frames are dropped.
@@ -237,5 +243,49 @@ test("flakeCheck and coverageFor return status unknown with a reason and do not 
   for (const result of [await run.flakeCheck("f1"), await run.flakeCheck("nope"), await run.coverageFor("cart.js")]) {
     assert.equal(result.status, "unknown");
     assert.ok(result.reason.length > 0);
+  }
+});
+
+test("the header's duration is the run's wall time from the report, not the sum of the tests' durations", async () => {
+  // Act: the recording started at 1796601062555 and its last file ended at 1796601063352.364, while the six tests sum to about 12ms.
+  const summary = await orchestrator().testChanges();
+
+  // Assert: 797ms of wall time shows in the field and the header.
+  assert.equal(Math.round(summary.durationMs), 797);
+  assert.equal(summary.text.split("\n")[0], "Ran 6 tests · 0.80s");
+});
+
+test("a report without timing falls back to the sum of the tests' durations", async () => {
+  // Arrange: drop the run's start time from the recording.
+  const untimed = async () => (await replay()).replace(/"startTime": 1796601062555,/, "");
+
+  // Act
+  const summary = await createOrchestrator({ root, adapters: [vitestAdapter({ spawn: untimed })], env }).testChanges();
+
+  // Assert: about 12ms, the per-test sum, not the 797ms wall time.
+  assert.ok(summary.durationMs > 0 && summary.durationMs < 100);
+});
+
+test("an unexpected error from an adapter leaves the core as a scrubbed OrchestratorConfigError", async () => {
+  // Arrange: detect fails with a raw filesystem-style error whose message holds a secret; and a run that does the same.
+  const leaky = (where: "detect" | "run"): RunnerAdapter => ({
+    name: "leaky",
+    detect: async () => {
+      if (where === "detect") throw new Error(`EACCES: permission denied, scandir '/repo/${secret}'`);
+      return true;
+    },
+    run: async () => {
+      throw new Error(`adapter bug near ${secret}`);
+    },
+  });
+
+  for (const where of ["detect", "run"] as const) {
+    // Act
+    const error = await createOrchestrator({ root, adapters: [leaky(where)], env }).testChanges().catch((e: unknown) => e);
+
+    // Assert: a config error, with the problem named and the secret redacted.
+    assert.ok(error instanceof OrchestratorConfigError, `${where}: wrapped`);
+    assert.ok(!error.message.includes(secret), `${where}: secret leaked`);
+    assert.ok(error.message.includes("[redacted]"));
   }
 });

@@ -37,10 +37,13 @@ export type TestResult = {
 
 export type RunRequest = { root: string; tests: string[]; env: Record<string, string | undefined> };
 
+// `durationMs` is the run's wall time when the runner reports it; otherwise the reporter sums the tests.
+export type RunOutcome = { results: TestResult[]; durationMs?: number };
+
 export type RunnerAdapter = {
   name: string;
   detect(root: string): Promise<boolean>;
-  run(request: RunRequest): Promise<TestResult[]>;
+  run(request: RunRequest): Promise<RunOutcome>;
 };
 
 export type Orchestrator = {

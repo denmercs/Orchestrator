@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
 import { runCli } from "./cli.ts";
-import { env, orchestrator, root, secret } from "./replay.ts";
+import { env, orchestrator, root, secret } from "./fixtures/replay.ts";
 
 // Run the CLI with the given args and collect what it printed.
 async function run(argv: string[], run = orchestrator()) {
