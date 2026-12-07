@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveControls } from "./controls.ts";
 import { correlate, sharedFunctions, testIdOf } from "./correlate.ts";
@@ -8,7 +8,7 @@ import { gitPort } from "./git.ts";
 import { historyStore } from "./history.ts";
 import { buildMap, dropSpecs, loadMap, mergeMap, saveMap } from "./map.ts";
 import type { FunctionEntry, TestMap } from "./map.ts";
-import { buildDetails, buildSummary, failuresOf } from "./reporter.ts";
+import { buildDetails, buildSummary, coverageText, failuresOf, flakeText, scrubStrings } from "./reporter.ts";
 import type { RunInfo } from "./reporter.ts";
 import { dependents, failingFunctions } from "./schedule.ts";
 import { scrubber } from "./scrub.ts";
@@ -30,6 +30,8 @@ import type {
   Summary,
   TestChangesRequest,
   TestCoverage,
+  CoverageInfo,
+  CoveredFunction,
   TestResult,
 } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
@@ -97,6 +99,8 @@ async function changesFromDiff(root: string, diffText: string): Promise<FileChan
 // Vitest and Playwright; each one detects its own config, so a repo with only one of them runs only that one.
 export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), playwrightAdapter()];
 
+type TextlessFlake = { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string };
+
 export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const { root, adapters = defaultAdapters(), env = process.env } = config;
   const dataDir = config.dataDir ?? join(root, ".test-orchestrator");
@@ -105,6 +109,24 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const history = historyStore(dataDir);
   let lastFailures: FailureDetail[] = [];
   let hasRun = false;
+  // Another process's run is found here: the scrubbed details of the last run, overwritten each run.
+  const failuresFile = join(dataDir, "last-failures.json");
+  function saveFailures(details: FailureDetail[]) {
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(failuresFile, JSON.stringify(details));
+    } catch {
+      // Best effort: explain still answers from memory.
+    }
+  }
+  function savedFailures(): FailureDetail[] | undefined {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(failuresFile, "utf8"));
+      return Array.isArray(parsed) ? (parsed as FailureDetail[]) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
   async function run(request: TestChangesRequest): Promise<Summary> {
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
       throw new OrchestratorConfigError(`root does not exist: ${root}`);
@@ -205,6 +227,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const scrub = scrubber(env);
     lastFailures = buildDetails(results, scrub);
     hasRun = true;
+    saveFailures(lastFailures);
     // Read history before this run is appended, so the run is never its own baseline.
     const base = request.base ?? config.base ?? "main";
     const past = history.readRuns();
@@ -258,14 +281,14 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   }
 
   // Runs the test's file `runs` times: floor(runs / 2) shuffled (whole file, seeds 1..k), the rest in file order filtered to the test.
-  async function flakeCheck(id: string, runs: number): Promise<FlakeReport> {
+  async function flakeCheck(id: string, runs: number): Promise<TextlessFlake & { testId: string }> {
     const scrub = scrubber(env);
-    if (!Number.isInteger(runs) || runs < 1) return { status: "unknown", reason: "runs must be a whole number of at least 1" };
+    if (!Number.isInteger(runs) || runs < 1) return { status: "unknown", reason: "runs must be a whole number of at least 1", testId: id };
     // A failure id from the last run stands for its test.
     const failure = lastFailures.find((f) => f.id === id);
     const testId = failure ? `${failure.file} > ${failure.name}` : id;
     const split = testId.indexOf(" > ");
-    if (split < 1) return { status: "unknown", reason: `not a test id (file > name) or a failure id from the last run: ${scrub(id)}` };
+    if (split < 1) return { status: "unknown", reason: `not a test id (file > name) or a failure id from the last run: ${scrub(id)}`, testId: id };
     const file = testId.slice(0, split);
     const pattern = `^${escapeRegExp(testId.slice(split + 3))}$`;
     let adapter: RunnerAdapter | undefined;
@@ -293,7 +316,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       const target = results.find((r) => scrub(`${r.file} > ${r.name}`) === scrub(testId));
       if (!target) {
         // The first run decides: a test the file does not hold is unknown, and nothing is recorded.
-        if (i === 0) return { status: "unknown", reason: `no such test in ${scrub(file)}: ${scrub(testId.slice(split + 3))}` };
+        if (i === 0) return { status: "unknown", reason: `no such test in ${scrub(file)}: ${scrub(testId.slice(split + 3))}`, testId };
         continue;
       }
       held++;
@@ -309,7 +332,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     }
     for (const record of records) history.appendRun(record);
     // Only runs that held the target count, so passed/runs is never undercounted.
-    return { status: "ok", passed, runs: held, shuffled: heldShuffled };
+    return { status: "ok", passed, runs: held, shuffled: heldShuffled, testId };
   }
   return {
     async testChanges(request = {}) {
@@ -322,19 +345,42 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       }
     },
     async explain(id) {
-      const found = lastFailures.find((failure) => failure.id === id);
+      // Memory holds this process's own run; without one, fall back to the file another process wrote.
+      const saved = hasRun ? undefined : savedFailures();
+      const found = (saved ?? lastFailures).find((failure) => failure.id === id);
       if (found) return found;
       // The id is caller input, so it is scrubbed before it is echoed.
-      const reason = hasRun ? `no such failure: ${scrubber(env)(id)}` : "no run yet";
-      return { status: "unknown", reason };
+      const reason = hasRun || saved ?`no such failure: ${scrubber(env)(id)}` : "no run yet";
+      return { status: "unknown", reason, text: reason };
     },
     async flakeCheck(id, runs = 10) {
       try {
-        return await flakeCheck(id, runs);
+        const { testId, ...report } = await flakeCheck(id, runs);
+        const scrub = scrubber(env);
+        return { ...report, text: scrub(flakeText(testId, report)) };
       } catch (error) {
         throw new OrchestratorConfigError(scrubber(env)(error instanceof Error ? error.message : String(error)));
       }
     },
-    coverageFor: async () => ({ status: "unknown", reason: "not implemented yet" }),
+    async coverageFor(file, symbol) {
+      const scrub = scrubber(env);
+      const unknown = (reason: string): CoverageInfo => ({ status: "unknown", reason: scrub(reason), text: scrub(`unknown: ${reason}`) });
+      const loaded = await loadMap(dataDir);
+      if (!("map" in loaded)) return unknown(loaded.reason);
+      const { map } = loaded;
+      const entries = Object.values(map.functions).filter((f) => f.file === file && (symbol === undefined || f.name === symbol));
+      if (!entries.length) return unknown(symbol === undefined ? `the test map does not know ${file}` : `the test map does not know ${file}#${symbol}`);
+      const functions: CoveredFunction[] = entries
+        .sort((a, b) => a.start - b.start)
+        .map((f) => ({
+          name: f.name,
+          start: f.start,
+          end: f.end,
+          tests: Object.entries(map.tests)
+            .filter(([, t]) => t.functions.includes(`${f.file}#${f.name}`))
+            .map(([id, t]) => ({ id, ...(t.layer && { layer: t.layer }) })),
+        }));
+      return scrubStrings({ status: "ok" as const, file, functions, text: coverageText(file, functions, scrub) }, scrub);
+    },
   };
 }

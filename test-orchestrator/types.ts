@@ -31,7 +31,7 @@ export type FailureSummary = {
   baseline?: "new" | "pre-existing";
 };
 
-export type FailureDetail = FailureSummary & { message: string; stack: string[] };
+export type FailureDetail = FailureSummary & { message: string; stack: string[]; text: string };
 
 export type Summary = {
   controls: Controls;
@@ -65,8 +65,12 @@ export type FlakyTest = { testId: string; passed: number; runs: number };
 export type Baseline = { base: string; commit: string | null };
 
 // passed = runs in which the target test passed, out of runs; shuffled of those ran in Vitest's shuffled order.
-export type FlakeReport = { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string };
-export type CoverageInfo = { status: "unknown"; reason: string };
+export type FlakeReport = { status: "ok"; passed: number; runs: number; shuffled: number; text: string } | { status: "unknown"; reason: string; text: string };
+// One mapped function of a file and the tests that run it (empty: no test runs it).
+export type CoveredFunction = { name: string; start: number; end: number; tests: { id: string; layer?: Layer }[] };
+export type CoverageInfo =
+  | { status: "ok"; file: string; functions: CoveredFunction[]; text: string }
+  | { status: "unknown"; reason: string; text: string };
 
 export type HistoryResult = { testId: string; status: TestResult["status"]; failureId?: string };
 
@@ -115,9 +119,9 @@ export type RunnerAdapter = {
 
 export type Orchestrator = {
   testChanges(request?: TestChangesRequest): Promise<Summary>;
-  explain(id: string): Promise<FailureDetail | { status: "unknown"; reason: string }>;
+  explain(id: string): Promise<FailureDetail | { status: "unknown"; reason: string; text: string }>;
   flakeCheck(id: string, runs?: number): Promise<FlakeReport>;
-  coverageFor(file: string): Promise<CoverageInfo>;
+  coverageFor(file: string, symbol?: string): Promise<CoverageInfo>;
 };
 
 export class OrchestratorConfigError extends Error {

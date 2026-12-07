@@ -216,7 +216,7 @@ test("explain returns the scrubbed, ANSI-free FailureDetail of a failure from th
   // Assert: it is that failure, with the summary fields plus the full message and stack.
   assert.ok("message" in second && "stack" in second, "a FailureDetail, not an unknown result");
   assert.ok("message" in third && "stack" in third, "a FailureDetail, not an unknown result");
-  assert.deepEqual({ ...second, message: undefined, stack: undefined }, { ...summary.failures[1], message: undefined, stack: undefined });
+  assert.deepEqual({ ...second, message: undefined, stack: undefined, text: undefined }, { ...summary.failures[1], message: undefined, stack: undefined, text: undefined });
   assert.ok(second.message.includes("one item: expected 1 to be 2"), "the full message, colour words kept");
   // Assert: no ANSI, no secret.
   assert.ok(!/\\u001b|\[\d+m/.test(JSON.stringify(second)), "no ANSI escape");
@@ -876,7 +876,7 @@ test("flakeCheck runs the test's file 10 times, 5 in order with an anchored name
   const report = await run.flakeCheck(targetId, 10);
 
   // Assert: 8 of 10 runs passed the target; 5 runs were shuffled.
-  assert.deepEqual(report, { status: "ok", passed: 8, runs: 10, shuffled: 5 });
+  assert.deepEqual({ ...report, text: undefined }, { ...{ status: "ok", passed: 8, runs: 10, shuffled: 5 }, text: undefined });
   assert.equal(requests.length, 10);
   assert.ok(requests.every((r) => r.tests.length === 1 && r.tests[0] === "cart.spec.js"), "every run carries the test's file");
   // Assert: the first 5 are in file order, filtered to the test by an anchored, regex-escaped pattern.
@@ -921,7 +921,7 @@ test("flakeCheck accepts a failure id from the last run and checks that failure'
   const report = await run.flakeCheck(summary.failures[0].id, 4);
 
   // Assert: the id resolved to the test (anchored to its name), 4 runs, 2 shuffled; the stub fails it on every run.
-  assert.deepEqual(report, { status: "ok", passed: 0, runs: 4, shuffled: 2 });
+  assert.deepEqual({ ...report, text: undefined }, { ...{ status: "ok", passed: 0, runs: 4, shuffled: 2 }, text: undefined });
   assert.equal(requests.length, 4);
   assert.ok(requests[0].testNamePattern?.includes("cart applies a"));
 });
@@ -1001,7 +1001,7 @@ test("flakeCheck reports only the runs that held the target", async () => {
   const report = await run.flakeCheck(targetId, 4);
 
   // Assert: 3 runs held the target (all passed); shuffled counts only the held ones (runs 3 and 4 were shuffled, run 3 lacked it).
-  assert.deepEqual(report, { status: "ok", passed: 3, runs: 3, shuffled: 1 });
+  assert.deepEqual({ ...report, text: undefined }, { ...{ status: "ok", passed: 3, runs: 3, shuffled: 1 }, text: undefined });
 });
 
 test("flakeCheck reads the commit and code hash once, whatever the number of runs", async () => {
@@ -1017,4 +1017,104 @@ test("flakeCheck reads the commit and code hash once, whatever the number of run
   // Assert: two reads in total, and every record shares one code hash.
   assert.equal(calls, 2);
   assert.equal(new Set(historyStore(dataDir).readRuns().map((r) => r.codeHash)).size, 1);
+});
+
+test("coverageFor after a replayed run lists each function of the file with the tests that run it, and narrows to one symbol", async () => {
+  // Arrange: a replayed full run builds the map.
+  const dataDir = tempDir();
+  const orch = orchestrator(dataDir);
+  await orch.testChanges();
+
+  // Act
+  const whole = await orch.coverageFor("cart.js");
+  const one = await orch.coverageFor("cart.js", "applyDiscount");
+
+  // Assert: ok, with every function of the file and the test ids that run it.
+  assert.equal(whole.status, "ok");
+  if (whole.status !== "ok" || one.status !== "ok") return;
+  const idsOf = (name: string) => whole.functions.find((f) => f.name === name)?.tests.map((t) => t.id);
+  assert.deepEqual(idsOf("applyDiscount"), ["cart.spec.js > cart applies a ten percent discount"]);
+  assert.deepEqual(idsOf("total"), [
+    "cart.spec.js > cart totals line items",
+    "cart.spec.js > cart an empty cart totals zero",
+    "cart.spec.js > cart a one item cart totals that item",
+    "cart.spec.js > cart free items cost nothing",
+  ]);
+  assert.deepEqual(idsOf("shippingFee"), []);
+  assert.ok(whole.functions.every((f) => f.tests.every((t) => t.layer === "unit")));
+  // Assert: the symbol narrows to that function only, and the text carries it with its range and layer.
+  assert.deepEqual(one.functions.map((f) => f.name), ["applyDiscount"]);
+  assert.equal(one.text, "cart.js#applyDiscount 5-7  ← 1 test: cart.spec.js > cart applies a ten percent discount (unit)");
+  assert.match(whole.text, /cart\.js#shippingFee 17-19 {2}UNCOVERED/);
+});
+
+test("coverageFor says unknown, with a reason, for an unmapped file, an unmapped symbol, and when there is no map", async () => {
+  // Arrange: one orchestrator with a map, one with a fresh data dir.
+  const mapped = orchestrator();
+  await mapped.testChanges();
+
+  // Act
+  const file = await mapped.coverageFor("nope.js");
+  const symbol = await mapped.coverageFor("cart.js", "nothing");
+  const noMap = await orchestrator().coverageFor("cart.js");
+
+  // Assert: each is unknown with a reason that is also its text.
+  assert.deepEqual(file, { status: "unknown", reason: "the test map does not know nope.js", text: "unknown: the test map does not know nope.js" });
+  assert.equal(symbol.status, "unknown");
+  assert.equal(noMap.status, "unknown");
+  assert.match(noMap.text, /^unknown: test map missing/);
+});
+
+test("explain's text holds the message and trace without the secret, and the unknown result's text is its reason", async () => {
+  // Arrange: a run whose third failure carries the secret token.
+  const run = orchestrator();
+  const summary = await run.testChanges();
+
+  // Act
+  const third = await run.explain(summary.failures[2].id);
+  const unknown = await run.explain("fdeadbeef");
+
+  // Assert: the text is the message and the trace, scrubbed.
+  assert.ok("stack" in third);
+  assert.ok(third.text.includes(third.message.split("\n")[0]), "the message is in the text");
+  assert.ok(third.stack.every((frame) => third.text.includes(frame)), "every kept frame is in the text");
+  assert.ok(!third.text.includes(secret) && third.text.includes("[redacted]"), "secret scrubbed from the text");
+  // Assert: unknown has text equal to its reason.
+  assert.ok("reason" in unknown);
+  assert.equal(unknown.text, unknown.reason);
+});
+
+test("flakeCheck's text reads '<testId> passed p/n (s shuffled)', or the reason when unknown", async () => {
+  // Arrange
+  const { adapter } = scripted(flakyScript);
+  const run = createOrchestrator({ root, adapters: [adapter], env, dataDir: tempDataDir(), git: fakeGit() });
+
+  // Act
+  const ok = await run.flakeCheck(targetId, 10);
+  const unknown = await run.flakeCheck("nope");
+
+  // Assert
+  assert.equal(ok.text, `${targetId} passed 8/10 (5 shuffled)`);
+  assert.ok("reason" in unknown);
+  assert.equal(unknown.text, unknown.reason);
+});
+
+test("explain works from a second orchestrator sharing the data folder, and a later run with no failures empties it", async () => {
+  // Arrange: one orchestrator runs; a second one on the same data folder never runs (another process).
+  const dataDir = tempDataDir();
+  const summary = await orchestrator(dataDir).testChanges();
+  const other = orchestrator(dataDir);
+
+  // Act + Assert: the second one explains an id from the first one's run.
+  const detail = await other.explain(summary.failures[1].id);
+  assert.ok("message" in detail && detail.message.includes("one item: expected 1 to be 2"), "detail from the shared folder");
+  assert.ok(!JSON.stringify(detail).includes(secret), "scrubbed on disk too");
+
+  // Act: a later run with no failures overwrites the record.
+  const none: RunnerAdapter = { name: "none", layer: "unit", detect: async () => true, run: async () => ({ results: [] }) };
+  await createOrchestrator({ root, dataDir, adapters: [none], env, git: fakeGit() }).testChanges();
+
+  // Assert: the old id is now unknown, as it would be in memory.
+  const gone = await orchestrator(dataDir).explain(summary.failures[1].id);
+  assert.ok("status" in gone && gone.status === "unknown", "emptied by the clean run");
 });

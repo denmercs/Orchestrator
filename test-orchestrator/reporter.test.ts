@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildDetails, buildSummary } from "./reporter.ts";
+import { buildDetails, buildSummary, coverageText } from "./reporter.ts";
 import type { TestResult } from "./types.ts";
 
 const failed = (name: string, message: string, line = 1): TestResult => ({
@@ -230,4 +230,23 @@ test("skipped e2e tests print one SKIPPED line after the failure blocks and befo
   assert.deepEqual(kinds(tiny.text), ["Ran", "Pinned", "Baseline", "FAIL", "FAIL", "FAIL", "SKIPPED", "UNCOVERED", "Failed", "Over"]);
   // Assert: an empty list prints nothing.
   assert.ok(!none.text.includes("SKIPPED"));
+});
+
+test("coverageText prints one line per function with its range, tests and layer, and UNCOVERED for a function no test runs", () => {
+  // Act
+  const text = coverageText("cart.js", [
+    { name: "total", start: 1, end: 3, tests: [{ id: "cart.spec.js > a", layer: "unit" }, { id: "cart.spec.js > b", layer: "e2e" }] },
+    { name: "label", start: 9, end: 11, tests: [{ id: "cart.spec.js > c", layer: "unit" }] },
+    { name: "shippingFee", start: 17, end: 19, tests: [] },
+  ]);
+
+  // Assert
+  assert.equal(
+    text,
+    [
+      "cart.js#total 1-3  ← 2 tests: cart.spec.js > a (unit), cart.spec.js > b (e2e)",
+      "cart.js#label 9-11  ← 1 test: cart.spec.js > c (unit)",
+      "cart.js#shippingFee 17-19  UNCOVERED",
+    ].join("\n"),
+  );
 });
