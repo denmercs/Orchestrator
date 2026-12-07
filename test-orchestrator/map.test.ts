@@ -43,7 +43,7 @@ test("a built map saved to the data dir loads back identical, creating the dir o
 
   assert.deepEqual(loaded, { map });
   assert.equal(JSON.parse(await readFile(join(dataDir, "test-map.json"), "utf8")).version, 1);
-  assert.deepEqual(map.tests["cart.spec.js > discount"], { line: 13, functions: ["cart.js#applyDiscount"] });
+  assert.deepEqual(map.tests["cart.spec.js > discount"], { line: 13, functions: ["cart.js#applyDiscount"], layer: "unit" });
   assert.deepEqual(map.functions["cart.js#shippingFee"], { file: "cart.js", name: "shippingFee", start: 5, end: 7 });
 });
 
@@ -69,9 +69,25 @@ test("merging fresh coverage replaces only the tests that ran and refreshes rang
 
   const merged = mergeMap(map, fresh, [{ file: "cart.js", name: "shippingFee", start: 9, end: 11 }]);
 
-  assert.deepEqual(merged.tests["cart.spec.js > discount"], { line: 20, functions: ["cart.js#shippingFee"] });
+  assert.deepEqual(merged.tests["cart.spec.js > discount"], { line: 20, functions: ["cart.js#shippingFee"], layer: "unit" });
   assert.deepEqual(merged.tests["user.spec.js > login"], map.tests["user.spec.js > login"]);
   assert.equal(merged.functions["cart.js#shippingFee"].start, 9);
   assert.equal(merged.functions["cart.js#applyDiscount"], undefined); // cart.js ranges were refreshed
   assert.deepEqual(merged.functions["user.js#login"], map.functions["user.js#login"]);
+});
+
+test("a map entry written before layers existed loads as a unit test, and a stored layer is kept", async () => {
+  // Arrange: an old map file with no layer on its entry, and a rebuilt entry that records e2e.
+  await mkdir(dataDir, { recursive: true });
+  const old = { version: 1, tests: { "a.spec.js > old": { line: 2, functions: ["a.js#x"] } }, functions: {} };
+  await writeFile(join(dataDir, "test-map.json"), JSON.stringify(old));
+
+  // Act
+  const loaded = await loadMap(dataDir);
+  const built = buildMap([{ id: "e.js > new", file: "e.js", line: 1, functions: [], layer: "e2e" }], []);
+
+  // Assert
+  assert.ok("map" in loaded);
+  assert.equal(loaded.map.tests["a.spec.js > old"].layer, "unit");
+  assert.equal(built.tests["e.js > new"].layer, "e2e");
 });

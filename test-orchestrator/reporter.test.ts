@@ -169,3 +169,14 @@ test("the merged text keeps its line order, and a budget too small drops no head
   assert.ok(tiny.text.includes("UNCOVERED cart.js:17-19 shippingFee (no test executes this)"));
   assert.ok(!tiny.text.includes("expected "));
 });
+
+test("the Pinned line shows the e2e values only when a result ran in the e2e layer", () => {
+  // Arrange: the same results, once all unit and once with one e2e result.
+  const unit: TestResult[] = results().map((r) => ({ ...r, layer: "unit" }));
+  const mixed: TestResult[] = [...unit, { file: "e2e/cart.e2e.js", line: 3, name: "cart e2e", status: "passed", layer: "e2e", durationMs: 1 }];
+  const pinned = (text: string) => text.split("\n").find((line) => line.startsWith("Pinned:"))!;
+
+  // Assert: unit-only keeps the short line; an e2e result adds browser, viewport and hosts.
+  assert.ok(!pinned(buildSummary(unit).text).includes("browser"));
+  assert.ok(pinned(buildSummary(mixed).text).endsWith(" · browser chromium · viewport 1280x720 · hosts localhost,127.0.0.1,[::1]"));
+});

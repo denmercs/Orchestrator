@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { defaultControls } from "./controls.ts";
+import { playwrightAdapter } from "./playwright.ts";
+import { parseCoverageDump } from "./vitest.ts";
+import type { RunRequest, TestCoverage } from "./types.ts";
+
+const fixtures = join(import.meta.dirname, "fixtures");
+const read = (name: string) => readFileSync(join(fixtures, name), "utf8");
+
+type Spec = { title: string; ok: boolean };
+type Suite = { specs: Spec[]; suites?: Suite[] };
+const specsOf = (suite: Suite): Spec[] => [...suite.specs, ...(suite.suites ?? []).flatMap(specsOf)];
+
+test("the shop recordings plant the same formatPrice failure in both layers", () => {
+  // Arrange: the four recordings, from one real Vitest run and one real Playwright run of the shop app.
+  const vitest = JSON.parse(read("shop-vitest-report.json")) as { testResults: { assertionResults: { fullName: string; status: string }[] }[] };
+  const playwright = JSON.parse(read("shop-playwright-report.json")) as { suites: Suite[] };
+  const unitCoverage = parseCoverageDump(read("shop-vitest-coverage.json"));
+  const e2eCoverage = parseCoverageDump(read("shop-playwright-coverage.json"));
+
+  // Act: the failed test in each report, and the test each coverage dump says ran formatPrice.
+  const unitFailed = vitest.testResults.flatMap((file) => file.assertionResults).filter((t) => t.status === "failed");
+  const e2eSpecs = playwright.suites.flatMap(specsOf);
+  const ran = (dump: TestCoverage[]) => dump.filter((t) => t.functions.includes("price.js#formatPrice")).map((t) => t.id);
+
+  // Assert: one unit and one e2e test fail on the planted bug, and the e2e "pinned" test passes.
+  assert.deepEqual(unitFailed.map((t) => t.fullName), ["price formats cents as dollars"]);
+  assert.deepEqual(e2eSpecs.filter((s) => !s.ok).map((s) => s.title), ["shows the formatted price"]);
+  assert.equal(e2eSpecs.find((s) => s.title === "pinned browser environment")?.ok, true);
+  // Both dumps name the function, each for exactly the failing test (under the shared-utility line).
+  assert.deepEqual(ran(unitCoverage), ["price.spec.js > price formats cents as dollars"]);
+  assert.deepEqual(ran(e2eCoverage), ["e2e/shop.e2e.js > shop shows the formatted price"]);
+});
+
+test("the recordings are portable: the checkout path is a placeholder, not a personal path", () => {
+  // Arrange and act: every recording as text.
+  const names = ["shop-vitest-report.json", "shop-vitest-coverage.json", "shop-playwright-report.json", "shop-playwright-coverage.json"];
+
+  // Assert: none carries a user directory; the reports point at {{ROOT}} so replay can rebase them.
+  for (const name of names) assert.ok(!/[/\\]Users[/\\]|\b[A-Z]:[/\\]/.test(read(name).replaceAll("{{ROOT}}", "")), `${name} leaks a local path`);
+  assert.ok(read("shop-playwright-report.json").includes("{{ROOT}}/e2e/shop.e2e.js"));
+  assert.ok(read("shop-vitest-report.json").includes("{{ROOT}}/price.spec.js"));
+});
+
+const shopRoot = resolve(fixtures, "shop-app");
+// Replay stands in for spawning Playwright: the recorded report pointed at this checkout, and the recorded coverage when asked.
+const replayShop = async (request?: RunRequest) => ({
+  report: read("shop-playwright-report.json").replaceAll("{{ROOT}}", shopRoot.replaceAll("\\", "/")),
+  coverage: request?.coverage ? parseCoverageDump(read("shop-playwright-coverage.json")) : undefined,
+});
+
+test("a replayed Playwright run parses into e2e results that line up with the coverage ids", async () => {
+  // Act
+  const adapter = playwrightAdapter({ spawn: replayShop });
+  const outcome = await adapter.run({ root: shopRoot, tests: [], env: {}, controls: defaultControls, coverage: true });
+
+  // Assert: the adapter is the e2e layer, and each result is the recorded test under a repo-relative file.
+  assert.equal(adapter.layer, "e2e");
+  const failed = outcome.results.find((result) => result.status === "failed");
+  const pinned = outcome.results.find((result) => result.name === "shop pinned browser environment");
+  assert.deepEqual([failed?.file, failed?.line, failed?.name], ["e2e/shop.e2e.js", 4, "shop shows the formatted price"]);
+  assert.deepEqual([pinned?.status, pinned?.line], ["passed", 10]);
+  assert.equal(outcome.results.length, 2);
+  // The message says what the assertion said: no frames, no terminal colour codes.
+  assert.match(failed?.message ?? "", /toHaveText\(expected\) failed/);
+  assert.doesNotMatch(failed?.message ?? "", /\n\s+at |\u001b/);
+  // The stack keeps the test's own frame and drops node_modules frames.
+  assert.ok(failed?.stack?.some((frame) => frame.includes("e2e/shop.e2e.js:7")));
+  assert.ok(failed?.stack?.every((frame) => !frame.includes("node_modules")));
+  // The coverage ids are file > name, so a map can join them.
+  assert.deepEqual(
+    outcome.results.map((result) => result.file + " > " + result.name).sort(),
+    outcome.coverage?.map((entry) => entry.id).sort(),
+  );
+});
+
+test("detect is true for a root with a Playwright config and false for a Vitest-only app", async () => {
+  // Arrange
+  const adapter = playwrightAdapter({ spawn: replayShop });
+
+  // Assert
+  assert.equal(await adapter.detect(shopRoot), true);
+  assert.equal(await adapter.detect(resolve(fixtures, "vitest-app")), false);
+});
+
+// A throwaway repo root holding just a Playwright config, so the wrapper file can be seen appearing and disappearing.
+const tempRoot = (config: string) => {
+  const root = mkdtempSync(join(tmpdir(), "pw-root-"));
+  writeFileSync(join(root, "playwright.config.mjs"), config);
+  return root;
+};
+const wrappersIn = (root: string) => readdirSync(root).filter((file) => /^playwright\.testorch-.+\.config\.mjs$/.test(file));
+const configOf = (args: string[]) => args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
+
+test("the spawn runs Playwright through a wrapper config that pins the environment and is removed afterwards", async () => {
+  // Arrange: a fake process that records what it was given and writes the report and coverage the way Playwright and the shim would.
+  const root = tempRoot("export default {};");
+  const seen: { args: string[]; env: RunRequest["env"]; wrapper: string; wrapperFiles: string[] }[] = [];
+  const spawnProcess = async (args: string[], { env }: { cwd: string; env: RunRequest["env"] }) => {
+    seen.push({ args, env, wrapper: readFileSync(configOf(args), "utf8"), wrapperFiles: wrappersIn(root) });
+    writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_NAME!, read("shop-playwright-report.json").replaceAll("{{ROOT}}", root.replaceAll("\\", "/")));
+    writeFileSync(env.TEST_ORCHESTRATOR_COVERAGE_DUMP!, read("shop-playwright-coverage.json"));
+  };
+  const controls = { ...defaultControls, timeZone: "Asia/Tokyo", locale: "fr-FR", viewport: { width: 800, height: 600 } };
+
+  // Act
+  const outcome = await playwrightAdapter({ spawnProcess }).run({ root, tests: ["e2e/shop.e2e.js:4"], env: { NODE_OPTIONS: "--no-warnings" }, controls, coverage: true });
+
+  // Assert: the command line, with the filter last.
+  const [run] = seen;
+  assert.deepEqual(run.args.slice(0, 3), ["playwright", "test", "--reporter=json"]);
+  assert.match(run.args[3], /^--config=.*playwright\.testorch-[0-9a-f]+\.config\.mjs$/);
+  assert.deepEqual(run.args.slice(4), ["e2e/shop.e2e.js:4"]);
+  // The wrapper sits next to the repo config while the process runs, loads it, and pins every control.
+  assert.equal(run.wrapperFiles.length, 1);
+  assert.ok(configOf(run.args).startsWith(root.replaceAll("\\", "/") + "/playwright.testorch-"));
+  assert.ok(run.wrapper.includes("playwright.config.mjs"));
+  assert.match(run.wrapper, /browserName: "chromium"/);
+  assert.match(run.wrapper, /viewport: \{"width":800,"height":600\}/);
+  assert.match(run.wrapper, /timezoneId: "Asia\/Tokyo"/);
+  assert.match(run.wrapper, /locale: "fr-FR"/);
+  assert.match(run.wrapper, /retries: 0/);
+  // The env keeps the caller's NODE_OPTIONS, adds the hook import, and carries the controls and paths for the shim.
+  assert.match(run.env.NODE_OPTIONS ?? "", /^--no-warnings --import file:\/\/\/.*playwright-hook\.mjs$/);
+  assert.deepEqual(JSON.parse(run.env.TESTORCH_CONTROLS!).allowHosts, defaultControls.allowHosts);
+  assert.equal(run.env.TEST_ORCHESTRATOR_ROOT, root.replaceAll("\\", "/"));
+  assert.ok(run.env.TEST_ORCHESTRATOR_COVERAGE_DUMP);
+  // The report and the coverage dump the process wrote come back parsed, and the wrapper is gone.
+  assert.equal(outcome.results.length, 2);
+  assert.equal(outcome.coverage?.length, 2);
+  assert.deepEqual(wrappersIn(root), []);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("the wrapper keeps one Chromium project with the pinned use over its own, and a run without coverage sets no dump", async () => {
+  // Arrange: a repo with a Firefox project first, then a project with no browserName; the wrapper is evaluated, not just read.
+  const root = tempRoot(
+    `export default { use: { baseURL: "http://x" }, retries: 3, projects: [ { name: "ff", use: { browserName: "firefox" } }, { name: "main", testDir: "e2e", use: { baseURL: "http://y", locale: "de-DE" } } ] };`,
+  );
+  let evaluated: { retries: number; projects: { name: string; testDir: string; use: Record<string, unknown> }[] } | undefined;
+  let env: RunRequest["env"] = {};
+  const spawnProcess = async (args: string[], options: { cwd: string; env: RunRequest["env"] }) => {
+    env = options.env;
+    evaluated = (await import("file:///" + configOf(args))).default;
+    writeFileSync(options.env.PLAYWRIGHT_JSON_OUTPUT_NAME!, JSON.stringify({ config: { rootDir: root }, suites: [] }));
+  };
+
+  // Act
+  const outcome = await playwrightAdapter({ spawnProcess }).run({ root, tests: [], env: {}, controls: defaultControls });
+
+  // Assert: only the second project survives; its own fields stay, the pinned ones win, and retries is 0.
+  assert.equal(evaluated?.retries, 0);
+  assert.deepEqual(evaluated?.projects.map((project) => [project.name, project.testDir]), [["main", "e2e"]]);
+  assert.deepEqual(evaluated?.projects[0].use, { baseURL: "http://y", locale: "en-US", browserName: "chromium", viewport: { width: 1280, height: 720 }, timezoneId: evaluated?.projects[0].use.timezoneId });
+  assert.equal(outcome.coverage, undefined);
+  assert.equal(env.TEST_ORCHESTRATOR_COVERAGE_DUMP, undefined);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("with no projects the wrapper pins the top-level use", async () => {
+  // Arrange
+  const root = tempRoot(`export default { use: { baseURL: "http://x" } };`);
+  let evaluated: { use: Record<string, unknown>; projects?: unknown } | undefined;
+  const spawnProcess = async (args: string[], options: { cwd: string; env: RunRequest["env"] }) => {
+    evaluated = (await import("file:///" + configOf(args))).default;
+    writeFileSync(options.env.PLAYWRIGHT_JSON_OUTPUT_NAME!, JSON.stringify({ config: { rootDir: root }, suites: [] }));
+  };
+
+  // Act
+  await playwrightAdapter({ spawnProcess }).run({ root, tests: [], env: {}, controls: defaultControls });
+
+  // Assert
+  assert.equal(evaluated?.projects, undefined);
+  assert.equal(evaluated?.use.baseURL, "http://x");
+  assert.equal(evaluated?.use.browserName, "chromium");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("the wrapper is removed even when the process cannot start", async () => {
+  // Arrange: a process that fails after the wrapper was written.
+  const root = tempRoot("export default {};");
+  let during: string[] = [];
+  const spawnProcess = async () => {
+    during = wrappersIn(root);
+    throw new Error("spawn npx ENOENT");
+  };
+
+  // Act and assert: the failure surfaces as a config error, and no wrapper is left behind.
+  await assert.rejects(() => playwrightAdapter({ spawnProcess }).run({ root, tests: [], env: {}, controls: defaultControls }), /playwright produced no usable report: spawn npx ENOENT/);
+  assert.equal(during.length, 1);
+  assert.deepEqual(wrappersIn(root), []);
+  rmSync(root, { recursive: true, force: true });
+});

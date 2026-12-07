@@ -1,0 +1,190 @@
+{
+  "config": {
+    "argv": [
+      "node",
+      "{{ROOT}}/node_modules/@playwright/test/cli.js",
+      "test",
+      "--reporter=json"
+    ],
+    "configFile": "{{ROOT}}/playwright.config.js",
+    "rootDir": "{{ROOT}}/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "{{ROOT}}/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "{{ROOT}}/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "*.e2e.js"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.63.0",
+    "workers": 1,
+    "webServer": {
+      "command": "node server.mjs",
+      "url": "http://localhost:4173",
+      "reuseExistingServer": false
+    }
+  },
+  "suites": [
+    {
+      "title": "shop.e2e.js",
+      "file": "shop.e2e.js",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "shop",
+          "file": "shop.e2e.js",
+          "line": 3,
+          "column": 6,
+          "specs": [
+            {
+              "title": "shows the formatted price",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 5330,
+                      "error": {
+                        "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('#price')\nExpected: \u001b[32m\"$19.9\u001b[7m9\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"$19\u001b[7m9\u001b[27m.9\u001b[7m0\u001b[27m\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('#price') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for locator('#price')\u001b[22m\n\u001b[2m    14 × locator resolved to <p id=\"price\" aria-live=\"polite\">$199.90</p>\u001b[22m\n\u001b[2m       - unexpected value \"$199.90\"\u001b[22m\n",
+                        "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('#price')\nExpected: \u001b[32m\"$19.9\u001b[7m9\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"$19\u001b[7m9\u001b[27m.9\u001b[7m0\u001b[27m\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('#price') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for locator('#price')\u001b[22m\n\u001b[2m    14 × locator resolved to <p id=\"price\" aria-live=\"polite\">$199.90</p>\u001b[22m\n\u001b[2m       - unexpected value \"$199.90\"\u001b[22m\n\n    at {{ROOT}}/e2e/shop.e2e.js:7:42",
+                        "location": {
+                          "file": "{{ROOT}}/e2e/shop.e2e.js",
+                          "column": 42,
+                          "line": 7
+                        },
+                        "snippet": "\u001b[0m \u001b[90m  5 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgoto(\u001b[32m\"/\"\u001b[39m)\u001b[33m;\u001b[39m\n \u001b[90m  6 |\u001b[39m     \u001b[36mawait\u001b[39m page\u001b[33m.\u001b[39mgetByRole(\u001b[32m\"button\"\u001b[39m\u001b[33m,\u001b[39m { name\u001b[33m:\u001b[39m \u001b[32m\"Show price\"\u001b[39m })\u001b[33m.\u001b[39mclick()\u001b[33m;\u001b[39m\n\u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m  7 |\u001b[39m     \u001b[36mawait\u001b[39m expect(page\u001b[33m.\u001b[39mlocator(\u001b[32m\"#price\"\u001b[39m))\u001b[33m.\u001b[39mtoHaveText(\u001b[32m\"$19.99\"\u001b[39m)\u001b[33m;\u001b[39m\n \u001b[90m    |\u001b[39m                                          \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n \u001b[90m  8 |\u001b[39m   })\u001b[33m;\u001b[39m\n \u001b[90m  9 |\u001b[39m\n \u001b[90m 10 |\u001b[39m   test(\u001b[32m\"pinned browser environment\"\u001b[39m\u001b[33m,\u001b[39m \u001b[36masync\u001b[39m ({ page }) \u001b[33m=>\u001b[39m {\u001b[0m"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "{{ROOT}}/e2e/shop.e2e.js",
+                            "column": 42,
+                            "line": 7
+                          },
+                          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  locator('#price')\nExpected: \u001b[32m\"$19.9\u001b[7m9\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"$19\u001b[7m9\u001b[27m.9\u001b[7m0\u001b[27m\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" locator('#price') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for locator('#price')\u001b[22m\n\u001b[2m    14 × locator resolved to <p id=\"price\" aria-live=\"polite\">$199.90</p>\u001b[22m\n\u001b[2m       - unexpected value \"$199.90\"\u001b[22m\n\n\n   5 |     await page.goto(\"/\");\n   6 |     await page.getByRole(\"button\", { name: \"Show price\" }).click();\n>  7 |     await expect(page.locator(\"#price\")).toHaveText(\"$19.99\");\n     |                                          ^\n   8 |   });\n   9 |\n  10 |   test(\"pinned browser environment\", async ({ page }) => {\n    at {{ROOT}}/e2e/shop.e2e.js:7:42"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-07T12:15:39.286Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "{{ROOT}}/test-results/shop.e2e.js-shop-shows-the-formatted-price-chromium/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "{{ROOT}}/e2e/shop.e2e.js",
+                        "column": 42,
+                        "line": 7
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "654a6f4e3f3a5c836395-e04af50b5e748cf92033",
+              "file": "shop.e2e.js",
+              "line": 4,
+              "column": 3
+            },
+            {
+              "title": "pinned browser environment",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 242,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-07T12:15:45.746Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "654a6f4e3f3a5c836395-4dc68345d2c971d247ea",
+              "file": "shop.e2e.js",
+              "line": 10,
+              "column": 3
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-07T12:15:37.866Z",
+    "duration": 8813.159,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

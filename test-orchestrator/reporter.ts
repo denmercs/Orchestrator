@@ -83,10 +83,12 @@ type TextInput = {
   failures: FailureSummary[];
   rootCauses: RootCause[];
   controls: Controls;
+  /** True when any result ran in the e2e layer, so the Pinned line adds the e2e values. */
+  e2e: boolean;
   info: Required<Omit<RunInfo, "note">> & { note?: string };
 };
 
-function textOf({ total, durationMs, failures, rootCauses, controls, info }: TextInput, { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false }: TextOptions = {}): string {
+function textOf({ total, durationMs, failures, rootCauses, controls, e2e, info }: TextInput, { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false }: TextOptions = {}): string {
   const header = `Ran ${total}/${info.mapTotal} tests · ${info.changedFunctions} changed functions · ${(durationMs / 1000).toFixed(2)}s`;
   const byId = new Map(failures.map((f) => [f.id, f]));
   const causeOf = new Map(rootCauses.map((c) => [c.failure, c]));
@@ -107,7 +109,7 @@ function textOf({ total, durationMs, failures, rootCauses, controls, info }: Tex
     return [`ROOT CAUSE  ${cause.functions.join(", ")}`, failBlock(f), ...explains].join("\n");
   });
   const uncovered = info.uncovered.map((u) => `UNCOVERED ${u.file}:${u.start}-${u.end} ${u.name} (no test executes this)`);
-  return [header, controlsLine(controls), ...(info.note ? [info.note] : []), ...blocks, ...uncovered, `Failed: ${failures.length}`].join("\n");
+  return [header, controlsLine(controls, e2e), ...(info.note ? [info.note] : []), ...blocks, ...uncovered, `Failed: ${failures.length}`].join("\n");
 }
 
 // The text, shortened step by step until it fits `tokenBudget` (a missing, zero, negative or non-finite budget does nothing).
@@ -152,7 +154,7 @@ export function buildSummary(
   };
   // Scrub the fields first, then build and shorten the text from them, so a cut can never leave half a secret behind.
   const scrubbed = scrubStrings(summary, scrub);
-  const input = { total: results.length, durationMs, failures: scrubbed.failures, controls, rootCauses: scrubbed.rootCauses, info: { ...full, uncovered: scrubbed.uncovered } };
+  const input = { total: results.length, durationMs, failures: scrubbed.failures, controls, e2e: results.some((r) => r.layer === "e2e"), rootCauses: scrubbed.rootCauses, info: { ...full, uncovered: scrubbed.uncovered } };
   return { ...scrubbed, text: scrub(fitText(input, options.tokenBudget)) };
 }
 

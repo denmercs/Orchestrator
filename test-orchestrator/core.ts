@@ -12,7 +12,7 @@ import { scrubber } from "./scrub.ts";
 import { select } from "./select.ts";
 import type { FileChange } from "./select.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { FailureDetail, Orchestrator, RunnerAdapter, Summary, TestChangesRequest, TestCoverage, TestResult } from "./types.ts";
+import type { FailureDetail, Layer, Orchestrator, RunnerAdapter, Summary, TestChangesRequest, TestCoverage, TestResult } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
 
 export type OrchestratorConfig = {
@@ -69,7 +69,10 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const map: TestMap | undefined = "map" in loaded ? loaded.map : undefined;
 
     // Explicit tests override selection; otherwise a map selects by diff, and no usable map means a full run.
-    let tests: string[] = explicit ?? [];
+    // An explicit test goes to the layer the map holds its file in; a file the map doesn't know goes to the unit adapter.
+    const layerOfFile = new Map(Object.entries(map?.tests ?? {}).map(([id, t]) => [id.split(" > ")[0], t.layer]));
+    let tests: Record<Layer, string[]> = { unit: [], e2e: [] };
+    for (const test of explicit ?? []) tests[layerOfFile.get(test.split(":")[0]) ?? "unit"].push(test);
     let info: RunInfo = {};
     let fullRun = !explicit;
     let skipRun = false;
@@ -85,8 +88,9 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         info = { note: `Ran all tests: ${selection.fullRun}.` };
       } else {
         fullRun = false;
+        // Cycle 2 routes filters per adapter; until then every adapter gets the flattened list.
         tests = selection.filters;
-        wholeSpecs = selection.filters.filter((f) => !f.includes(":"));
+        wholeSpecs = [...tests.unit, ...tests.e2e].filter((f) => !f.includes(":"));
         skipRun = selection.tests.length === 0;
         info = { changedFunctions: selection.changedFunctions, uncovered: selection.uncovered };
       }
@@ -103,10 +107,11 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     for (const adapter of adapters) {
       if (!(await adapter.detect(root))) continue;
       detected = true;
-      if (skipRun) continue;
-      const outcome = await adapter.run({ root, tests, env, controls, coverage: !explicit });
+      // Off a full run an adapter with no filters of its own has nothing to run (an empty list would run everything).
+      if (skipRun || (!fullRun && !tests[adapter.layer].length)) continue;
+      const outcome = await adapter.run({ root, tests: tests[adapter.layer], env, controls, coverage: !explicit });
       results.push(...outcome.results.map((result) => ({ ...result, layer: adapter.layer })));
-      if (outcome.coverage) coverage.push(...outcome.coverage);
+      if (outcome.coverage) coverage.push(...outcome.coverage.map((c) => ({ ...c, layer: adapter.layer })));
       else covered = false;
       // One adapter without a wall time makes the total unknown, so the reporter falls back to summing tests.
       wallMs = wallMs === undefined || outcome.durationMs === undefined ? undefined : wallMs + outcome.durationMs;

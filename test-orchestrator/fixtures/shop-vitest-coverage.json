@@ -1,0 +1,58 @@
+[
+  {
+    "id": "tally.spec.js > tally adds one by default",
+    "file": "tally.spec.js",
+    "line": 5,
+    "functions": [
+      "tally.js#addItem"
+    ]
+  },
+  {
+    "id": "price.spec.js > price formats cents as dollars",
+    "file": "price.spec.js",
+    "line": 5,
+    "functions": [
+      "price.js#formatPrice"
+    ]
+  },
+  {
+    "id": "tally.spec.js > tally adds a quantity",
+    "file": "tally.spec.js",
+    "line": 9,
+    "functions": [
+      "tally.js#addItem"
+    ]
+  },
+  {
+    "id": "tally.spec.js > tally removes one by default",
+    "file": "tally.spec.js",
+    "line": 13,
+    "functions": [
+      "tally.js#removeItem"
+    ]
+  },
+  {
+    "id": "tally.spec.js > tally never goes below zero",
+    "file": "tally.spec.js",
+    "line": 17,
+    "functions": [
+      "tally.js#removeItem"
+    ]
+  },
+  {
+    "id": "tally.spec.js > tally an empty tally is empty",
+    "file": "tally.spec.js",
+    "line": 21,
+    "functions": [
+      "tally.js#isEmpty"
+    ]
+  },
+  {
+    "id": "tally.spec.js > tally a filled tally is not empty",
+    "file": "tally.spec.js",
+    "line": 25,
+    "functions": [
+      "tally.js#isEmpty"
+    ]
+  }
+]

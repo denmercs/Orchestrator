@@ -3,7 +3,18 @@ import type { Uncovered } from "./select.ts";
 // The orchestrator's public shapes: the four calls, what they return, and the runner seam.
 
 // What the orchestrator pins for every run. Browser, viewport and network join when S3 applies them.
-export type Controls = { seed: number; clock: string; timeZone: string; locale: string };
+export type Controls = {
+  seed: number;
+  clock: string;
+  timeZone: string;
+  locale: string;
+  /** E2e only: the one browser the Playwright adapter runs. */
+  browser: "chromium";
+  /** E2e only: the page size in CSS pixels. */
+  viewport: { width: number; height: number };
+  /** E2e only: hosts a page may reach; requests to any other host are aborted. */
+  allowHosts: string[];
+};
 
 export type TestChangesRequest = { tests?: string[]; base?: string; controls?: Partial<Controls>; tokenBudget?: number };
 
@@ -81,4 +92,4 @@ export class OrchestratorConfigError extends Error {
 }
 
 // One test's coverage: the named functions (`file#name`) it ran.
-export type TestCoverage = { id: string; file: string; line: number; functions: string[] };
+export type TestCoverage = { id: string; file: string; line: number; functions: string[]; layer?: Layer };
