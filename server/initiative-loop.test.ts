@@ -1,3 +1,4 @@
+import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -3153,6 +3154,54 @@ test("a Plan turn that ends without plan-done is awaiting approval, not stalled"
   assert.equal(fx.created.length, 0);
   assert.equal(storyMeta(fx.story).status, "awaiting-approval");
   assert.equal(storyMeta(fx.story).stalled, undefined);
+});
+
+// A Plan turn that ended asking for approval, in an initiative whose initiative.md sets `approve: auto`.
+function autoApproveFixture(approve = "auto") {
+  const fx = fixture("a1");
+  writeFrontmatter(join(fx.root, ".harness", "initiatives", "demo", "initiative.md"), { approve });
+  writeFrontmatter(fx.story, { status: "planning", step: "plan" });
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-running\n", "utf8");
+  const { api, created, sent } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "plan" } }]);
+  const turnEnded = { agentId: "a1", outcome: { kind: "completed" } } as unknown as Parameters<ReturnType<typeof loop>["onTurnEnded"]>[1];
+  return { ...fx, api, created, sent, turnEnded };
+}
+
+test("approve: auto approves a plan once: the planner gets the Approve message and the story keeps planning", async () => {
+  const fx = autoApproveFixture();
+
+  await loop().onTurnEnded(fx.api, fx.turnEnded);
+
+  assert.deepEqual(fx.sent.map((item) => [item.id, item.text]), [["a1", APPROVE_MESSAGE]]);
+  assert.equal(storyMeta(fx.story).status, "planning");
+  assert.equal(storyMeta(fx.story).auto_approved, "plan");
+  assert.equal(fx.created.length, 0);
+
+  // The planner asks again after the approval: that one waits for a person.
+  await loop().onTurnEnded(fx.api, fx.turnEnded);
+  assert.equal(fx.sent.length, 1);
+  assert.equal(storyMeta(fx.story).status, "awaiting-approval");
+});
+
+test("approve: auto picks up a story already waiting at the plan gate on the next tick", async () => {
+  const fx = autoApproveFixture();
+  writeFrontmatter(fx.story, { status: "awaiting-approval" });
+  const initiative = loop();
+  initiative.rememberHost(fx.api);
+
+  await initiative.tick();
+
+  assert.deepEqual(fx.sent.map((item) => item.text), [APPROVE_MESSAGE]);
+  assert.equal(storyMeta(fx.story).status, "planning");
+});
+
+test("without approve: auto the plan gate still waits for a person", async () => {
+  const fx = autoApproveFixture("manual");
+
+  await loop().onTurnEnded(fx.api, fx.turnEnded);
+
+  assert.equal(fx.sent.length, 0);
+  assert.equal(storyMeta(fx.story).status, "awaiting-approval");
 });
 
 // A finished Implement step in a worktree repo with a file to commit; `state` is the whole state.md.
