@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickLines } from "./brief";
+import { pickLines, spawnPlan } from "./brief";
 
 // Real `node --test` output when piped (TAP): one passing test, a failing child, and its
 // `subtestsFailed` parent.
@@ -237,4 +237,38 @@ test("pickLines: a test file that crashes on load keeps the crash comments witho
     "# pass 1",
     "# fail 1",
   ]);
+});
+
+test("spawnPlan runs a multi-argument command directly on Linux", () => {
+  // No shell, so arguments reach the program untouched.
+  assert.deepEqual(spawnPlan(["npm", "test"], "linux"), { command: "npm", args: ["test"], shell: false });
+});
+
+test("spawnPlan sends a multi-argument command through one shell line on Windows", () => {
+  // npm is npm.cmd on Windows, which Node can only start through a shell.
+  assert.deepEqual(spawnPlan(["npm", "test"], "win32"), { command: 'npm ^"test^"', args: [], shell: true });
+});
+
+test("spawnPlan keeps a single string with a space as a shell command on every platform", () => {
+  for (const platform of ["linux", "win32"]) {
+    assert.deepEqual(spawnPlan(["npm test -- a b"], platform), { command: "npm test -- a b", args: [], shell: true }, platform);
+  }
+});
+
+test("spawnPlan caret-escapes Windows arguments so cmd.exe sees no quote toggle or operator", () => {
+  const line = (...args: string[]) => spawnPlan(args, "win32").command;
+  assert.equal(line("C:\\Program Files\\x.exe", "a b"), '"C:\\Program Files\\x.exe" ^"a^ b^"');
+  assert.equal(line("say", 'say "hi"'), 'say ^"say^ \\^"hi\\^"^"');
+  // An odd number of quotes must not let the `&` or `|` after it run: every quote and operator is escaped.
+  assert.equal(line("node", 'a"&echo INJECTED'), 'node ^"a\\^"^&echo^ INJECTED^"');
+  assert.equal(line("node", 'x"|y'), 'node ^"x\\^"^|y^"');
+  // A backslash right before the closing quote is doubled so it does not escape it.
+  assert.equal(line("dir", "C:\\my dir\\"), 'dir ^"C:\\my^ dir\\\\^"');
+  assert.equal(line("echo", ""), 'echo ^"^"');
+});
+
+test("spawnPlan doubles the carets for a .cmd shim, which re-parses its arguments through cmd", () => {
+  const resolve = (command: string) => (command === "npm" ? "C:\\nodejs\\npm.cmd" : command);
+  assert.equal(spawnPlan(["npm", "a&b"], "win32", resolve).command, 'npm ^^^"a^^^&b^^^"');
+  assert.equal(spawnPlan(["node", "a&b"], "win32", resolve).command, 'node ^"a^&b^"');
 });
