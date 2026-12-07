@@ -55,15 +55,21 @@ export const wrapperConfig = (root: string, repoConfig: string | undefined, setu
     `export default mergeConfig({ root: ${JSON.stringify(posix(root))} }, mergeConfig(base, { test: { setupFiles: ${JSON.stringify(setupFiles)} } }));`,
   ].join("\n");
 
-export const vitestArgs = (outputFile: string, tests: string[], controls: Controls, configFile: string) => [
+// A flake check's controls: `-t` filters to one test (the pattern stays one argv element, quoteForShell handles it on
+// Windows), and a shuffle seed turns on seeded shuffling in place of the pinned seed, so an order can be repeated.
+export type FlakeArgs = Pick<RunRequest, "testNamePattern" | "shuffleSeed">;
+
+export const vitestArgs = (outputFile: string, tests: string[], controls: Controls, configFile: string, { testNamePattern, shuffleSeed }: FlakeArgs = {}) => [
   "vitest",
   "run",
   "--reporter=json",
   `--outputFile=${outputFile}`,
   "--includeTaskLocation",
   `--config=${posix(configFile)}`,
-  `--sequence.seed=${controls.seed}`,
+  ...(shuffleSeed === undefined ? [] : ["--sequence.shuffle"]),
+  `--sequence.seed=${shuffleSeed ?? controls.seed}`,
   ...tests,
+  ...(testNamePattern === undefined ? [] : ["-t", testNamePattern]),
 ];
 
 // The child reads the controls as JSON in the setup file; TZ is set before the worker starts.
@@ -86,7 +92,7 @@ const runProcess: VitestProcess = (args, { cwd, env }) =>
   });
 
 // Runs Vitest in the repo with the JSON reporter and returns the report text; with `coverage`, also per-test coverage.
-const spawnVitestWith = (run: VitestProcess): VitestSpawn => async ({ root, tests, env, controls, coverage }) => {
+const spawnVitestWith = (run: VitestProcess): VitestSpawn => async ({ root, tests, env, controls, coverage, testNamePattern, shuffleSeed }) => {
   const dir = mkdtempSync(join(tmpdir(), "testorch-"));
   try {
     const outputFile = join(dir, "report.json");
@@ -95,7 +101,7 @@ const spawnVitestWith = (run: VitestProcess): VitestSpawn => async ({ root, test
     const repoConfig = configNames.map((name) => join(root, name)).find((file) => existsSync(file));
     const configFile = join(dir, "vitest.testorch.config.mjs");
     writeFileSync(configFile, wrapperConfig(root, repoConfig, coverage ? [setupFile, coverageSetupFile] : [setupFile]));
-    await run(vitestArgs(outputFile, tests, controls, configFile), { cwd: root, env: vitestEnv(env, controls, coverage ? { dump, root } : undefined) });
+    await run(vitestArgs(outputFile, tests, controls, configFile, { testNamePattern, shuffleSeed }), { cwd: root, env: vitestEnv(env, controls, coverage ? { dump, root } : undefined) });
     return { report: readFileSync(outputFile, "utf8"), coverage: coverage ? parseCoverageDump(readFileSync(dump, "utf8")) : undefined };
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -119,6 +119,27 @@ test("a cap never splits an emoji in an expected value", () => {
   assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(short.text));
 });
 
+test("over budget the FLAKY lines collapse to one Flaky: N line before any expected or actual value is shortened", () => {
+  // Arrange: three wide failures plus four flaky tests (failing now, passed before at the same code).
+  const names = ["one", "two", "three", "four"].map((n) => `flaky ${n}`);
+  const input = [...wide(), ...names.map((name) => failed(name, "boom"))];
+  const flakyStats = new Map(names.map((name) => [`cart.spec.js > ${name}`, { passed: 1, runs: 2 }]));
+  const plain = buildSummary(input, undefined, undefined, { flakyStats });
+  const lines = plain.text.split("\n");
+  const collapsed = lines.filter((line) => !line.startsWith("FLAKY ")).flatMap((line) => (line.startsWith("Failed:") ? ["Flaky: 4 (ignored)", line] : [line])).join("\n");
+
+  // Act: a budget the collapsed text meets exactly, which the full text exceeds.
+  const budget = Math.ceil(collapsed.length / 4);
+  const short = buildSummary(input, undefined, undefined, { flakyStats, tokenBudget: budget });
+
+  // Assert: the full text was over budget with four FLAKY lines; now one Flaky line, and every failure detail is intact.
+  assert.equal(lines.filter((line) => line.startsWith("FLAKY ")).length, 4);
+  assert.ok(Math.ceil(plain.text.length / 4) > budget);
+  assert.equal(short.text, collapsed);
+  assert.ok(!short.text.includes("…"));
+  assert.ok(!short.text.includes("Over budget"));
+});
+
 test("a budget of zero, a negative budget or a non-finite one is ignored", () => {
   // Arrange
   const plain = buildSummary(wide()).text;
@@ -146,7 +167,7 @@ test("buildDetails drops a framework frame line from the message but keeps an ow
   assert.ok(!/node_modules|vitest\/dist/.test(detail.message));
 });
 
-test("the merged text keeps its line order, and a budget too small drops no header, Pinned, no-map, FAIL or UNCOVERED line", () => {
+test("the merged text keeps its line order, and a budget too small drops no header, Pinned, no-map, Baseline, FAIL or UNCOVERED line", () => {
   // Arrange: a run that knows the map, a no-map note and one uncovered function.
   const info = {
     mapTotal: 9,
@@ -159,13 +180,13 @@ test("the merged text keeps its line order, and a budget too small drops no head
   const plain = buildSummary(wide(), undefined, 1000, info);
   const tiny = buildSummary(wide(), undefined, 1000, { ...info, tokenBudget: 20 });
 
-  // Assert: header, Pinned, note, FAIL blocks, UNCOVERED, Failed: N, in that order.
+  // Assert: header, Pinned, note, Baseline, FAIL blocks, UNCOVERED, Failed: N, in that order.
   const kinds = (text: string) =>
     text.split("\n").filter((line) => !line.startsWith("      ")).map((line) => line.split(/[ :]/)[0]);
-  assert.deepEqual(kinds(plain.text), ["Ran", "Pinned", "No", "FAIL", "FAIL", "FAIL", "UNCOVERED", "Failed"]);
+  assert.deepEqual(kinds(plain.text), ["Ran", "Pinned", "No", "Baseline", "FAIL", "FAIL", "FAIL", "UNCOVERED", "Failed"]);
   assert.equal(plain.text.split("\n")[0], "Ran 3/9 tests · 2 changed functions · 1.00s");
   // Assert: under a tiny budget only the detail lines go, and the Over budget note comes last.
-  assert.deepEqual(kinds(tiny.text), ["Ran", "Pinned", "No", "FAIL", "FAIL", "FAIL", "UNCOVERED", "Failed", "Over"]);
+  assert.deepEqual(kinds(tiny.text), ["Ran", "Pinned", "No", "Baseline", "FAIL", "FAIL", "FAIL", "UNCOVERED", "Failed", "Over"]);
   assert.ok(tiny.text.includes("UNCOVERED cart.js:17-19 shippingFee (no test executes this)"));
   assert.ok(!tiny.text.includes("expected "));
 });
@@ -190,12 +211,12 @@ test("skipped e2e tests print one SKIPPED line after the failure blocks and befo
   const tiny = buildSummary(wide(), undefined, 1000, { ...info, tokenBudget: 20 });
   const none = buildSummary(wide(), undefined, 1000, { ...info, skipped: [] });
 
-  // Assert: one count line, placed between the FAIL blocks and UNCOVERED (after the header and its Pinned controls line).
+  // Assert: one count line, placed between the FAIL blocks and UNCOVERED (after the header, its Pinned controls line and the Baseline line).
   assert.equal(plain.text.split("\n").filter((line) => line === skippedLine).length, 1);
-  assert.deepEqual(kinds(plain.text), ["Ran", "Pinned", "FAIL", "FAIL", "FAIL", "SKIPPED", "UNCOVERED", "Failed"]);
+  assert.deepEqual(kinds(plain.text), ["Ran", "Pinned", "Baseline", "FAIL", "FAIL", "FAIL", "SKIPPED", "UNCOVERED", "Failed"]);
   // Assert: the token budget never drops it.
   assert.ok(tiny.text.split("\n").includes(skippedLine));
-  assert.deepEqual(kinds(tiny.text), ["Ran", "Pinned", "FAIL", "FAIL", "FAIL", "SKIPPED", "UNCOVERED", "Failed", "Over"]);
+  assert.deepEqual(kinds(tiny.text), ["Ran", "Pinned", "Baseline", "FAIL", "FAIL", "FAIL", "SKIPPED", "UNCOVERED", "Failed", "Over"]);
   // Assert: an empty list prints nothing.
   assert.ok(!none.text.includes("SKIPPED"));
 });

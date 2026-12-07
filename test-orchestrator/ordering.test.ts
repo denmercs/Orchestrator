@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
-import { env, root, tempDir } from "./fixtures/replay.ts";
+import { env, fakeGit, root, tempDir } from "./fixtures/replay.ts";
 import { loadMap } from "./map.ts";
 import type { Layer, RunnerAdapter, TestChangesRequest } from "./types.ts";
 
@@ -136,7 +136,7 @@ async function failingRun(scope?: TestChangesRequest["scope"], hunks = ["@@ -6 +
     },
   });
   const e2eSpecs = [e2eA, e2eB, e2eC];
-  await createOrchestrator({ root, dataDir, adapters: [recorded("unit", [unitSpec, ...filler]), recorded("e2e", e2eSpecs)], env }).testChanges();
+  await createOrchestrator({ root, dataDir, adapters: [recorded("unit", [unitSpec, ...filler]), recorded("e2e", e2eSpecs)], env, git: fakeGit() }).testChanges();
   asked.length = calls.length = 0; // forget the full run that built the map
 
   // The diff touches applyDiscount and shippingFee, so the unit test and all three e2e tests are selected, and the unit test now fails.
@@ -144,7 +144,9 @@ async function failingRun(scope?: TestChangesRequest["scope"], hunks = ["@@ -6 +
     ["diff --git a/cart.js b/cart.js", "--- a/cart.js", "+++ b/cart.js", ...hunks, ""].join("\n");
   const failingUnit: Spec = { ...unitSpec, fails: "expected 90, got 100" };
   const adapters = [recorded("unit", [failingUnit, ...filler]), recorded("e2e", e2eSpecs)];
-  const summary = await createOrchestrator({ root, dataDir, adapters, env, diff }).testChanges({ scope });
+  // The diff edited cart.js, so the code hash moved: the unit test's earlier pass is on other code and does not make it flaky.
+  const edited = { ...fakeGit(), codeHash: () => "e0e0e00000000000000000000000000000000004" };
+  const summary = await createOrchestrator({ root, dataDir, adapters, env, diff, git: edited }).testChanges({ scope });
   return { summary, asked, calls, dataDir };
 }
 

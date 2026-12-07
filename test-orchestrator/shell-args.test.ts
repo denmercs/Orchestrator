@@ -16,3 +16,14 @@ test("on Windows an arg with a space becomes one quoted token and plain args sta
 test("elsewhere the args pass through untouched", () => {
   assert.deepEqual(quoteForShell(args, "linux"), args);
 });
+
+test("on Windows an arg with a cmd metacharacter is quoted, so an anchored test pattern keeps its ^ and $", () => {
+  // Arrange: a one-word anchored pattern, and names with & | < > ( ) % !.
+  const patterns = ["^discount$", "a&b", "a|b", "a<b>c", "f(x)", "100%", "wow!"];
+
+  // Act
+  const quoted = quoteForShell(patterns, "win32");
+
+  // Assert: each one is wrapped in quotes as one token.
+  assert.deepEqual(quoted, patterns.map((p) => `"${p}"`));
+});

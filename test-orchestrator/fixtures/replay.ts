@@ -1,10 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { after } from "node:test";
 import { createOrchestrator } from "../core.ts";
+import type { GitPort, RunRequest } from "../types.ts";
 import { parseCoverageDump, vitestAdapter } from "../vitest.ts";
-import type { RunRequest } from "../types.ts";
 
 // The fixture app is a tiny Vitest project; its report was recorded once from a real run.
 export const root = resolve(import.meta.dirname, "vitest-app");
@@ -19,9 +18,20 @@ export const replay = async (request?: RunRequest) => ({
 });
 export const secret = "tok_live_9f3a7c21";
 export const env = { FIXTURE_API_TOKEN: secret };
-// A fresh data dir, so a run never writes a test map into the fixture app. They all live under one parent that
-// is removed when the importing test file finishes.
+
+// Tests never write into the fixture or read this repo's git: a temp data folder and a fake git port.
+export const fakeCommit = "c0ffee0000000000000000000000000000000001";
+export const fakeCodeHash = fakeCommit;
+export const fakeMergeBase = "b45e000000000000000000000000000000000002";
+export const fakeGit = (): GitPort => ({ commit: () => fakeCommit, codeHash: () => fakeCodeHash, mergeBase: () => fakeMergeBase });
+
+// A fresh data dir, so a run never writes a test map or history into the fixture app. They all live under one parent
+// that is removed when the process exits (each test file runs in its own process; a plain script cleans up too).
 const dataParent = mkdtempSync(join(tmpdir(), "testorch-data-"));
-after(() => rmSync(dataParent, { recursive: true, force: true }));
+process.on("exit", () => rmSync(dataParent, { recursive: true, force: true }));
 export const tempDir = () => mkdtempSync(join(dataParent, "d-"));
-export const orchestrator = () => createOrchestrator({ root, dataDir: tempDir(), adapters: [vitestAdapter({ spawn: replay })], env });
+export const tempDataDir = tempDir;
+
+// Pass `dataDir` to read the map and history back; without it a fresh temp folder is used.
+export const orchestrator = (dataDir: string = tempDir()) =>
+  createOrchestrator({ root, dataDir, adapters: [vitestAdapter({ spawn: replay })], env, git: fakeGit() });

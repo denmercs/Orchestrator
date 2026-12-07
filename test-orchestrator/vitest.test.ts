@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
 import { replay, root } from "./fixtures/replay.ts";
 import type { RunRequest } from "./types.ts";
-import { vitestAdapter } from "./vitest.ts";
+import { vitestAdapter, vitestArgs } from "./vitest.ts";
 
 const cartTest = "cart.spec.js > cart applies a ten percent discount";
 
@@ -37,4 +37,50 @@ test("a run without coverage returns no coverage", async () => {
   // Assert: the report still parses, and nothing is invented.
   assert.equal(outcome.results.length, 6);
   assert.equal(outcome.coverage, undefined);
+});
+
+const plainArgs = () => vitestArgs("report.json", ["a.test.ts"], defaultControls, "wrapper.config.mjs");
+
+test("a test name pattern is passed as one -t argument", () => {
+  // Arrange: a pattern with spaces and regex characters, which must stay one argv element.
+  const testNamePattern = "adds (two) numbers";
+
+  // Act
+  const args = vitestArgs("report.json", ["a.test.ts"], defaultControls, "wrapper.config.mjs", { testNamePattern });
+
+  // Assert: the plain args, then -t and the untouched pattern.
+  assert.deepEqual(args, [...plainArgs(), "-t", "adds (two) numbers"]);
+});
+
+test("a shuffle seed turns on seeded shuffling in place of the pinned seed", () => {
+  // Act
+  const args = vitestArgs("report.json", ["a.test.ts"], defaultControls, "wrapper.config.mjs", { shuffleSeed: 42 });
+
+  // Assert: shuffling on with that seed, so a flake check can repeat an order.
+  const expected = plainArgs().flatMap((arg) => (arg.startsWith("--sequence.seed=") ? ["--sequence.shuffle", "--sequence.seed=42"] : [arg]));
+  assert.deepEqual(args, expected);
+});
+
+test("a plain request adds neither control", () => {
+  // Arrange + Act
+  const args = plainArgs();
+
+  // Assert: ordinary runs keep file order, run every test and use the pinned seed.
+  assert.ok(!args.includes("-t"));
+  assert.ok(!args.includes("--sequence.shuffle"));
+  assert.ok(args.includes(`--sequence.seed=${defaultControls.seed}`));
+});
+
+test("the spawn passes the flake controls through to the Vitest args", async () => {
+  // Arrange: capture the args instead of starting Vitest; the missing report makes the run fail after the spawn.
+  const seen: string[][] = [];
+  const adapter = vitestAdapter({ spawnProcess: async (args) => void seen.push(args) });
+
+  // Act
+  await assert.rejects(adapter.run({ root, tests: ["cart.spec.js"], env: {}, controls: defaultControls, testNamePattern: "^cart$", shuffleSeed: 3 }));
+
+  // Assert
+  assert.ok(seen[0].includes("--sequence.shuffle"));
+  assert.ok(seen[0].includes("--sequence.seed=3"));
+  assert.deepEqual(seen[0].slice(-2), ["-t", "^cart$"]);
 });
