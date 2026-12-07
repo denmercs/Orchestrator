@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { controlsLine, defaultControls } from "./controls.ts";
 import { frameLine, frameworkFrame } from "./frames.ts";
 import type { Uncovered } from "./select.ts";
-import type { Baseline, Controls, FailureDetail, FailureSummary, FlakyTest, RootCause, Summary, TestResult } from "./types.ts";
+import type { Baseline, Controls, CoveredFunction, FailureDetail, FailureSummary, FlakyTest, RootCause, Summary, TestResult } from "./types.ts";
 
 // What the run knew beyond the results: the map size, the diff's reach, and a note on why it ran everything.
 export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; skipped?: Summary["skipped"]; note?: string };
@@ -56,11 +56,11 @@ export function failuresOf(results: TestResult[], scrub: (text: string) => strin
 
 // The full, scrubbed record of each failing test, in the same order (and with the same ids) as the Summary.
 export function buildDetails(results: TestResult[], scrub: (text: string) => string = (text) => text): FailureDetail[] {
-  const details = failuresOf(results, scrub).map(({ result, summary }): FailureDetail => ({
-    ...summary,
-    message: withoutFrameworkFrames(stripAnsi(result.message ?? "")),
-    stack: (result.stack ?? []).map(stripAnsi).filter((frame) => !frameworkFrame.test(frame)),
-  }));
+  const details = failuresOf(results, scrub).map(({ result, summary }): FailureDetail => {
+    const message = withoutFrameworkFrames(stripAnsi(result.message ?? ""));
+    const stack = (result.stack ?? []).map(stripAnsi).filter((frame) => !frameworkFrame.test(frame));
+    return { ...summary, message, stack, text: detailText(message, stack) };
+  });
   return scrubStrings(details, scrub);
 }
 
@@ -197,10 +197,31 @@ export function buildSummary(
 }
 
 // Every string the Summary holds, text and fields alike, goes through the scrubber.
-function scrubStrings<T>(value: T, scrub: (text: string) => string): T {
+export function scrubStrings<T>(value: T, scrub: (text: string) => string): T {
   if (typeof value === "string") return scrub(value) as T;
   if (Array.isArray(value)) return value.map((item) => scrubStrings(item, scrub)) as T;
   if (value && typeof value === "object")
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubStrings(item, scrub)])) as T;
   return value;
+}
+
+/** One line per function: `file#name start-end  ← N tests: id (layer), ...`, or `UNCOVERED` when no test runs it. */
+export function coverageText(file: string, functions: CoveredFunction[], scrub: (text: string) => string = (text) => text): string {
+  const lines = functions.map(({ name, start, end, tests }) => {
+    const head = `${file}#${name} ${start}-${end}`;
+    if (!tests.length) return `${head}  UNCOVERED`;
+    const list = tests.map((t) => (t.layer ? `${t.id} (${t.layer})` : t.id)).join(", ");
+    return `${head}  ← ${tests.length} ${tests.length === 1 ? "test" : "tests"}: ${list}`;
+  });
+  return scrub(lines.join("\n"));
+}
+
+/** The text of an explained failure: the message, then the kept stack frames. */
+export function detailText(message: string, stack: string[]): string {
+  return [message, ...stack].join("\n");
+}
+
+/** The text of a flake check: `<testId> passed p/n (s shuffled)`, or the reason when unknown. */
+export function flakeText(testId: string, report: { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string }): string {
+  return report.status === "ok" ? `${testId} passed ${report.passed}/${report.runs} (${report.shuffled} shuffled)` : report.reason;
 }

@@ -116,3 +116,37 @@ test("a well-formed but out-of-range --seed exits 2 with the config error and ru
   assert.match(result.printed, /seed must be an integer from 0 to 4294967295/);
   assert.equal(ran, false);
 });
+
+test("explain, flake-check and coverage print the core's text and exit 0 on an answer, 1 on unknown, 2 on bad usage", async () => {
+  // Arrange: one replayed run, so the failure and test ids exist for the same orchestrator.
+  const run0 = orchestrator();
+  const summary = await run0.testChanges();
+  const failure = summary.failures[0];
+  const testId = `${failure.file} > ${failure.name}`;
+  const detail = await run0.explain(failure.id);
+  const flake = await run0.flakeCheck(testId, 2);
+  const coverage = await run0.coverageFor("cart.js");
+
+  // Act
+  const explained = await run(["explain", failure.id], run0);
+  const flakeChecked = await run(["flake-check", testId, "--runs", "2"], run0);
+  const covered = await run(["coverage", "cart.js"], run0);
+  const unknown = await run(["explain", "nope"], run0);
+  const noId = await run(["explain"], run0);
+  const badRuns = await run(["flake-check", testId, "--runs", "x"], run0);
+
+  // Assert: answers print the core's text and exit 0.
+  assert.equal(explained.code, 0);
+  assert.equal(explained.printed.trimEnd(), detail.text);
+  assert.equal(flakeChecked.code, 0);
+  assert.equal(flakeChecked.printed.trimEnd(), flake.text);
+  assert.equal(covered.code, 0);
+  assert.equal(covered.printed.trimEnd(), coverage.text);
+  // Assert: unknown exits 1 and says so; usage errors exit 2 with the problem named.
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.printed, /no such failure: nope/);
+  assert.equal(noId.code, 2);
+  assert.match(noId.printed, /failure_id/);
+  assert.equal(badRuns.code, 2);
+  assert.match(badRuns.printed, /runs/);
+});
