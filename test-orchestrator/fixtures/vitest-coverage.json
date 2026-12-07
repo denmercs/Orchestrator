@@ -1,0 +1,51 @@
+[
+  {
+    "id": "cart.spec.js > cart totals line items",
+    "file": "cart.spec.js",
+    "line": 5,
+    "functions": [
+      "cart.js#total"
+    ]
+  },
+  {
+    "id": "cart.spec.js > cart an empty cart totals zero",
+    "file": "cart.spec.js",
+    "line": 9,
+    "functions": [
+      "cart.js#total"
+    ]
+  },
+  {
+    "id": "cart.spec.js > cart applies a ten percent discount",
+    "file": "cart.spec.js",
+    "line": 13,
+    "functions": [
+      "cart.js#applyDiscount"
+    ]
+  },
+  {
+    "id": "cart.spec.js > cart a one item cart totals that item",
+    "file": "cart.spec.js",
+    "line": 17,
+    "functions": [
+      "cart.js#label",
+      "cart.js#total"
+    ]
+  },
+  {
+    "id": "cart.spec.js > cart sends the api token",
+    "file": "cart.spec.js",
+    "line": 21,
+    "functions": [
+      "cart.js#authHeader"
+    ]
+  },
+  {
+    "id": "cart.spec.js > cart free items cost nothing",
+    "file": "cart.spec.js",
+    "line": 25,
+    "functions": [
+      "cart.js#total"
+    ]
+  }
+]

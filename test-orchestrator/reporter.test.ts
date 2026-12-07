@@ -145,3 +145,27 @@ test("buildDetails drops a framework frame line from the message but keeps an ow
   assert.ok(detail.message.includes("cart.spec.js:18:62"));
   assert.ok(!/node_modules|vitest\/dist/.test(detail.message));
 });
+
+test("the merged text keeps its line order, and a budget too small drops no header, Pinned, no-map, FAIL or UNCOVERED line", () => {
+  // Arrange: a run that knows the map, a no-map note and one uncovered function.
+  const info = {
+    mapTotal: 9,
+    changedFunctions: 2,
+    note: "No test map yet: ran all tests to build it.",
+    uncovered: [{ file: "cart.js", name: "shippingFee", start: 17, end: 19 }],
+  };
+
+  // Act
+  const plain = buildSummary(wide(), undefined, 1000, info);
+  const tiny = buildSummary(wide(), undefined, 1000, { ...info, tokenBudget: 20 });
+
+  // Assert: header, Pinned, note, FAIL blocks, UNCOVERED, Failed: N, in that order.
+  const kinds = (text: string) =>
+    text.split("\n").filter((line) => !line.startsWith("      ")).map((line) => line.split(/[ :]/)[0]);
+  assert.deepEqual(kinds(plain.text), ["Ran", "Pinned", "No", "FAIL", "FAIL", "FAIL", "UNCOVERED", "Failed"]);
+  assert.equal(plain.text.split("\n")[0], "Ran 3/9 tests · 2 changed functions · 1.00s");
+  // Assert: under a tiny budget only the detail lines go, and the Over budget note comes last.
+  assert.deepEqual(kinds(tiny.text), ["Ran", "Pinned", "No", "FAIL", "FAIL", "FAIL", "UNCOVERED", "Failed", "Over"]);
+  assert.ok(tiny.text.includes("UNCOVERED cart.js:17-19 shippingFee (no test executes this)"));
+  assert.ok(!tiny.text.includes("expected "));
+});

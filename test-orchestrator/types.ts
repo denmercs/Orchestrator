@@ -1,9 +1,11 @@
+import type { Uncovered } from "./select.ts";
+
 // The orchestrator's public shapes: the four calls, what they return, and the runner seam.
 
 // What the orchestrator pins for every run. Browser, viewport and network join when S3 applies them.
 export type Controls = { seed: number; clock: string; timeZone: string; locale: string };
 
-export type TestChangesRequest = { tests?: string[]; controls?: Partial<Controls>; tokenBudget?: number };
+export type TestChangesRequest = { tests?: string[]; base?: string; controls?: Partial<Controls>; tokenBudget?: number };
 
 export type FailureSummary = {
   id: string;
@@ -23,6 +25,10 @@ export type Summary = {
   failed: number;
   durationMs: number;
   failures: FailureSummary[];
+  /** Tests in the test map (the denominator of `Ran N/M`). */
+  mapTotal: number;
+  changedFunctions: number;
+  uncovered: Uncovered[];
   text: string;
 };
 
@@ -39,10 +45,10 @@ export type TestResult = {
   stack?: string[];
 };
 
-export type RunRequest = { root: string; tests: string[]; env: Record<string, string | undefined>; controls: Controls };
+export type RunRequest = { root: string; tests: string[]; env: Record<string, string | undefined>; controls: Controls; coverage?: boolean };
 
 // `durationMs` is the run's wall time when the runner reports it; otherwise the reporter sums the tests.
-export type RunOutcome = { results: TestResult[]; durationMs?: number };
+export type RunOutcome = { results: TestResult[]; durationMs?: number; coverage?: TestCoverage[] };
 
 export type RunnerAdapter = {
   name: string;
@@ -63,3 +69,6 @@ export class OrchestratorConfigError extends Error {
     this.name = "OrchestratorConfigError";
   }
 }
+
+// One test's coverage: the named functions (`file#name`) it ran.
+export type TestCoverage = { id: string; file: string; line: number; functions: string[] };

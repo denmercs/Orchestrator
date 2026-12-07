@@ -1,43 +1,134 @@
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { resolveControls } from "./controls.ts";
+import { gitDiff, parseDiff } from "./diff.ts";
+import { changedRanges, functionsIn, MODULE } from "./functions.ts";
+import { buildMap, dropSpecs, loadMap, mergeMap, saveMap } from "./map.ts";
+import type { FunctionEntry, TestMap } from "./map.ts";
 import { buildDetails, buildSummary } from "./reporter.ts";
+import type { RunInfo } from "./reporter.ts";
 import { scrubber } from "./scrub.ts";
+import { select } from "./select.ts";
+import type { FileChange } from "./select.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { FailureDetail, Orchestrator, RunnerAdapter, Summary, TestChangesRequest, TestResult } from "./types.ts";
+import type { FailureDetail, Orchestrator, RunnerAdapter, Summary, TestChangesRequest, TestCoverage, TestResult } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
 
 export type OrchestratorConfig = {
   root: string;
   adapters?: RunnerAdapter[];
   env?: Record<string, string | undefined>;
+  /** Where the test map lives; default `<root>/.test-orchestrator`. */
+  dataDir?: string;
+  /** The diff text (`git diff -U0`) of the working tree against `base`; default runs git. */
+  diff?: (root: string, base?: string) => Promise<string>;
 };
+
+// Source text of a repo file, or undefined when it cannot be read (deleted, binary, outside the root).
+function readSource(root: string, file: string): string | undefined {
+  try {
+    return readFileSync(join(root, file), "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+function rangesFor(root: string, files: Iterable<string>): FunctionEntry[] {
+  const ranges: FunctionEntry[] = [];
+  for (const file of files) {
+    const text = readSource(root, file);
+    if (text !== undefined) for (const fn of functionsIn(file, text)) ranges.push({ file, ...fn });
+  }
+  return ranges;
+}
+
+async function changesFromDiff(root: string, diffText: string): Promise<FileChange[]> {
+  return parseDiff(diffText).map(({ file, lines, removed }) => {
+    if (removed) return { file, functions: [], removed: true };
+    const text = readSource(root, file);
+    // A changed file that cannot be read still changed: treat it as a module-level change, never as no change.
+    const module = [{ name: MODULE, start: lines[0] ?? 1, end: lines.at(-1) ?? 1 }];
+    return { file, functions: text === undefined ? module : changedRanges(lines, functionsIn(file, text)) };
+  });
+}
 
 export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const { root, adapters = [vitestAdapter()], env = process.env } = config;
+  const dataDir = config.dataDir ?? join(root, ".test-orchestrator");
+  const diff = config.diff ?? gitDiff;
   let lastFailures: FailureDetail[] = [];
   let hasRun = false;
   async function run(request: TestChangesRequest): Promise<Summary> {
-    // Empty `tests` means all unit tests until diff-based selection exists.
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
       throw new OrchestratorConfigError(`root does not exist: ${root}`);
     }
     const controls = resolveControls(request.controls);
+    const explicit = request.tests?.length ? request.tests : undefined;
+    const loaded = await loadMap(dataDir);
+    const map: TestMap | undefined = "map" in loaded ? loaded.map : undefined;
+
+    // Explicit tests override selection; otherwise a map selects by diff, and no usable map means a full run.
+    let tests: string[] = explicit ?? [];
+    let info: RunInfo = {};
+    let fullRun = !explicit;
+    let skipRun = false;
+    // Spec files whose stored tests are stale: deleted specs always, specs that run whole once they have run.
+    let removedSpecs: string[] = [];
+    let wholeSpecs: string[] = [];
+    if (!explicit && map) {
+      const changes = await changesFromDiff(root, await diff(root, request.base));
+      const mapped = new Set(Object.keys(map.tests).map((id) => id.split(" > ")[0]));
+      removedSpecs = changes.filter((c) => c.removed && mapped.has(c.file)).map((c) => c.file);
+      const selection = select(map, changes);
+      if ("fullRun" in selection) {
+        info = { note: `Ran all tests: ${selection.fullRun}.` };
+      } else {
+        fullRun = false;
+        tests = selection.filters;
+        wholeSpecs = selection.filters.filter((f) => !f.includes(":"));
+        skipRun = selection.tests.length === 0;
+        info = { changedFunctions: selection.changedFunctions, uncovered: selection.uncovered };
+      }
+    } else if (!explicit) {
+      const why = "reason" in loaded ? loaded.reason : "no map";
+      info = { note: why === "test map missing" ? "No test map yet: ran all tests to build it." : `No test map yet (${why}): ran all tests to build it.` };
+    }
+
     const results: TestResult[] = [];
+    const coverage: TestCoverage[] = [];
+    let covered = true;
     let wallMs: number | undefined = 0;
     let detected = false;
     for (const adapter of adapters) {
       if (!(await adapter.detect(root))) continue;
       detected = true;
-      const outcome = await adapter.run({ root, tests: [], env, controls });
+      if (skipRun) continue;
+      const outcome = await adapter.run({ root, tests, env, controls, coverage: !explicit });
       results.push(...outcome.results);
+      if (outcome.coverage) coverage.push(...outcome.coverage);
+      else covered = false;
       // One adapter without a wall time makes the total unknown, so the reporter falls back to summing tests.
       wallMs = wallMs === undefined || outcome.durationMs === undefined ? undefined : wallMs + outcome.durationMs;
     }
     if (!detected) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
+
+    // Fold the fresh coverage into the map: a full run rebuilds it, a selected run replaces just the tests it ran.
+    // Deleted specs leave the map even when nothing ran; a spec that ran whole is re-recorded from scratch,
+    // so tests it renamed or deleted do not linger with stale ids and lines.
+    let current = map;
+    if (map && removedSpecs.length) {
+      current = dropSpecs(map, removedSpecs);
+      await saveMap(dataDir, current);
+    }
+    if (!explicit && !skipRun && covered && coverage.length) {
+      const ranges = rangesFor(root, new Set(coverage.flatMap((c) => c.functions.map((f) => f.split("#")[0]))));
+      current = fullRun || !current ? buildMap(coverage, ranges) : mergeMap(dropSpecs(current, wholeSpecs), coverage, ranges);
+      await saveMap(dataDir, current);
+    }
     const scrub = scrubber(env);
     lastFailures = buildDetails(results, scrub);
     hasRun = true;
-    return buildSummary(results, scrub, wallMs, { tokenBudget: request.tokenBudget, controls });
+    return buildSummary(results, scrub, wallMs, { ...info, mapTotal: current ? Object.keys(current.tests).length : undefined, tokenBudget: request.tokenBudget, controls });
   }
   return {
     async testChanges(request = {}) {

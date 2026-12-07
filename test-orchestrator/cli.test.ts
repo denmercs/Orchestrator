@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
 import { runCli } from "./cli.ts";
 import { defaultControls } from "./controls.ts";
-import { env, orchestrator, root, secret } from "./fixtures/replay.ts";
+import { env, orchestrator, root, secret, tempDir } from "./fixtures/replay.ts";
 
 // Run the CLI with the given args and collect what it printed.
 async function run(argv: string[], run = orchestrator()) {
@@ -28,25 +28,25 @@ test("runCli(['test']) prints summary.text and returns 1; a bad command returns 
   for (const result of [bad, none]) {
     assert.equal(result.code, 2);
     assert.match(result.printed, /usage: testorch test/i);
-    assert.ok(!result.printed.includes("Ran 6 tests"));
+    assert.ok(!result.printed.includes("Ran 6/6 tests"));
   }
 });
 
 test("runCli(['test']) returns 0 when no test fails", async () => {
   // Arrange: an orchestrator whose run has no failing test.
-  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], controls: defaultControls, text: "Ran 2 tests · 0.0s" }) };
+  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], mapTotal: 2, changedFunctions: 0, uncovered: [], controls: defaultControls, text: "Ran 2/2 tests · 0 changed functions · 0.0s" }) };
 
   // Act
   const result = await run(["test"], passing);
 
   // Assert: success exits 0 and still prints the summary.
   assert.equal(result.code, 0);
-  assert.equal(result.printed.trimEnd(), "Ran 2 tests · 0.0s");
+  assert.equal(result.printed.trimEnd(), "Ran 2/2 tests · 0 changed functions · 0.0s");
 });
 
 test("an unusable repo makes runCli return 2 with a scrubbed message", async () => {
   // Arrange: no adapter detects a runner under a root whose name carries a secret.
-  const bad = createOrchestrator({ root: `${root}/nope-${secret}`, env });
+  const bad = createOrchestrator({ root: `${root}/nope-${secret}`, dataDir: tempDir(), env });
 
   // Act
   const result = await run(["test"], bad);
@@ -84,7 +84,7 @@ test("a well-formed but out-of-range --seed exits 2 with the config error and ru
   // Arrange: the real orchestrator, whose adapter would record a run.
   let ran = false;
   const adapter = { name: "spy", detect: async () => true, run: async () => ((ran = true), { results: [] }) };
-  const real = createOrchestrator({ root, adapters: [adapter], env });
+  const real = createOrchestrator({ root, dataDir: tempDir(), adapters: [adapter], env });
 
   // Act: 2^32 parses as a number but is past the seed range.
   const result = await run(["test", "--seed", "4294967296"], real);
