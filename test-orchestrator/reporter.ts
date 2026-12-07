@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FailureDetail, FailureSummary, Summary, TestResult } from "./types.ts";
 
 // "expected <actual> to be|equal|deeply equal <expected>", with any trailing "// Object.is equality" note dropped.
@@ -7,11 +8,26 @@ const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*
 const ansi = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const stripAnsi = (text: string) => text.replace(ansi, "");
 
-function failureOf(result: TestResult, index: number): FailureSummary {
+// The message's first line without colour, a trailing "// note" and extra spaces: what makes one assertion differ from another.
+const assertionLine = (message: string | undefined) =>
+  stripAnsi(message ?? "").split("\n")[0].replace(/ \/\/ .*$/, "").replace(/\s+/g, " ").trim();
+
+// Frame lines from the framework or runtime, kept out of a failure's message and stack as a guard.
+const frameworkFrame = /node_modules\/|node:internal|@vitest|vitest\/dist/;
+const withoutFrameworkFrames = (text: string) =>
+  text.split("\n").filter((line) => !(/^\s*at\s/.test(line) && frameworkFrame.test(line))).join("\n");
+
+// "f" + 8 hex chars over file, name and the scrubbed assertion line: the same failure keeps its id across runs.
+function failureId(result: TestResult, scrub: (text: string) => string): string {
+  const hash = createHash("sha256").update([result.file, result.name, scrub(assertionLine(result.message))].join("\n"));
+  return `f${hash.digest("hex").slice(0, 8)}`;
+}
+
+function failureOf(result: TestResult, id: string): FailureSummary {
   const firstLine = stripAnsi(result.message ?? "").split("\n")[0];
   const match = comparison.exec(firstLine);
   return {
-    id: `f${index + 1}`,
+    id,
     file: result.file,
     line: result.line,
     name: result.name,
@@ -20,25 +36,64 @@ function failureOf(result: TestResult, index: number): FailureSummary {
   };
 }
 
+// Failing tests with their ids; a repeat of the same id within one run gets -2, -3.
+function failuresOf(results: TestResult[], scrub: (text: string) => string): { result: TestResult; summary: FailureSummary }[] {
+  const seen = new Map<string, number>();
+  return results
+    .filter((result) => result.status === "failed")
+    .map((result) => {
+      const base = failureId(result, scrub);
+      const count = (seen.get(base) ?? 0) + 1;
+      seen.set(base, count);
+      return { result, summary: failureOf(result, count > 1 ? `${base}-${count}` : base) };
+    });
+}
+
 // The full, scrubbed record of each failing test, in the same order (and with the same ids) as the Summary.
 export function buildDetails(results: TestResult[], scrub: (text: string) => string = (text) => text): FailureDetail[] {
-  const details = results
-    .filter((result) => result.status === "failed")
-    .map((result, index): FailureDetail => ({
-      ...failureOf(result, index),
-      message: stripAnsi(result.message ?? ""),
-      stack: (result.stack ?? []).map(stripAnsi),
-    }));
+  const details = failuresOf(results, scrub).map(({ result, summary }): FailureDetail => ({
+    ...summary,
+    message: withoutFrameworkFrames(stripAnsi(result.message ?? "")),
+    stack: (result.stack ?? []).map(stripAnsi).filter((frame) => !frameworkFrame.test(frame)),
+  }));
   return scrubStrings(details, scrub);
 }
 
-function textOf(total: number, durationMs: number, failures: FailureSummary[]): string {
-  const blocks = failures.map((f) => `FAIL  ${f.file}:${f.line} ${f.name}\n      expected ${f.expected}, got ${f.actual}`);
+const tokensOf = (text: string) => Math.ceil(text.length / 4);
+const clip = (value: string, cap: number) => (value.length > cap ? `${value.slice(0, Math.max(0, cap - 1))}…` : value);
+
+// Shortening steps in the order they apply. The links and skipped/flaky-list steps have nothing to shorten yet (S2c, S2e).
+// Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays. No step drops a block.
+const valueCaps = [80, 40, 20, 10];
+
+function textOf(total: number, durationMs: number, failures: FailureSummary[], valueCap = Infinity, valuesShown = true): string {
+  const blocks = failures.map((f) => {
+    const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]`;
+    return valuesShown ? `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}` : head;
+  });
   return [`Ran ${total} tests · ${(durationMs / 1000).toFixed(2)}s`, ...blocks, `Failed: ${failures.length}`].join("\n");
 }
 
-export function buildSummary(results: TestResult[], scrub: (text: string) => string = (text) => text, wallMs?: number): Summary {
-  const failures = results.filter((result) => result.status === "failed").map(failureOf);
+// The text, shortened step by step until it fits `tokenBudget` (a missing, zero, negative or non-finite budget does nothing).
+function fitText(total: number, durationMs: number, failures: FailureSummary[], tokenBudget?: number): string {
+  const full = textOf(total, durationMs, failures);
+  if (!tokenBudget || !Number.isFinite(tokenBudget) || tokenBudget <= 0 || tokensOf(full) <= tokenBudget) return full;
+  const attempts = [...valueCaps.map((cap) => () => textOf(total, durationMs, failures, cap)), () => textOf(total, durationMs, failures, 0, false)];
+  let text = full;
+  for (const attempt of attempts) {
+    text = attempt();
+    if (tokensOf(text) <= tokenBudget) return text;
+  }
+  return `${text}\nOver budget: ~${tokensOf(text)} tokens (budget ${tokenBudget}); explain(id) has the detail`;
+}
+
+export function buildSummary(
+  results: TestResult[],
+  scrub: (text: string) => string = (text) => text,
+  wallMs?: number,
+  options: { tokenBudget?: number } = {},
+): Summary {
+  const failures = failuresOf(results, scrub).map(({ summary }) => summary);
   const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
   const summary: Summary = {
     total: results.length,
@@ -46,9 +101,11 @@ export function buildSummary(results: TestResult[], scrub: (text: string) => str
     failed: failures.length,
     durationMs,
     failures,
-    text: textOf(results.length, durationMs, failures),
+    text: "",
   };
-  return scrubStrings(summary, scrub);
+  // Scrub the fields first, then build and shorten the text from them, so a cut can never leave half a secret behind.
+  const scrubbed = scrubStrings(summary, scrub);
+  return { ...scrubbed, text: scrub(fitText(results.length, durationMs, scrubbed.failures, options.tokenBudget)) };
 }
 
 // Every string the Summary holds, text and fields alike, goes through the scrubber.

@@ -19,6 +19,7 @@ type VitestReport = { startTime?: number; testResults: { name: string; endTime?:
 
 const posix = (path: string) => path.replaceAll("\\", "/");
 // Frames from the framework or the runtime say nothing about the repo's own code.
+const frameLine = /^\s*at\s/;
 const frameworkFrame = /node_modules\/|node:internal|@vitest|vitest\/dist/;
 
 const vitestArgs = (outputFile: string, tests: string[]) =>
@@ -51,8 +52,12 @@ function parse(reportText: string, root: string): RunOutcome {
   const durationMs = report.startTime !== undefined && ends.length ? Math.max(0, Math.max(...ends) - report.startTime) : undefined;
   const results = report.testResults.flatMap((file) =>
     file.assertionResults.map((test): TestResult => {
-      const message = test.failureMessages[0];
-      const frames = message?.split("\n").slice(1).map((line) => line.trim()) ?? [];
+      const raw = test.failureMessages[0];
+      const lines = raw?.split("\n");
+      const frames = lines?.slice(1).map((line) => line.trim()) ?? [];
+      // The message is what the assertion said: everything before the first "at ..." frame line.
+      const cut = lines?.findIndex((line) => frameLine.test(line)) ?? -1;
+      const message = lines && (cut < 0 ? raw : lines.slice(0, cut).join("\n"));
       const ownLine = frames.map((frame) => lineIn(posix(frame), posix(file.name))).find(Boolean);
       return {
         file: posix(relative(root, file.name)),

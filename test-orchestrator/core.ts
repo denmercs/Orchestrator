@@ -14,7 +14,8 @@ export type OrchestratorConfig = {
 export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const { root, adapters = [vitestAdapter()], env = process.env } = config;
   let lastFailures: FailureDetail[] = [];
-  async function run(): Promise<Summary> {
+  let hasRun = false;
+  async function run(tokenBudget?: number): Promise<Summary> {
     // Empty `tests` means all unit tests until diff-based selection exists.
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
       throw new OrchestratorConfigError(`root does not exist: ${root}`);
@@ -33,12 +34,13 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     if (!detected) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
     const scrub = scrubber(env);
     lastFailures = buildDetails(results, scrub);
-    return buildSummary(results, scrub, wallMs);
+    hasRun = true;
+    return buildSummary(results, scrub, wallMs, { tokenBudget });
   }
   return {
-    async testChanges() {
+    async testChanges(request) {
       try {
-        return await run();
+        return await run(request?.tokenBudget);
       } catch (error) {
         // A config error can echo a path or a runner message, so it leaves the core scrubbed like the Summary.
         // Any other error (EACCES from detect, an adapter bug) is wrapped too, so no raw message or stack escapes.
@@ -48,7 +50,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     async explain(id) {
       const found = lastFailures.find((failure) => failure.id === id);
       if (found) return found;
-      const reason = lastFailures.length ? `no failure ${id} in the last run` : "no run yet, or the last run had no failures";
+      // The id is caller input, so it is scrubbed before it is echoed.
+      const reason = hasRun ? `no such failure: ${scrubber(env)(id)}` : "no run yet";
       return { status: "unknown", reason };
     },
     flakeCheck: async () => ({ status: "unknown", reason: "not implemented yet" }),
