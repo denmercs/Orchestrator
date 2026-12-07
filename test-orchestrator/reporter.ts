@@ -42,7 +42,7 @@ function failureOf(result: TestResult, id: string): FailureSummary {
 }
 
 // Failing tests with their ids; a repeat of the same id within one run gets -2, -3.
-function failuresOf(results: TestResult[], scrub: (text: string) => string): { result: TestResult; summary: FailureSummary }[] {
+export function failuresOf(results: TestResult[], scrub: (text: string) => string): { result: TestResult; summary: FailureSummary }[] {
   const seen = new Map<string, number>();
   return results
     .filter((result) => result.status === "failed")
@@ -93,8 +93,7 @@ function textOf({ total, durationMs, failures, rootCauses, controls, info }: Tex
   const explained = new Set(rootCauses.flatMap((c) => c.links.map((l) => l.failure)));
   const failBlock = (f: FailureSummary) => {
     const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]`;
-    return failLinesOnly ? head : `${head}
-      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}`;
+    return failLinesOnly ? head : `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}`;
   };
   // A linked failure prints only as an explains line under its root cause, which sits at the unit failure's position.
   const blocks = failures.filter((f) => !explained.has(f.id)).map((f) => {

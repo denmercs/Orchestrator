@@ -25,7 +25,7 @@ const unitFail: Spec = { file: "cart.spec.js", line: 14, name: "cart applies a t
 const checkout = (line: number, name: string, functions: string[]): Spec => ({ file: "e2e/checkout.spec.ts", line, name, functions, fails: "expected 'x' to be 'y'" });
 const core = (unit: Spec[], e2e: Spec[], dataDir = tempDir()) => createOrchestrator({ root, dataDir, adapters: [fake("unit", unit), fake("e2e", e2e)], env });
 const run = (unit: Spec[], e2e: Spec[]) => core(unit, e2e).testChanges();
-const linkOf = (summary: { failures: { id: string }[] }, at: number) => summary.failures[at].id;
+const idAt = (summary: { failures: { id: string }[] }, at: number) => summary.failures[at].id;
 
 test("a unit failure and two e2e failures that run the same function print as one root cause with two high links", async () => {
   // Arrange: all three failures run applyDiscount, which 3 of 15 tests run (under the 25% shared threshold).
@@ -62,7 +62,7 @@ test("a failure linked only through a shared utility prints as a low link", asyn
 
   // Assert: the link is low, and the text says so.
   assert.deepEqual(summary.rootCauses.map((c) => c.links.map((l) => [l.confidence, l.via])), [[["low", ["cart.js#total"]]]]);
-  assert.ok(summary.text.includes(`  explains (low) e2e/checkout.spec.ts:8 checkout shows the total [${linkOf(summary, 1)}]`));
+  assert.ok(summary.text.includes(`  explains (low) e2e/checkout.spec.ts:8 checkout shows the total [${idAt(summary, 1)}]`));
 });
 
 test("an e2e failure that links high to one unit failure and low to another links high", async () => {
@@ -75,7 +75,7 @@ test("an e2e failure that links high to one unit failure and low to another link
 
   // Assert: one root cause, anchored on the later unit failure (failures[1]), with a high link.
   assert.equal(summary.rootCauses.length, 1);
-  assert.equal(summary.rootCauses[0].failure, linkOf(summary, 1));
+  assert.equal(summary.rootCauses[0].failure, idAt(summary, 1));
   assert.deepEqual(summary.rootCauses[0].links.map((l) => [l.confidence, l.via]), [["high", ["cart.js#applyDiscount"]]]);
 });
 
@@ -88,8 +88,8 @@ test("an e2e failure with no function in common stays its own FAIL block, and ev
 
   // Assert: the unrelated failure is a plain block and in no root cause.
   const lines = summary.text.split("\n");
-  assert.ok(lines.includes(`FAIL  e2e/checkout.spec.ts:30 login sends the token [${linkOf(summary, 2)}]`));
-  assert.deepEqual(summary.rootCauses.flatMap((c) => [c.failure, ...c.links.map((l) => l.failure)]), [linkOf(summary, 0), linkOf(summary, 1)]);
+  assert.ok(lines.includes(`FAIL  e2e/checkout.spec.ts:30 login sends the token [${idAt(summary, 2)}]`));
+  assert.deepEqual(summary.rootCauses.flatMap((c) => [c.failure, ...c.links.map((l) => l.failure)]), [idAt(summary, 0), idAt(summary, 1)]);
   // Assert: nothing is dropped, in the text or the failures.
   assert.equal(summary.failures.length, 3);
   for (const failure of summary.failures) assert.ok(summary.text.includes(`[${failure.id}]`));
@@ -131,4 +131,28 @@ test("a token budget shortens low links first and keeps every id and the high li
   assert.ok(lines.includes(`  explains (high) e2e/checkout.spec.ts:8 checkout shows the discount [${high.id}]`));
   assert.ok(lines.includes("      expected 180, got +0"));
   assert.ok(!fitted.text.includes("Over budget"));
+});
+
+test("an e2e failure that links high to two unit failures is anchored on the earlier one", async () => {
+  // Arrange: two unit failures and one e2e failure all run applyDiscount (3 of 15 tests, not shared).
+  const second: Spec = { ...unitFail, line: 30, name: "cart discount survives a refund" };
+  const e2e = [checkout(8, "checkout shows the discount", ["cart.js#applyDiscount"])];
+
+  // Act
+  const summary = await run([unitFail, second, ...fillers(12)], e2e);
+
+  // Assert: one root cause on the first unit failure, which explains the e2e failure; the second stays a plain FAIL.
+  assert.deepEqual(summary.rootCauses.map((c) => [c.failure, c.links.map((l) => l.failure)]), [[idAt(summary, 0), [idAt(summary, 2)]]]);
+  assert.ok(summary.text.includes(`FAIL  cart.spec.js:30 cart discount survives a refund [${idAt(summary, 1)}]`));
+});
+
+test("in a map of fewer than four tests every function counts as shared, so links are low", async () => {
+  // Arrange: three tests in all; applyDiscount is run by 3 of 3, over the 25% threshold (literal d6).
+  const e2e = [checkout(8, "checkout shows the discount", ["cart.js#applyDiscount"])];
+
+  // Act
+  const summary = await run([unitFail], e2e);
+
+  // Assert: the same overlap that is high in a large map is low here.
+  assert.deepEqual(summary.rootCauses.map((c) => c.links.map((l) => l.confidence)), [["low"]]);
 });

@@ -6,7 +6,7 @@ import { gitDiff, parseDiff } from "./diff.ts";
 import { changedRanges, functionsIn, MODULE } from "./functions.ts";
 import { buildMap, dropSpecs, loadMap, mergeMap, saveMap } from "./map.ts";
 import type { FunctionEntry, TestMap } from "./map.ts";
-import { buildDetails, buildSummary } from "./reporter.ts";
+import { buildDetails, buildSummary, failuresOf } from "./reporter.ts";
 import type { RunInfo } from "./reporter.ts";
 import { scrubber } from "./scrub.ts";
 import { select } from "./select.ts";
@@ -131,10 +131,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     // The functions a failing test ran: this run's coverage first, else its test map entry.
     const ran = new Map(coverage.map((c) => [c.id, c.functions]));
     const functionsOf = (result: TestResult) => ran.get(testIdOf(result)) ?? current?.tests[testIdOf(result)]?.functions ?? [];
-    // buildDetails lists the failing results in order, so each detail's id belongs to the same-position failed result.
-    const failed = results.filter((result) => result.status === "failed");
     const rootCauses = correlate(
-      failed.map((result, i) => ({ id: lastFailures[i].id, layer: result.layer!, functions: functionsOf(result) })),
+      failuresOf(results, scrub).map(({ result, summary }) => ({ id: summary.id, layer: result.layer!, functions: functionsOf(result) })),
       sharedFunctions(current?.tests ?? {}),
     );
     hasRun = true;
