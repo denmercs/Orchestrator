@@ -17,67 +17,106 @@ const coverage: TestCoverage[] = [
 const map = buildMap(coverage, ranges);
 const t = (id: string, file: string, line: number) => ({ id, file, line });
 
+// A changed function with its current range, as the core hands it over.
+const f = (name: string, start = 1, end = 1) => ({ name, start, end });
+
 test("a changed function selects exactly the tests that run it, once each", () => {
-  const result = select(map, [{ file: "cart.js", functions: ["applyDiscount"] }]);
+  const result = select(map, [{ file: "cart.js", functions: [f("applyDiscount")] }]);
 
   assert.deepEqual(result, {
     tests: [t("cart.spec.js > discount", "cart.spec.js", 13), t("cart.spec.js > totals", "cart.spec.js", 20)],
+    filters: ["cart.spec.js:13", "cart.spec.js:20"],
     uncovered: [],
     changedFunctions: 1,
   });
 });
 
-test("a changed function no test runs is uncovered, with its line range, and selects nothing", () => {
-  const result = select(map, [{ file: "cart.js", functions: ["shippingFee"] }]);
+test("a changed function no test runs is uncovered, with its current line range, and selects nothing", () => {
+  const result = select(map, [{ file: "cart.js", functions: [f("shippingFee", 9, 12)] }]);
 
   assert.deepEqual(result, {
     tests: [],
-    uncovered: [{ file: "cart.js", name: "shippingFee", start: 5, end: 7 }],
+    filters: [],
+    uncovered: [{ file: "cart.js", name: "shippingFee", start: 9, end: 12 }],
     changedFunctions: 1,
   });
 });
 
-test("a function the map has never seen is uncovered with unknown lines as 0-0", () => {
-  const result = select(map, [{ file: "new.js", functions: ["fresh"] }]);
+test("a function the map has never seen is uncovered with the range it has now, not 0-0", () => {
+  const result = select(map, [{ file: "new.js", functions: [f("fresh", 3, 5)] }]);
 
-  assert.deepEqual(result, { tests: [], uncovered: [{ file: "new.js", name: "fresh", start: 0, end: 0 }], changedFunctions: 1 });
+  assert.deepEqual(result, { tests: [], filters: [], uncovered: [{ file: "new.js", name: "fresh", start: 3, end: 5 }], changedFunctions: 1 });
 });
 
 test("a module-level change selects every test that runs any function in that file", () => {
-  const result = select(map, [{ file: "user.js", functions: ["<module>"] }]);
+  const result = select(map, [{ file: "user.js", functions: [f("<module>")] }]);
 
   assert.deepEqual(result, {
     tests: [t("cart.spec.js > totals", "cart.spec.js", 20), t("user.spec.js > login", "user.spec.js", 4)],
+    filters: ["cart.spec.js:20", "user.spec.js:4"],
     uncovered: [],
     changedFunctions: 1,
   });
 });
 
 test("a module-level change in a file no test runs is uncovered", () => {
-  const result = select(map, [{ file: "other.js", functions: ["<module>"] }]);
+  const result = select(map, [{ file: "other.js", functions: [f("<module>", 2, 4)] }]);
 
-  assert.deepEqual(result, { tests: [], uncovered: [{ file: "other.js", name: "<module>", start: 0, end: 0 }], changedFunctions: 1 });
+  assert.deepEqual(result, { tests: [], filters: [], uncovered: [{ file: "other.js", name: "<module>", start: 2, end: 4 }], changedFunctions: 1 });
 });
 
-test("a changed spec selects all its tests and does not count as a changed function", () => {
-  const result = select(map, [{ file: "cart.spec.js", functions: ["helper"] }]);
+test("a changed spec runs as the whole file, since its edit may have moved or added tests, and is not a changed function", () => {
+  const result = select(map, [{ file: "cart.spec.js", functions: [f("helper")] }]);
 
   assert.deepEqual(result, {
     tests: [t("cart.spec.js > discount", "cart.spec.js", 13), t("cart.spec.js > totals", "cart.spec.js", 20)],
+    filters: ["cart.spec.js"],
     uncovered: [],
     changedFunctions: 0,
   });
 });
 
+test("a changed spec beside a changed function: its file runs whole and its stored lines are not also passed", () => {
+  const result = select(map, [
+    { file: "cart.spec.js", functions: [f("<module>")] },
+    { file: "user.js", functions: [f("login")] },
+  ]);
+
+  assert.deepEqual("filters" in result && result.filters, ["cart.spec.js", "user.spec.js:4"]);
+});
+
+test("a deleted spec selects nothing and is not a full run", () => {
+  const result = select(map, [{ file: "user.spec.js", functions: [], removed: true }]);
+
+  assert.deepEqual(result, { tests: [], filters: [], uncovered: [], changedFunctions: 0 });
+});
+
+test("a deleted source file counts as a module change: every test that ran it is selected", () => {
+  const result = select(map, [{ file: "user.js", functions: [], removed: true }]);
+
+  assert.deepEqual(result, {
+    tests: [t("cart.spec.js > totals", "cart.spec.js", 20), t("user.spec.js > login", "user.spec.js", 4)],
+    filters: ["cart.spec.js:20", "user.spec.js:4"],
+    uncovered: [],
+    changedFunctions: 1,
+  });
+});
+
+test("a deleted source file no test ran is uncovered", () => {
+  const result = select(map, [{ file: "other.js", functions: [], removed: true }]);
+
+  assert.deepEqual(result, { tests: [], filters: [], uncovered: [{ file: "other.js", name: "<module>", start: 1, end: 1 }], changedFunctions: 1 });
+});
+
 test("a new spec file the map does not know forces a full run", () => {
-  const result = select(map, [{ file: "new.spec.js", functions: ["<module>"] }]);
+  const result = select(map, [{ file: "new.spec.js", functions: [f("<module>")] }]);
 
   assert.deepEqual(result, { fullRun: "new test file new.spec.js is not in the test map" });
 });
 
 test("a non-code file forces a full run that names it", () => {
   const result = select(map, [
-    { file: "cart.js", functions: ["applyDiscount"] },
+    { file: "cart.js", functions: [f("applyDiscount")] },
     { file: "package.json", functions: [] },
   ]);
 
@@ -85,13 +124,13 @@ test("a non-code file forces a full run that names it", () => {
 });
 
 test("with no map every change is a full run, with the reason", () => {
-  assert.deepEqual(select(undefined, [{ file: "cart.js", functions: ["applyDiscount"] }]), { fullRun: "no test map yet" });
+  assert.deepEqual(select(undefined, [{ file: "cart.js", functions: [f("applyDiscount")] }]), { fullRun: "no test map yet" });
 });
 
 test("changes across files merge: tests are de-duplicated and functions counted once", () => {
   const result = select(map, [
-    { file: "cart.js", functions: ["applyDiscount", "shippingFee"] },
-    { file: "user.js", functions: ["login"] },
+    { file: "cart.js", functions: [f("applyDiscount"), f("shippingFee", 5, 7)] },
+    { file: "user.js", functions: [f("login")] },
   ]);
 
   assert.deepEqual(result, {
@@ -100,6 +139,7 @@ test("changes across files merge: tests are de-duplicated and functions counted 
       t("cart.spec.js > totals", "cart.spec.js", 20),
       t("user.spec.js > login", "user.spec.js", 4),
     ],
+    filters: ["cart.spec.js:13", "cart.spec.js:20", "user.spec.js:4"],
     uncovered: [{ file: "cart.js", name: "shippingFee", start: 5, end: 7 }],
     changedFunctions: 3,
   });

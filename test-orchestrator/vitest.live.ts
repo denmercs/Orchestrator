@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
-import { env, orchestrator, root } from "./fixtures/replay.ts";
+import { env, orchestrator, root, tempDir } from "./fixtures/replay.ts";
 import { parseCoverageDump, vitestAdapter } from "./vitest.ts";
 
 // Live check of the spawn half (decision 4). Run with `npm run test:live`; never part of `npm test` or CI.
@@ -17,7 +17,7 @@ test(
     const recorded = await orchestrator().testChanges();
 
     // Act: run the real Vitest with the default adapter (real spawn).
-    const live = await createOrchestrator({ root, env: { ...process.env, ...env } }).testChanges();
+    const live = await createOrchestrator({ root, dataDir: tempDir(), env: { ...process.env, ...env } }).testChanges();
 
     // Assert: same failing names, so a broken spawn (no report, wrong args) cannot pass.
     assert.ok(live.failures.length > 0);

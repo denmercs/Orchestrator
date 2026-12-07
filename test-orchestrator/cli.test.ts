@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
 import { runCli } from "./cli.ts";
-import { env, orchestrator, root, secret } from "./fixtures/replay.ts";
+import { env, orchestrator, root, secret, tempDir } from "./fixtures/replay.ts";
 
 // Run the CLI with the given args and collect what it printed.
 async function run(argv: string[], run = orchestrator()) {
@@ -45,7 +45,7 @@ test("runCli(['test']) returns 0 when no test fails", async () => {
 
 test("an unusable repo makes runCli return 2 with a scrubbed message", async () => {
   // Arrange: no adapter detects a runner under a root whose name carries a secret.
-  const bad = createOrchestrator({ root: `${root}/nope-${secret}`, env });
+  const bad = createOrchestrator({ root: `${root}/nope-${secret}`, dataDir: tempDir(), env });
 
   // Act
   const result = await run(["test"], bad);

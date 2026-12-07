@@ -16,9 +16,9 @@ export function buildMap(coverage: TestCoverage[], ranges: FunctionEntry[]): Tes
   return mergeMap({ version: 1, tests: {}, functions: {} }, coverage, ranges);
 }
 
-/** Replaces the entries of the tests in `coverage` and the ranges of files in `ranges`. `full` also drops tests not in `coverage`. */
-export function mergeMap(map: TestMap, coverage: TestCoverage[], ranges: FunctionEntry[], options: { full?: boolean } = {}): TestMap {
-  const tests = options.full ? {} : { ...map.tests };
+/** Replaces the entries of the tests in `coverage` and the ranges of files in `ranges`. */
+export function mergeMap(map: TestMap, coverage: TestCoverage[], ranges: FunctionEntry[]): TestMap {
+  const tests = { ...map.tests };
   for (const c of coverage) tests[c.id] = { line: c.line, functions: c.functions };
   const touched = new Set(ranges.map((r) => r.file));
   const functions: TestMap["functions"] = {};

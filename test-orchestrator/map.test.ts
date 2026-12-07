@@ -64,14 +64,3 @@ test("merging fresh coverage replaces only the tests that ran and refreshes rang
   assert.equal(merged.functions["cart.js#applyDiscount"], undefined); // cart.js ranges were refreshed
   assert.deepEqual(merged.functions["user.js#login"], map.functions["user.js#login"]);
 });
-
-test("a full-run merge drops tests that no longer exist; a partial merge keeps them", () => {
-  const map = buildMap(coverage, ranges);
-  const fresh = [coverage[0]];
-
-  const partial = mergeMap(map, fresh, []);
-  const full = mergeMap(map, fresh, [], { full: true });
-
-  assert.deepEqual(Object.keys(partial.tests).sort(), ["cart.spec.js > discount", "user.spec.js > login"]);
-  assert.deepEqual(Object.keys(full.tests), ["cart.spec.js > discount"]);
-});

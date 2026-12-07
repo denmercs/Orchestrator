@@ -45,7 +45,20 @@ test("a new file lists every added line", () => {
   assert.deepEqual(parseDiff(diff), [{ file: "new.js", lines: [1, 2, 3] }]);
 });
 
-test("a rename with an edit reports the new path", () => {
+test("a pure rename, with no content change and so no +++ line, reports the old path as removed", () => {
+  const diff = ["diff --git a/old.js b/new.js", "similarity index 100%", "rename from old.js", "rename to new.js"].join("\n");
+
+  assert.deepEqual(parseDiff(diff), [{ file: "old.js", lines: [], removed: true }]);
+});
+
+test("a removed line that looks like a header does not start a new file", () => {
+  // "-- gone" removed is printed "--- gone"; "++ add" added is printed "+++ add".
+  const diff = ["diff --git a/q.sql b/q.sql", "--- a/q.sql", "+++ b/q.sql", "@@ -3 +3 @@", "--- gone", "+++ add", edit].join("\n");
+
+  assert.deepEqual(parseDiff(diff), [{ file: "q.sql", lines: [3] }, { file: "src/cart.js", lines: [12, 13, 32] }]);
+});
+
+test("a rename with an edit reports the new path, and the old path as removed", () => {
   const diff = [
     "diff --git a/old.js b/moved/new.js",
     "similarity index 80%",
@@ -58,10 +71,10 @@ test("a rename with an edit reports the new path", () => {
     "+b",
   ].join("\n");
 
-  assert.deepEqual(parseDiff(diff), [{ file: "moved/new.js", lines: [2] }]);
+  assert.deepEqual(parseDiff(diff), [{ file: "old.js", lines: [], removed: true }, { file: "moved/new.js", lines: [2] }]);
 });
 
-test("deleted files and binary files are skipped, and the files around them still parse", () => {
+test("a deleted file is reported as removed under its old path, binary files are skipped, and the files around them still parse", () => {
   const diff = [
     "diff --git a/gone.js b/gone.js",
     "deleted file mode 100644",
@@ -75,7 +88,7 @@ test("deleted files and binary files are skipped, and the files around them stil
     edit,
   ].join("\n");
 
-  assert.deepEqual(parseDiff(diff), [{ file: "src/cart.js", lines: [12, 13, 32] }]);
+  assert.deepEqual(parseDiff(diff), [{ file: "gone.js", lines: [], removed: true }, { file: "src/cart.js", lines: [12, 13, 32] }]);
 });
 
 test("an empty diff has no changes", () => {
@@ -130,6 +143,65 @@ test("gitDiff with a base diffs the working tree against the merge base, ignorin
 
     // Assert: only the feature's line, not main's line 1.
     assert.deepEqual(changed, [{ file: "a.js", lines: [3] }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gitDiff from a subfolder of the repo reports paths relative to that folder, tracked and untracked alike", async () => {
+  // Arrange: the app lives in app/, as the fixture app does; one tracked file edited, one new file added.
+  const { dir, git } = tempRepo();
+  try {
+    mkdirSync(join(dir, "app"));
+    writeFileSync(join(dir, "app", "cart.js"), "one\ntwo\n");
+    git("add", "."); git("commit", "-q", "-m", "app");
+    writeFileSync(join(dir, "app", "cart.js"), "one\nTWO\n");
+    writeFileSync(join(dir, "app", "new.js"), "x\n");
+    writeFileSync(join(dir, "a.js"), "one\nTWO\nthree\n"); // outside the app: not a change to it
+
+    // Act
+    const changed = parseDiff(await gitDiff(join(dir, "app")));
+
+    // Assert: paths are app-relative, so they match the test map's keys.
+    assert.deepEqual(changed, [{ file: "cart.js", lines: [2] }, { file: "new.js", lines: [1] }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gitDiff ignores the user's diff prefix and quoting config", async () => {
+  // Arrange: a user who diffs without prefixes, and an edited non-ASCII file name.
+  const { dir, git } = tempRepo();
+  try {
+    git("config", "diff.noprefix", "true");
+    writeFileSync(join(dir, "café.js"), "one\ntwo\n");
+    git("add", "."); git("commit", "-q", "-m", "cafe");
+    writeFileSync(join(dir, "café.js"), "one\nTWO\n");
+
+    // Act
+    const changed = parseDiff(await gitDiff(dir));
+
+    // Assert
+    assert.deepEqual(changed, [{ file: "café.js", lines: [2] }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gitDiff reports a deleted file and a renamed file under their old paths", async () => {
+  // Arrange: delete one tracked file and rename another without editing it.
+  const { dir, git } = tempRepo();
+  try {
+    writeFileSync(join(dir, "b.js"), "keep\nme\n");
+    git("add", "."); git("commit", "-q", "-m", "b");
+    rmSync(join(dir, "a.js"));
+    git("mv", "b.js", "c.js");
+
+    // Act
+    const changed = parseDiff(await gitDiff(dir));
+
+    // Assert
+    assert.deepEqual(changed.filter((c) => c.removed).map((c) => c.file).sort(), ["a.js", "b.js"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

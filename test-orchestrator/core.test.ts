@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -95,6 +95,7 @@ test("a secret from the env and the token recorded in a failure message never ap
   const leaky = async () => ({ report: (await replay()).report.replace("expected 1 to be 2", `expected '${planted}' to be 2`) });
   const run = createOrchestrator({
     root,
+    dataDir: tempDir(),
     adapters: [vitestAdapter({ spawn: leaky })],
     env: { FIXTURE_API_TOKEN: secret, DEPLOY_PASSWORD: planted, HOME_DIR: "not-a-secret-name" },
   });
@@ -135,6 +136,7 @@ test("a short env value and a non-secret env name are not redacted", async () =>
   // Arrange: a 3-char value under a secret-looking name, and a long value under a harmless name.
   const run = createOrchestrator({
     root,
+    dataDir: tempDir(),
     adapters: [vitestAdapter({ spawn: replay })],
     env: { API_KEY: "180", PROJECT_NAME: "cart" },
   });
@@ -304,15 +306,21 @@ function spied(dataDir: string, diff?: (root: string, base?: string) => Promise<
     const replayed = await replay(request);
     if (!request.tests.length) return replayed;
     // Like Vitest, keep only the tests the file:line filters name.
-    const lines = request.tests.map((t) => Number(t.split(":")[1]));
+    const wanted = request.tests.map((t) => t.split(":"));
     const report = JSON.parse(replayed.report);
-    for (const file of report.testResults) file.assertionResults = file.assertionResults.filter((a: { location: { line: number } }) => lines.includes(a.location.line));
+    for (const file of report.testResults) {
+      const name = String(file.name).replaceAll("\\", "/").split("/").at(-1);
+      file.assertionResults = file.assertionResults.filter((a: { location: { line: number } }) =>
+        wanted.some(([f, line]) => f === name && (line === undefined || Number(line) === a.location.line)),
+      );
+    }
     return { ...replayed, report: JSON.stringify(report) };
   };
   return { requests, run: createOrchestrator({ root, dataDir, diff, adapters: [vitestAdapter({ spawn })], env }) };
 }
 
 test("with no test map the first run runs everything, says so, and saves the map", async () => {
+  // Arrange
   const dataDir = tempDir();
   // Act
   const summary = await spied(dataDir).run.testChanges();
@@ -377,9 +385,92 @@ test("explicit tests override selection", async () => {
   await spied(dataDir).run.testChanges();
   const second = spied(dataDir, inApplyDiscount);
 
+  const before = readFileSync(join(dataDir, "test-map.json"), "utf8");
+
   // Act
   await second.run.testChanges({ tests: ["cart.spec.js:5"] });
 
-  // Assert
+  // Assert: only the named test was requested, with no coverage collected, and the map was left as it was.
   assert.deepEqual(second.requests.map((r) => r.tests), [["cart.spec.js:5"]]);
+  assert.equal(second.requests[0].coverage, false);
+  assert.equal(readFileSync(join(dataDir, "test-map.json"), "utf8"), before);
+});
+
+// A copy of the fixture app's sources in a temp folder, so a test can edit them; the replayed report is repointed at it.
+async function withFixtureCopy(body: (dir: string, spy: (dataDir: string, diff?: (root: string, base?: string) => Promise<string>) => ReturnType<typeof spied>) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "testorch-copy-"));
+  try {
+    for (const file of ["cart.js", "cart.spec.js", "package.json", "vitest.config.js"]) copyFileSync(join(root, file), join(dir, file));
+    const spy = (dataDir: string, diff?: (root: string, base?: string) => Promise<string>) => {
+      const requests: RunRequest[] = [];
+      const spawn = async (request: RunRequest) => {
+        requests.push(request);
+        const replayed = await replay(request);
+        return { ...replayed, report: replayed.report.replaceAll(root.replaceAll("\\", "/"), dir.replaceAll("\\", "/")) };
+      };
+      return { requests, run: createOrchestrator({ root: dir, dataDir, diff, adapters: [vitestAdapter({ spawn })], env }) };
+    };
+    await body(dir, spy);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a new function no test calls is reported UNCOVERED with the lines it has now, not stale or zero lines", async () => {
+  await withFixtureCopy(async (dir, spy) => {
+    // Arrange: build the map, then append a three-line function at cart.js line 20.
+    const dataDir = tempDir();
+    await spy(dataDir).run.testChanges();
+    writeFileSync(join(dir, "cart.js"), readFileSync(join(dir, "cart.js"), "utf8") + "export function giftWrap(item) {\n  return { item, wrapped: true };\n}\n");
+    const second = spy(dataDir, diffAt("@@ -19,0 +20,3 @@"));
+
+    // Act
+    const summary = await second.run.testChanges();
+
+    // Assert: lines 20-22 hold the new function, and nothing ran.
+    assert.ok(summary.text.split("\n").includes("UNCOVERED cart.js:20-22 giftWrap (no test executes this)"));
+    assert.equal(second.requests.length, 0);
+  });
+});
+
+test("an edit that moves a spec's tests runs the whole spec file, so moved and new tests run", async () => {
+  // Arrange: build the map, then change cart.spec.js.
+  const dataDir = tempDir();
+  await spied(dataDir).run.testChanges();
+  const second = spied(dataDir, async () => ["diff --git a/cart.spec.js b/cart.spec.js", "--- a/cart.spec.js", "+++ b/cart.spec.js", "@@ -4,0 +5,3 @@", ""].join("\n"));
+
+  // Act
+  const summary = await second.run.testChanges();
+
+  // Assert: the runner got the bare file, not stale file:line filters, and all six of its tests ran.
+  assert.deepEqual(second.requests.map((r) => r.tests), [["cart.spec.js"]]);
+  assert.ok(summary.text.startsWith("Ran 6/6 tests"));
+});
+
+test("a deleted source file selects every test that ran it instead of running nothing", async () => {
+  // Arrange: build the map, then delete cart.js.
+  const dataDir = tempDir();
+  await spied(dataDir).run.testChanges();
+  const second = spied(dataDir, async () => ["diff --git a/cart.js b/cart.js", "deleted file mode 100644", "--- a/cart.js", "+++ /dev/null", "@@ -1,19 +0,0 @@", ""].join("\n"));
+
+  // Act
+  const summary = await second.run.testChanges();
+
+  // Assert: tests ran, and they are the ones that executed cart.js functions.
+  assert.ok(second.requests[0].tests.includes("cart.spec.js:13"));
+  assert.ok(!summary.text.startsWith("Ran 0/"));
+  assert.ok(summary.text.includes("1 changed functions"));
+});
+
+test("a changed code file that cannot be read still counts as a module change and is not dropped", async () => {
+  // Arrange: a diff for a file that is not on disk.
+  const dataDir = tempDir();
+  await spied(dataDir).run.testChanges();
+  const second = spied(dataDir, async () => ["diff --git a/ghost.js b/ghost.js", "--- a/ghost.js", "+++ b/ghost.js", "@@ -1,3 +1,3 @@", ""].join("\n"));
+
+  // Act
+  const summary = await second.run.testChanges();
+
+  // Assert
+  assert.ok(summary.text.split("\n").includes("UNCOVERED ghost.js:1-3 <module> (no test executes this)"));
 });

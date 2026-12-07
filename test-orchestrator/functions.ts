@@ -40,16 +40,28 @@ export function functionsIn(file: string, text: string): FunctionRange[] {
   return out;
 }
 
-/** Distinct innermost function names for the changed lines; lines outside any function give <module>. */
-export function changedFunctions(lines: number[], fns: FunctionRange[]): string[] {
-  const names = new Set<string>();
+/**
+ * The innermost function around each changed line, with its current range. Lines outside any function give
+ * `<module>`, ranged over those lines.
+ */
+export function changedRanges(lines: number[], fns: FunctionRange[]): FunctionRange[] {
+  const found = new Map<string, FunctionRange>();
   for (const l of lines) {
     let best: FunctionRange | undefined;
     for (const f of fns) {
       if (l < f.start || l > f.end) continue;
       if (!best || f.end - f.start < best.end - best.start) best = f;
     }
-    names.add(best ? best.name : MODULE);
+    if (best) found.set(best.name, best);
+    else {
+      const m = found.get(MODULE);
+      found.set(MODULE, { name: MODULE, start: Math.min(m?.start ?? l, l), end: Math.max(m?.end ?? l, l) });
+    }
   }
-  return [...names];
+  return [...found.values()];
+}
+
+/** Distinct innermost function names for the changed lines; lines outside any function give <module>. */
+export function changedFunctions(lines: number[], fns: FunctionRange[]): string[] {
+  return changedRanges(lines, fns).map((f) => f.name);
 }

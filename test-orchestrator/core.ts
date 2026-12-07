@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gitDiff, parseDiff } from "./diff.ts";
-import { changedFunctions, functionsIn } from "./functions.ts";
+import { changedRanges, functionsIn, MODULE } from "./functions.ts";
 import { buildMap, loadMap, mergeMap, saveMap } from "./map.ts";
 import type { FunctionEntry, TestMap } from "./map.ts";
 import { buildDetails, buildSummary } from "./reporter.ts";
@@ -42,9 +42,12 @@ function rangesFor(root: string, files: Iterable<string>): FunctionEntry[] {
 }
 
 async function changesFromDiff(root: string, diffText: string): Promise<FileChange[]> {
-  return parseDiff(diffText).map(({ file, lines }) => {
+  return parseDiff(diffText).map(({ file, lines, removed }) => {
+    if (removed) return { file, functions: [], removed: true };
     const text = readSource(root, file);
-    return { file, functions: text === undefined ? [] : changedFunctions(lines, functionsIn(file, text)) };
+    // A changed file that cannot be read still changed: treat it as a module-level change, never as no change.
+    const module = [{ name: MODULE, start: lines[0] ?? 1, end: lines.at(-1) ?? 1 }];
+    return { file, functions: text === undefined ? module : changedRanges(lines, functionsIn(file, text)) };
   });
 }
 
@@ -72,8 +75,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         info = { note: `Ran all tests: ${selection.fullRun}.` };
       } else {
         fullRun = false;
-        tests = selection.tests.map((t) => `${t.file}:${t.line}`);
-        skipRun = tests.length === 0;
+        tests = selection.filters;
+        skipRun = selection.tests.length === 0;
         info = { changedFunctions: selection.changedFunctions, uncovered: selection.uncovered };
       }
     } else if (!explicit) {
