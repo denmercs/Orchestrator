@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, test } from "node:test";
 import {
   applyFactoryManager,
   ensureManager,
   managerModels,
+  managerTitle,
   FACTORY_MANAGER_ENV,
   MANAGER_SESSION_MODELS,
   REPO_MANAGER_MODELS,
@@ -254,7 +255,7 @@ for (const [name, agent, known] of dead) {
     const { paseo, created } = fakePaseo(known);
     assert.equal(await ensureManager(root, paseo), "new-1");
     assert.deepEqual(created, [
-      { cwd: root, config: REPO_MANAGER_MODELS[0], env: { [FACTORY_MANAGER_ENV]: "1" }, title: "Factory manager", labels: { kind: "factory-manager" } },
+      { cwd: root, config: REPO_MANAGER_MODELS[0], env: { [FACTORY_MANAGER_ENV]: "1" }, title: `🏭 ${basename(root)} · manager`, labels: { kind: "factory-manager" } },
     ]);
     assert.match(managerFile(root), /^agent: new-1$/m);
   });
@@ -442,6 +443,26 @@ test("steerManager routes to a mission manager when mission.md sets manager", as
   const { paseo, sent } = fakePaseo({ "repo-mgr": { status: "idle" }, "qp-mgr": { status: "idle" } });
   assert.equal(await steerManager(root, "Slice s1 is ready.", paseo, "quickpress-rea"), true);
   assert.deepEqual(sent, [{ id: "qp-mgr", text: `[system] Slice s1 is ready.`, options: steer }]);
+});
+
+test("a manager's title is the factory icon, the repo name and the mission", () => {
+  const root = tempRoot(true);
+  missionFactory(root, "repo-mgr", { "quickpress-rea": "qp-mgr", plain: "p-mgr" });
+  const repoMission = join(root, ".harness", "factory", "missions", "quickpress-rea", "mission.md");
+  writeFileSync(repoMission, "---\nmanager: qp-mgr\nrepo: ~/Desktop/Projects/QuickPress/\n---\n\nOutcome.\n");
+  assert.equal(managerTitle(root), `🏭 ${basename(root)} · manager`);
+  assert.equal(managerTitle(root, "quickpress-rea"), "🏭 QuickPress · manager (quickpress-rea)");
+  assert.equal(managerTitle(root, "plain"), `🏭 ${basename(root)} · manager (plain)`);
+});
+
+test("a mission's own manager is created with its titled name", async () => {
+  const root = tempRoot(true);
+  missionFactory(root, "repo-mgr", { m1: "gone-mgr" });
+  const { paseo, created } = fakePaseo({ "repo-mgr": { status: "idle" } });
+  await steerManager(root, "Slice s1 is ready.", paseo, "m1");
+  assert.deepEqual(created.map((request) => [request.title, request.labels]), [
+    [`🏭 ${basename(root)} · manager (m1)`, { kind: "factory-manager", "factory-mission": "m1" }],
+  ]);
 });
 
 test("steerManager without a mission routes to manager.md", async () => {
