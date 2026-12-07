@@ -1,0 +1,11 @@
+{
+  "name": "vitest-fixture-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "record": "vitest run --reporter=json --outputFile=../vitest-report.json --includeTaskLocation"
+  },
+  "devDependencies": {
+    "vitest": "3.2.4"
+  }
+}
