@@ -205,6 +205,13 @@ export function loopRepoRoot(worktree: string | null, loopRepo: string | null | 
   return loopRepo ?? "";
 }
 
+// A manager's session title: the factory icon, then the repo it manages, so it stands apart from the 🔁 seats in the
+// sidebar. A mission's own manager names the mission's `repo` when set (else the factory root), then the mission.
+export function managerTitle(root: string, mission?: string): string {
+  const repo = (mission && readFactory(root).missions.find((item) => item.id === mission)?.repo.trim()) || root;
+  return `🏭 ${basename(repo.replace(/[\\/]+$/, ""))} · manager${mission ? ` (${mission})` : ""}`;
+}
+
 // The models a factory manager is created on: manager.md's `model` (`provider/model`), then the entries of `defaults` from
 // that provider only, so a run stays on one provider; `defaults` as they are when it names none. A Claude model runs in
 // auto mode, so the manager never stops to ask permission on a steer.
@@ -312,7 +319,7 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
     {
       cwd: root,
       env: { [FACTORY_MANAGER_ENV]: "1" },
-      title: override && mission ? `Factory manager (${mission})` : "Factory manager",
+      title: managerTitle(root, override && mission ? mission : undefined),
       labels: override && mission ? { kind: "factory-manager", "factory-mission": mission } : { kind: "factory-manager" },
     },
     ports,

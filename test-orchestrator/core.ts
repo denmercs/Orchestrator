@@ -15,6 +15,7 @@ export type OrchestratorConfig = {
 export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const { root, adapters = [vitestAdapter()], env = process.env } = config;
   let lastFailures: FailureDetail[] = [];
+  let hasRun = false;
   async function run(request: TestChangesRequest): Promise<Summary> {
     // Empty `tests` means all unit tests until diff-based selection exists.
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
@@ -35,7 +36,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     if (!detected) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
     const scrub = scrubber(env);
     lastFailures = buildDetails(results, scrub);
-    return buildSummary(results, scrub, wallMs, controls);
+    hasRun = true;
+    return buildSummary(results, scrub, wallMs, { tokenBudget: request.tokenBudget, controls });
   }
   return {
     async testChanges(request = {}) {
@@ -50,7 +52,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     async explain(id) {
       const found = lastFailures.find((failure) => failure.id === id);
       if (found) return found;
-      const reason = lastFailures.length ? `no failure ${id} in the last run` : "no run yet, or the last run had no failures";
+      // The id is caller input, so it is scrubbed before it is echoed.
+      const reason = hasRun ? `no such failure: ${scrubber(env)(id)}` : "no run yet";
       return { status: "unknown", reason };
     },
     flakeCheck: async () => ({ status: "unknown", reason: "not implemented yet" }),

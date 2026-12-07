@@ -3,7 +3,7 @@
 // What the orchestrator pins for every run. Browser, viewport and network join when S3 applies them.
 export type Controls = { seed: number; clock: string; timeZone: string; locale: string };
 
-export type TestChangesRequest = { tests?: string[]; controls?: Partial<Controls> };
+export type TestChangesRequest = { tests?: string[]; controls?: Partial<Controls>; tokenBudget?: number };
 
 export type FailureSummary = {
   id: string;

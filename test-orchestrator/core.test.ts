@@ -50,10 +50,11 @@ test("summary.text has a header and one FAIL block per failing test with file:li
   // Assert: header names the test count and a duration in seconds.
   assert.match(lines[0], /^Ran 6 tests · \d+(\.\d+)?s$/);
   // Assert: each failing test gets a FAIL line with where it failed, then what was compared.
-  assert.ok(lines.includes("FAIL  cart.spec.js:14 cart applies a ten percent discount"));
-  assert.equal(lines[lines.indexOf("FAIL  cart.spec.js:14 cart applies a ten percent discount") + 1], "      expected 180, got +0");
-  assert.ok(lines.includes("FAIL  cart.spec.js:18 cart a one item cart totals that item"));
-  assert.equal(lines[lines.indexOf("FAIL  cart.spec.js:18 cart a one item cart totals that item") + 1], "      expected 2, got 1");
+  const [first, second] = summary.failures;
+  assert.ok(lines.includes(`FAIL  cart.spec.js:14 cart applies a ten percent discount [${first.id}]`));
+  assert.equal(lines[lines.indexOf(`FAIL  cart.spec.js:14 cart applies a ten percent discount [${first.id}]`) + 1], "      expected 180, got +0");
+  assert.ok(lines.includes(`FAIL  cart.spec.js:18 cart a one item cart totals that item [${second.id}]`));
+  assert.equal(lines[lines.indexOf(`FAIL  cart.spec.js:18 cart a one item cart totals that item [${second.id}]`) + 1], "      expected 2, got 1");
   assert.equal(lines.filter((line) => line.startsWith("FAIL  ")).length, 3);
   // Assert: the count of failures closes the text.
   assert.equal(lines.at(-1), "Failed: 3");
@@ -204,8 +205,8 @@ test("explain returns the scrubbed, ANSI-free FailureDetail of a failure from th
   const summary = await run.testChanges();
 
   // Act: ask about the second and third failures by id.
-  const second = await run.explain("f2");
-  const third = await run.explain("f3");
+  const second = await run.explain(summary.failures[1].id);
+  const third = await run.explain(summary.failures[2].id);
 
   // Assert: it is that failure, with the summary fields plus the full message and stack.
   assert.ok("message" in second && "stack" in second, "a FailureDetail, not an unknown result");
@@ -219,20 +220,6 @@ test("explain returns the scrubbed, ANSI-free FailureDetail of a failure from th
   // Assert: the test's own frame is kept, framework and runtime frames are dropped.
   assert.ok(second.stack.some((frame) => frame.includes("cart.spec.js:18:62")), "own frame kept");
   assert.ok(second.stack.length > 0 && !second.stack.some((frame) => /node_modules|node:internal/.test(frame)), "no framework frame");
-});
-
-test("explain with an unknown id, or before any run, resolves to status unknown with a reason", async () => {
-  // Arrange: one orchestrator that never ran, one that ran.
-  const fresh = orchestrator();
-  const ran = orchestrator();
-  await ran.testChanges();
-
-  // Act + Assert: no throw, a marked result with a reason; a real id on the run that has it is a detail.
-  for (const result of [await fresh.explain("f1"), await ran.explain("f99"), await ran.explain("")]) {
-    assert.equal((result as { status?: string }).status, "unknown");
-    assert.ok(typeof (result as { reason?: string }).reason === "string" && (result as { reason: string }).reason.length > 0);
-  }
-  assert.ok(!("status" in (await ran.explain("f1"))));
 });
 
 test("flakeCheck and coverageFor return status unknown with a reason and do not throw", async () => {
@@ -349,4 +336,93 @@ test("the vitest adapter spawns Vitest with the setup file, seed, TESTORCH_CONTR
   assert.deepEqual(JSON.parse(childEnv.TESTORCH_CONTROLS ?? ""), summary.controls);
   assert.equal(childEnv.TZ, "Asia/Tokyo");
   assert.equal(childEnv.FIXTURE_API_TOKEN, secret);
+});
+
+test("the same failures keep their ids across two fresh orchestrators, and a changed assertion changes only its own id", async () => {
+  // Act: two separate runs over the same recording, then one where the first failure compared different values.
+  const one = await orchestrator().testChanges();
+  const two = await orchestrator().testChanges();
+  const edited = async () => (await replay()).replace("expected +0 to be 180", "expected 1 to be 3");
+  const three = await createOrchestrator({ root, adapters: [vitestAdapter({ spawn: edited })], env }).testChanges();
+
+  // Assert: identical ids across runs.
+  assert.deepEqual(two.failures.map((f) => f.id), one.failures.map((f) => f.id));
+  // Assert: the edited failure has a new id, the other two are unchanged.
+  assert.notEqual(three.failures[0].id, one.failures[0].id);
+  assert.deepEqual(three.failures.slice(1).map((f) => f.id), one.failures.slice(1).map((f) => f.id));
+  // Assert: each FAIL line ends with its id, so the text alone is enough to call explain.
+  for (const failure of three.failures) {
+    assert.ok(three.text.split("\n").some((line) => line.startsWith("FAIL  ") && line.endsWith(` [${failure.id}]`)));
+  }
+});
+
+test("explain's message has no stack frame lines, keeps the readable words, and the own frame stays in stack", async () => {
+  // Arrange
+  const run = orchestrator();
+  const summary = await run.testChanges();
+
+  // Act
+  const detail = await run.explain(summary.failures[1].id);
+
+  // Assert: the message is the assertion text only; no framework frame or "at" line anywhere in it.
+  assert.ok("message" in detail, "a FailureDetail");
+  assert.ok(detail.message.includes("one item: expected 1 to be 2"), "colour words kept");
+  assert.ok(!/node_modules|node:internal|@vitest|vitest\/dist|\sat\s/.test(detail.message), "no frame in message");
+  assert.ok(!/node_modules|node:internal|@vitest|vitest\/dist/.test(JSON.stringify(detail)), "no framework frame in the detail");
+  // Assert: where it failed is still there, in stack.
+  assert.ok(detail.stack.some((frame) => frame.includes("cart.spec.js:18:62")));
+});
+
+test("explain says 'no such failure' for an id the last run lacks, 'no run yet' before any run, and never echoes a secret id", async () => {
+  // Arrange
+  const fresh = orchestrator();
+  const ran = orchestrator();
+  const summary = await ran.testChanges();
+
+  // Assert: a real id on the run that has it is still a detail, not an unknown result.
+  assert.ok(!("status" in (await ran.explain(summary.failures[0].id))));
+  // Act + Assert: an unknown hex id and the empty id after a run.
+  for (const id of ["fdeadbeef", ""]) {
+    const result = await ran.explain(id);
+    assert.ok("status" in result && result.status === "unknown");
+    assert.ok(result.reason.startsWith("no such failure"), result.reason);
+  }
+  // Assert: before any run, a different reason.
+  const before = await fresh.explain("fdeadbeef");
+  assert.ok("status" in before && before.reason.startsWith("no run yet"), "no run yet");
+  // Assert: a secret passed as the id comes back redacted.
+  const leaked = await ran.explain(secret);
+  assert.ok("reason" in leaked && !leaked.reason.includes(secret) && leaked.reason.includes("[redacted]"), "id scrubbed");
+});
+
+test("testChanges with a tokenBudget gives shorter text with the same FAIL lines", async () => {
+  // Arrange: the first failure compares two long objects.
+  const longValue = "{ " + "key: 'value', ".repeat(20) + "}";
+  const deep = async () => (await replay()).replace("expected +0 to be 180", `expected ${longValue} to deeply equal ${longValue}x`);
+  const run = createOrchestrator({ root, adapters: [vitestAdapter({ spawn: deep })], env });
+
+  // Act
+  const plain = await run.testChanges();
+  const short = await run.testChanges({ tokenBudget: 40 });
+
+  // Assert: shorter, every failure still listed with its id.
+  assert.ok(short.text.length < plain.text.length);
+  const failLines = (text: string) => text.split("\n").filter((line) => line.startsWith("FAIL  "));
+  assert.equal(failLines(short.text).length, failLines(plain.text).length);
+  for (const { id } of short.failures) assert.ok(short.text.includes(`[${id}]`));
+});
+
+test("a failure whose message starts with a frame line keeps that first line, so its id is not hashed from an empty line", async () => {
+  // Arrange: a report whose only failure message begins with an "at ..." line.
+  const report = JSON.parse(await replay());
+  const failing = report.testResults.flatMap((file: { assertionResults: { status: string; failureMessages: string[] }[] }) => file.assertionResults).find((t: { status: string }) => t.status === "failed");
+  failing.failureMessages = ["    at test (/repo/cart.spec.js:1:1)"];
+  const run = createOrchestrator({ root, adapters: [vitestAdapter({ spawn: async () => JSON.stringify(report) })], env });
+
+  // Act
+  const summary = await run.testChanges();
+  const detail = await run.explain(summary.failures.find((f) => f.actual.includes("at test"))?.id ?? "");
+
+  // Assert: the first line survives as the message.
+  assert.ok("message" in detail && detail.message.includes("at test"), "first line kept");
 });
