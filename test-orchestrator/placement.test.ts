@@ -78,7 +78,7 @@ const contextTerms = [
 // Checks the vocabulary file for the test orchestrator section and the eleven names later stories must reuse.
 function checkContextPlacement(context: string) {
   // Act: cut out the section, from its heading to the next `## ` heading.
-  const section = context.split(/^## Test orchestrator\r?$/m)[1]?.split(/^## /m)[0] ?? "";
+  const section = context.split(/^## Test orchestrator$/m)[1]?.split(/^## /m)[0] ?? "";
   const index = context.split(/\r?\n/).find((line) => line.includes("Sections, in order:")) ?? "";
 
   // Assert: the section exists, is in the index, and bolds every term.
