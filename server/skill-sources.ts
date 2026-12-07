@@ -601,14 +601,15 @@ export async function skillPaths(
   }
 }
 
-async function isTracked(cwd: string, path: string) {
+export async function isTracked(cwd: string, path: string) {
   return git(cwd, ["ls-files", "--error-unmatch", "--", path]).then(
     () => true,
     () => false,
   );
 }
 
-async function addGitExcludes(cwd: string, lines: string[]) {
+// `label` heads the comment above the new lines in info/exclude.
+export async function addGitExcludes(cwd: string, lines: string[], label = "Orchestrator skills (copied per story)") {
   const excludePath = resolve(cwd, await git(cwd, ["rev-parse", "--git-path", "info/exclude"]));
   const current = await readFile(excludePath, "utf8").catch(() => "");
   const have = new Set(current.split("\n").map((line) => line.trim()));
@@ -618,7 +619,7 @@ async function addGitExcludes(cwd: string, lines: string[]) {
   }
   await mkdir(dirname(excludePath), { recursive: true });
   const prefix = current.length > 0 && !current.endsWith("\n") ? "\n" : "";
-  await appendFile(excludePath, `${prefix}# Orchestrator skills (copied per story)\n${missing.join("\n")}\n`);
+  await appendFile(excludePath, `${prefix}# ${label}\n${missing.join("\n")}\n`);
 }
 
 function message(error: unknown) {

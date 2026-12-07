@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -134,4 +135,46 @@ test("a restart of a step that already wrote its done marker keeps the marker; a
     });
     assert.equal(readMarker(readFileSync(join(worktree, ".harness", "state.md"), "utf8")).marker, expected, String(attempt));
   }
+});
+
+test("launchStep copies the repo's kit rules into the worktree before the agent is created", async () => {
+  // Arrange: a git worktree whose pipeline.json lists a rule, and a plugin folder holding the kit.
+  const { worktree, storyFile, ctx } = bare();
+  execFileSync("git", ["init", "-q"], { cwd: worktree });
+  mkdirSync(join(worktree, ".orchestrator"), { recursive: true });
+  writeFileSync(join(worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ rules: ["react-patterns"] }));
+  const home = mkdtempSync(join(tmpdir(), "story-steps-home-"));
+  const plugin = join(home, "plugin");
+  mkdirSync(join(plugin, "skills"), { recursive: true });
+  mkdirSync(join(plugin, "rules"), { recursive: true });
+  writeFileSync(join(plugin, "rules", "react-patterns.mdc"), "---\nglobs: []\n---\n# React\n");
+  writeFileSync(join(home, "config.json"), JSON.stringify({ plugins: { orchestrator: { path: plugin } } }));
+  const saved = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  const seen: boolean[] = [];
+  try {
+    // Act
+    await launchStep({
+      api: { config: { get: async () => ({}) } },
+      storyFile,
+      worktree,
+      ctx,
+      step: "plan",
+      round: 1,
+      labels,
+      readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+      readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+      create: async () => {
+        seen.push(existsSync(join(worktree, ".claude", "rules", "orchestrator", "react-patterns.md")));
+        seen.push(existsSync(join(worktree, ".kiro", "steering", "orchestrator", "react-patterns.md")));
+        return { id: "agent-8" };
+      },
+    });
+  } finally {
+    if (saved === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = saved;
+    rmSync(home, { recursive: true, force: true });
+  }
+  // Assert: both copies were on disk when the agent was created.
+  assert.deepEqual(seen, [true, true]);
 });

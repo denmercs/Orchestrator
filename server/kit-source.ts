@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 // The plugin ships its own skills under <plugin>/skills/. The kit source is this folder, exposed
 // to the Story pipeline as a built-in source so our default phase skills (like story-plan) are
@@ -31,4 +31,9 @@ export function kitDir(): string {
     throw new Error(`Kit skills folder missing under ${root}`);
   }
   return found[0];
+}
+
+// The kit's engineering rules sit in rules/, a sibling of skills/ in the same plugin folder.
+export function kitRulesDir(): string {
+  return join(dirname(kitDir()), "rules");
 }

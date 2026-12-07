@@ -24,6 +24,7 @@ import {
 } from "./factory-manager";
 import { briefTag, installBrief } from "./brief-install";
 import { writeFrontmatter } from "./harness-layout";
+import { prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { missingPaths, planPaths } from "./plan-paths";
 import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
@@ -165,6 +166,12 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   if (testing.warning) {
     warnings.push(testing.warning);
     console.warn("orchestrator: skills", ctx.id, testing.warning);
+  }
+  // The kit rules the repo lists in `.orchestrator/pipeline.json`, copied in for every step of the story.
+  const rules = await prepareRules(worktree).catch((error) => ({ written: [], warnings: [`rules: ${reason(error)}`] }));
+  for (const warning of rules.warnings) {
+    warnings.push(warning);
+    console.warn("orchestrator: rules", ctx.id, warning);
   }
   const prompt = stepPrompt(step, ctx, {
     round,

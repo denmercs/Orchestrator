@@ -38,6 +38,9 @@ export const repoPipelineFile = z.object({
   // Merge a story PR once Review has passed and every check on its head is green. Absent or false leaves the
   // merge to you. The initiative loop reads it from the repo's own checkout, so turning it on takes no new story.
   autoMerge: z.boolean().optional(),
+  // Kit rules (the kit's rules/<name>.mdc) the story agents in this repo get, by bare name. The regex is the trust
+  // boundary: it rules out paths and `..`, so a name can only ever pick a file inside the kit's rules folder.
+  rules: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "must be a bare rule name like frontend-engineering")).max(20).optional(),
   // quickpress-rea factory only: consecutive Test-seat failures on the same git HEAD before `run: off` (see mission.md).
   factoryQaFailCap: z.number().int().min(1).max(20).optional(),
   // quickpress-rea factory only: when true, also apply the REA evidence pack gate in this repo.
@@ -49,6 +52,11 @@ export type RepoPipeline = z.infer<typeof repoPipelineFile>;
 // A repo-only setting, like testingSkill: the host has no review mode, so a repo that sets none runs the full one.
 export function reviewModeOf(override: RepoPipeline | null): ReviewMode {
   return override?.reviewMode ?? "full";
+}
+
+// A repo-only setting: a repo that lists no rules gets none copied in, and keeps whatever the host links globally.
+export function rulesOf(override: RepoPipeline | null): string[] {
+  return override?.rules ?? [];
 }
 
 // A repo-only setting: the host never merges for you, so a repo that sets none waits for your merge.
