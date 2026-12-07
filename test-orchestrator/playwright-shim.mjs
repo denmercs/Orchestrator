@@ -25,6 +25,8 @@ export const test = base.extend({
       const { hostname } = new URL(route.request().url());
       return allowHosts.has(hostname) ? route.fallback() : route.abort();
     });
+    // `context.route` does not see WebSockets, so they get their own block.
+    await context.routeWebSocket("**/*", (ws) => (allowHosts.has(new URL(ws.url()).hostname) ? ws.connectToServer() : ws.close()));
     if (dump) await page.coverage.startJSCoverage({ resetOnNavigation: false });
     await use(page);
     if (!dump) return;

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
-import { createOrchestrator } from "./core.ts";
-import { env, orchestrator, replay, root, secret, shopOrchestrator, tempDir } from "./fixtures/replay.ts";
+import { createOrchestrator, defaultAdapters } from "./core.ts";
+import { env, orchestrator, replay, root, secret, shopOrchestrator, shopRoot, tempDir } from "./fixtures/replay.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { RunRequest, RunnerAdapter } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
@@ -690,6 +690,24 @@ test("with a unit and an e2e adapter, each gets only its own layer's filters, an
   // Assert: they go to the unit adapter only.
   assert.deepEqual(explicit.unit.requests.map((r) => r.tests), [["new.spec.js:3"]]);
   assert.equal(explicit.e2e.requests.length, 0);
+
+  // Act: an explicit test in a file the map holds as e2e.
+  const mappedE2e = build();
+  await mappedE2e.with().testChanges({ tests: ["e2e/shop.e2e.js:4"] });
+
+  // Assert: it reaches the e2e adapter only.
+  assert.deepEqual(mappedE2e.e2e.requests.map((r) => r.tests), [["e2e/shop.e2e.js:4"]]);
+  assert.equal(mappedE2e.unit.requests.length, 0);
+});
+
+test("the default adapters are Vitest then Playwright, and both detect a root with both configs", async () => {
+  // Act
+  const adapters = defaultAdapters();
+
+  // Assert: the shop app has a Vitest config and a Playwright config; the Vitest-only app is not an e2e root.
+  assert.deepEqual(adapters.map((a) => [a.name, a.layer]), [["vitest", "unit"], ["playwright", "e2e"]]);
+  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(shopRoot))), [true, true]);
+  assert.equal(await adapters[1].detect(root), false);
 });
 
 // price.js: formatPrice is lines 2-4 of the shop fixture; a -U0 diff against line 3.

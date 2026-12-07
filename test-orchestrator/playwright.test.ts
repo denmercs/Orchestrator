@@ -87,6 +87,16 @@ test("detect is true for a root with a Playwright config and false for a Vitest-
   assert.equal(await adapter.detect(resolve(fixtures, "vitest-app")), false);
 });
 
+test("detect ignores a stray backup of a Playwright config", async () => {
+  // Arrange: only `playwright.config.mjs.bak`, which the spawn would not accept as a config.
+  const root = mkdtempSync(join(tmpdir(), "pw-root-"));
+  writeFileSync(join(root, "playwright.config.mjs.bak"), "export default {};");
+
+  // Act + Assert
+  assert.equal(await playwrightAdapter({ spawn: replayShop }).detect(root), false);
+  rmSync(root, { recursive: true, force: true });
+});
+
 // A throwaway repo root holding just a Playwright config, so the wrapper file can be seen appearing and disappearing.
 const tempRoot = (config: string) => {
   const root = mkdtempSync(join(tmpdir(), "pw-root-"));
@@ -139,9 +149,9 @@ test("the spawn runs Playwright through a wrapper config that pins the environme
 test("the wrapper keeps one Chromium project with the pinned use over its own, and a run without coverage sets no dump", async () => {
   // Arrange: a repo with a Firefox project first, then a project with no browserName; the wrapper is evaluated, not just read.
   const root = tempRoot(
-    `export default { use: { baseURL: "http://x" }, retries: 3, projects: [ { name: "ff", use: { browserName: "firefox" } }, { name: "main", testDir: "e2e", use: { baseURL: "http://y", locale: "de-DE" } } ] };`,
+    `export default { use: { baseURL: "http://x" }, retries: 3, projects: [ { name: "ff", use: { browserName: "firefox" } }, { name: "main", testDir: "e2e", retries: 2, use: { baseURL: "http://y", locale: "de-DE" } } ] };`,
   );
-  let evaluated: { retries: number; projects: { name: string; testDir: string; use: Record<string, unknown> }[] } | undefined;
+  let evaluated: { retries: number; projects: { name: string; testDir: string; retries: number; use: Record<string, unknown> }[] } | undefined;
   let env: RunRequest["env"] = {};
   const spawnProcess = async (args: string[], options: { cwd: string; env: RunRequest["env"] }) => {
     env = options.env;
@@ -154,6 +164,7 @@ test("the wrapper keeps one Chromium project with the pinned use over its own, a
 
   // Assert: only the second project survives; its own fields stay, the pinned ones win, and retries is 0.
   assert.equal(evaluated?.retries, 0);
+  assert.equal(evaluated?.projects[0].retries, 0);
   assert.deepEqual(evaluated?.projects.map((project) => [project.name, project.testDir]), [["main", "e2e"]]);
   assert.deepEqual(evaluated?.projects[0].use, { baseURL: "http://y", locale: "en-US", browserName: "chromium", viewport: { width: 1280, height: 720 }, timezoneId: evaluated?.projects[0].use.timezoneId });
   assert.equal(outcome.coverage, undefined);

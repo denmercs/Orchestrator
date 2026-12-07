@@ -11,6 +11,7 @@ import type { RunInfo } from "./reporter.ts";
 import { scrubber } from "./scrub.ts";
 import { select } from "./select.ts";
 import type { FileChange } from "./select.ts";
+import { playwrightAdapter } from "./playwright.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { FailureDetail, Layer, Orchestrator, RunnerAdapter, Summary, TestChangesRequest, TestCoverage, TestResult } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
@@ -53,8 +54,11 @@ async function changesFromDiff(root: string, diffText: string): Promise<FileChan
   });
 }
 
+// Vitest and Playwright; each one detects its own config, so a repo with only one of them runs only that one.
+export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), playwrightAdapter()];
+
 export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
-  const { root, adapters = [vitestAdapter()], env = process.env } = config;
+  const { root, adapters = defaultAdapters(), env = process.env } = config;
   const dataDir = config.dataDir ?? join(root, ".test-orchestrator");
   const diff = config.diff ?? gitDiff;
   let lastFailures: FailureDetail[] = [];
@@ -88,7 +92,6 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         info = { note: `Ran all tests: ${selection.fullRun}.` };
       } else {
         fullRun = false;
-        // Cycle 2 routes filters per adapter; until then every adapter gets the flattened list.
         tests = selection.filters;
         wholeSpecs = [...tests.unit, ...tests.e2e].filter((f) => !f.includes(":"));
         skipRun = selection.tests.length === 0;

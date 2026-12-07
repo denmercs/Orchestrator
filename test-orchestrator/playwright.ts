@@ -48,7 +48,7 @@ export const wrapperConfig = (repoConfig: string, controls: Controls): string =>
     `  ...rest,`,
     `  retries: 0,`,
     `  use: { ...rest.use, ...pinned },`,
-    `  ...(chosen ? { projects: [{ ...chosen, use: { ...chosen.use, ...pinned } }] } : {}),`,
+    `  ...(chosen ? { projects: [{ ...chosen, retries: 0, use: { ...chosen.use, ...pinned } }] } : {}),`,
     `};`,
   ].join("\n");
 
@@ -125,7 +125,7 @@ export function playwrightAdapter({ spawnProcess = runProcess, spawn = spawnPlay
     layer: "e2e",
     // A playwright config file at the root.
     async detect(root) {
-      return existsSync(root) && readdirSync(root).some((file) => /^playwright\.config\./.test(file));
+      return existsSync(root) && readdirSync(root).some((file) => configPattern.test(file));
     },
     async run(request) {
       try {
