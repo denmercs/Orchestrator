@@ -54,7 +54,7 @@ function createStyles(theme: Theme) {
     draftClose: { width: 24, height: 24, alignItems: "center" as const, justifyContent: "center" as const },
     from: { color: c.foreground, fontSize: 14, fontWeight: "600" as const, flex: 1 },
     time: { color: c.foregroundMuted, fontSize: 12, marginLeft: 8 },
-    where: { color: c.foregroundMuted, fontSize: 12, marginTop: 3, fontFamily: "ui-monospace, Menlo, monospace" },
+    where: { color: c.foregroundMuted, fontSize: 12, marginTop: 3, fontFamily: "monospace" },
     summary: { color: c.foregroundMuted, fontSize: 13, lineHeight: 19, marginTop: 3 },
     summaryUnread: { color: c.foreground },
     dismiss: { position: "absolute" as const, top: 10, right: 4, width: 24, height: 24, alignItems: "center" as const, justifyContent: "center" as const },
