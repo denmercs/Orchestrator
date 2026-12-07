@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { controlsLine, defaultControls } from "./controls.ts";
 import { frameLine, frameworkFrame } from "./frames.ts";
-import type { FailureDetail, FailureSummary, Summary, TestResult } from "./types.ts";
+import type { Controls, FailureDetail, FailureSummary, Summary, TestResult } from "./types.ts";
 
 // "expected <actual> to be|equal|deeply equal <expected>", with any trailing "// Object.is equality" note dropped.
 const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*)?$/;
@@ -72,22 +73,22 @@ const valueCaps = [80, 40, 20, 10];
 
 type TextOptions = { valueCap?: number; failLinesOnly?: boolean };
 
-function textOf(total: number, durationMs: number, failures: FailureSummary[], { valueCap = Infinity, failLinesOnly = false }: TextOptions = {}): string {
+function textOf(total: number, durationMs: number, failures: FailureSummary[], controls: Controls, { valueCap = Infinity, failLinesOnly = false }: TextOptions = {}): string {
   const blocks = failures.map((f) => {
     const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]`;
     return failLinesOnly ? head : `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}`;
   });
-  return [`Ran ${total} tests · ${(durationMs / 1000).toFixed(2)}s`, ...blocks, `Failed: ${failures.length}`].join("\n");
+  return [`Ran ${total} tests · ${(durationMs / 1000).toFixed(2)}s`, controlsLine(controls), ...blocks, `Failed: ${failures.length}`].join("\n");
 }
 
 // The text, shortened step by step until it fits `tokenBudget` (a missing, zero, negative or non-finite budget does nothing).
-function fitText(total: number, durationMs: number, failures: FailureSummary[], tokenBudget?: number): string {
-  const full = textOf(total, durationMs, failures);
+function fitText(total: number, durationMs: number, failures: FailureSummary[], controls: Controls, tokenBudget?: number): string {
+  const full = textOf(total, durationMs, failures, controls);
   if (!tokenBudget || !Number.isFinite(tokenBudget) || tokenBudget <= 0 || tokensOf(full) <= tokenBudget) return full;
   const attempts: TextOptions[] = [...valueCaps.map((valueCap) => ({ valueCap })), { failLinesOnly: true }];
   let text = full;
   for (const attempt of attempts) {
-    text = textOf(total, durationMs, failures, attempt);
+    text = textOf(total, durationMs, failures, controls, attempt);
     if (tokensOf(text) <= tokenBudget) return text;
   }
   // The count covers the Over budget line too (its own digits can change the length, so settle it in a few passes).
@@ -101,9 +102,10 @@ export function buildSummary(
   results: TestResult[],
   scrub: (text: string) => string = (text) => text,
   wallMs?: number,
-  options: { tokenBudget?: number } = {},
+  options: { tokenBudget?: number; controls?: Controls } = {},
 ): Summary {
   const failures = failuresOf(results, scrub).map(({ summary }) => summary);
+  const controls = options.controls ?? defaultControls;
   const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
   const summary: Summary = {
     total: results.length,
@@ -111,11 +113,12 @@ export function buildSummary(
     failed: failures.length,
     durationMs,
     failures,
+    controls,
     text: "",
   };
   // Scrub the fields first, then build and shorten the text from them, so a cut can never leave half a secret behind.
   const scrubbed = scrubStrings(summary, scrub);
-  return { ...scrubbed, text: scrub(fitText(results.length, durationMs, scrubbed.failures, options.tokenBudget)) };
+  return { ...scrubbed, text: scrub(fitText(results.length, durationMs, scrubbed.failures, controls, options.tokenBudget)) };
 }
 
 // Every string the Summary holds, text and fields alike, goes through the scrubber.

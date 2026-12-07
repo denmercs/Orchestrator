@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
 import { env, orchestrator, replay, root, secret } from "./fixtures/replay.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { RunnerAdapter } from "./types.ts";
+import type { RunRequest, RunnerAdapter } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
+import type { VitestProcess } from "./vitest.ts";
 
 test("testChanges on the recorded Vitest run returns one failure per failing test with file, line, name, expected and actual, and no passing test", async () => {
   // Act: run "all unit tests" over the replayed report (3 pass, 3 fail).
@@ -275,6 +276,66 @@ test("an unexpected error from an adapter leaves the core as a scrubbed Orchestr
     assert.ok(!error.message.includes(secret), `${where}: secret leaked`);
     assert.ok(error.message.includes("[redacted]"));
   }
+});
+
+test("the core hands resolved controls to the adapter, a request seed overrides the default, and the Summary records them", async () => {
+  // Arrange: a spy adapter that captures the request it gets and runs nothing.
+  const seen: RunRequest[] = [];
+  const spy: RunnerAdapter = {
+    name: "spy",
+    detect: async () => true,
+    run: async (request) => (seen.push(request), { results: [] }),
+  };
+  const core = createOrchestrator({ root, adapters: [spy], env });
+
+  // Act: one default run, one with a seed.
+  const defaults = await core.testChanges();
+  const seeded = await core.testChanges({ controls: { seed: 42 } });
+
+  // Assert: the adapter sees the resolved controls (the core applies nothing itself).
+  assert.deepEqual(seen[0].controls, { seed: 1, clock: "2026-01-01T00:00:00.000Z", timeZone: "UTC", locale: "en-US" });
+  assert.equal(seen[1].controls.seed, 42);
+  // Assert: the record lists the pinned values, with the Pinned line right after the header.
+  assert.deepEqual(seeded.controls, seen[1].controls);
+  assert.equal(defaults.text.split("\n")[1], "Pinned: seed 1 · clock 2026-01-01T00:00:00.000Z · TZ UTC · locale en-US");
+  assert.equal(seeded.text.split("\n")[1], "Pinned: seed 42 · clock 2026-01-01T00:00:00.000Z · TZ UTC · locale en-US");
+});
+
+test("a bad seed or time zone rejects with OrchestratorConfigError before any adapter runs", async () => {
+  // Arrange: a spy adapter that would record a run.
+  let ran = false;
+  const spy: RunnerAdapter = { name: "spy", detect: async () => true, run: async () => ((ran = true), { results: [] }) };
+  const core = createOrchestrator({ root, adapters: [spy], env });
+
+  // Act + Assert: each bad control is a config error, and nothing ran.
+  await assert.rejects(core.testChanges({ controls: { seed: -1 } }), OrchestratorConfigError);
+  await assert.rejects(core.testChanges({ controls: { timeZone: "Mars/Base" } }), OrchestratorConfigError);
+  assert.equal(ran, false);
+});
+
+test("the vitest adapter spawns Vitest with the setup file, seed, TESTORCH_CONTROLS and TZ", async () => {
+  // Arrange: a spy process that records what would be spawned and writes the recorded report where Vitest would.
+  const spawned: { args: string[]; env: RunRequest["env"]; cwd: string; config: string }[] = [];
+  const spawnProcess: VitestProcess = async (args, { cwd, env }) => {
+    const configFile = args.find((arg) => arg.startsWith("--config="))?.slice("--config=".length) ?? "";
+    spawned.push({ args, env, cwd, config: readFileSync(configFile, "utf8") });
+    writeFileSync(args.find((arg) => arg.startsWith("--outputFile="))?.slice("--outputFile=".length) ?? "", await replay());
+  };
+  const core = createOrchestrator({ root, adapters: [vitestAdapter({ spawnProcess })], env });
+
+  // Act: a run with a seed and a zone.
+  const summary = await core.testChanges({ controls: { seed: 42, timeZone: "Asia/Tokyo" } });
+
+  // Assert: the report the process wrote comes back as the summary.
+  assert.equal(summary.total, 6);
+  // Assert: what was actually spawned carries the controls (the core applied nothing itself).
+  const [{ args, env: childEnv, cwd, config }] = spawned;
+  assert.equal(cwd, root);
+  assert.ok(args.includes("--sequence.seed=42"));
+  assert.match(config, /test-orchestrator\/vitest-setup\.ts/);
+  assert.deepEqual(JSON.parse(childEnv.TESTORCH_CONTROLS ?? ""), summary.controls);
+  assert.equal(childEnv.TZ, "Asia/Tokyo");
+  assert.equal(childEnv.FIXTURE_API_TOKEN, secret);
 });
 
 test("the same failures keep their ids across two fresh orchestrators, and a changed assertion changes only its own id", async () => {
