@@ -931,10 +931,24 @@ export async function leaveReview(
         return { kind: "advanced", slice: id, phase: "test" };
       }
     }
-    // QuickPress REA scouts/audit follow-ups may not go ready: review without a passing evidence pack.
+    // QuickPress REA scouts/audit follow-ups may not close without a passing evidence pack. One that has it is finished:
+    // it closes audit-done (phase done, run off) on the head that was reviewed and proven, and the manager is told the
+    // product slice can start. Other scouts wait on the manager at ready: review.
     if (isReaScout(root, slice)) {
       const packHold = await quickpressReaReviewGate(root, slice, ports);
       if (packHold) return packHold;
+      const head = await worktreeHead(state.worktree);
+      writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), {
+        verdict: "audit-done",
+        reviewed_head: head || null,
+        proven_head: head || sliceFields(root, slice).proven_head || null,
+        qa_verdict_head: null,
+      });
+      retireAgent(root, slice, state.agent);
+      writeSliceState(root, mission, id, { phase: "done", run: false, ready: "ci", seat: null, agent: null, idle_since: null });
+      writeFrontmatter(state.story, { status: "audit-done", step: "rea-scout", agent: null, failing: null });
+      await toHuman(ports)?.(`Slice ${id} passed review: REA scout audit-done at ${head ? short(head) : "an unknown head"}. Start the product slice when ready.`, mission);
+      return { kind: "advanced", slice: id, phase: "done" };
     }
     // The manager hears once: `ready` takes the slice out of the runnable set, so no later pass steers again.
     await toHuman(ports)?.(`Slice ${id} passed review and is ready for you. Nothing was pushed and no PR was opened.`, mission);
