@@ -1,6 +1,6 @@
 // The orchestrator's public shapes: the four calls, what they return, and the runner seam.
 
-export type TestChangesRequest = { tests?: string[]; controls?: Record<string, unknown> };
+export type TestChangesRequest = { tests?: string[]; controls?: Record<string, unknown>; tokenBudget?: number };
 
 export type FailureSummary = {
   id: string;

@@ -2,6 +2,7 @@ import { spawn as spawnProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { frameLine, frameworkFrame } from "./frames.ts";
 import { quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { RunOutcome, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
@@ -18,8 +19,6 @@ type AssertionResult = {
 type VitestReport = { startTime?: number; testResults: { name: string; endTime?: number; assertionResults: AssertionResult[] }[] };
 
 const posix = (path: string) => path.replaceAll("\\", "/");
-// Frames from the framework or the runtime say nothing about the repo's own code.
-const frameworkFrame = /node_modules\/|node:internal|@vitest|vitest\/dist/;
 
 const vitestArgs = (outputFile: string, tests: string[]) =>
   ["vitest", "run", "--reporter=json", `--outputFile=${outputFile}`, "--includeTaskLocation", ...tests];
@@ -51,8 +50,12 @@ function parse(reportText: string, root: string): RunOutcome {
   const durationMs = report.startTime !== undefined && ends.length ? Math.max(0, Math.max(...ends) - report.startTime) : undefined;
   const results = report.testResults.flatMap((file) =>
     file.assertionResults.map((test): TestResult => {
-      const message = test.failureMessages[0];
-      const frames = message?.split("\n").slice(1).map((line) => line.trim()) ?? [];
+      const raw = test.failureMessages[0];
+      const lines = raw?.split("\n");
+      const frames = lines?.slice(1).map((line) => line.trim()) ?? [];
+      // The message is what the assertion said: everything before the first "at ..." frame line, but always its first line.
+      const cut = lines?.findIndex((line) => frameLine.test(line)) ?? -1;
+      const message = lines && (cut < 0 ? raw : lines.slice(0, Math.max(cut, 1)).join("\n"));
       const ownLine = frames.map((frame) => lineIn(posix(frame), posix(file.name))).find(Boolean);
       return {
         file: posix(relative(root, file.name)),

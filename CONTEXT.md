@@ -576,6 +576,8 @@ The agentic test orchestrator is the deterministic module behind one agent call,
 - **Reporter**: the only way text leaves the core, so scrubbing and the token budget live in one place.
 - **Summary**: the compact text `testChanges` returns: counts, root causes and failures with ids, shortened to the token budget without dropping any failure.
 - **Failure detail**: what `explain(failureId)` returns for one failure: the full trace without framework frames.
+- **Failure id**: `f` plus 8 hex characters hashed from a failure's file, name and first assertion line (a repeat in one run gets `-2`, `-3`); it stays the same across runs and shows at the end of each FAIL line.
+- **Token budget**: an optional cap on the summary text, counted as about 4 characters per token; the reporter shortens values, then blocks to FAIL lines, to fit, never drops a failure, and says `Over budget` when it still cannot fit.
 - **Root cause**: one underlying fault that several failures share, as the **Correlator** finds it.
 
 File naming: Node's default `--test` globs also match `test-*.ts`, `*-test.ts`, `*_test.ts` and anything under a `test/` folder. A module file named `test-map.ts` would run as a test, and fixture apps must not contain such names. Name module files by role (`map.ts`, `history.ts`).
