@@ -3119,3 +3119,27 @@ describe("infra retries (infra_retry: on)", () => {
     assert.match(fields(off.stateFile), /attempt: 2/);
   });
 });
+
+test("an Implement step whose session died on a CANCEL is continued, then relaunched without spending an attempt (infra_retry: on)", async () => {
+  const ctx = setup("agent: i-1\nattempt: 4");
+  put(join(ctx.root, ".harness", "factory", "missions", "m1", "mission.md"), "---\nround_cap: 3\ninfra_retry: on\n---\nOutcome: one slice lands.\n");
+  withStory(ctx, "step: implement\nround: 1\nagent: i-1\nstatus: implementing", "implement-running", cycles(false));
+  const T = Date.parse("2026-12-07T12:00:00Z");
+  const CANCEL = "http/2 stream closed with error code CANCEL";
+  const first = fakePaseo({ "i-1": { status: "error", lastError: CANCEL } });
+  const sent: string[] = [];
+  first.paseo.send = async (_id, text) => void sent.push(text);
+  first.paseo.now = () => T;
+  assert.deepEqual(await runFactoryTick(ctx.root, first.paseo), { kind: "alive", slice: "s1", agent: "i-1" });
+  assert.equal(first.created.length, 0);
+  assert.equal(sent.length, 1);
+
+  const second = fakePaseo({ "i-1": { status: "error", lastError: CANCEL } });
+  second.paseo.send = async () => undefined;
+  second.paseo.now = () => T + 2 * 60_000;
+  assert.deepEqual(await runFactoryTick(ctx.root, second.paseo), { kind: "restarted", slice: "s1", agent: "new-1" });
+  assert.deepEqual(second.created[0].labels, sliceLabels("implement", "1"));
+  assert.equal(field(ctx.stateFile, "attempt"), "4");
+  assert.equal(field(ctx.stateFile, "infra_retries"), "2");
+  assert.doesNotMatch(readFileSync(ctx.stateFile, "utf8"), /respawns:/);
+});
