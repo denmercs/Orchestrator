@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
-import { env, orchestrator, replay, root, secret } from "./fixtures/replay.ts";
+import { env, orchestrator, replay, root, secret, tempDir } from "./fixtures/replay.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { RunnerAdapter } from "./types.ts";
+import type { RunRequest, RunnerAdapter } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
 
 test("testChanges on the recorded Vitest run returns one failure per failing test with file, line, name, expected and actual, and no passing test", async () => {
@@ -47,7 +47,7 @@ test("summary.text has a header and one FAIL block per failing test with file:li
   const lines = summary.text.split("\n");
 
   // Assert: header names the test count and a duration in seconds.
-  assert.match(lines[0], /^Ran 6 tests · \d+(\.\d+)?s$/);
+  assert.match(lines[0], /^Ran 6\/6 tests · 0 changed functions · \d+(\.\d+)?s$/);
   // Assert: each failing test gets a FAIL line with where it failed, then what was compared.
   assert.ok(lines.includes("FAIL  cart.spec.js:14 cart applies a ten percent discount"));
   assert.equal(lines[lines.indexOf("FAIL  cart.spec.js:14 cart applies a ten percent discount") + 1], "      expected 180, got +0");
@@ -74,9 +74,10 @@ test("no ANSI code, no passing test name and no framework stack frame anywhere i
 
 test("a coloured failure message that is not a comparison leaves no ANSI code in the Summary", async () => {
   // Arrange: replay the report with the first failure turned into a coloured non-comparison error.
-  const coloured = async () =>
-    (await replay()).replace("expected +0 to be 180 // Object.is equality", String.raw`\u001b[31mcart exploded\u001b[0m`);
-  const run = createOrchestrator({ root, adapters: [vitestAdapter({ spawn: coloured })], env });
+  const coloured = async () => ({
+    report: (await replay()).report.replace("expected +0 to be 180 // Object.is equality", String.raw`\u001b[31mcart exploded\u001b[0m`),
+  });
+  const run = createOrchestrator({ root, dataDir: tempDir(), adapters: [vitestAdapter({ spawn: coloured })], env });
 
   // Act
   const summary = await run.testChanges();
@@ -91,7 +92,7 @@ test("a coloured failure message that is not a comparison leaves no ANSI code in
 test("a secret from the env and the token recorded in a failure message never appear in the Summary, text or fields", async () => {
   // Arrange: the recording leaks `Bearer tok_live_9f3a7c21`; also plant a second env secret in another failure message.
   const planted = "hunter2-planted-value";
-  const leaky = async () => (await replay()).replace("expected 1 to be 2", `expected '${planted}' to be 2`);
+  const leaky = async () => ({ report: (await replay()).report.replace("expected 1 to be 2", `expected '${planted}' to be 2`) });
   const run = createOrchestrator({
     root,
     adapters: [vitestAdapter({ spawn: leaky })],
@@ -117,8 +118,8 @@ test("a secret from the env and the token recorded in a failure message never ap
 test("a Bearer token and a known token shape are redacted even when no env var holds them", async () => {
   // Arrange: no secrets in the env; the recording still carries a Bearer token, and another message gets a GitHub token.
   const ghp = "ghp_" + "a1B2c3D4e5F6g7H8i9J0";
-  const leaky = async () => (await replay()).replace("expected 1 to be 2", `expected '${ghp}' to be 2`);
-  const run = createOrchestrator({ root, adapters: [vitestAdapter({ spawn: leaky })], env: {} });
+  const leaky = async () => ({ report: (await replay()).report.replace("expected 1 to be 2", `expected '${ghp}' to be 2`) });
+  const run = createOrchestrator({ root, dataDir: tempDir(), adapters: [vitestAdapter({ spawn: leaky })], env: {} });
 
   // Act
   const summary = await run.testChanges();
@@ -170,20 +171,20 @@ test("a root that does not exist makes testChanges reject with OrchestratorConfi
   const missing = join(tmpdir(), "testorch-no-such-root", String(Date.now()));
 
   // Act + Assert: a config error, not a raw filesystem error.
-  await assert.rejects(createOrchestrator({ root: missing, env }).testChanges(), OrchestratorConfigError);
+  await assert.rejects(createOrchestrator({ root: missing, dataDir: tempDir(), env }).testChanges(), OrchestratorConfigError);
 });
 
 test("a repo no adapter detects makes testChanges reject with OrchestratorConfigError", async () => {
   await withEmptyRepo(async (dir) => {
     // Arrange: a real directory with no vitest config and no package.json, default adapters.
     // Act + Assert: nothing can run the tests, so say so instead of reporting "0 tests".
-    await assert.rejects(createOrchestrator({ root: dir, env }).testChanges(), OrchestratorConfigError);
+    await assert.rejects(createOrchestrator({ root: dir, dataDir: tempDir(), env }).testChanges(), OrchestratorConfigError);
   });
 });
 
 test("a run whose spawn yields no report makes testChanges reject with OrchestratorConfigError", async () => {
   // Arrange: vitest "ran" but left no report text, or its spawn failed outright.
-  const noReport = async () => "";
+  const noReport = async () => ({ report: "" });
   const cannotSpawn = async () => {
     throw Object.assign(new Error("ENOENT: no such file, open report.json"), { code: "ENOENT" });
   };
@@ -191,7 +192,7 @@ test("a run whose spawn yields no report makes testChanges reject with Orchestra
   for (const spawn of [noReport, cannotSpawn]) {
     // Act + Assert: both are config errors; a run with failures (above) is not.
     await assert.rejects(
-      createOrchestrator({ root, adapters: [vitestAdapter({ spawn })], env }).testChanges(),
+      createOrchestrator({ root, dataDir: tempDir(), adapters: [vitestAdapter({ spawn })], env }).testChanges(),
       OrchestratorConfigError,
     );
   }
@@ -252,15 +253,15 @@ test("the header's duration is the run's wall time from the report, not the sum 
 
   // Assert: 797ms of wall time shows in the field and the header.
   assert.equal(Math.round(summary.durationMs), 797);
-  assert.equal(summary.text.split("\n")[0], "Ran 6 tests · 0.80s");
+  assert.equal(summary.text.split("\n")[0], "Ran 6/6 tests · 0 changed functions · 0.80s");
 });
 
 test("a report without timing falls back to the sum of the tests' durations", async () => {
   // Arrange: drop the run's start time from the recording.
-  const untimed = async () => (await replay()).replace(/"startTime": 1796601062555,/, "");
+  const untimed = async () => ({ report: (await replay()).report.replace(/"startTime": 1796601062555,/, "") });
 
   // Act
-  const summary = await createOrchestrator({ root, adapters: [vitestAdapter({ spawn: untimed })], env }).testChanges();
+  const summary = await createOrchestrator({ root, dataDir: tempDir(), adapters: [vitestAdapter({ spawn: untimed })], env }).testChanges();
 
   // Assert: about 12ms, the per-test sum, not the 797ms wall time.
   assert.ok(summary.durationMs > 0 && summary.durationMs < 100);
@@ -281,11 +282,104 @@ test("an unexpected error from an adapter leaves the core as a scrubbed Orchestr
 
   for (const where of ["detect", "run"] as const) {
     // Act
-    const error = await createOrchestrator({ root, adapters: [leaky(where)], env }).testChanges().catch((e: unknown) => e);
+    const error = await createOrchestrator({ root, dataDir: tempDir(), adapters: [leaky(where)], env }).testChanges().catch((e: unknown) => e);
 
     // Assert: a config error, with the problem named and the secret redacted.
     assert.ok(error instanceof OrchestratorConfigError, `${where}: wrapped`);
     assert.ok(!error.message.includes(secret), `${where}: secret leaked`);
     assert.ok(error.message.includes("[redacted]"));
   }
+});
+
+// A -U0 diff against the fixture's cart.js: applyDiscount is lines 5-7, shippingFee 17-19.
+const diffAt = (hunk: string) => async () => ["diff --git a/cart.js b/cart.js", "--- a/cart.js", "+++ b/cart.js", hunk, ""].join(String.fromCharCode(10));
+const inApplyDiscount = diffAt("@@ -6 +6 @@");
+const inShippingFee = diffAt("@@ -18 +18 @@");
+
+// An orchestrator over the replay that records each request the adapter gets.
+function spied(dataDir: string, diff?: (root: string, base?: string) => Promise<string>) {
+  const requests: RunRequest[] = [];
+  const spawn = async (request: RunRequest) => {
+    requests.push(request);
+    const replayed = await replay(request);
+    if (!request.tests.length) return replayed;
+    // Like Vitest, keep only the tests the file:line filters name.
+    const lines = request.tests.map((t) => Number(t.split(":")[1]));
+    const report = JSON.parse(replayed.report);
+    for (const file of report.testResults) file.assertionResults = file.assertionResults.filter((a: { location: { line: number } }) => lines.includes(a.location.line));
+    return { ...replayed, report: JSON.stringify(report) };
+  };
+  return { requests, run: createOrchestrator({ root, dataDir, diff, adapters: [vitestAdapter({ spawn })], env }) };
+}
+
+test("with no test map the first run runs everything, says so, and saves the map", async () => {
+  const dataDir = tempDir();
+  // Act
+  const summary = await spied(dataDir).run.testChanges();
+
+  // Assert: a full run, announced, with the map written to the data dir.
+  assert.equal(summary.text.split("\n")[1], "No test map yet: ran all tests to build it.");
+  assert.ok(summary.text.startsWith("Ran 6/6 tests"));
+  assert.ok(existsSync(join(dataDir, "test-map.json")));
+});
+
+test("with a map, a diff inside one function runs only the tests that execute it", async () => {
+  // Arrange: build the map, then change only applyDiscount.
+  const dataDir = tempDir();
+  await spied(dataDir).run.testChanges();
+  const second = spied(dataDir, inApplyDiscount);
+
+  // Act
+  const summary = await second.run.testChanges();
+
+  // Assert: the adapter got just that test's file:line, and the header counts 1 of 6 and 1 changed function.
+  assert.deepEqual(second.requests.map((r) => r.tests), [["cart.spec.js:13"]]);
+  assert.ok(summary.text.split("\n")[0].startsWith("Ran 1/6 tests · 1 changed functions · "));
+  assert.ok(!summary.text.includes("No test map yet"));
+});
+
+test("a changed function no test executes prints an UNCOVERED line, runs nothing and does not change the exit status", async () => {
+  // Arrange
+  const dataDir = tempDir();
+  await spied(dataDir).run.testChanges();
+  const second = spied(dataDir, inShippingFee);
+
+  // Act
+  const summary = await second.run.testChanges();
+  const lines = summary.text.split("\n");
+
+  // Assert: the line names the range, nothing ran, and there are no failures.
+  assert.ok(lines.includes("UNCOVERED cart.js:17-19 shippingFee (no test executes this)"));
+  assert.ok(lines[0].startsWith("Ran 0/6 tests · 1 changed functions · "));
+  assert.equal(second.requests.length, 0);
+  assert.equal(summary.failed, 0);
+  assert.equal(lines.at(-1), "Failed: 0");
+});
+
+test("a corrupt map never selects: it runs everything and says why", async () => {
+  // Arrange: a map file that is not JSON, and a diff that would otherwise select one test.
+  const dataDir = tempDir();
+  writeFileSync(join(dataDir, "test-map.json"), "{ not json");
+  const spy = spied(dataDir, inApplyDiscount);
+
+  // Act
+  const summary = await spy.run.testChanges();
+
+  // Assert: all tests ran and the reason is in the text.
+  assert.deepEqual(spy.requests.map((r) => r.tests), [[]]);
+  assert.ok(summary.text.startsWith("Ran 6/6 tests"));
+  assert.ok(summary.text.includes("No test map yet") && summary.text.includes("corrupt"));
+});
+
+test("explicit tests override selection", async () => {
+  // Arrange: a map exists and the diff would select applyDiscount's test.
+  const dataDir = tempDir();
+  await spied(dataDir).run.testChanges();
+  const second = spied(dataDir, inApplyDiscount);
+
+  // Act
+  await second.run.testChanges({ tests: ["cart.spec.js:5"] });
+
+  // Assert
+  assert.deepEqual(second.requests.map((r) => r.tests), [["cart.spec.js:5"]]);
 });

@@ -27,20 +27,20 @@ test("runCli(['test']) prints summary.text and returns 1; a bad command returns 
   for (const result of [bad, none]) {
     assert.equal(result.code, 2);
     assert.match(result.printed, /usage: testorch test/i);
-    assert.ok(!result.printed.includes("Ran 6 tests"));
+    assert.ok(!result.printed.includes("Ran 6/6 tests"));
   }
 });
 
 test("runCli(['test']) returns 0 when no test fails", async () => {
   // Arrange: an orchestrator whose run has no failing test.
-  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], text: "Ran 2 tests · 0.0s" }) };
+  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], mapTotal: 2, changedFunctions: 0, uncovered: [], text: "Ran 2/2 tests · 0 changed functions · 0.0s" }) };
 
   // Act
   const result = await run(["test"], passing);
 
   // Assert: success exits 0 and still prints the summary.
   assert.equal(result.code, 0);
-  assert.equal(result.printed.trimEnd(), "Ran 2 tests · 0.0s");
+  assert.equal(result.printed.trimEnd(), "Ran 2/2 tests · 0 changed functions · 0.0s");
 });
 
 test("an unusable repo makes runCli return 2 with a scrubbed message", async () => {
