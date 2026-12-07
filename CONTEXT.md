@@ -563,6 +563,9 @@ The agentic test orchestrator is the deterministic module behind one agent call,
 
 - **Orchestrator core**: the module with four calls: `testChanges(req) → Summary`, `explain(failureId) → FailureDetail`, `flakeCheck(testId, runs?)` and `coverageFor(file, symbol?)`. Configured by repo root. Test failures are data; it throws only on an unusable repo or runner config.
 - **Runner adapter**: one per test framework (Vitest for the unit layer, Playwright for the e2e layer) behind the runner seam. It detects the framework in a repo and runs the chosen tests, returning results and per-test coverage.
+- **Runner seam**: the `RunnerAdapter` type (`detect(root)`, `run(request)` returning results). The core talks to test frameworks only through it, so a framework is added without touching the core.
+- **CLI adapter**: `runCli(argv, { orchestrator, write })` behind `npm run testorch -- test`. It adds no behaviour: it calls `testChanges`, prints `summary.text`, and exits 0 when all pass, 1 on failures, 2 on a bad command (with usage) or a config error.
+- **Scrubber**: `scrubber(env)` returns the function that redacts secrets (env values under secret-looking names, known token shapes, `Bearer` tokens) with `[redacted]`. The **Reporter** applies it to every string, and the core applies it to config error messages.
 - **Test map**: which tests execute which functions, at function level with line ranges kept. Stored as JSON files, one storage adapter, no seam.
 - **Diff analyzer**: turns a git diff into the functions that changed. Changed functions no test executes are reported as uncovered.
 - **Selector and scheduler**: from the changed functions and the **Test map**, picks the tests to run and sets their order (unit before e2e).

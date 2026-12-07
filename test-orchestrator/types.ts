@@ -1,0 +1,58 @@
+// The orchestrator's public shapes: the four calls, what they return, and the runner seam.
+
+export type TestChangesRequest = { tests?: string[]; controls?: Record<string, unknown> };
+
+export type FailureSummary = {
+  id: string;
+  file: string;
+  line: number;
+  name: string;
+  expected: string;
+  actual: string;
+};
+
+export type FailureDetail = FailureSummary & { message: string; stack: string[] };
+
+export type Summary = {
+  total: number;
+  passed: number;
+  failed: number;
+  durationMs: number;
+  failures: FailureSummary[];
+  text: string;
+};
+
+export type FlakeReport = { status: "unknown"; reason: string };
+export type CoverageInfo = { status: "unknown"; reason: string };
+
+export type TestResult = {
+  file: string;
+  line: number;
+  name: string;
+  status: "passed" | "failed" | "skipped";
+  durationMs: number;
+  message?: string;
+  stack?: string[];
+};
+
+export type RunRequest = { root: string; tests: string[]; env: Record<string, string | undefined> };
+
+export type RunnerAdapter = {
+  name: string;
+  detect(root: string): Promise<boolean>;
+  run(request: RunRequest): Promise<TestResult[]>;
+};
+
+export type Orchestrator = {
+  testChanges(request?: TestChangesRequest): Promise<Summary>;
+  explain(id: string): Promise<FailureDetail | { status: "unknown"; reason: string }>;
+  flakeCheck(id: string): Promise<FlakeReport>;
+  coverageFor(file: string): Promise<CoverageInfo>;
+};
+
+export class OrchestratorConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OrchestratorConfigError";
+  }
+}

@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createOrchestrator } from "./core.ts";
+import { runCli } from "./cli.ts";
+import { env, orchestrator, root, secret } from "./replay.ts";
+
+// Run the CLI with the given args and collect what it printed.
+async function run(argv: string[], run = orchestrator()) {
+  const out: string[] = [];
+  const code = await runCli(argv, { orchestrator: run, write: (text) => out.push(text) });
+  return { code, printed: out.join("") };
+}
+
+test("runCli(['test']) prints summary.text and returns 1; a bad command returns 2 with usage", async () => {
+  // Arrange: the Summary the same replayed run produces (3 failures).
+  const summary = await orchestrator().testChanges();
+
+  // Act
+  const tested = await run(["test"]);
+  const bad = await run(["bogus"]);
+  const none = await run([]);
+
+  // Assert: failures exit 1 and the printed text is exactly summary.text.
+  assert.equal(tested.code, 1);
+  assert.equal(tested.printed.trimEnd(), summary.text);
+  // Assert: a bad command or no command exits 2 and says how to use it, without running tests.
+  for (const result of [bad, none]) {
+    assert.equal(result.code, 2);
+    assert.match(result.printed, /usage: testorch test/i);
+    assert.ok(!result.printed.includes("Ran 6 tests"));
+  }
+});
+
+test("runCli(['test']) returns 0 when no test fails", async () => {
+  // Arrange: an orchestrator whose run has no failing test.
+  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], text: "Ran 2 tests · 0.0s" }) };
+
+  // Act
+  const result = await run(["test"], passing);
+
+  // Assert: success exits 0 and still prints the summary.
+  assert.equal(result.code, 0);
+  assert.equal(result.printed.trimEnd(), "Ran 2 tests · 0.0s");
+});
+
+test("an unusable repo makes runCli return 2 with a scrubbed message", async () => {
+  // Arrange: no adapter detects a runner under a root whose name carries a secret.
+  const bad = createOrchestrator({ root: `${root}/nope-${secret}`, env });
+
+  // Act
+  const result = await run(["test"], bad);
+
+  // Assert: exit 2, the problem is named, and the secret is not echoed.
+  assert.equal(result.code, 2);
+  assert.match(result.printed, /root does not exist/);
+  assert.ok(!result.printed.includes(secret));
+  assert.ok(result.printed.includes("[redacted]"));
+});
