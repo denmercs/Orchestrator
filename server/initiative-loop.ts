@@ -1046,6 +1046,18 @@ export function createInitiativeLoop(
     return true;
   }
 
+  // A story blocked on its PR (a conflict) goes back to pr-open once the PR merged elsewhere or no longer conflicts,
+  // so a branch someone updated or a PR someone merged by hand is picked up without a click. A closed PR stays blocked.
+  async function recheckPrBlock(loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, story: StoryFile) {
+    const { meta } = story;
+    const cwd = meta.worktree && existsSync(meta.worktree) ? meta.worktree : init.root;
+    const pr = await prStatus(cwd, meta.pr || "");
+    if (!pr || pr.state === "closed" || (pr.state !== "merged" && pr.conflicting)) return;
+    writeFrontmatter(story.path, { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null });
+    const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id);
+    if (fresh) await watchPr(loopHost, config, init, phaseDir, fresh);
+  }
+
   // Everything the loop does for one initiative on a tick: PRs, in-flight steps, then free slots.
   async function sweep(loopHost: LoopHost, config: LoopConfig, init: Initiative) {
     // A story a factory slice names belongs to the factory tick: one owner per story.
@@ -1055,7 +1067,9 @@ export function createInitiativeLoop(
         if (owned.has(storyKey(story.path))) continue;
         try {
           if (story.meta.status === "pr-open") await watchPr(loopHost, config, init, phaseDir, story);
-          else if (initiativeLoopState(init.dir) === "on") {
+          else if (story.meta.status === "blocked" && story.meta.block_kind === "pr" && story.meta.pr) {
+            await recheckPrBlock(loopHost, config, init, phaseDir, story);
+          } else if (initiativeLoopState(init.dir) === "on") {
             await reconcile(loopHost, config, init, phaseDir, story, false);
             let fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id);
             if (fresh && (await recoverLimitBlock(loopHost, config, init, fresh))) {

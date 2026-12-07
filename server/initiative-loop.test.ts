@@ -3712,6 +3712,62 @@ for (const autoMerge of [false, true]) {
   });
 }
 
+const conflictBlock = {
+  status: "blocked",
+  step: "pr",
+  agent: null,
+  pr: 45,
+  block_kind: "pr",
+  blocked_from: "pr-open",
+  blocked_reason: "PR #45 conflicts with its base: GitHub can't merge it until the branch is updated.",
+};
+
+test("a story blocked on a PR conflict is recorded merged once someone merges the PR", async (t) => {
+  t.after(() => ghPr(null));
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, conflictBlock);
+  const { api } = fakePaseo([{ id: "a1", labels }]);
+  const initiative = loop();
+  initiative.rememberHost(api);
+
+  ghPr("MERGED", [], "2026-12-07T06:10:00Z");
+  await initiative.tick();
+
+  const meta = storyMeta(story);
+  assert.deepEqual([meta.status, meta.merged_at, meta.block_kind, meta.blocked_reason], ["merged", "2026-12-07T06:10:00Z", undefined, undefined]);
+});
+
+test("a story blocked on a PR conflict goes back to pr-open once the branch no longer conflicts", async (t) => {
+  t.after(() => ghPr(null));
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, conflictBlock);
+  const { api } = fakePaseo([{ id: "a1", labels }]);
+  const initiative = loop();
+  initiative.rememberHost(api);
+
+  ghPr("OPEN", [passedCheck]);
+  await initiative.tick();
+
+  const meta = storyMeta(story);
+  assert.deepEqual([meta.status, meta.block_kind, meta.ci], ["pr-open", undefined, "green"]);
+});
+
+test("a story blocked on a PR stays blocked while the PR still conflicts or was closed", async (t) => {
+  t.after(() => ghPr(null));
+  for (const [state, mergeable] of [["OPEN", "CONFLICTING"], ["CLOSED", "MERGEABLE"]]) {
+    const { story, labels } = fixture("a1");
+    writeFrontmatter(story, conflictBlock);
+    const { api } = fakePaseo([{ id: "a1", labels }]);
+    const initiative = loop();
+    initiative.rememberHost(api);
+
+    ghPr(state, [passedCheck], undefined, "abc", mergeable);
+    await initiative.tick();
+
+    assert.deepEqual([storyMeta(story).status, storyMeta(story).block_kind], ["blocked", "pr"], `${state} ${mergeable}`);
+  }
+});
+
 test("an open PR GitHub is still computing (UNKNOWN) stays pr-open", async (t) => {
   t.after(() => ghPr(null));
   const { story, labels } = fixture("a1");
