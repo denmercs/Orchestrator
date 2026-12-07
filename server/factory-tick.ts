@@ -58,6 +58,7 @@ import { setupGate } from "./factory-preflight";
 import { e2eBusyFor, nightlySuite } from "./factory-e2e";
 import { expandHome } from "./factory-repo";
 import { toHuman } from "./factory-report";
+import { infraHoldGate, infraRetry } from "./factory-infra";
 import { factorySeatBlocked, humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
 import {
   ensureQuickpressWorktreeDeps,
@@ -145,6 +146,7 @@ export type TickPaseo = {
           labels?: Record<string, string>;
           lastUsage?: { totalCostUsd?: number } | null;
           pendingPermissions?: SeatPrompt[] | null;
+          lastError?: string | null;
         };
       } | null>;
       // Answers one of the agent's permission prompts. Absent: the tick answers none and tells the manager instead.
@@ -612,6 +614,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   // its last allowed round (cleared `ready`) stops here instead of starting another.
   const held = await stuckHoldGate(root, slice, ports);
   if (held) return held;
+  const outage = infraHoldGate(root, slice, (ports.now ?? Date.now)());
+  if (outage) return outage;
   if (["design", "build", "test", "review"].includes(slice.state.phase)) {
     // Behavior only a person can perform goes to the human before any agent seat starts.
     const capture = await humanCaptureGate(root, slice, ports);
@@ -633,6 +637,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   const now = ports.now ?? (() => Date.now());
   // Set when the seat below replaces an agent that stopped: the new one is a restart, not a new round.
   let replaced = false;
+  // Set when that agent failed on the provider or network: the new seat is an infra retry, which spends no attempt or restart.
+  let infraStart = false;
   if (state.agent) {
     const session = (await ports.agents.ref(state.agent).refresh())?.agent;
     touchIdleSince(root, slice, now, session);
@@ -655,6 +661,9 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
         const waiting = await nudgeIdleQa(root, slice, ports, state.agent);
         if (waiting) return waiting;
       }
+      const infra = await infraRetry(root, slice, state.agent, session, ports, now());
+      if (infra?.kind === "done") return infra.result;
+      infraStart = infra?.kind === "replace";
       const prior = state.agent;
       retireAgent(root, slice, prior);
       writeSliceState(root, slice.mission, slice.id, { agent: null, seat: null, idle_since: null });
@@ -717,7 +726,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
     const busy = e2eBusyFor(root, slice, ports.e2e);
     if (busy) return { kind: "waiting", slice: slice.id, why: busy };
   }
-  if (replaced) {
+  if (replaced && !infraStart) {
     const stuck = await noteRespawn(root, slice, ports);
     if (stuck) return stuck;
   }
@@ -749,7 +758,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
         },
       });
       // A prompt the old seat waited on went with it.
-      writeSliceState(root, slice.mission, slice.id, { seat, agent: id, attempt: state.attempt + 1, prompt: null, prompt_what: null, prompt_since: null, prompt_steered: null });
+      writeSliceState(root, slice.mission, slice.id, { seat, agent: id, attempt: infraStart ? state.attempt : state.attempt + 1, prompt: null, prompt_what: null, prompt_since: null, prompt_steered: null });
       if (seat === "qa") quickpressNoteQaSpawn(root, slice);
       const seatFile = join(factoryDir(root), "seats", `${seat}.md`);
       if (existsSync(seatFile)) writeFrontmatter(seatFile, { agent: id });

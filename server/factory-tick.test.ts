@@ -61,6 +61,7 @@ type Known = Record<
     labels?: Record<string, string>;
     lastUsage?: { totalCostUsd?: number } | null;
     pendingPermissions?: SeatPrompt[];
+    lastError?: string | null;
   }
 >;
 // `stale` is a per-id queue of reads served before the real one: a snapshot, `null` (an empty answer) or an Error (a read that throws).
@@ -3009,4 +3010,112 @@ test("a held dependency is the manager's alone: Sulti hears nothing", async () =
   await runFactoryTick(root, paseo);
   assert.deepEqual(steers, ["Slice s1 can't start: unknown dependency ghost."]);
   assert.deepEqual(reports, []);
+});
+
+describe("infra retries (infra_retry: on)", () => {
+  const CANCEL = "http/2 stream closed with error code CANCEL";
+  const T = Date.parse("2026-12-07T12:00:00Z");
+  const optIn = (root: string, extra = "") =>
+    put(join(root, ".harness", "factory", "missions", "m1", "mission.md"), `---\nround_cap: 3\ninfra_retry: on\n${extra}---\nOutcome: one slice lands.\n`);
+  const withSend = (paseo: TickPaseo, at = T, fail = false) => {
+    const sent: { id: string; text: string }[] = [];
+    paseo.send = async (id, text) => {
+      if (fail) throw new Error("closed");
+      sent.push({ id, text });
+    };
+    paseo.now = () => at;
+    return sent;
+  };
+  const fields = (file: string) => readFileSync(file, "utf8");
+
+  test("a seat that died on a CANCEL is sent continue, with no new seat, attempt or restart", async () => {
+    const { root, stateFile } = setup("agent: dead-1\nattempt: 3");
+    optIn(root);
+    const { paseo, created } = fakePaseo({ "dead-1": { status: "error", lastError: CANCEL } });
+    const sent = withSend(paseo);
+    assert.deepEqual(await runFactoryTick(root, paseo), { kind: "alive", slice: "s1", agent: "dead-1" });
+    assert.equal(created.length, 0);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /Continue from \.harness\/state\.md/);
+    const state = fields(stateFile);
+    assert.match(state, /attempt: 3/);
+    assert.match(state, /infra_retries: 1/);
+    assert.match(state, /infra_sent: dead-1/);
+    assert.match(state, /infra_last: http\/2 stream closed/);
+    assert.doesNotMatch(state, /respawns:/);
+  });
+
+  test("a seat still errored after its continue is replaced past the backoff, spending no attempt or restart", async () => {
+    const { root, stateFile } = setup("agent: dead-1\nattempt: 3\ninfra_key: build:0\ninfra_retries: 1\ninfra_sent: dead-1\ninfra_retry_after: 2026-12-07T12:01:00.000Z");
+    optIn(root);
+    const early = fakePaseo({ "dead-1": { status: "error", lastError: CANCEL } });
+    withSend(early.paseo, T);
+    const waiting = await runFactoryTick(root, early.paseo);
+    assert.equal(waiting.kind, "waiting");
+    assert.equal(early.created.length, 0);
+
+    const { paseo, created } = fakePaseo({ "dead-1": { status: "error", lastError: CANCEL } });
+    const sent = withSend(paseo, T + 61_000);
+    assert.deepEqual(await runFactoryTick(root, paseo), { kind: "restarted", slice: "s1", agent: "new-1" });
+    assert.equal(sent.length, 0);
+    assert.equal(created.length, 1);
+    const state = fields(stateFile);
+    assert.match(state, /attempt: 3/);
+    assert.match(state, /infra_retries: 2/);
+    assert.doesNotMatch(state, /respawns:/);
+  });
+
+  test("a continue that won't send starts a new seat at once, as an infra retry", async () => {
+    const { root, stateFile } = setup("agent: dead-1\nattempt: 2");
+    optIn(root);
+    const { paseo, created } = fakePaseo({ "dead-1": { status: "error", lastError: "API Error: 529 overloaded" } });
+    withSend(paseo, T, true);
+    assert.deepEqual(await runFactoryTick(root, paseo), { kind: "restarted", slice: "s1", agent: "new-1" });
+    assert.equal(created.length, 1);
+    assert.match(fields(stateFile), /attempt: 2/);
+  });
+
+  test("over the infra cap the slice holds as an outage, not stuck, and is released after the wait", async () => {
+    const { root, stateFile } = setup("agent: dead-1\nattempt: 2\ninfra_key: build:0\ninfra_retries: 2\ninfra_sent: dead-1");
+    optIn(root, "infra_retry_cap: 2\n");
+    const lines: string[] = [];
+    const { paseo, created } = fakePaseo({ "dead-1": { status: "error", lastError: "503 Service Unavailable" } });
+    withSend(paseo);
+    paseo.steer = async (line) => void lines.push(line);
+    const held = await runFactoryTick(root, paseo);
+    assert.equal(held.kind, "waiting");
+    assert.equal(created.length, 0);
+    assert.match(fields(stateFile), /hold: infra/);
+    assert.doesNotMatch(fields(stateFile), /hold: stuck/);
+    assert.match(lines.join("\n"), /provider outage, not a stuck slice/);
+
+    const still = fakePaseo({ "dead-1": { status: "error", lastError: "503" } });
+    withSend(still.paseo, T + 10 * 60_000);
+    assert.match(String((await runFactoryTick(root, still.paseo) as { why?: string }).why), /provider outage/);
+
+    const later = fakePaseo({ "dead-1": { status: "error", lastError: "503" } });
+    withSend(later.paseo, T + 31 * 60_000);
+    assert.deepEqual(await runFactoryTick(root, later.paseo), { kind: "alive", slice: "s1", agent: "dead-1" });
+    const state = fields(stateFile);
+    assert.doesNotMatch(state, /hold: infra/);
+    assert.match(state, /infra_retries: 1/);
+  });
+
+  test("a real failure, or a mission that hasn't opted in, restarts the seat as before", async () => {
+    const real = setup("agent: dead-1\nattempt: 1");
+    optIn(real.root);
+    const a = fakePaseo({ "dead-1": { status: "error", lastError: "TypeError: x is not a function" } });
+    const sentA = withSend(a.paseo);
+    assert.deepEqual(await runFactoryTick(real.root, a.paseo), { kind: "restarted", slice: "s1", agent: "new-1" });
+    assert.equal(sentA.length, 0);
+    assert.match(fields(real.stateFile), /attempt: 2/);
+    assert.match(fields(real.stateFile), /respawns: 1/);
+
+    const off = setup("agent: dead-1\nattempt: 1");
+    const b = fakePaseo({ "dead-1": { status: "error", lastError: CANCEL } });
+    const sentB = withSend(b.paseo);
+    assert.deepEqual(await runFactoryTick(off.root, b.paseo), { kind: "restarted", slice: "s1", agent: "new-1" });
+    assert.equal(sentB.length, 0);
+    assert.match(fields(off.stateFile), /attempt: 2/);
+  });
 });
