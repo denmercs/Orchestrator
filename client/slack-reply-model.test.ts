@@ -6,6 +6,7 @@ import {
   clearStaleCopied,
   closeDraft,
   copyDraft,
+  draftKeyForRow,
   draftPlacement,
   COPIED_MS,
   editDraft,
@@ -15,6 +16,7 @@ import {
   REPLY_FOOTER,
   replaceDraft,
   replyContext,
+  trayEntries,
   type ReplyDraft,
   type ReplyEffects,
   type ReplyStore,
@@ -41,7 +43,7 @@ function fakes(over: Partial<ReplyEffects> = {}) {
     copy: async (...args) => {
       calls.push({ name: "copy", args });
     },
-    open: (...args) => {
+    open: async (...args) => {
       calls.push({ name: "open", args });
     },
     ...over,
@@ -167,6 +169,21 @@ test("a DM draft follows its conversation when a newer message gives the row a n
   assert.equal(moved.summary, "Ana wrote again");
 });
 
+test("a DM draft follows only forward: an older DM in the channel is not followed", () => {
+  const onFive = (text: string) => typed(text, { kind: "dm", ts: "5.0" });
+  const older = item({ kind: "dm", ts: "3.0", summary: "older" });
+  assert.equal(pruneDraft(onFive(""), [older]), null, "empty draft closes");
+  const kept = pruneDraft(onFive("half written"), [older])!;
+  assert.equal(kept.detached, true, "draft with text detaches");
+  assert.equal(kept.rowKey, "C1:5.0");
+  assert.equal(kept.rowTs, "5.0");
+  const newer = item({ kind: "dm", ts: "7.0", summary: "newer" });
+  const moved = pruneDraft(onFive("half written"), [older, newer])!;
+  assert.equal(moved.rowKey, "C1:7.0");
+  assert.equal(moved.rowTs, "7.0", "the next follow compares against the new row");
+  assert.equal(pruneDraft(moved, [older])!.detached, true, "and never steps back to the older DM");
+});
+
 test("a thread or mention draft does not follow a new message: nothing identifies the thread", () => {
   for (const kind of ["thread", "mention"] as const) {
     const draft = typed("half written", { kind });
@@ -187,10 +204,92 @@ test("draftPlacement: under its row, above for a detached draft, above for a fil
   assert.deepEqual(draftPlacement({ ...draft, detached: true }, []), { where: "above", note: "No longer in your Slack list" });
 });
 
+test("draftKeyForRow gives the draft's key for its own row, null for another row or no draft", () => {
+  const draft = typed("hello");
+  assert.equal(draftKeyForRow(draft, "C1:1.0"), draft.key);
+  assert.equal(draftKeyForRow(draft, "C1:2.0"), null);
+  assert.equal(draftKeyForRow(null, "C1:1.0"), null);
+});
+
+test("a draft that followed to another row after the key was captured still matches by key", () => {
+  const draft = typed("hello", { kind: "dm" });
+  const captured = draftKeyForRow(draft, "C1:1.0")!;
+  const moved = pruneDraft(draft, [item({ kind: "dm", ts: "5.0" })])!;
+  assert.equal(moved.rowKey, "C1:5.0");
+  assert.equal(moved.key, captured);
+});
+
+const entryKeys = (entries: ReturnType<typeof trayEntries>) => entries.map((entry) => entry.key);
+
+test("trayEntries: one flat list, the draft right after its row", () => {
+  const a = item({ ts: "1.0" });
+  const b = item({ ts: "2.0" });
+  const r = item({ ts: "3.0", needsReply: false });
+  const sections = { needsReply: [a, b], recent: [r] };
+  const draft = typed("hi", { ts: "2.0" });
+  const rows = [a, b, r];
+  const entries = trayEntries(sections, draft, draftPlacement(draft, rows));
+  assert.deepEqual(entryKeys(entries), ["title:needs", "C1:1.0", "C1:2.0", `draft:${draft.key}`, "title:recent", "C1:3.0"]);
+  assert.deepEqual(entryKeys(trayEntries(sections, null, draftPlacement(null, rows))), ["title:needs", "C1:1.0", "C1:2.0", "title:recent", "C1:3.0"]);
+});
+
+test("trayEntries: a draft whose row is hidden or detached goes first, with its note", () => {
+  const a = item({ ts: "1.0" });
+  const sections = { needsReply: [a], recent: [] };
+  const hidden = typed("hi", { ts: "9.0" });
+  const above = trayEntries(sections, hidden, draftPlacement(hidden, [a]));
+  assert.deepEqual(entryKeys(above), [`draft:${hidden.key}`, "title:needs", "C1:1.0"]);
+  assert.equal(above[0].kind === "draft" && above[0].note, "Hidden by your filter");
+  const detached = { ...typed("hi", { ts: "1.0" }), detached: true };
+  assert.deepEqual(entryKeys(trayEntries(sections, detached, draftPlacement(detached, [a]))), [`draft:${detached.key}`, "title:needs", "C1:1.0"]);
+});
+
+test("trayEntries: the draft entry key is the same in every placement, and every key is unique", () => {
+  const a = item({ ts: "1.0", kind: "dm" });
+  const b = item({ ts: "2.0", kind: "dm", needsReply: false });
+  const sections = { needsReply: [a], recent: [b] };
+  const draft = typed("hi", { ts: "1.0", kind: "dm" });
+  const under = trayEntries(sections, draft, draftPlacement(draft, [a, b]));
+  const followed = { ...draft, rowKey: "C1:2.0", rowTs: "2.0" };
+  const underOther = trayEntries(sections, followed, draftPlacement(followed, [a, b]));
+  const above = trayEntries({ needsReply: [], recent: [] }, draft, draftPlacement(draft, []));
+  for (const entries of [under, underOther, above]) {
+    assert.equal(entries.filter((entry) => entry.key === `draft:${draft.key}`).length, 1);
+    assert.equal(new Set(entryKeys(entries)).size, entries.length);
+  }
+  assert.deepEqual(entryKeys(underOther), ["title:needs", "C1:1.0", "title:recent", "C1:2.0", `draft:${draft.key}`]);
+});
+
+test("trayEntries: no rows and no draft is an empty list", () => {
+  assert.deepEqual(trayEntries({ needsReply: [], recent: [] }, null, { where: "none", note: null }), []);
+});
+
+test("draftPlacement: a focused draft that is above stays above when its row comes back, then moves once focus is lost", () => {
+  const draft = typed("hello");
+  const rowBack = [item()];
+  assert.deepEqual(draftPlacement(draft, rowBack, { focused: true, previous: "above" }), { where: "above", note: null });
+  assert.deepEqual(draftPlacement(draft, rowBack, { focused: false, previous: "above" }), { where: "row", note: null });
+  assert.deepEqual(draftPlacement({ ...draft, detached: true }, rowBack, { focused: true, previous: "above" }).where, "above");
+});
+
+test("draftPlacement: focus changes nothing when the draft was not above, or when it is still above anyway", () => {
+  const draft = typed("hello");
+  assert.deepEqual(draftPlacement(draft, [item()], { focused: true, previous: "row" }), { where: "row", note: null });
+  assert.deepEqual(draftPlacement(draft, [item()], { focused: true, previous: "none" }), { where: "row", note: null });
+  assert.deepEqual(draftPlacement(draft, [], { focused: true, previous: "above" }), { where: "above", note: "Hidden by your filter" });
+  assert.deepEqual(draftPlacement({ ...draft, detached: true }, [], { focused: true, previous: "above" }), { where: "above", note: "No longer in your Slack list" });
+  assert.deepEqual(draftPlacement(null, [item()], { focused: true, previous: "above" }), { where: "none", note: null });
+});
+
 test("the dismiss closes the draft only after tray.dismiss reports success", () => {
   const tray = readFileSync(new URL("./slack-tray.tsx", import.meta.url), "utf8");
   assert.ok(tray.includes("await tray.dismiss(key)"));
-  assert.ok(tray.indexOf("await tray.dismiss(key)") < tray.indexOf("reply.closeIfKey(key)"));
+  assert.ok(tray.includes("draftKeyForRow("));
+  assert.ok(tray.indexOf("draftKeyForRow(") < tray.indexOf("await tray.dismiss(key)"), "the draft key is captured before the await");
+  assert.ok(tray.indexOf("await tray.dismiss(key)") < tray.indexOf("reply.closeIfDraft("));
+  const reply = readFileSync(new URL("./use-slack-reply.ts", import.meta.url), "utf8");
+  assert.ok(!reply.includes("closeIfKey"));
+  assert.ok(/store\.get\(\)\?\.key === draftKey/.test(reply));
   assert.ok(tray.includes("Hidden by your filter") === false, "the note text lives in the model");
   const hook = readFileSync(new URL("./use-slack-tray.ts", import.meta.url), "utf8");
   assert.ok(/dismiss = useCallback\(\(key: string\) => load/.test(hook));
@@ -257,7 +356,7 @@ test("openDraftInSlack copies first and opens the permalink only after copy reso
       await held.promise;
       order.push("copy-done");
     },
-    open: (url) => {
+    open: async (url) => {
       order.push(`open ${url}`);
     },
   });
@@ -369,7 +468,7 @@ test("openDraftInSlack opens nothing when the draft was closed or replaced durin
   for (const change of [(store: ReturnType<typeof storeOf>) => store.set(null), (store: ReturnType<typeof storeOf>) => store.set(replaceDraft(store.current, item({ ts: "2.0" })))]) {
     const held = deferred<void>();
     const opened: string[] = [];
-    const { effects } = fakes({ copy: () => held.promise, open: (url) => void opened.push(url) });
+    const { effects } = fakes({ copy: () => held.promise, open: async (url) => void opened.push(url) });
     const store = storeOf(typed("hello"));
     const run = openDraftInSlack(store, effects);
     change(store);
@@ -378,6 +477,52 @@ test("openDraftInSlack opens nothing when the draft was closed or replaced durin
     assert.deepEqual(opened, []);
     assert.equal(store.current?.copied ?? false, false);
   }
+});
+
+test("openDraftInSlack opens the permalink the draft has after the copy, when a DM follow changed it", async () => {
+  const held = deferred<void>();
+  const opened: string[] = [];
+  const { effects } = fakes({ copy: () => held.promise, open: async (url) => void opened.push(url) });
+  const store = storeOf(typed("hello", { kind: "dm", permalink: "https://slack.example/old" }));
+  const run = openDraftInSlack(store, effects);
+  store.set({ ...store.current!, rowKey: "C1:5.0", rowTs: "5.0", permalink: "https://slack.example/new" });
+  held.resolve();
+  assert.equal(await run, "opened");
+  assert.deepEqual(opened, ["https://slack.example/new"]);
+  assert.equal(store.current?.copied, true);
+});
+
+test("a permalink that turns non-https during the copy opens nothing and says bad-link-after-copy, because the text is on the clipboard", async () => {
+  for (const permalink of ["http://slack.example/p1", undefined]) {
+    const held = deferred<void>();
+    const { calls, effects } = fakes({ copy: () => held.promise });
+    const store = storeOf(typed("hello"));
+    const run = openDraftInSlack(store, effects);
+    store.set({ ...store.current!, permalink });
+    held.resolve();
+    assert.equal(await run, "bad-link-after-copy", String(permalink));
+    assert.equal(calls.filter((call) => call.name === "open").length, 0);
+    assert.equal(store.current?.copied, false);
+  }
+});
+
+test("a rejected open returns open-failed and Copied is not set", async () => {
+  const { effects } = fakes({ open: async () => Promise.reject(new Error("no browser")) });
+  const store = storeOf(typed("hello"));
+  assert.equal(await openDraftInSlack(store, effects), "open-failed");
+  assert.equal(store.current?.copied, false);
+});
+
+test("Copied is set only after open resolves", async () => {
+  const held = deferred<void>();
+  const { effects } = fakes({ open: () => held.promise });
+  const store = storeOf(typed("hello"));
+  const run = openDraftInSlack(store, effects);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(store.current?.copied, false, "open still pending");
+  held.resolve();
+  assert.equal(await run, "opened");
+  assert.equal(store.current?.copied, true);
 });
 
 // --- Footer and guards ---
@@ -426,13 +571,27 @@ test("the hook toasts a stale copy or open, and the tray disables Copy and Open 
   const hook = readFileSync(new URL("./use-slack-reply.ts", import.meta.url), "utf8");
   assert.ok(hook.includes("Draft changed while copying. The earlier text is on your clipboard."));
   assert.ok(hook.includes("Draft changed. Nothing was opened."));
+  assert.ok(hook.includes("Copied. That link is not a Slack https link, so nothing was opened."));
+  assert.ok(hook.includes("Nothing was copied or opened."), "the before-copy bad link keeps its text");
   const tray = readFileSync(new URL("./slack-tray.tsx", import.meta.url), "utf8");
   assert.ok(tray.includes(`current.rephrase.kind === "busy"`));
   assert.equal(tray.match(/\|\| rephrasing\}/g)?.length, 2);
 });
 
+test("the hook awaits openExternalUrl and toasts an open failure; the row press catches a rejected open", () => {
+  const hook = readFileSync(new URL("./use-slack-reply.ts", import.meta.url), "utf8");
+  assert.ok(hook.includes("open: openExternalUrl"));
+  assert.ok(!hook.includes("void openExternalUrl"));
+  assert.ok(hook.includes('Could not open Slack. Your reply is on your clipboard.'));
+  const tray = readFileSync(new URL("./slack-tray.tsx", import.meta.url), "utf8");
+  assert.ok(tray.includes('"Could not open Slack."'));
+  assert.ok(!tray.includes("void openExternalUrl"));
+  assert.ok(tray.includes('"Could not dismiss. Try again."'));
+});
+
 test("the tray shows a detached draft above the sections with a muted note", () => {
   const tray = readFileSync(new URL("./slack-tray.tsx", import.meta.url), "utf8");
-  assert.ok(tray.includes("placement.note"));
+  assert.ok(tray.includes("entry.note"));
   assert.ok(tray.includes("draftPlacement("));
+  assert.ok(tray.includes("trayEntries("));
 });

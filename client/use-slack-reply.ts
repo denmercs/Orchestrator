@@ -55,7 +55,7 @@ export function useSlackReply(items: readonly SlackItem[]) {
     }),
     [put, current, cancel],
   );
-  const effects = useMemo<ReplyEffects>(() => ({ copy: copyText, open: (url) => void openExternalUrl(url) }), []);
+  const effects = useMemo<ReplyEffects>(() => ({ copy: copyText, open: openExternalUrl }), []);
 
   useEffect(() => {
     mounted.current = true;
@@ -95,10 +95,10 @@ export function useSlackReply(items: readonly SlackItem[]) {
     if (now) store.set(closeDraft(now));
   }, [store]);
 
-  // `key` is a row key; the draft sits under that row.
-  const closeIfKey = useCallback(
-    (key: string) => {
-      if (store.get()?.rowKey === key) close();
+  // `draftKey` is a draft's identity, not a row key: the draft may have followed to another row since the caller read it.
+  const closeIfDraft = useCallback(
+    (draftKey: string) => {
+      if (store.get()?.key === draftKey) close();
     },
     [store, close],
   );
@@ -142,10 +142,12 @@ export function useSlackReply(items: readonly SlackItem[]) {
     if (result === "opened" && key) flashCopied(key);
     else if (result === "stale") toast.error("Draft changed. Nothing was opened.");
     else if (result === "copy-failed") toast.error("Could not copy. Nothing was opened.");
+    else if (result === "open-failed") toast.error("Could not open Slack. Your reply is on your clipboard.");
+    else if (result === "bad-link-after-copy") toast.error("Copied. That link is not a Slack https link, so nothing was opened.");
     else if (result === "bad-link") toast.error("That link is not a Slack https link. Nothing was copied or opened.");
   }, [store, effects, flashCopied, toast]);
 
-  return { draft, open, close, closeIfKey, setText, rephrase, copy, openInSlack };
+  return { draft, open, close, closeIfDraft, setText, rephrase, copy, openInSlack };
 }
 
 export type SlackReplyState = ReturnType<typeof useSlackReply>;

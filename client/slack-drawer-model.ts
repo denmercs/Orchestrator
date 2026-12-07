@@ -10,20 +10,49 @@ export function ago(ts: string, now: number = Date.now()): string {
   return `${Math.floor(seconds / 86_400)}d`;
 }
 
-export function statusLine(digest: Digest, now: number = Date.now()): string {
-  const checked = digest.fetchedAt
-    ? `Checked ${ago(String(Date.parse(digest.fetchedAt) / 1000), now)} ago`.replace("now ago", "just now")
-    : "Not checked yet";
+/** How long ago the last check finished, as a sentence. */
+function checkedText(digest: Digest, now: number): string {
+  return digest.fetchedAt ? `Checked ${ago(String(Date.parse(digest.fetchedAt) / 1000), now)} ago`.replace("now ago", "just now") : "Not checked yet";
+}
+
+/**
+ * The workspace name: the subdomain of the first https permalink on `<name>.slack.com`, else null. Nothing new comes from the server,
+ * so a workspace on a custom domain has no name. `app` is Slack's web client, not a workspace.
+ */
+export function workspaceName(items: readonly SlackItem[]): string | null {
+  for (const item of items) {
+    if (!item.permalink || !isHttps(item.permalink)) continue;
+    const host = new URL(item.permalink).hostname;
+    const name = host.endsWith(".slack.com") ? host.slice(0, -".slack.com".length) : "";
+    if (name && name !== "app" && !name.includes(".")) return name;
+  }
+  return null;
+}
+
+/**
+ * The line under "Slack". A failed poll (`unreachable`) is an error even after a digest loaded, so it never reads Connected;
+ * a refresh in flight reads Checking…. The last-check age lives in refreshLabel.
+ */
+export function headerSubtitle(digest: Digest | null, unreachable: boolean, workspace: string | null, refreshing: boolean = false): { text: string; isError: boolean } {
+  if (refreshing) return { text: "Checking…", isError: false };
+  if (unreachable) return { text: "Could not reach Orchestrator", isError: true };
+  if (!digest) return { text: "Loading…", isError: false };
   switch (digest.status) {
     case "running":
-      return "Checking Slack…";
+      return { text: "Checking Slack…", isError: false };
     case "error":
-      return `Last check failed: ${digest.error ?? "unknown error"}`;
+      return { text: `Last check failed: ${digest.error ?? "unknown error"}`, isError: true };
     case "paused":
-      return `Paused outside work hours. ${checked}`;
+      return { text: "Paused outside work hours", isError: false };
     default:
-      return checked;
+      if (!digest.fetchedAt) return { text: "Not checked yet", isError: false };
+      return { text: workspace ? `Connected · ${workspace}` : "Connected", isError: false };
   }
+}
+
+/** The Refresh button's accessibility label: the action, then how old the last check is. */
+export function refreshLabel(digest: Digest | null, now: number = Date.now()): string {
+  return digest ? `Check Slack now. ${checkedText(digest, now)}.` : "Check Slack now";
 }
 
 // Same key as `itemKey` in shared/slack-drawer.ts, inlined so this pure model needs no runtime import of the plugin package.
@@ -63,6 +92,11 @@ export function rowText(item: SlackItem): string {
 export function repliesLabel(item: SlackItem): string | null {
   if (!item.replies) return null;
   return item.replies === 1 ? "1 reply" : `${item.replies} replies`;
+}
+
+/** The row's reply count, and its colour: blue in Needs your reply, muted in Recent. */
+export function rowMeta(item: SlackItem, needsReply: boolean): { replies: string | null; tone: "blue" | "muted" } {
+  return { replies: repliesLabel(item), tone: needsReply ? "blue" : "muted" };
 }
 
 /** Keeps items matching the chip's kinds and a case-insensitive search over sender, channel and text. */
@@ -106,4 +140,29 @@ export function isHttps(link: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Slack blue for the unread dot, on both themes. The theme's accent is green, so it cannot stand in. */
+export const SLACK_BLUE = "#6EA8FE";
+const COUNT_BLUE_DARK = "#9CC3FF";
+/** 4.81:1 on #FFFFFF (WCAG), for the reply count on a light surface. */
+const COUNT_BLUE_LIGHT = "#2F6FD6";
+
+/** True when a #rgb, #rrggbb or #rrggbbaa colour has a relative luminance below 0.5. Anything that is not such a hex counts as dark. */
+export function isDarkSurface(hex: string): boolean {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(hex);
+  if (!match) return true;
+  const digits = match[1].length === 3 ? [...match[1]].map((d) => d + d).join("") : match[1];
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5;
+}
+
+/** The reply count's blue in Needs your reply: light on a dark surface, darker on a light one. The plugin theme has no appearance field, so surface0 stands in. */
+export function countBlue(surface0: string): string {
+  return isDarkSurface(surface0) ? COUNT_BLUE_DARK : COUNT_BLUE_LIGHT;
+}
+
+/** The accessibility label of a row's link. Unread rows say so first. */
+export function rowLinkLabel(item: SlackItem, unread: boolean): string {
+  return `${unread ? "Unread. " : ""}Open in Slack: ${item.from}, ${whereLine(item)}. ${rowText(item)}`;
 }

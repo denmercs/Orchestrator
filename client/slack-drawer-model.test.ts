@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SlackItem } from "../shared/slack-drawer";
-import { CHIPS, ago, rowText, repliesLabel, splitSections, AVATAR_COLORS, avatarColor, filterItems, initials, isHttps, markSeen, statusLine, unreadCount, whereLine } from "./slack-drawer-model";
+import { CHIPS, ago, rowText, repliesLabel, splitSections, AVATAR_COLORS, avatarColor, filterItems, initials, isHttps, markSeen, headerSubtitle, refreshLabel, rowMeta, isDarkSurface, countBlue, SLACK_BLUE, rowLinkLabel, unreadCount, whereLine, workspaceName } from "./slack-drawer-model";
 
 const item = (kind: SlackItem["kind"]): SlackItem => ({ kind, channelId: "C", channel: "c", from: "A", summary: "s", ts: "1.0", needsReply: true });
 
@@ -11,12 +11,70 @@ test("ago gives short relative times", () => {
   assert.equal(ago("1000", (1000 + 3 * 86_400) * 1000), "3d");
 });
 
-test("statusLine explains errors, running and pauses", () => {
-  const base = { items: [], fetchedAt: null, error: null, costUsd: null };
-  assert.match(statusLine({ ...base, status: "error", error: "boom" }), /boom/);
-  assert.equal(statusLine({ ...base, status: "running" }), "Checking Slack…");
-  assert.match(statusLine({ ...base, status: "paused" }), /work hours/);
-  assert.equal(statusLine({ ...base, status: "idle" }), "Not checked yet");
+const base = { items: [], fetchedAt: null, error: null, costUsd: null };
+const withLink = (permalink: string | undefined, over: Partial<SlackItem> = {}): SlackItem => ({ ...item("dm"), permalink, ...over });
+
+test("workspaceName is the subdomain of the first https slack.com permalink", () => {
+  assert.equal(workspaceName([withLink("https://acme.slack.com/archives/C1/p1")]), "acme");
+  assert.equal(workspaceName([withLink(undefined), withLink("https://other.example/x"), withLink("https://acme.slack.com/a"), withLink("https://beta.slack.com/a")]), "acme", "first match wins");
+});
+
+test("workspaceName is null for no items, non-slack hosts, non-https links, bare slack.com, nested hosts and app.slack.com", () => {
+  for (const link of ["http://acme.slack.com/a", "https://slack.com/a", "https://acme.slack.com.evil.example/a", "https://a.b.slack.com/a", "https://app.slack.com/client/T1", "not a url", "javascript:alert(1)"]) {
+    assert.equal(workspaceName([withLink(link)]), null, link);
+  }
+  assert.equal(workspaceName([]), null);
+});
+
+const ok = { ...base, status: "ok" as const, fetchedAt: "2026-01-01T00:00:00Z" };
+const sub = (digest: Parameters<typeof headerSubtitle>[0], opts: { unreachable?: boolean; workspace?: string | null; refreshing?: boolean } = {}) =>
+  headerSubtitle(digest, opts.unreachable ?? false, opts.workspace ?? null, opts.refreshing ?? false);
+
+test("headerSubtitle: Connected with or without a workspace once a check is done", () => {
+  assert.deepEqual(sub(ok, { workspace: "acme" }), { text: "Connected · acme", isError: false });
+  assert.deepEqual(sub(ok), { text: "Connected", isError: false });
+  assert.deepEqual(sub({ ...ok, status: "idle" }, { workspace: "acme" }), { text: "Connected · acme", isError: false });
+  assert.deepEqual(sub({ ...base, status: "idle" }, { workspace: "acme" }), { text: "Not checked yet", isError: false });
+});
+
+test("headerSubtitle: running, error, paused", () => {
+  assert.deepEqual(sub({ ...base, status: "running" }, { workspace: "acme" }), { text: "Checking Slack…", isError: false });
+  assert.deepEqual(sub({ ...base, status: "error", error: "boom" }, { workspace: "acme" }), { text: "Last check failed: boom", isError: true });
+  assert.deepEqual(sub({ ...base, status: "error" }), { text: "Last check failed: unknown error", isError: true });
+  assert.deepEqual(sub({ ...base, status: "paused" }, { workspace: "acme" }), { text: "Paused outside work hours", isError: false });
+});
+
+test("headerSubtitle: no digest is Loading, or an error when Orchestrator cannot be reached", () => {
+  assert.deepEqual(sub(null), { text: "Loading…", isError: false });
+  assert.deepEqual(sub(null, { unreachable: true, workspace: "acme" }), { text: "Could not reach Orchestrator", isError: true });
+});
+
+test("headerSubtitle never says Connected when the last poll failed, even after a digest loaded", () => {
+  for (const digest of [ok, { ...ok, status: "idle" as const }, { ...base, status: "paused" as const }]) {
+    const out = sub(digest, { unreachable: true, workspace: "acme" });
+    assert.deepEqual(out, { text: "Could not reach Orchestrator", isError: true });
+  }
+});
+
+test("headerSubtitle reads Checking… while a refresh is in flight", () => {
+  assert.deepEqual(sub(ok, { workspace: "acme", refreshing: true }), { text: "Checking…", isError: false });
+  assert.deepEqual(sub(null, { refreshing: true }), { text: "Checking…", isError: false });
+  assert.deepEqual(sub({ ...base, status: "error", error: "boom" }, { refreshing: true }), { text: "Checking…", isError: false });
+});
+
+test("refreshLabel carries the age of the last check", () => {
+  const now = Date.parse("2026-01-01T00:02:00Z");
+  assert.equal(refreshLabel({ ...base, status: "ok", fetchedAt: "2026-01-01T00:00:00Z" }, now), "Check Slack now. Checked 2m ago.");
+  assert.equal(refreshLabel({ ...base, status: "ok", fetchedAt: "2026-01-01T00:01:50Z" }, now), "Check Slack now. Checked just now.");
+  assert.equal(refreshLabel({ ...base, status: "idle" }, now), "Check Slack now. Not checked yet.");
+  assert.equal(refreshLabel(null, now), "Check Slack now");
+});
+
+test("rowMeta: replies are blue in Needs your reply and muted in Recent; none for 0 or missing", () => {
+  assert.deepEqual(rowMeta({ ...item("thread"), replies: 4 }, true), { replies: "4 replies", tone: "blue" });
+  assert.deepEqual(rowMeta({ ...item("thread"), replies: 1 }, false), { replies: "1 reply", tone: "muted" });
+  assert.deepEqual(rowMeta({ ...item("thread"), replies: 0 }, true), { replies: null, tone: "blue" });
+  assert.deepEqual(rowMeta(item("thread"), false), { replies: null, tone: "muted" });
 });
 
 const at = (ts: string): SlackItem => ({ ...item("dm"), ts });
@@ -139,4 +197,35 @@ test("isHttps accepts https links only", () => {
   for (const link of ["http://slack.example/p1", "javascript:alert(1)", "file:///etc/passwd", "not a url", ""]) {
     assert.equal(isHttps(link), false, link);
   }
+});
+
+test("isDarkSurface: relative luminance below 0.5 is dark; invalid hex counts as dark", () => {
+  for (const hex of ["#181B1A", "#14171C", "#000000", "#000", "#808080", "#181B1AFF"]) assert.equal(isDarkSurface(hex), true, hex);
+  for (const hex of ["#FFFFFF", "#ffffff", "#fff", "#FAFAFA", "#E4E4E7"]) assert.equal(isDarkSurface(hex), false, hex);
+  for (const bad of ["", "white", "rgb(255,255,255)", "#GGGGGG", "#12345", "181B1A"]) assert.equal(isDarkSurface(bad), true, bad);
+});
+
+/** WCAG contrast ratio of two #rrggbb colours. */
+function contrast(a: string, b: string): number {
+  const lum = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+test("countBlue is #9CC3FF on a dark surface and #2F6FD6 on a light one, which is at least 4.5:1 on white", () => {
+  assert.equal(countBlue("#181B1A"), "#9CC3FF");
+  assert.equal(countBlue("#ffffff"), "#2F6FD6");
+  assert.equal(countBlue("not a colour"), "#9CC3FF");
+  assert.ok(contrast("#2F6FD6", "#FFFFFF") >= 4.5, String(contrast("#2F6FD6", "#FFFFFF")));
+  assert.ok(contrast("#9CC3FF", "#181B1A") >= 4.5);
+  assert.equal(SLACK_BLUE, "#6EA8FE", "the dot stays the same on both themes");
+});
+
+test("rowLinkLabel starts with Unread for unread rows only", () => {
+  const row = { ...item("dm"), from: "Ana Ruiz", summary: "Hello" };
+  assert.equal(rowLinkLabel(row, true), "Unread. Open in Slack: Ana Ruiz, Direct message. Hello");
+  assert.equal(rowLinkLabel(row, false), "Open in Slack: Ana Ruiz, Direct message. Hello");
 });
