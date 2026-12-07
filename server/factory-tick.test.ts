@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG, type AgentProfile } from "../shared/agent-runner";
 import { branchName } from "../shared/naming";
+import { readMarker } from "../shared/story-method";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { runnableSlices } from "../shared/factory";
 import { namedStories, readFactory, sliceDir, storyKey, writeSliceState } from "./factory-layout";
@@ -3142,4 +3143,112 @@ test("an Implement step whose session died on a CANCEL is continued, then relaun
   assert.equal(field(ctx.stateFile, "attempt"), "4");
   assert.equal(field(ctx.stateFile, "infra_retries"), "2");
   assert.doesNotMatch(readFileSync(ctx.stateFile, "utf8"), /respawns:/);
+});
+
+describe("worktree evidence before a build seat is replaced (evidence_check: on)", () => {
+  const SPECS = "npx playwright test e2e/story.spec.ts";
+  const optIn = (root: string) =>
+    put(join(root, ".harness", "factory", "missions", "m1", "mission.md"), `---\nround_cap: 3\nevidence_check: on\nevidence_cmd: ${SPECS}\n---\nOutcome: one slice lands.\n`);
+  // A worktree on a base commit (origin/main) with `work` commits over it.
+  const repoWith = (worktree: string, work = 1) => {
+    const repo = gitWorktree(worktree);
+    repo.commit("base");
+    execFileSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: worktree });
+    let head = "";
+    for (let i = 0; i < work; i++) head = repo.commit(`work ${i + 1}`);
+    return head;
+  };
+  // The background run, done at once with `ok`; `runs` counts the commands it was given.
+  const evidencePorts = (ok: boolean) => {
+    const runs: string[] = [];
+    return {
+      runs,
+      ports: {
+        run: (job: { command: string; head: string; result: string }) => {
+          runs.push(job.command);
+          mkdirSync(join(job.result, ".."), { recursive: true });
+          writeFileSync(job.result, JSON.stringify({ head: job.head, command: job.command, status: "done", ok, tail: ok ? "2 passed" : "1 failed" }));
+          return 4242;
+        },
+        alive: () => false,
+      },
+    };
+  };
+  const tick = async (root: string, known: Known, ok: boolean) => {
+    const made = fakePaseo(known);
+    const ev = evidencePorts(ok);
+    made.paseo.evidence = ev.ports;
+    made.paseo.buildGate = async () => [];
+    return { ...made, runs: ev.runs, result: await runFactoryTick(root, made.paseo) };
+  };
+
+  test("replay of a seat that died after committing: the worktree proves the build, so it goes to test with no new seat", async () => {
+    const ctx = setup("agent: i-1\nattempt: 4");
+    optIn(ctx.root);
+    const story = withStory(ctx, "step: implement\nround: 1\nagent: i-1\nstatus: implementing", "implement-running", cycles(false));
+    const head = repoWith(ctx.worktree, 3);
+    const dead = { "i-1": { status: "error", lastError: "http/2 stream closed with error code CANCEL" } };
+
+    const first = await tick(ctx.root, dead, true);
+    assert.equal(first.result.kind, "waiting");
+    assert.match(String((first.result as { why: string }).why), /checking the worktree/);
+    assert.deepEqual(first.runs, [SPECS]);
+    assert.equal(first.created.length, 0);
+
+    const second = await tick(ctx.root, dead, true);
+    assert.deepEqual(second.result, { kind: "advanced", slice: "s1", phase: "test" });
+    assert.equal(second.runs.length, 0);
+    assert.equal(second.created.length, 0);
+    assert.equal(field(ctx.stateFile, "phase"), "test");
+    assert.equal(field(ctx.stateFile, "attempt"), "4");
+    assert.equal(field(ctx.stateFile, "head"), head);
+    assert.doesNotMatch(readFileSync(ctx.stateFile, "utf8"), /respawns:|hold:/);
+    assert.match(readFileSync(join(sliceDir(ctx.root, "m1", "s1"), "proof.md"), "utf8"), /build-done \(from evidence: [0-9a-f]{7}, 3 commits ahead/);
+    assert.equal(readMarker(readFileSync(join(ctx.worktree, ".harness", "state.md"), "utf8")).marker, "implement-done");
+    assert.ok(!field(story, "agent"));
+  });
+
+  test("a builder seat with no story is finished from evidence too", async () => {
+    const ctx = setup("agent: dead-1\nattempt: 1");
+    optIn(ctx.root);
+    repoWith(ctx.worktree);
+    const dead = { "dead-1": { status: "error" } };
+    await tick(ctx.root, dead, true);
+    const second = await tick(ctx.root, dead, true);
+    assert.deepEqual(second.result, { kind: "advanced", slice: "s1", phase: "test" });
+    assert.equal(second.created.length, 0);
+  });
+
+  test("failing specs, no commits, a dirty tree or no opt-in replace the seat as before, and a failed head never reruns", async () => {
+    const failing = setup("agent: dead-1\nattempt: 1");
+    optIn(failing.root);
+    repoWith(failing.worktree);
+    const dead = () => ({ "dead-1": { status: "error" } });
+    await tick(failing.root, dead(), false);
+    const after = await tick(failing.root, dead(), false);
+    assert.deepEqual(after.result, { kind: "restarted", slice: "s1", agent: "new-1" });
+    assert.equal(after.runs.length, 0);
+    assert.equal(field(failing.stateFile, "attempt"), "2");
+
+    const empty = setup("agent: dead-1\nattempt: 1");
+    optIn(empty.root);
+    repoWith(empty.worktree, 0);
+    const none = await tick(empty.root, dead(), true);
+    assert.equal(none.result.kind, "restarted");
+    assert.equal(none.runs.length, 0);
+
+    const dirty = setup("agent: dead-1\nattempt: 1");
+    optIn(dirty.root);
+    repoWith(dirty.worktree);
+    writeFileSync(join(dirty.worktree, "half-done.ts"), "export {};\n");
+    const unclean = await tick(dirty.root, dead(), true);
+    assert.equal(unclean.result.kind, "restarted");
+    assert.equal(unclean.runs.length, 0);
+
+    const off = setup("agent: dead-1\nattempt: 1");
+    repoWith(off.worktree);
+    const plain = await tick(off.root, dead(), true);
+    assert.equal(plain.result.kind, "restarted");
+    assert.equal(plain.runs.length, 0);
+  });
 });

@@ -114,3 +114,24 @@ test("loadPhaseConfig and loadStepConfig read profiles from a plain { config: { 
   const step = await loadStepConfig(profiles, DEFAULT_LOOP_CONFIG, "implement", "");
   assert.equal(typeof step.provider, "string");
 });
+
+test("a restart of a step that already wrote its done marker keeps the marker; a first launch still marks it running", async () => {
+  for (const [attempt, expected] of [[2, "implement-done"], [undefined, "implement-running"]] as const) {
+    const { worktree, storyFile, ctx } = bare();
+    writeFileSync(join(worktree, ".harness", "state.md"), "# State\n\n## Status\n\nimplement-done\n", "utf8");
+    await launchStep({
+      api: { config: { get: async () => ({}) } },
+      storyFile,
+      worktree,
+      ctx,
+      step: "implement",
+      round: 1,
+      labels,
+      attempt,
+      readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+      readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+      create: async () => ({ id: "agent-8" }),
+    });
+    assert.equal(readMarker(readFileSync(join(worktree, ".harness", "state.md"), "utf8")).marker, expected, String(attempt));
+  }
+});

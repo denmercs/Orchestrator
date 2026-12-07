@@ -33,6 +33,7 @@ import {
   block,
   confirmDead,
   finishBuildSeat,
+  finishFromEvidence,
   leaveBuild,
   leaveReview,
   leaveShip,
@@ -129,6 +130,8 @@ export type TickPaseo = {
   probe?: (url: string, failText?: string[]) => Promise<string | null>;
   // Starts a scout's pack guard script in the background (a detached Node process when absent) and says whether a pid still runs.
   packGuard?: import("./factory-pack-guard").PackGuardPorts;
+  // Runs a mission's `evidence_cmd` in the background for the worktree evidence check; defaults to a detached process.
+  evidence?: import("./factory-evidence").EvidencePorts;
   // The local full browser suite runner (start, status posting, ready); defaults to a detached process and `gh`.
   e2e?: import("./factory-e2e").E2ePorts;
   // Records the factory's manager agents for telemetry (the plugin passes `noteFactoryAgents`); nothing when absent.
@@ -649,6 +652,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
       if (slice.state.phase === "build") {
         const finished = await finishBuildSeat(root, slice, ports, buildContext(slice), session);
         if (finished) return finished;
+        const proven = await finishFromEvidence(root, slice, ports, buildContext(slice), session);
+        if (proven) return proven;
         const misplaced = seatLabelMismatch(slice, seat, session);
         if (!misplaced && !timedOut && seatTurnIdle(session)) {
           const empty = await stallEmptyBuild(root, slice, ports, state.agent);
