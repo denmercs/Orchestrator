@@ -111,8 +111,9 @@ test("briefTag names the step, its cycle and its round", () => {
   assert.equal(briefTag("fix", 3), "fix-r3");
 });
 
-// Writes `briefScript` into a temp `.harness/bin/brief` and runs it with `args`.
-function runBrief(args: string[]) {
+// Writes `briefScript` into a temp `.harness/bin/brief` and runs it with `args`. `viaNode` starts the
+// script through node, so it also works on Windows (no shebang there).
+function runBrief(args: string[], { viaNode = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "brief-run-"));
   try {
     const bin = join(dir, ".harness", "bin");
@@ -120,7 +121,8 @@ function runBrief(args: string[]) {
     const script = join(bin, "brief");
     writeFileSync(script, briefScript("implement-c1"));
     chmodSync(script, 0o755);
-    const run = spawnSync(script, args, { cwd: dir, encoding: "utf8", timeout: 5000 });
+    const options = { cwd: dir, encoding: "utf8", timeout: viaNode ? 20000 : 5000 } as const;
+    const run = viaNode ? spawnSync(process.execPath, [script, ...args], options) : spawnSync(script, args, options);
     const logs = join(dir, ".harness", "logs");
     const log = run.status === null ? "" : readFileSync(join(logs, readdirSync(logs)[0]), "utf8");
     return { run, log };
@@ -142,28 +144,24 @@ test("briefScript keeps a multibyte character split across output chunks", () =>
   assert.match(run.stdout, /^✖$/m);
 });
 
-// Like `runBrief`, but starts the script through node so it also works on Windows (no shebang there).
-function runBriefViaNode(args: string[]) {
-  const dir = mkdtempSync(join(tmpdir(), "brief-node-"));
-  try {
-    const bin = join(dir, ".harness", "bin");
-    mkdirSync(bin, { recursive: true });
-    const script = join(bin, "brief");
-    writeFileSync(script, briefScript("implement-c1"));
-    return spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: "utf8", timeout: 20000 });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 test("briefScript passes an argument with spaces and quotes through to the command unchanged", () => {
-  const run = runBriefViaNode([process.execPath, "-e", "console.log(process.argv[1])", 'a b "c"']);
+  const { run } = runBrief([process.execPath, "-e", "console.log(process.argv[1])", 'a b "c"'], { viaNode: true });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /^a b "c"$/m);
 });
 
+test("briefScript hands a quote followed by shell operators to the command as one argument", () => {
+  const print = "console.log(JSON.stringify(process.argv[1]))";
+  for (const arg of ['a"&echo INJECTED', 'x"|y', 'say "a & b"']) {
+    const { run } = runBrief([process.execPath, "-e", print, arg], { viaNode: true });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, new RegExp(`^${JSON.stringify(arg).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}$`, "m"));
+    assert.doesNotMatch(run.stdout, /^INJECTED$/m);
+  }
+});
+
 test("briefScript runs npm on Windows", { skip: process.platform !== "win32" }, () => {
-  const run = runBriefViaNode(["npm", "--version"]);
+  const { run } = runBrief(["npm", "--version"], { viaNode: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /^\d+\.\d+\.\d+/m);
 });
