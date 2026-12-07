@@ -35,9 +35,13 @@ export function dependents(
 ): { kept: string[]; skipped: { id: string; functions: string[] }[] } {
   const kept: string[] = [];
   const skipped: { id: string; functions: string[] }[] = [];
+  const byFilter = new Map<string, [string, TestMap["tests"][string]]>();
+  for (const entry of Object.entries(map.tests)) {
+    const key = `${entry[0].split(" > ")[0]}:${entry[1].line}`;
+    if (!byFilter.has(key)) byFilter.set(key, entry);
+  }
   for (const filter of e2eFilters) {
-    const [file, line] = filter.split(":");
-    const hit = line === undefined ? undefined : Object.entries(map.tests).find(([id, t]) => id.split(" > ")[0] === file && t.line === Number(line));
+    const hit = filter.includes(":") ? byFilter.get(filter) : undefined;
     const functions = hit ? [...new Set(hit[1].functions)].filter((fn) => failing.has(fn)) : [];
     if (hit && functions.length) skipped.push({ id: hit[0], functions });
     else kept.push(filter);

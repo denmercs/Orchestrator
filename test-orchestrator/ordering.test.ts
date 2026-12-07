@@ -119,7 +119,7 @@ const honoringFilters = (adapter: RunnerAdapter): RunnerAdapter => ({
 
 // Builds a map of 13 tests, then runs a diff that selects the failing unit test and three e2e tests, two of which run the failing function.
 // applyDiscount is run by 3 of the 13 (under the 25% "shared" line), so it can explain; label is shared filler.
-async function failingRun(scope?: TestChangesRequest["scope"]) {
+async function failingRun(scope?: TestChangesRequest["scope"], hunks = ["@@ -6 +6 @@", "@@ -18 +18 @@"]) {
   const filler: Spec[] = Array.from({ length: 9 }, (_, i) => ({ file: "label.spec.js", line: 10 + i, name: `label case ${i}`, functions: ["cart.js#label"] }));
   const e2eA: Spec = { file: "e2e/a.spec.ts", line: 5, name: "a shows the discount", functions: ["cart.js#applyDiscount"] };
   const e2eB: Spec = { file: "e2e/b.spec.ts", line: 6, name: "b applies the discount", functions: ["cart.js#applyDiscount"] };
@@ -141,7 +141,7 @@ async function failingRun(scope?: TestChangesRequest["scope"]) {
 
   // The diff touches applyDiscount and shippingFee, so the unit test and all three e2e tests are selected, and the unit test now fails.
   const diff = async () =>
-    ["diff --git a/cart.js b/cart.js", "--- a/cart.js", "+++ b/cart.js", "@@ -6 +6 @@", "@@ -18 +18 @@", ""].join("\n");
+    ["diff --git a/cart.js b/cart.js", "--- a/cart.js", "+++ b/cart.js", ...hunks, ""].join("\n");
   const failingUnit: Spec = { ...unitSpec, fails: "expected 90, got 100" };
   const adapters = [recorded("unit", [failingUnit, ...filler]), recorded("e2e", e2eSpecs)];
   const summary = await createOrchestrator({ root, dataDir, adapters, env, diff }).testChanges({ scope });
@@ -214,4 +214,44 @@ test("a full run in a single-layer scope keeps the other layer's tests in the ma
   assert.ok("map" in loaded);
   assert.ok(loaded.map.tests["cart.spec.js > cart applies a discount"]);
   assert.ok(loaded.map.tests["e2e/checkout.spec.ts > checkout shows the discount"]);
+});
+
+test("when every selected e2e test depends on failing code, the e2e adapter is not called and all are listed as skipped", async () => {
+  // Act: the diff touches only applyDiscount, so the failing unit test and the two dependent e2e tests are selected.
+  const { summary, calls, asked } = await failingRun(undefined, ["@@ -6 +6 @@"]);
+
+  // Assert: an empty filter list would mean "run all", so the e2e adapter must not be called at all.
+  assert.deepEqual(calls, ["unit"]);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(
+    summary.skipped.map((s) => s.id),
+    ["e2e/a.spec.ts > a shows the discount", "e2e/b.spec.ts > b applies the discount"],
+  );
+  assert.ok(summary.text.includes("SKIPPED 2 e2e (depend on failing code)"));
+});
+
+test("an unknown scope is rejected by name instead of reporting that no runner was detected", async () => {
+  // Act
+  const run = core([unitSpec], [e2eSpec], tempDir()).testChanges({ scope: "E2E" as TestChangesRequest["scope"] });
+
+  // Assert
+  await assert.rejects(run, (error: Error) => error.name === "OrchestratorConfigError" && /unknown scope: E2E/.test(error.message));
+});
+
+test("a full run in a single-layer scope drops that layer's removed tests from the map", async () => {
+  // Arrange: a map from both layers.
+  const dataDir = tempDir();
+  await core([unitSpec], [e2eSpec], dataDir).testChanges();
+  const renamed: Spec = { ...e2eSpec, name: "checkout shows the new discount" };
+
+  // Act: a full e2e run where the old e2e test no longer exists.
+  const readme = async () => ["diff --git a/README.md b/README.md", "--- a/README.md", "+++ b/README.md", "@@ -1 +1 @@", ""].join("\n");
+  await createOrchestrator({ root, dataDir, adapters: [fake("unit", [unitSpec]), fake("e2e", [renamed])], env, diff: readme }).testChanges({ scope: "e2e" });
+  const loaded = await loadMap(dataDir);
+
+  // Assert: the stale e2e entry is gone, the new one and the unit one are there.
+  assert.ok("map" in loaded);
+  assert.equal(loaded.map.tests["e2e/checkout.spec.ts > checkout shows the discount"], undefined);
+  assert.ok(loaded.map.tests["e2e/checkout.spec.ts > checkout shows the new discount"]);
+  assert.ok(loaded.map.tests["cart.spec.js > cart applies a discount"]);
 });

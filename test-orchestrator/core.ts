@@ -16,6 +16,8 @@ import { OrchestratorConfigError } from "./types.ts";
 import type { FailureDetail, Layer, Orchestrator, RunnerAdapter, Summary, TestChangesRequest, TestCoverage, TestResult } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
 
+const SCOPES: string[] = ["auto", "unit", "e2e", "all"];
+
 export type OrchestratorConfig = {
   root: string;
   adapters?: RunnerAdapter[];
@@ -65,6 +67,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       throw new OrchestratorConfigError(`root does not exist: ${root}`);
     }
     const controls = resolveControls(request.controls);
+    const scope = request.scope ?? "auto";
+    if (!SCOPES.includes(scope)) throw new OrchestratorConfigError(`unknown scope: ${String(scope)} (expected ${SCOPES.join(", ")})`);
     const explicit = request.tests?.length ? request.tests : undefined;
     const loaded = await loadMap(dataDir);
     const map: TestMap | undefined = "map" in loaded ? loaded.map : undefined;
@@ -106,7 +110,6 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     let detected = false;
     let skipped: { id: string; functions: string[] }[] = [];
     // Unit before e2e: a fast failure can save the slow layer. The sort is stable, so adapters keep their listed order within a layer.
-    const scope = request.scope ?? "auto";
     const inScope = (layer: Layer) => scope === "auto" || scope === "all" || scope === layer;
     const ordered = adapters.filter((a) => inScope(a.layer)).sort((a, b) => Number(a.layer === "e2e") - Number(b.layer === "e2e"));
     for (const adapter of ordered) {
@@ -143,7 +146,13 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     }
     if (!explicit && !skipRun && covered && coverage.length) {
       const ranges = rangesFor(root, new Set(coverage.flatMap((c) => c.functions.map((f) => f.split("#")[0]))));
-      current = (fullRun && scope !== "unit" && scope !== "e2e") || !current ? buildMap(coverage, ranges) : mergeMap(dropSpecs(current, wholeSpecs), coverage, ranges);
+      const oneLayer = scope === "unit" || scope === "e2e";
+      if (fullRun && oneLayer && current) {
+        // A full run of one layer replaces that layer's entries and keeps the other layer's.
+        const kept = Object.entries(current.tests).filter(([, t]) => (t.layer ?? "unit") !== scope);
+        current = { ...current, tests: Object.fromEntries(kept) };
+      }
+      current = (fullRun && !oneLayer) || !current ? buildMap(coverage, ranges) : mergeMap(dropSpecs(current, wholeSpecs), coverage, ranges);
       await saveMap(dataDir, current);
     }
     const scrub = scrubber(env);
