@@ -7,7 +7,7 @@ import { createOrchestrator } from "./core.ts";
 import { env, fakeCodeHash, fakeCommit, fakeGit, fakeMergeBase, orchestrator, replay, root, secret, tempDataDir } from "./fixtures/replay.ts";
 import { historyStore } from "./history.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { RunRequest, RunnerAdapter, TestResult } from "./types.ts";
+import type { GitPort, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
 
 test("testChanges on the recorded Vitest run returns one failure per failing test with file, line, name, expected and actual, and no passing test", async () => {
@@ -559,4 +559,80 @@ test("flakeCheck returns status unknown with a reason for an unknown test id or 
   // Assert: only the "test the file lacks" case needed a run (to find out); nothing reached the history.
   assert.equal(requests.length, 1);
   assert.equal(historyStore(dataDir).readRuns().length, 0);
+});
+
+test("a flaky failure's history record keeps its failure id, so a later branch run can match it as pre-existing", async () => {
+  // Arrange: a pass of the test at this code hash makes this run's failure flaky.
+  const dataDir = tempDataDir();
+  seedPass(dataDir, fakeCodeHash);
+
+  // Act
+  const summary = await orchestrator(dataDir).testChanges();
+  const record = historyStore(dataDir).readRuns().at(-1);
+
+  // Assert: the flaky test left `failures`, but its record is failed and carries a failure id.
+  assert.equal(summary.flaky.length, 1);
+  const entry = record?.results.find((r) => r.testId === flakyId);
+  assert.equal(entry?.status, "failed");
+  assert.ok(entry?.failureId, "failure id kept");
+  assert.equal(record?.results.filter((r) => r.failureId).length, 3);
+});
+
+test("a test that failed earlier at this code hash and passes now is also printed as FLAKY, never hidden", async () => {
+  // Arrange: history holds a fail of a test that passes in this run.
+  const dataDir = tempDataDir();
+  const passingId = "cart.spec.js > cart empty cart totals zero";
+  const { adapter } = scripted(() => [resultOf("cart empty cart totals zero", "passed")]);
+  historyStore(dataDir).appendRun({ at: "2026-01-01T00:00:00.000Z", kind: "changes", commit: fakeCodeHash, codeHash: fakeCodeHash, base: "main", results: [{ testId: passingId, status: "failed", failureId: "f1" }] });
+
+  // Act
+  const summary = await createOrchestrator({ root, adapters: [adapter], env, dataDir, git: fakeGit() }).testChanges();
+
+  // Assert: a FLAKY line for the passing test; it was no failure, so the counts stay clean.
+  assert.ok(summary.text.split("\n").includes(`FLAKY ${passingId} 1/2 (ignored)`));
+  assert.deepEqual(summary.flaky, [{ testId: passingId, passed: 1, runs: 2 }]);
+  assert.equal(summary.failed, 0);
+});
+
+test("a pass older than the last 19 runs at the code hash does not mark a failure flaky", async () => {
+  // Arrange: 20 earlier runs at this hash; the oldest passed, the 19 newer ones failed.
+  const dataDir = tempDataDir();
+  const at = "2026-01-01T00:00:00.000Z";
+  for (let i = 0; i < 20; i++) {
+    historyStore(dataDir).appendRun({ at, kind: "changes", commit: fakeCodeHash, codeHash: fakeCodeHash, base: "main", results: [{ testId: flakyId, status: i === 0 ? "passed" : "failed", ...(i === 0 ? {} : { failureId: "f1" }) }] });
+  }
+
+  // Act
+  const summary = await orchestrator(dataDir).testChanges();
+
+  // Assert: the pass fell out of the window, so the failure stands.
+  assert.deepEqual(summary.flaky, []);
+  assert.equal(summary.failed, 3);
+});
+
+test("flakeCheck reports only the runs that held the target", async () => {
+  // Arrange: the 3rd run lacks the target.
+  const { adapter } = scripted((call, request) => (call === 2 ? [resultOf("cart empty cart totals zero", "passed")] : flakyScript(0, request)));
+  const run = createOrchestrator({ root, adapters: [adapter], env, dataDir: tempDataDir(), git: fakeGit() });
+
+  // Act
+  const report = await run.flakeCheck(targetId, 4);
+
+  // Assert: 3 runs held the target (all passed); shuffled counts only the held ones (runs 3 and 4 were shuffled, run 3 lacked it).
+  assert.deepEqual(report, { status: "ok", passed: 3, runs: 3, shuffled: 1 });
+});
+
+test("flakeCheck reads the commit and code hash once, whatever the number of runs", async () => {
+  // Arrange: a git port that counts its calls and returns a new hash each time.
+  let calls = 0;
+  const git: GitPort = { commit: () => (calls++, fakeCommit), codeHash: () => (calls++, `${fakeCodeHash}+${calls}`), mergeBase: () => null };
+  const dataDir = tempDataDir();
+  const run = createOrchestrator({ root, adapters: [scripted(flakyScript).adapter], env, dataDir, git });
+
+  // Act
+  await run.flakeCheck(targetId, 6);
+
+  // Assert: two reads in total, and every record shares one code hash.
+  assert.equal(calls, 2);
+  assert.equal(new Set(historyStore(dataDir).readRuns().map((r) => r.codeHash)).size, 1);
 });

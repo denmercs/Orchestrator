@@ -64,17 +64,18 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const mergeBase = git.mergeBase(base);
     const baselineRun = mergeBase ? [...past].reverse().find((r) => r.kind === "changes" && r.codeHash === mergeBase) : undefined;
     const baselineFailureIds = new Set((baselineRun?.results ?? []).flatMap((r) => (r.failureId ? [r.failureId] : [])));
-    // Flaky: a failing test that also passed among the last 20 runs at this code hash (this run counts as one run).
+    // Flaky: a test that both passed and failed among the last 20 runs at this code hash (this run counts as one run).
     const codeHash = git.codeHash();
     const flakyStats = new Map<string, { passed: number; runs: number }>();
     if (codeHash) {
       const recent = past.filter((r) => r.codeHash === codeHash).slice(-flakyWindow);
       for (const result of results) {
-        if (result.status !== "failed") continue;
         const testId = scrub(`${result.file} > ${result.name}`);
         const earlier = recent.flatMap((r) => r.results.filter((t) => t.testId === testId));
-        const passed = earlier.filter((t) => t.status === "passed").length;
-        if (passed > 0) flakyStats.set(testId, { passed, runs: earlier.length + 1 });
+        const passed = earlier.filter((t) => t.status === "passed").length + (result.status === "passed" ? 1 : 0);
+        const failed = earlier.filter((t) => t.status === "failed").length + (result.status === "failed" ? 1 : 0);
+        // Both outcomes in the window: flaky, whether it passes or fails now.
+        if (passed > 0 && failed > 0) flakyStats.set(testId, { passed, runs: earlier.length + 1 });
       }
     }
     const summary = buildSummary(results, scrub, wallMs, {
@@ -89,7 +90,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       commit: git.commit(),
       codeHash,
       base,
-      results: historyResults(results, summary.failures, scrub),
+      results: historyResults(results, lastFailures, scrub),
     });
     return summary;
   }
@@ -115,7 +116,12 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     if (!adapter) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
     const shuffled = Math.floor(runs / 2);
     const records: HistoryRun[] = [];
+    // Read once, so a tree edited mid-check cannot split the records over several code hashes.
+    const commit = git.commit();
+    const codeHash = git.codeHash();
     let passed = 0;
+    let held = 0;
+    let heldShuffled = 0;
     for (let i = 0; i < runs; i++) {
       const shuffleSeed = i - (runs - shuffled) + 1;
       const request: RunRequest = { root, tests: [file], env, ...(shuffleSeed >= 1 ? { shuffleSeed } : { testNamePattern: pattern }) };
@@ -126,17 +132,20 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         if (i === 0) return { status: "unknown", reason: `no such test in ${scrub(file)}: ${scrub(testId.slice(split + 3))}` };
         continue;
       }
+      held++;
+      if (shuffleSeed >= 1) heldShuffled++;
       if (target.status === "passed") passed++;
       records.push({
         at: new Date().toISOString(),
         kind: "flake-check",
-        commit: git.commit(),
-        codeHash: git.codeHash(),
+        commit,
+        codeHash,
         results: historyResults(results, buildDetails(results, scrub), scrub),
       });
     }
     for (const record of records) history.appendRun(record);
-    return { status: "ok", passed, runs, shuffled };
+    // Only runs that held the target count, so passed/runs is never undercounted.
+    return { status: "ok", passed, runs: held, shuffled: heldShuffled };
   }
   return {
     async testChanges(request) {

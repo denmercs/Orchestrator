@@ -114,13 +114,8 @@ export function buildSummary(
     baseline.commit && baselineFailureIds ? { ...summary, baseline: baselineFailureIds.has(summary.id) ? ("pre-existing" as const) : ("new" as const) } : summary,
   );
   // A flaky failure leaves the failures (and the failed count) but stays in the text as a FLAKY line.
-  const flaky: FlakyTest[] = [];
-  const failures = tagged.filter((f) => {
-    const testId = `${f.file} > ${f.name}`;
-    const stats = flakyStats?.get(testId);
-    if (stats) flaky.push({ testId, ...stats });
-    return !stats;
-  });
+  const flaky: FlakyTest[] = [...(flakyStats ?? [])].map(([testId, stats]) => ({ testId, ...stats }));
+  const failures = tagged.filter((f) => !flakyStats?.has(`${f.file} > ${f.name}`));
   const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
   const summary: Summary = {
     total: results.length,
