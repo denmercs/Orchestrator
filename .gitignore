@@ -10,3 +10,5 @@ scripts/paseo-nudger/config.win32.json
 scripts/paseo-nudger/config.darwin.json
 # Claude Code subagent worktrees (temporary copies of the repo)
 .claude/worktrees/
+
+.test-orchestrator/

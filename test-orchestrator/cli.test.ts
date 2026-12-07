@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
 import { runCli } from "./cli.ts";
-import { env, orchestrator, root, secret } from "./fixtures/replay.ts";
+import { env, fakeCodeHash, fakeGit, orchestrator, root, secret, tempDataDir } from "./fixtures/replay.ts";
+import { historyStore } from "./history.ts";
+import type { RunnerAdapter } from "./types.ts";
 
 // Run the CLI with the given args and collect what it printed.
 async function run(argv: string[], run = orchestrator()) {
@@ -33,7 +35,7 @@ test("runCli(['test']) prints summary.text and returns 1; a bad command returns 
 
 test("runCli(['test']) returns 0 when no test fails", async () => {
   // Arrange: an orchestrator whose run has no failing test.
-  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], text: "Ran 2 tests · 0.0s" }) };
+  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], flaky: [], baseline: { base: "main", commit: null }, text: "Ran 2 tests · 0.0s" }) };
 
   // Act
   const result = await run(["test"], passing);
@@ -41,6 +43,25 @@ test("runCli(['test']) returns 0 when no test fails", async () => {
   // Assert: success exits 0 and still prints the summary.
   assert.equal(result.code, 0);
   assert.equal(result.printed.trimEnd(), "Ran 2 tests · 0.0s");
+});
+
+test("runCli(['test']) returns 0 when the only failing test is flaky, and still prints the FLAKY line", async () => {
+  // Arrange: one test fails now; history holds a pass of it at the same code hash.
+  const failing: RunnerAdapter = {
+    name: "one-failure",
+    detect: async () => true,
+    run: async () => ({ results: [{ file: "cart.spec.js", line: 14, name: "cart discount", status: "failed", durationMs: 1, message: "expected 1 to be 2" }] }),
+  };
+  const dataDir = tempDataDir();
+  historyStore(dataDir).appendRun({ at: "2026-01-01T00:00:00.000Z", kind: "changes", commit: fakeCodeHash, codeHash: fakeCodeHash, base: "main", results: [{ testId: "cart.spec.js > cart discount", status: "passed" }] });
+  const flaky = createOrchestrator({ root, adapters: [failing], env, dataDir, git: fakeGit() });
+
+  // Act
+  const result = await run(["test"], flaky);
+
+  // Assert: the gate passes, and the flaky test is still named in the text.
+  assert.equal(result.code, 0);
+  assert.ok(result.printed.includes("FLAKY cart.spec.js > cart discount 1/2 (ignored)"));
 });
 
 test("an unusable repo makes runCli return 2 with a scrubbed message", async () => {

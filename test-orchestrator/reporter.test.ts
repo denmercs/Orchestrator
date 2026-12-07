@@ -119,6 +119,27 @@ test("a cap never splits an emoji in an expected value", () => {
   assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(short.text));
 });
 
+test("over budget the FLAKY lines collapse to one Flaky: N line before any expected or actual value is shortened", () => {
+  // Arrange: three wide failures plus four flaky tests (failing now, passed before at the same code).
+  const names = ["one", "two", "three", "four"].map((n) => `flaky ${n}`);
+  const input = [...wide(), ...names.map((name) => failed(name, "boom"))];
+  const flakyStats = new Map(names.map((name) => [`cart.spec.js > ${name}`, { passed: 1, runs: 2 }]));
+  const plain = buildSummary(input, undefined, undefined, { flakyStats });
+  const lines = plain.text.split("\n");
+  const collapsed = lines.filter((line) => !line.startsWith("FLAKY ")).flatMap((line) => (line.startsWith("Failed:") ? ["Flaky: 4 (ignored)", line] : [line])).join("\n");
+
+  // Act: a budget the collapsed text meets exactly, which the full text exceeds.
+  const budget = Math.ceil(collapsed.length / 4);
+  const short = buildSummary(input, undefined, undefined, { flakyStats, tokenBudget: budget });
+
+  // Assert: the full text was over budget with four FLAKY lines; now one Flaky line, and every failure detail is intact.
+  assert.equal(lines.filter((line) => line.startsWith("FLAKY ")).length, 4);
+  assert.ok(Math.ceil(plain.text.length / 4) > budget);
+  assert.equal(short.text, collapsed);
+  assert.ok(!short.text.includes("…"));
+  assert.ok(!short.text.includes("Over budget"));
+});
+
 test("a budget of zero, a negative budget or a non-finite one is ignored", () => {
   // Arrange
   const plain = buildSummary(wide()).text;

@@ -20,16 +20,20 @@ type VitestReport = { startTime?: number; testResults: { name: string; endTime?:
 
 const posix = (path: string) => path.replaceAll("\\", "/");
 
-const vitestArgs = (outputFile: string, tests: string[]) =>
-  ["vitest", "run", "--reporter=json", `--outputFile=${outputFile}`, "--includeTaskLocation", ...tests];
+// The pattern is one argv element (spaces and regex characters intact); quoteForShell handles it on Windows.
+export const vitestArgs = ({ tests, testNamePattern, shuffleSeed }: RunRequest, outputFile = "report.json") => [
+  "vitest", "run", "--reporter=json", `--outputFile=${outputFile}`, "--includeTaskLocation", ...tests,
+  ...(testNamePattern === undefined ? [] : ["-t", testNamePattern]),
+  ...(shuffleSeed === undefined ? [] : ["--sequence.shuffle", `--sequence.seed=${shuffleSeed}`]),
+];
 
 // Runs Vitest in the repo with the JSON reporter and returns the report text.
-const spawnVitest: VitestSpawn = ({ root, tests, env }) =>
+const spawnVitest: VitestSpawn = (request) =>
   new Promise((resolve, reject) => {
     const dir = mkdtempSync(join(tmpdir(), "testorch-"));
     const outputFile = join(dir, "report.json");
-    const args = vitestArgs(outputFile, tests);
-    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd: root, env, shell: process.platform === "win32", stdio: "ignore" });
+    const args = vitestArgs(request, outputFile);
+    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd: request.root, env: request.env, shell: process.platform === "win32", stdio: "ignore" });
     child.on("error", reject);
     // Vitest exits non-zero when tests fail; the report is what matters.
     child.on("close", () => {
