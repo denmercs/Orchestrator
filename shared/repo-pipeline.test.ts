@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
-import { applyRepoPipeline, parseRepoPipeline, reviewModeOf } from "./repo-pipeline";
+import { applyRepoPipeline, parseRepoPipeline, reviewModeOf, rulesOf } from "./repo-pipeline";
 
 const host: PipelineConfig = {
   enabled: true,
@@ -85,4 +85,20 @@ test("reviewMode takes full or light and is off by default", () => {
   // A repo-only setting: it doesn't change the merged host config.
   const { override } = parseRepoPipeline(JSON.stringify({ reviewMode: "light" }));
   assert.deepEqual(applyRepoPipeline(host, override), { ...host, phases: host.phases });
+});
+
+test("rules takes bare kit rule names, and rulesOf is empty without the key", () => {
+  const { override, error } = parseRepoPipeline(JSON.stringify({ rules: ["frontend-engineering", "react-patterns"] }));
+  assert.equal(error, null);
+  assert.deepEqual(rulesOf(override), ["frontend-engineering", "react-patterns"]);
+  assert.deepEqual(rulesOf(null), []);
+  assert.deepEqual(rulesOf(parseRepoPipeline(JSON.stringify({ reviewRounds: 2 })).override), []);
+});
+
+test("rules rejects anything that is not a bare rule name", () => {
+  for (const value of ["../x", "a/b", "X.mdc"]) {
+    const { override, error } = parseRepoPipeline(JSON.stringify({ rules: [value] }));
+    assert.equal(override, null, value);
+    assert.match(error ?? "", /rules\.0/);
+  }
 });

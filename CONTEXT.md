@@ -4,7 +4,7 @@ This file defines the words the plugin code uses: the Skills drawer, the Story p
 
 ## How to read this file
 
-It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief · Slack drawer · Test orchestrator.
+It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Kit rules · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief · Slack drawer · Test orchestrator.
 
 ## Phase 1 rule
 
@@ -69,6 +69,7 @@ A repo's own Story pipeline: `.orchestrator/pipeline.json` at the repo root, com
 - Top level may set `reviewRounds`, `maxFixes` and `closeOnMerge`. `maxFixes` is the Fix CI limit (0 to 20; 0 turns Fix CI off for the repo). Both CI watches use it before the host value (`repoMaxFixes` in `server/repo-pipeline.ts` for the initiative loop).
 - Top level may set `testingSkill`: which testing guidelines Implement and Review load (see **Testing skill**). Absent or `true` is the built-in one, a repo-relative path is the repo's own Markdown file, `false` loads none. Absolute paths and `..` are rejected.
 - Top level may set `reviewMode`: `"full"` (the default, also when absent) or `"light"` (see **Light review**). Like `testingSkill` it is repo-only: the host has no review mode, and `repoReviewMode` (`server/repo-pipeline.ts`) reads it from the story's worktree for both the initiative loop and the Story pipeline. A missing or broken file, or any other value, is `"full"`.
+- Top level may set `rules`: a list of bare kit rule names (`["frontend-engineering"]`) the repo's story agents get (see **Kit rules**). Repo-only, like `testingSkill`. A name that isn't lowercase letters, digits and hyphens fails parse, so it can't carry a path.
 - Anything left out keeps the host value. A `then` the phase doesn't allow keeps the host's. A missing or broken file is ignored (broken ones log a warning).
 - Skill sources stay host-wide, so a skill ref names a source connected on the host.
 - The initiative loop reads the same file for its steps' extras and model (through `STEP_PHASES`). The host's on/off switch still gates the Story pipeline.
@@ -83,6 +84,15 @@ The testing guidelines (behavior over implementation, no false positives, access
 - Only `TESTING_STEPS` (Implement and Review) get it: per-cycle agents, the subagent parent (inside its `## Cycle brief`, so every subagent gets it), review-fix rounds, Review and re-review, in both the initiative loop and the Story pipeline. Plan, Diagnose, the PR step and Fix CI never do.
 - The text lives in `shared/`, not `skills/`, so `link-kit` never makes it a global skill loaded in every repo.
 - A repo overrides it with `testingSkill` in `.orchestrator/pipeline.json`. A named file that is missing falls back to the built-in one with a skill warning on the story.
+
+## Kit rules
+
+The kit's engineering rules (`rules/<name>.mdc`) a repo picks for its story agents with `rules` in `.orchestrator/pipeline.json`. Code: `rulesOf` (`shared/repo-pipeline.ts`); `repoRules` and `prepareRules` (`server/kit-rules.ts`); `kitRulesDir` (`server/kit-source.ts`) is the `rules/` folder beside the kit's `skills/`.
+
+- At every step start, in the initiative loop (`launchStep`) and the Story pipeline (`startPhase`), `prepareRules` copies each named rule, unchanged, as `<name>.md` into `.claude/rules/orchestrator/` and `.kiro/steering/orchestrator/` in the story worktree, and adds both folders to `info/exclude`. Both CLIs load only `.md` files there, so the extension changes and the frontmatter stays as is: a chosen rule loads every session.
+- The `orchestrator/` folders belong to the plugin. Each step wipes and rewrites them, so a rule dropped from the list disappears. A folder with committed files is left alone with a warning.
+- Story agents only, and only repos that set `rules`. Normal chats, a repo without the key, and providers other than Claude Code and Kiro see no change. `link-kit` and the global rule set are untouched.
+- An unknown name, a missing kit folder or a git problem is a warning on the story, never a failed step.
 
 ## Loop step skills
 

@@ -34,6 +34,7 @@ import { ciAction, type CiWatch } from "./ci-watch";
 import type { MergedPr } from "./github-prs";
 import type { McpScope } from "./host-mcp";
 import { closeIssue } from "./jira";
+import { prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { failureReport, prStatus } from "./pr-checks";
 import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "./agent-runner";
@@ -355,6 +356,13 @@ async function startPhase(
           }))
         : {};
     if (testing.warning) warnings.push(testing.warning);
+    // Every phase, Fix CI included: the kit rules the repo lists in `.orchestrator/pipeline.json`.
+    if (cwd) {
+      const rules = await prepareRules(cwd).catch((error) => ({
+        warnings: [`rules: ${error instanceof Error ? error.message : String(error)}`],
+      }));
+      warnings.push(...rules.warnings);
+    }
     if (cwd) {
       setMarker(cwd, `${id}-running`);
     }
