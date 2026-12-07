@@ -4,7 +4,16 @@
 
 In this repo, commit, push and open the PR yourself when the work passes its gates (`npm test`,
 `npm run typecheck`). Don't stop to ask. This overrides the global "never commit" rule for this repo only.
-Never force-push, and never merge a PR, except by voice as below.
+Never force-push. Never merge a PR except in the two ways below.
+
+## Merge your own PR when green
+
+Merge a PR you opened in this session yourself, without asking, once all of these hold: no conflicts, not a
+draft, no requested changes, and every check in `gh pr checks` passed (none running or failing). CI runs
+`npm run typecheck` and `npm test`, so it is the gate; locally, the tests for the files you changed are enough.
+Merge only the head CI passed on: `gh pr merge <n> --merge --match-head-commit <sha>`. Then put the written
+review (what changes, the CI result at that sha, risks) in the chat. If any condition fails, say which and don't merge. Don't delete the branch.
+Any other PR still goes through Merge by voice.
 
 ## Merge by voice
 

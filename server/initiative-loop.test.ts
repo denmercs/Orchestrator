@@ -1,3 +1,4 @@
+import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -20,7 +21,7 @@ import { frontmatter, readStories, writeFrontmatter } from "./harness-layout";
 import { STUCK_CLEAR, nudgePrompt } from "./story-steps";
 import { sourceId } from "./skill-sources";
 
-// The loop's registry lives under the home folder, so each run gets its own.
+// A home folder of this run's own: the loop's registry and the fake gh live here.
 const home = mkdtempSync(join(tmpdir(), "loop-home-"));
 process.env.HOME = home;
 // gh answers `pr view` with whatever ghPr() last set, and fails when nothing is set.
@@ -43,7 +44,15 @@ const failedCheck = {
   detailsUrl: "https://gh/actions/runs/9/job/1",
   completedAt: "2026-10-08T12:00:00Z",
 };
-const { createInitiativeLoop, RESUME_LINE, RESTART_LINE } = await import("./initiative-loop");
+const { createInitiativeLoop: createLoop, initiativeLoopsFile, RESUME_LINE, RESTART_LINE } = await import("./initiative-loop");
+// Every loop in this file reads and writes this run's registry, never the real home folder's (on Windows,
+// HOME doesn't move homedir()).
+const registry = initiativeLoopsFile(home);
+const createInitiativeLoop = (...args: Parameters<typeof createLoop>) => {
+  const withRegistry: Parameters<typeof createLoop> = [...args];
+  withRegistry[9] ??= registry;
+  return createLoop(...withRegistry);
+};
 
 type Agent = FakeAgent;
 
@@ -67,8 +76,8 @@ function fixture(agent = "a1", packageName = "@denmercs/orchestrator") {
     "utf8",
   );
   writeFileSync(join(worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nimplement-running\n", "utf8");
-  mkdirSync(join(home, ".orchestrator"), { recursive: true });
-  writeFileSync(join(home, ".orchestrator", "initiative-loops.json"), JSON.stringify([root]), "utf8");
+  mkdirSync(dirname(registry), { recursive: true });
+  writeFileSync(registry, JSON.stringify([root]), "utf8");
   const labels = {
     kind: "initiative-loop",
     "loop-repo": root,
@@ -2004,6 +2013,69 @@ async function startNewStory(
   return { requested, meta: storyMeta(story), created: fake.created, reason: result.reason };
 }
 
+test("start registers the repo once in the registry file it was given, and touches no other registry", async () => {
+  // Arrange: an initiative with the loop on and nothing to do, and a registry file of the test's own.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-registry-")));
+  const init = join(root, ".harness", "initiatives", "demo");
+  mkdirSync(join(init, "phases"), { recursive: true });
+  writeFileSync(join(init, "initiative.md"), "---\nloop: on\n---\n# Initiative: Demo\n", "utf8");
+  const own = join(mkdtempSync(join(tmpdir(), "loop-registry-home-")), "nested", "initiative-loops.json");
+  const elsewhere = initiativeLoopsFile(home);
+  const before = existsSync(elsewhere) ? readFileSync(elsewhere, "utf8") : null;
+  const fake = fakePaseo([]);
+  const initiative = createLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    noExtras,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    own,
+  );
+
+  // Act: start it twice (the second start must not add the repo again).
+  await initiative.start(fake.api, { repo: root, initiative: "demo" });
+  await initiative.start(fake.api, { repo: root, initiative: "demo" });
+
+  // Assert: the repo landed once in the given file, and no other registry was touched.
+  assert.deepEqual(JSON.parse(readFileSync(own, "utf8")), [root]);
+  assert.equal(existsSync(elsewhere) ? readFileSync(elsewhere, "utf8") : null, before);
+});
+
+test("the tick sweeps only the repos in the registry file it was given, never another registry's", async () => {
+  // Arrange: a stalled story in a repo that the shared registry lists (as the real home one lists real repos),
+  // and two loops: one whose own registry is empty, and one whose own registry names the repo.
+  const { root, story, labels } = fixture("a1");
+  writeFrontmatter(story, { stalled: "It ended its turn without writing the step's marker." });
+  const dir = mkdtempSync(join(tmpdir(), "loop-registry-read-"));
+  const empty = join(dir, "empty.json");
+  writeFileSync(empty, "[]", "utf8");
+  const naming = join(dir, "naming.json");
+  writeFileSync(naming, JSON.stringify([root]), "utf8");
+  const loopOver = (file: string) =>
+    createLoop(async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, noExtras, undefined, undefined, undefined, undefined, undefined, undefined, file);
+
+  // Act: tick the loop over the empty registry.
+  const quiet = fakePaseo([{ id: "a1", labels }]);
+  const blind = loopOver(empty);
+  blind.rememberHost(quiet.api);
+  await blind.tick();
+
+  // Assert: it never saw the repo, so nothing was sent and the story is as it was.
+  assert.deepEqual(quiet.sent, []);
+  assert.equal(storyMeta(story).agent, "a1");
+
+  // Control: the loop over a registry naming the repo does nudge the stalled step.
+  const loud = fakePaseo([{ id: "a1", labels }]);
+  const seeing = loopOver(naming);
+  seeing.rememberHost(loud.api);
+  await seeing.tick();
+  assert.equal(loud.sent.length, 1);
+});
+
 test("a new story's branch is <initials>/<title slug>", async () => {
   const { requested, meta } = await startNewStory();
   assert.deepEqual(requested, ["dm/add-search"]);
@@ -3082,6 +3154,54 @@ test("a Plan turn that ends without plan-done is awaiting approval, not stalled"
   assert.equal(fx.created.length, 0);
   assert.equal(storyMeta(fx.story).status, "awaiting-approval");
   assert.equal(storyMeta(fx.story).stalled, undefined);
+});
+
+// A Plan turn that ended asking for approval, in an initiative whose initiative.md sets `approve: auto`.
+function autoApproveFixture(approve = "auto") {
+  const fx = fixture("a1");
+  writeFrontmatter(join(fx.root, ".harness", "initiatives", "demo", "initiative.md"), { approve });
+  writeFrontmatter(fx.story, { status: "planning", step: "plan" });
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-running\n", "utf8");
+  const { api, created, sent } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "plan" } }]);
+  const turnEnded = { agentId: "a1", outcome: { kind: "completed" } } as unknown as Parameters<ReturnType<typeof loop>["onTurnEnded"]>[1];
+  return { ...fx, api, created, sent, turnEnded };
+}
+
+test("approve: auto approves a plan once: the planner gets the Approve message and the story keeps planning", async () => {
+  const fx = autoApproveFixture();
+
+  await loop().onTurnEnded(fx.api, fx.turnEnded);
+
+  assert.deepEqual(fx.sent.map((item) => [item.id, item.text]), [["a1", APPROVE_MESSAGE]]);
+  assert.equal(storyMeta(fx.story).status, "planning");
+  assert.equal(storyMeta(fx.story).auto_approved, "plan");
+  assert.equal(fx.created.length, 0);
+
+  // The planner asks again after the approval: that one waits for a person.
+  await loop().onTurnEnded(fx.api, fx.turnEnded);
+  assert.equal(fx.sent.length, 1);
+  assert.equal(storyMeta(fx.story).status, "awaiting-approval");
+});
+
+test("approve: auto picks up a story already waiting at the plan gate on the next tick", async () => {
+  const fx = autoApproveFixture();
+  writeFrontmatter(fx.story, { status: "awaiting-approval" });
+  const initiative = loop();
+  initiative.rememberHost(fx.api);
+
+  await initiative.tick();
+
+  assert.deepEqual(fx.sent.map((item) => item.text), [APPROVE_MESSAGE]);
+  assert.equal(storyMeta(fx.story).status, "planning");
+});
+
+test("without approve: auto the plan gate still waits for a person", async () => {
+  const fx = autoApproveFixture("manual");
+
+  await loop().onTurnEnded(fx.api, fx.turnEnded);
+
+  assert.equal(fx.sent.length, 0);
+  assert.equal(storyMeta(fx.story).status, "awaiting-approval");
 });
 
 // A finished Implement step in a worktree repo with a file to commit; `state` is the whole state.md.

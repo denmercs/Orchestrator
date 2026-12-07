@@ -4,7 +4,7 @@ This file defines the words the plugin code uses: the Skills drawer, the Story p
 
 ## How to read this file
 
-It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief · Slack drawer.
+It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief · Slack drawer · Test orchestrator.
 
 ## Phase 1 rule
 
@@ -237,6 +237,8 @@ _Avoid_: Paseo adapter (for the interface name alone; say LoopHost or host port 
 ## Loop supervision
 
 How the initiative loop keeps a step moving with no agent watching it. Code: `supervise` and the turn-end and permission handlers in `server/initiative-loop.ts`. It covers the `plan`, `diagnose`, `implement` and `review` steps while the story is `planning`, `implementing` or `reviewing` and its `.harness/state.md` marker is still `<step>-running` (or its worktree is gone). `awaiting-approval` waits on you and `pr-open` has its own watcher, so neither is supervised.
+
+**Plan auto-approve**: an initiative whose `initiative.md` frontmatter sets `approve: auto` approves each story's plan itself. When the planner ends its turn without `plan-done`, or the story already sits at `awaiting-approval`, the loop sends the planner the Approve button's message once and stamps `auto_approved: plan` on the story. If the planner asks again, the story waits at `awaiting-approval` for a person. Without the key, every plan waits for you.
 
 - **Stalled**: the story's current session ended a turn but its step isn't finished. Either the turn failed, or it completed without writing the step's marker. The turn end writes the reason to the story's `stalled:` frontmatter. The next tick sends that session a **nudge** (`nudgePrompt(reason)`). Leaving the nudge to the tick gives a rate limit or outage about two minutes to clear.
 - **Dead session**: the story's `agent:` is gone from Paseo, archived, `closed` or `error`. The tick starts a fresh session on the same step, round and cycle, labelled `loop-attempt: <n>`, whose prompt ends with `RESTART_LINE`. A subagent-cycles parent (`cycles: subagents`) comes back as a parent with only the cycles still open. A session counts as gone only when two reads in the same tick are dead (`refreshSession` twice: null, archived, `closed` or `error`) and the host's agent list doesn't show it live (`confirmGone`); one bad read spends no retry. If Paseo doesn't answer (`undefined`, a failed list), the session is left alone and the tick tries again later.
@@ -556,3 +558,26 @@ A read-only list of the Slack messages that need the user: direct messages, ment
 - **Store**: `~/.orchestrator/slack-drawer.json` holds keys only (seen, dismissed, primed), never summaries or previews, and `seen` holds needsReply keys only, so a Recent item that later needs a reply still notifies. Summaries and previews live in the poller's memory.
 
 _Avoid_: inbox, Slack feed, notifications panel (for the Slack drawer).
+
+## Test orchestrator
+
+The agentic test orchestrator is the deterministic module behind one agent call, "test this": it picks the affected Vitest and Playwright tests, runs them in order, ties unit and end-to-end failures to shared root causes, and hands back a compact, scrubbed summary with detail on demand. It lives in the top-level `test-orchestrator/` folder, runs with Node type stripping, is in `tsconfig.json`'s `include` and stays out of `package.json`'s `files` (guarded by `test-orchestrator/placement.test.ts`). It is not the plugin: nothing under `server/`, `shared/` or `client/` imports it. "Phase 1" below means the test orchestrator's own Phase 1, not **Phase 1 rule**.
+
+- **Orchestrator core**: the module with four calls: `testChanges(req) → Summary`, `explain(failureId) → FailureDetail`, `flakeCheck(testId, runs?)` and `coverageFor(file, symbol?)`. Configured by repo root. Test failures are data; it throws only on an unusable repo or runner config.
+- **Runner adapter**: one per test framework (Vitest for the unit layer, Playwright for the e2e layer) behind the runner seam. It detects the framework in a repo and runs the chosen tests, returning results and per-test coverage.
+- **Runner seam**: the `RunnerAdapter` type (`detect(root)`, `run(request)` returning results). The core talks to test frameworks only through it, so a framework is added without touching the core.
+- **CLI adapter**: `runCli(argv, { orchestrator, write })` behind `npm run testorch -- test`. It adds no behaviour: it calls `testChanges`, prints `summary.text`, and exits 0 when all pass, 1 on failures, 2 on a bad command (with usage) or a config error.
+- **Scrubber**: `scrubber(env)` returns the function that redacts secrets (env values under secret-looking names, known token shapes, `Bearer` tokens) with `[redacted]`. The **Reporter** applies it to every string, and the core applies it to config error messages.
+- **Test map**: which tests execute which functions, at function level with line ranges kept. Stored as JSON files, one storage adapter, no seam.
+- **Diff analyzer**: turns a git diff into the functions that changed. Changed functions no test executes are reported as uncovered.
+- **Selector and scheduler**: from the changed functions and the **Test map**, picks the tests to run and sets their order (unit before e2e).
+- **Correlator**: groups failures from both layers into **Root cause** entries, linking a unit failure to the e2e failures that execute the same function. A link through a shared utility only is low confidence.
+- **Results history**: the stored record of past runs, in JSON files. It gives a failure the same id across runs and tells flaky tests from broken ones.
+- **Reporter**: the only way text leaves the core, so scrubbing and the token budget live in one place.
+- **Summary**: the compact text `testChanges` returns: counts, root causes and failures with ids, shortened to the token budget without dropping any failure.
+- **Failure detail**: what `explain(failureId)` returns for one failure: the full trace without framework frames.
+- **Root cause**: one underlying fault that several failures share, as the **Correlator** finds it.
+
+File naming: Node's default `--test` globs also match `test-*.ts`, `*-test.ts`, `*_test.ts` and anything under a `test/` folder. A module file named `test-map.ts` would run as a test, and fixture apps must not contain such names. Name module files by role (`map.ts`, `history.ts`).
+
+_Avoid_: gate, brief (both mean something else here), status reporter, debrief (for the **Reporter**), digest, report (for the **Summary**).

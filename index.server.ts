@@ -192,6 +192,8 @@ export default function contribute(
     defaultReferenceClip?: string;
     // Where the per-repo loop trees are stored (tests use a temp file, never ~/.orchestrator).
     loopTreesFile?: string;
+    // The initiative loop's registry of started repos (tests use a temp file, never ~/.orchestrator).
+    initiativeLoopsFile?: string;
     // Harness repo the poll timer's factory tick reads (tests only; production uses the harness setting).
     harness?: { repo: string; epic: string };
     // How often the PR poll runs factory tick and the initiative loop (tests use a short interval).
@@ -341,6 +343,7 @@ export default function contribute(
       publishVoice([{ type: "notice", kind: "roundCap", sessionId, ...(detail ? { detail } : {}) }]);
       return true;
     },
+    deps.initiativeLoopsFile,
   );
   // `orbit start` starts the loop here. The Initiatives tab's Start buttons and the loop start file file slices for
   // the factory manager instead (`fileInitiativeRpc`, `fileForManager`).

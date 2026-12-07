@@ -1,0 +1,291 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createOrchestrator } from "./core.ts";
+import { env, orchestrator, replay, root, secret } from "./fixtures/replay.ts";
+import { OrchestratorConfigError } from "./types.ts";
+import type { RunnerAdapter } from "./types.ts";
+import { vitestAdapter } from "./vitest.ts";
+
+test("testChanges on the recorded Vitest run returns one failure per failing test with file, line, name, expected and actual, and no passing test", async () => {
+  // Act: run "all unit tests" over the replayed report (3 pass, 3 fail).
+  const summary = await orchestrator().testChanges();
+
+  // Assert: exactly the failing tests, each with where it failed.
+  assert.equal(summary.total, 6);
+  assert.equal(summary.failed, 3);
+  assert.deepEqual(
+    summary.failures.map(({ file, line, name }) => ({ file, line, name })),
+    [
+      { file: "cart.spec.js", line: 14, name: "cart applies a ten percent discount" },
+      { file: "cart.spec.js", line: 18, name: "cart a one item cart totals that item" },
+      { file: "cart.spec.js", line: 22, name: "cart sends the api token" },
+    ],
+  );
+  // Assert: what each assertion compared (the colour codes around the second message do not leak in).
+  assert.deepEqual(
+    summary.failures.slice(0, 2).map(({ expected, actual }) => ({ expected, actual })),
+    [
+      { expected: "180", actual: "+0" },
+      { expected: "2", actual: "1" },
+    ],
+  );
+  // Assert: a Bearer value is treated as a credential on purpose, so even the harmless expected one reads redacted.
+  assert.deepEqual(
+    { expected: summary.failures[2].expected, actual: summary.failures[2].actual },
+    { expected: "'[redacted]'", actual: "'[redacted]'" },
+  );
+  // Assert: a passing test never shows up as a failure.
+  assert.ok(!summary.failures.some((failure) => /totals line items|empty cart|free items/.test(failure.name)));
+});
+
+test("summary.text has a header and one FAIL block per failing test with file:line, name and expected/actual", async () => {
+  // Act: run the replayed report.
+  const summary = await orchestrator().testChanges();
+  const lines = summary.text.split("\n");
+
+  // Assert: header names the test count and a duration in seconds.
+  assert.match(lines[0], /^Ran 6 tests · \d+(\.\d+)?s$/);
+  // Assert: each failing test gets a FAIL line with where it failed, then what was compared.
+  assert.ok(lines.includes("FAIL  cart.spec.js:14 cart applies a ten percent discount"));
+  assert.equal(lines[lines.indexOf("FAIL  cart.spec.js:14 cart applies a ten percent discount") + 1], "      expected 180, got +0");
+  assert.ok(lines.includes("FAIL  cart.spec.js:18 cart a one item cart totals that item"));
+  assert.equal(lines[lines.indexOf("FAIL  cart.spec.js:18 cart a one item cart totals that item") + 1], "      expected 2, got 1");
+  assert.equal(lines.filter((line) => line.startsWith("FAIL  ")).length, 3);
+  // Assert: the count of failures closes the text.
+  assert.equal(lines.at(-1), "Failed: 3");
+});
+
+test("no ANSI code, no passing test name and no framework stack frame anywhere in the Summary", async () => {
+  // Act: run the replayed report, which has a coloured message and framework frames under every failure.
+  const summary = await orchestrator().testChanges();
+  // Assert against everything the Summary holds: text and every string field (JSON escapes ESC as \u001b).
+  const everything = JSON.stringify(summary);
+
+  assert.ok(summary.failed > 0, "the run has failures, so there is output to check");
+  assert.ok(!/\\u001b|\[\d+m/.test(everything), "no ANSI escape");
+  assert.ok(!/totals line items|empty cart|free items/.test(everything), "no passing test name");
+  assert.ok(!/node_modules|node:internal|@vitest|vitest\/dist|\s+at\s/.test(everything), "no framework stack frame");
+  // Positive side: the coloured message still yields its readable parts.
+  assert.ok(summary.text.includes("expected 2, got 1"));
+});
+
+test("a coloured failure message that is not a comparison leaves no ANSI code in the Summary", async () => {
+  // Arrange: replay the report with the first failure turned into a coloured non-comparison error.
+  const coloured = async () =>
+    (await replay()).replace("expected +0 to be 180 // Object.is equality", String.raw`\u001b[31mcart exploded\u001b[0m`);
+  const run = createOrchestrator({ root, adapters: [vitestAdapter({ spawn: coloured })], env });
+
+  // Act
+  const summary = await run.testChanges();
+  const everything = JSON.stringify(summary);
+
+  // Assert: the words survive, the colour does not, and no stack frame follows them.
+  assert.ok(summary.text.includes("cart exploded"));
+  assert.ok(!/\\u001b|\[\d+m/.test(everything));
+  assert.ok(!/node_modules|node:internal|@vitest|vitest\/dist/.test(everything));
+});
+
+test("a secret from the env and the token recorded in a failure message never appear in the Summary, text or fields", async () => {
+  // Arrange: the recording leaks `Bearer tok_live_9f3a7c21`; also plant a second env secret in another failure message.
+  const planted = "hunter2-planted-value";
+  const leaky = async () => (await replay()).replace("expected 1 to be 2", `expected '${planted}' to be 2`);
+  const run = createOrchestrator({
+    root,
+    adapters: [vitestAdapter({ spawn: leaky })],
+    env: { FIXTURE_API_TOKEN: secret, DEPLOY_PASSWORD: planted, HOME_DIR: "not-a-secret-name" },
+  });
+
+  // Act
+  const summary = await run.testChanges();
+  const everything = JSON.stringify(summary);
+
+  // Assert: the planted env secret and the recorded token are gone from text and from every field.
+  assert.ok(summary.failed > 0, "there are failures, so the messages were rendered");
+  for (const value of [planted, secret]) {
+    assert.ok(!everything.includes(value), `${value} leaked into the Summary`);
+    assert.ok(!summary.text.includes(value), `${value} leaked into summary.text`);
+  }
+  // Assert: they are replaced, not dropped, and the rest of the failure stays readable.
+  assert.ok(summary.text.includes("[redacted]"));
+  assert.ok(summary.failures.some((failure) => failure.actual.includes("[redacted]")));
+  assert.ok(summary.text.includes("expected 180, got +0"));
+});
+
+test("a Bearer token and a known token shape are redacted even when no env var holds them", async () => {
+  // Arrange: no secrets in the env; the recording still carries a Bearer token, and another message gets a GitHub token.
+  const ghp = "ghp_" + "a1B2c3D4e5F6g7H8i9J0";
+  const leaky = async () => (await replay()).replace("expected 1 to be 2", `expected '${ghp}' to be 2`);
+  const run = createOrchestrator({ root, adapters: [vitestAdapter({ spawn: leaky })], env: {} });
+
+  // Act
+  const summary = await run.testChanges();
+  const everything = JSON.stringify(summary);
+
+  // Assert: neither the recorded token nor the GitHub token survives; the Bearer word may remain as a label.
+  assert.ok(!everything.includes(secret), "recorded token leaked");
+  assert.ok(!everything.includes(ghp), "ghp_ token leaked");
+  assert.ok(summary.text.includes("[redacted]"));
+});
+
+test("a short env value and a non-secret env name are not redacted", async () => {
+  // Arrange: a 3-char value under a secret-looking name, and a long value under a harmless name.
+  const run = createOrchestrator({
+    root,
+    adapters: [vitestAdapter({ spawn: replay })],
+    env: { API_KEY: "180", PROJECT_NAME: "cart" },
+  });
+
+  // Act
+  const summary = await run.testChanges();
+
+  // Assert: "180" (too short) and "cart" (harmless name) stay readable.
+  assert.ok(summary.text.includes("expected 180, got +0"));
+  assert.ok(summary.text.includes("cart applies a ten percent discount"));
+});
+
+// A real, empty directory: no vitest config, no package.json. Removed after the test.
+async function withEmptyRepo(body: (dir: string) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "testorch-empty-"));
+  try {
+    await body(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a failing run resolves with a Summary and does not throw", async () => {
+  // Act: the replayed run has 3 failing tests, as when vitest exits non-zero.
+  const summary = await orchestrator().testChanges();
+
+  // Assert: failures are data, not an error.
+  assert.equal(summary.failed, 3);
+  assert.equal(summary.failures.length, 3);
+});
+
+test("a root that does not exist makes testChanges reject with OrchestratorConfigError", async () => {
+  // Arrange: a path nothing lives at, with the default adapters.
+  const missing = join(tmpdir(), "testorch-no-such-root", String(Date.now()));
+
+  // Act + Assert: a config error, not a raw filesystem error.
+  await assert.rejects(createOrchestrator({ root: missing, env }).testChanges(), OrchestratorConfigError);
+});
+
+test("a repo no adapter detects makes testChanges reject with OrchestratorConfigError", async () => {
+  await withEmptyRepo(async (dir) => {
+    // Arrange: a real directory with no vitest config and no package.json, default adapters.
+    // Act + Assert: nothing can run the tests, so say so instead of reporting "0 tests".
+    await assert.rejects(createOrchestrator({ root: dir, env }).testChanges(), OrchestratorConfigError);
+  });
+});
+
+test("a run whose spawn yields no report makes testChanges reject with OrchestratorConfigError", async () => {
+  // Arrange: vitest "ran" but left no report text, or its spawn failed outright.
+  const noReport = async () => "";
+  const cannotSpawn = async () => {
+    throw Object.assign(new Error("ENOENT: no such file, open report.json"), { code: "ENOENT" });
+  };
+
+  for (const spawn of [noReport, cannotSpawn]) {
+    // Act + Assert: both are config errors; a run with failures (above) is not.
+    await assert.rejects(
+      createOrchestrator({ root, adapters: [vitestAdapter({ spawn })], env }).testChanges(),
+      OrchestratorConfigError,
+    );
+  }
+});
+
+test("explain returns the scrubbed, ANSI-free FailureDetail of a failure from the last run, with only the repo's own stack frames", async () => {
+  // Arrange: run once so there is a last run; the recording has a coloured message, a token and framework frames.
+  const run = orchestrator();
+  const summary = await run.testChanges();
+
+  // Act: ask about the second and third failures by id.
+  const second = await run.explain("f2");
+  const third = await run.explain("f3");
+
+  // Assert: it is that failure, with the summary fields plus the full message and stack.
+  assert.ok("message" in second && "stack" in second, "a FailureDetail, not an unknown result");
+  assert.ok("message" in third && "stack" in third, "a FailureDetail, not an unknown result");
+  assert.deepEqual({ ...second, message: undefined, stack: undefined }, { ...summary.failures[1], message: undefined, stack: undefined });
+  assert.ok(second.message.includes("one item: expected 1 to be 2"), "the full message, colour words kept");
+  // Assert: no ANSI, no secret.
+  assert.ok(!/\\u001b|\[\d+m/.test(JSON.stringify(second)), "no ANSI escape");
+  assert.ok(!JSON.stringify(third).includes(secret), "token scrubbed from message and stack");
+  assert.ok(third.message.includes("[redacted]"));
+  // Assert: the test's own frame is kept, framework and runtime frames are dropped.
+  assert.ok(second.stack.some((frame) => frame.includes("cart.spec.js:18:62")), "own frame kept");
+  assert.ok(second.stack.length > 0 && !second.stack.some((frame) => /node_modules|node:internal/.test(frame)), "no framework frame");
+});
+
+test("explain with an unknown id, or before any run, resolves to status unknown with a reason", async () => {
+  // Arrange: one orchestrator that never ran, one that ran.
+  const fresh = orchestrator();
+  const ran = orchestrator();
+  await ran.testChanges();
+
+  // Act + Assert: no throw, a marked result with a reason; a real id on the run that has it is a detail.
+  for (const result of [await fresh.explain("f1"), await ran.explain("f99"), await ran.explain("")]) {
+    assert.equal((result as { status?: string }).status, "unknown");
+    assert.ok(typeof (result as { reason?: string }).reason === "string" && (result as { reason: string }).reason.length > 0);
+  }
+  assert.ok(!("status" in (await ran.explain("f1"))));
+});
+
+test("flakeCheck and coverageFor return status unknown with a reason and do not throw", async () => {
+  // Arrange: after a run, so a known id exists.
+  const run = orchestrator();
+  await run.testChanges();
+
+  // Act + Assert: unknown with a reason for a real id, an unknown id and a file; never a guess.
+  for (const result of [await run.flakeCheck("f1"), await run.flakeCheck("nope"), await run.coverageFor("cart.js")]) {
+    assert.equal(result.status, "unknown");
+    assert.ok(result.reason.length > 0);
+  }
+});
+
+test("the header's duration is the run's wall time from the report, not the sum of the tests' durations", async () => {
+  // Act: the recording started at 1796601062555 and its last file ended at 1796601063352.364, while the six tests sum to about 12ms.
+  const summary = await orchestrator().testChanges();
+
+  // Assert: 797ms of wall time shows in the field and the header.
+  assert.equal(Math.round(summary.durationMs), 797);
+  assert.equal(summary.text.split("\n")[0], "Ran 6 tests · 0.80s");
+});
+
+test("a report without timing falls back to the sum of the tests' durations", async () => {
+  // Arrange: drop the run's start time from the recording.
+  const untimed = async () => (await replay()).replace(/"startTime": 1796601062555,/, "");
+
+  // Act
+  const summary = await createOrchestrator({ root, adapters: [vitestAdapter({ spawn: untimed })], env }).testChanges();
+
+  // Assert: about 12ms, the per-test sum, not the 797ms wall time.
+  assert.ok(summary.durationMs > 0 && summary.durationMs < 100);
+});
+
+test("an unexpected error from an adapter leaves the core as a scrubbed OrchestratorConfigError", async () => {
+  // Arrange: detect fails with a raw filesystem-style error whose message holds a secret; and a run that does the same.
+  const leaky = (where: "detect" | "run"): RunnerAdapter => ({
+    name: "leaky",
+    detect: async () => {
+      if (where === "detect") throw new Error(`EACCES: permission denied, scandir '/repo/${secret}'`);
+      return true;
+    },
+    run: async () => {
+      throw new Error(`adapter bug near ${secret}`);
+    },
+  });
+
+  for (const where of ["detect", "run"] as const) {
+    // Act
+    const error = await createOrchestrator({ root, adapters: [leaky(where)], env }).testChanges().catch((e: unknown) => e);
+
+    // Assert: a config error, with the problem named and the secret redacted.
+    assert.ok(error instanceof OrchestratorConfigError, `${where}: wrapped`);
+    assert.ok(!error.message.includes(secret), `${where}: secret leaked`);
+    assert.ok(error.message.includes("[redacted]"));
+  }
+});

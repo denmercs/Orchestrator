@@ -14,6 +14,9 @@ import { dirname, join } from "node:path";
 import { readFactory } from "./server/factory-layout";
 import { SULTI_DENIED_TOOLS } from "./server/sulti-session";
 
+// Every plugin here gets its own initiative loop registry, so no tick sweeps (or start writes) ~/.orchestrator's.
+const tempLoops = () => join(mkdtempSync(join(tmpdir(), "loops-registry-")), "initiative-loops.json");
+
 // No test starts the real Speaker: its workers spawn `uv`.
 const quietSpeaker = (readClip: () => string | undefined) => {
   const worker = { ready: () => false, render: async () => "" };
@@ -32,7 +35,7 @@ function registeredSettingIds(): string[] {
           }
         : noop,
   });
-  contribute(server, { speakerPorts: quietSpeaker });
+  contribute(server, { initiativeLoopsFile: tempLoops(), speakerPorts: quietSpeaker });
   return ids;
 }
 
@@ -68,7 +71,7 @@ test("registers the plan usage RPC, which reads the daemon's provider usage", as
       return noop;
     },
   });
-  contribute(server, { speakerPorts: quietSpeaker });
+  contribute(server, { initiativeLoopsFile: tempLoops(), speakerPorts: quietSpeaker });
   const handler = handlers.get("orchestration.usage.plan");
   assert.ok(handler, "orchestration.usage.plan is handled");
   const paseo = { providers: { listUsage: async () => ({ fetchedAt: "", providers: [] }) } };
@@ -89,7 +92,7 @@ function usageSourceIds(host: Record<string, unknown>): string[] {
       return noop;
     },
   });
-  contribute(server, { speakerPorts: quietSpeaker });
+  contribute(server, { initiativeLoopsFile: tempLoops(), speakerPorts: quietSpeaker });
   return ids;
 }
 
@@ -113,7 +116,7 @@ test("registers the Sulti provider", () => {
       return noop;
     },
   });
-  contribute(server, { speakerPorts: quietSpeaker });
+  contribute(server, { initiativeLoopsFile: tempLoops(), speakerPorts: quietSpeaker });
   assert.deepEqual(ids, ["sulti:Sulti"]);
 });
 
@@ -177,7 +180,7 @@ function wired(
       return () => noop;
     },
   });
-  const stop = contribute(server, { replay: runner, askUnavailable: async () => (signedIn ? null : "Claude Code is not signed in."), replayStart, loopStart, orbit: { file: join(mkdtempSync(join(tmpdir(), "orbit-")), "orbit.json"), everyMs: 60_000 }, voiceHelperCwd, speakerPorts: quietSpeaker, sultiHome: mkdtempSync(join(tmpdir(), "sulti-home-")), hubPorts: quickHub, ...extra });
+  const stop = contribute(server, { initiativeLoopsFile: tempLoops(), replay: runner, askUnavailable: async () => (signedIn ? null : "Claude Code is not signed in."), replayStart, loopStart, orbit: { file: join(mkdtempSync(join(tmpdir(), "orbit-")), "orbit.json"), everyMs: 60_000 }, voiceHelperCwd, speakerPorts: quietSpeaker, sultiHome: mkdtempSync(join(tmpdir(), "sulti-home-")), hubPorts: quickHub, ...extra });
   return { handlers, listeners, providers, fake, stop };
 }
 
@@ -748,7 +751,7 @@ function withSpeaker(clip: string, defaultReferenceClip = "/no/such/reference.wa
       return () => noop;
     },
   });
-  const stop = contribute(server, { speakerPorts: ports, defaultReferenceClip });
+  const stop = contribute(server, { initiativeLoopsFile: tempLoops(), speakerPorts: ports, defaultReferenceClip });
   return { handlers, settingIds, fake, stop };
 }
 
@@ -834,7 +837,7 @@ function createHook(voiceProfile: string) {
       return () => noop;
     },
   });
-  contribute(server, { speakerPorts: quietSpeaker });
+  contribute(server, { initiativeLoopsFile: tempLoops(), speakerPorts: quietSpeaker });
   assert.ok(hook, "agent.create has a before hook");
   return hook;
 }
@@ -1090,7 +1093,7 @@ test("a Sulti session opening warms the same helper the drawer's RPCs use", asyn
       return () => noop;
     },
   });
-  const stop = contribute(server, { askUnavailable: async () => null, voiceHelperCwd: cwd, speakerPorts: quietSpeaker, sultiHome: mkdtempSync(join(tmpdir(), "sulti-home-")) });
+  const stop = contribute(server, { initiativeLoopsFile: tempLoops(), askUnavailable: async () => null, voiceHelperCwd: cwd, speakerPorts: quietSpeaker, sultiHome: mkdtempSync(join(tmpdir(), "sulti-home-")) });
   const { paseo, calls } = helperPaseo();
   // Providers get no Paseo handle; one RPC hands it over.
   await handlers.get(voiceHelperSwitch.name)!({}, { paseo });
@@ -1293,7 +1296,7 @@ function micOffHarness(read: () => Promise<unknown>) {
       return () => noop;
     },
   });
-  const stop = contribute(server, { speakerPorts: quietSpeaker, sultiHome: mkdtempSync(join(tmpdir(), "sulti-home-")) });
+  const stop = contribute(server, { initiativeLoopsFile: tempLoops(), speakerPorts: quietSpeaker, sultiHome: mkdtempSync(join(tmpdir(), "sulti-home-")) });
   const turns = async (text: string) => {
     const connection = await providers[0].connect();
     const items: string[] = [];
@@ -1374,7 +1377,7 @@ function loopTreeHandlers() {
   });
   // Never the real ~/.orchestrator: the store's file is a temp one.
   const file = join(mkdtempSync(join(tmpdir(), "loop-trees-")), "loop-trees.json");
-  contribute(server, { speakerPorts: quietSpeaker, loopTreesFile: file });
+  contribute(server, { initiativeLoopsFile: tempLoops(), speakerPorts: quietSpeaker, loopTreesFile: file });
   const call = async (name: string, input: unknown) => {
     const handler = handlers.get(name);
     assert.ok(handler, `${name} is handled`);

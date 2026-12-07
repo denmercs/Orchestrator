@@ -231,29 +231,33 @@ test("a scout test-done is processed after the QA agent is cleared so the tick d
   assert.match(readMarker(readFileSync(join(worktree, ".harness", "state.md"), "utf8")).marker ?? "", /implement-done/);
 });
 
-test("a stale test-done at the wrong HEAD waits for QA instead of advancing to review", async () => {
-  const packDir = pack();
+test("a scout whose review passes on commits that landed after QA passed goes back to Test, not ready", async () => {
   const { root, worktree, stateFile } = factory({
-    phase: "test",
-    state: `evidence: ${packDir}`,
-    proof: "ok\n",
-    story: "id: s1\nstep: rea-scout",
+    phase: "review",
+    state: "agent: rv1",
+    proof: "build-done\nQA round.\n",
+    story: "id: s1\nstep: review\nround: 1",
   });
-  put(join(worktree, ".harness", "state.md"), "# S\n\n## Status\ntest-done\n");
+  const git = (...args: string[]) => spawnSync("git", args, { cwd: worktree }).stdout.toString().trim();
+  git("init", "-q");
+  git("config", "user.email", "test@test");
+  git("config", "user.name", "test");
   put(join(worktree, "tracked.txt"), "v1\n");
-  spawnSync("git", ["init"], { cwd: worktree });
-  spawnSync("git", ["config", "user.email", "test@test"], { cwd: worktree });
-  spawnSync("git", ["config", "user.name", "test"], { cwd: worktree });
-  spawnSync("git", ["add", "tracked.txt"], { cwd: worktree });
-  spawnSync("git", ["commit", "-m", "one"], { cwd: worktree });
-  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: worktree }).stdout.toString().trim();
-  writeFrontmatter(stateFile, { head: `${head}0` });
-  const { paseo, created } = ports();
-  const result = await runFactoryTick(root, paseo);
-  assert.equal(result.kind, "restarted");
-  assert.equal(created.length, 1);
-  assert.match(created[0]!.prompt, /You are the qa seat/i);
-  assert.equal(fields(stateFile).phase, "test");
+  git("add", "tracked.txt");
+  git("commit", "-qm", "QA passed here");
+  writeFrontmatter(stateFile, { qa_verdict_head: git("rev-parse", "HEAD") });
+  put(join(worktree, "tracked.txt"), "v2\n");
+  git("commit", "-qam", "landed after QA");
+  put(join(worktree, ".harness", "state.md"), "# S\n\n## Status\nreview-done\n");
+  const { paseo, created } = ports({ rv1: { status: "idle", attentionReason: "finished" } });
+
+  const back = await runFactoryTick(root, paseo);
+
+  assert.deepEqual(back, { kind: "advanced", slice: "s1", phase: "test" });
+  assert.equal(created.length, 0);
+  assert.equal(fields(stateFile).ready, undefined);
+  assert.equal(fields(stateFile).qa_verdict_head, undefined);
+  assert.equal(readMarker(readFileSync(join(worktree, ".harness", "state.md"), "utf8")).marker, "implement-done");
 });
 
 test("a scout's failed review goes back to its builder seat, not to an Implement round", async () => {

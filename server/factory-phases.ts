@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { type FactorySlice, TICKET_KEY } from "../shared/factory";
@@ -259,6 +259,117 @@ function sliceHarnessPath(root: string, slice: FactorySlice): string {
   return sliceHarnessStateFile(slice.state.worktree, slice.id, fields);
 }
 
+const sliceFields = (root: string, slice: FactorySlice) => frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")));
+
+// The verdict file to act on and its text. A follow-up slice reads its own file (`.harness/factory-slices/<id>/state.md`), but
+// the loop's steps (Review, Implement) still write `.harness/state.md`: when its own file holds none of `accepted` and the
+// shared one does, written since this seat started, the shared one is the seat's verdict. Without a start stamp (a seat from
+// before the stamp) only a review verdict is trusted there, since launching Review overwrites that file with `review-running`.
+export function sliceVerdictState(root: string, slice: FactorySlice, accepted: string[]): { file: string; text: string; marker: string } {
+  const fields = sliceFields(root, slice);
+  const own = sliceHarnessStateFile(slice.state.worktree, slice.id, fields);
+  const ownText = readText(own);
+  const ownMarker = readMarker(ownText).marker;
+  const result = { file: own, text: ownText, marker: ownMarker };
+  if (!(fields.follow_up_of ?? "").trim() || accepted.includes(ownMarker)) return result;
+  const shared = join(slice.state.worktree, ".harness", "state.md");
+  if (shared === own || !existsSync(shared)) return result;
+  const sharedText = readText(shared);
+  const sharedMarker = readMarker(sharedText).marker;
+  if (!accepted.includes(sharedMarker)) return result;
+  const started = Date.parse(fields.seat_started ?? "");
+  const fresh = Number.isFinite(started)
+    ? statSync(shared).mtimeMs >= started - 2_000
+    : sharedMarker === MARKERS.reviewDone || sharedMarker === MARKERS.reviewFailed;
+  return fresh ? { file: shared, text: sharedText, marker: sharedMarker } : result;
+}
+
+// Agents the tick has replaced on this slice. They may still be idle in the daemon, so the spawn guard must not adopt one back.
+const RETIRED_KEEP = 20;
+export function retiredAgents(root: string, slice: FactorySlice): Set<string> {
+  return new Set((sliceFields(root, slice).retired_agents ?? "").split(",").map((id) => id.trim()).filter(Boolean));
+}
+
+export function retireAgent(root: string, slice: FactorySlice, agentId: string | null | undefined): void {
+  if (!agentId) return;
+  const file = join(sliceDir(root, slice.mission, slice.id), "state.md");
+  if (!existsSync(file)) return;
+  const ids = [...retiredAgents(root, slice)].filter((id) => id !== agentId);
+  ids.push(agentId);
+  writeFrontmatter(file, { retired_agents: ids.slice(-RETIRED_KEEP).join(",") });
+}
+
+type ListedAgent = { id: string; status?: string; archivedAt?: string | null; labels?: Record<string, string> };
+
+// A live seat agent the daemon lists for this slice that the slice state may not name (a start whose id was never recorded,
+// or a seat a second tick started). `seat`, `phase`, `step` and `round` narrow the match when the agent carries that label.
+// `idle` counts an idle agent as live: a QA seat between turns still owns the phase. Retired agents never match. A missing or
+// failing list matches nothing, so a broken lookup never stalls a slice.
+export async function listedSeatAgent(
+  root: string,
+  slice: FactorySlice,
+  ports: TickPaseo,
+  match: { seat?: string; phase?: string; step?: string; round?: string; idle?: boolean; labels?: Record<string, string>; exclude?: string[] },
+): Promise<string | undefined> {
+  if (!ports.agents.list) return undefined;
+  let entries: { agent: ListedAgent }[];
+  try {
+    entries = (await ports.agents.list({ filter: { includeArchived: false }, page: { limit: 200 } })).entries as { agent: ListedAgent }[];
+  } catch {
+    return undefined;
+  }
+  const skip = new Set([...retiredAgents(root, slice), ...(match.exclude ?? [])]);
+  const statuses = new Set(["running", "initializing", ...(match.idle ? ["idle"] : [])]);
+  const found = entries.find(({ agent }) => {
+    const labels = agent.labels;
+    if (!labels || labels.kind !== "factory-seat" || skip.has(agent.id) || agent.archivedAt || !statuses.has(agent.status ?? "")) return false;
+    if ((labels["factory-slice"] ?? labels.slice) !== slice.id) return false;
+    const mission = labels["factory-mission"] ?? labels.mission;
+    if (mission && mission !== slice.mission) return false;
+    if (match.seat && labels.seat && labels.seat !== match.seat) return false;
+    if (match.phase && labels["factory-phase"] && labels["factory-phase"] !== match.phase) return false;
+    if (match.step && labels["loop-step"] && labels["loop-step"] !== match.step) return false;
+    if (match.round && labels["loop-round"] && labels["loop-round"] !== match.round) return false;
+    if (match.labels && Object.entries(match.labels).some(([key, value]) => labels[key] !== value)) return false;
+    return true;
+  });
+  return found?.agent.id;
+}
+
+export async function worktreeHead(worktree: string): Promise<string> {
+  if (!worktree || !existsSync(worktree)) return "";
+  try {
+    return await headSha(worktree);
+  } catch {
+    return "";
+  }
+}
+
+// Stamps a seat's start: when, and the head it starts on, so its verdict can be checked against the branch head later.
+// A QA seat also clears the last QA verdict copied into the slice state, so only this seat's verdict is read.
+export async function noteSeatStart(root: string, slice: FactorySlice, seat: string): Promise<void> {
+  const file = join(sliceDir(root, slice.mission, slice.id), "state.md");
+  if (!existsSync(file)) return;
+  const head = await worktreeHead(slice.state.worktree);
+  writeFrontmatter(file, {
+    seat_started: new Date().toISOString(),
+    seat_head: head || null,
+    ...(head ? { head } : {}),
+    ...(seat === "qa" ? { verdict: null } : {}),
+  });
+}
+
+// The head a QA or review seat started on and the branch head now, when they differ: its verdict covers a stale commit.
+// Null when they match or either is unknown (a seat from before the stamp, or no git).
+export async function staleVerdictHead(root: string, slice: FactorySlice): Promise<{ seen: string; now: string } | null> {
+  const seen = (sliceFields(root, slice).seat_head ?? "").trim();
+  if (!seen) return null;
+  const now = await worktreeHead(slice.state.worktree);
+  return now && now !== seen ? { seen, now } : null;
+}
+
+const short = (sha: string) => sha.slice(0, 8);
+
 // The QA seat's verdicts. Local to the factory: the loop never reads them, so `MARKERS` doesn't list them.
 export const TEST_DONE = "test-done";
 export const TEST_FAILED = "test-failed";
@@ -321,6 +432,20 @@ export async function startSeat(
       return await ports.host.startStepAgent(workspace, spec);
     } catch (error) {
       if (!worktree) throw error;
+      // The host may have made the agent before it failed: a running agent with this seat's labels is that one, not a reason
+      // to start a second in the same worktree.
+      const made = await ports.agents
+        .list?.({ filter: { includeArchived: false }, page: { limit: 200 } })
+        .then(({ entries }) =>
+          (entries as { agent: ListedAgent }[]).find(
+            ({ agent }) =>
+              !agent.archivedAt &&
+              (agent.status === "running" || agent.status === "initializing") &&
+              Object.entries(spec.labels).every(([key, value]) => agent.labels?.[key] === value),
+          ),
+        )
+        .catch(() => undefined);
+      if (made) return { id: made.agent.id };
       return ports.agents.create({ cwd: worktree, env: {}, ...spec });
     }
   }
@@ -354,6 +479,10 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
     // that rewrites the story's step mid-review would otherwise get a second reviewer one tick later, reloading every skill.
     const live = await liveStepAgent(ports, [state.agent, state.story && existsSync(state.story) ? frontmatter(readText(state.story)).agent : undefined]);
     if (live) return { kind: "alive", slice: id, agent: live } as TickResult;
+    // A seat agent the daemon still runs for this slice that the state doesn't name (a second tick's start, or one whose id
+    // was lost) also holds the slice: two agents must never work one worktree.
+    const orphan = await listedSeatAgent(root, slice, ports, { exclude: state.agent ? [state.agent] : [] });
+    if (orphan) return { kind: "waiting", slice: id, why: `seat agent ${orphan} is still running on this slice` } as TickResult;
     // A broken preview site or browser port is the setup's problem: nothing starts and no restart is counted. The story keeps
     // the step, round and failing checks, so the launch resumes as it was once the setup answers.
     if (step !== "review") {
@@ -369,6 +498,8 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
       const stuck = await noteRespawn(root, slice, ports);
       if (stuck) return stuck;
     }
+    // The head this step starts on, so a verdict written after the branch moved on is not taken for the current head.
+    await noteSeatStart(root, slice, seat);
     const agent = await launchStep({
       api: steps.api,
       storyFile: state.story,
@@ -411,6 +542,8 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
       failing: extra.failing,
       attempt: extra.attempt,
     });
+    // The agent this one replaces is done with the slice; the spawn guard must not take it back.
+    if (state.agent && state.agent !== agent) retireAgent(root, slice, state.agent);
     writeSliceState(root, mission, id, { seat, agent, attempt: state.attempt + (extra.attempt ? 1 : 0) });
     return { kind: "restarted", slice: id, agent } as TickResult;
   };
@@ -625,14 +758,11 @@ async function scoutBackToBuild(root: string, slice: FactorySlice, ports: TickPa
   writeFileSync(join(sliceDir(root, mission, id), FIX_LIST), `${list}\n`, "utf8");
   writeSliceState(root, mission, id, { phase: "build", seat: null, agent: null, idle_since: null, build_nudged: false });
   if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { step: "rea-scout", status: "rea-scouting", agent: null, failing: JSON.stringify(list) });
+  // The last QA verdict belongs to the round that just failed: left in place, the next Test phase would read it at once.
   if (state.worktree && existsSync(state.worktree)) {
-    const harnessFile = sliceHarnessPath(root, slice);
-    if (existsSync(harnessFile)) {
-      const worktreeState = readText(harnessFile);
-      const { marker } = readMarker(worktreeState);
-      if (marker === TEST_DONE || marker === TEST_FAILED) {
-        writeFileSync(harnessFile, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
-      }
+    const old = sliceVerdictState(root, slice, [TEST_DONE, TEST_FAILED]);
+    if (old.marker === TEST_DONE || old.marker === TEST_FAILED) {
+      writeFileSync(old.file, writeMarker(old.text, MARKERS.implementDone), "utf8");
     }
   }
   writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null });
@@ -645,23 +775,6 @@ async function scoutBackToBuild(root: string, slice: FactorySlice, ports: TickPa
 // `## Status` (the same place the loop steps write theirs): `test-done`, or `test-failed` with the failing checks on the
 // lines after it. A verdict moves the slice only once the seat's turn has ended. Null while there is no verdict, the seat
 // is mid-turn, or this handle can't launch steps: the pass falls through to seat supervision (which starts a QA seat).
-// A QA verdict still recorded in the harness after the branch moved to a new commit (no QA at that HEAD).
-async function staleTestVerdict(root: string, slice: FactorySlice, harnessFile: string, worktreeState: string): Promise<boolean> {
-  const { mission, id, state } = slice;
-  if (!state.worktree) return false;
-  let head = "";
-  try {
-    head = await headSha(state.worktree);
-  } catch {
-    return false;
-  }
-  const atTest = (frontmatter(readText(join(sliceDir(root, mission, id), "state.md"))).head || "").trim();
-  if (!head || !atTest || head === atTest) return false;
-  writeFileSync(harnessFile, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
-  writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null });
-  return true;
-}
-
 export async function leaveTest(
   root: string,
   slice: FactorySlice,
@@ -670,17 +783,29 @@ export async function leaveTest(
 ): Promise<TickResult | null> {
   const { id, mission, state } = slice;
   if (!ports.steps || !state.story || !existsSync(state.story) || !state.worktree) return null;
+  // A verdict is read even after the QA seat was cleared (a stall or restart): otherwise the pass would start another
+  // Test seat over a verdict that is already written.
   if (state.agent) {
     const session = (await ports.agents.ref(state.agent).refresh())?.agent;
     if (session?.status === "running" || session?.status === "initializing") return null;
   }
-  const harnessFile = sliceHarnessPath(root, slice);
-  const worktreeState = readText(harnessFile);
-  const { marker } = readMarker(worktreeState);
-  const scout = isReaScout(root, slice);
+  const verdict = sliceVerdictState(root, slice, [TEST_DONE, TEST_FAILED]);
+  const harnessFile = verdict.file;
+  const worktreeState = verdict.text;
+  const { marker } = verdict;
   if (marker === TEST_DONE || marker === TEST_FAILED) {
-    if (await staleTestVerdict(root, slice, harnessFile, worktreeState)) return null;
+    // A verdict on a head the branch has moved past says nothing about the current one: it is cleared and QA runs again on
+    // the current head, as a new seat (no restart counted).
+    const moved = await staleVerdictHead(root, slice);
+    if (moved) {
+      writeFileSync(harnessFile, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
+      retireAgent(root, slice, state.agent);
+      writeSliceState(root, mission, id, { seat: null, agent: null, idle_since: null });
+      writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { seat_head: null, verdict: null });
+      return { kind: "waiting", slice: id, why: `QA's ${marker} covers ${short(moved.seen)}, but the branch head is ${short(moved.now)}; QA runs again` };
+    }
   }
+  const scout = isReaScout(root, slice);
   if (marker === TEST_DONE) {
     if (!slice.proof) return { kind: "waiting", slice: id, why: "proof.md is empty" };
     // A scout's pack must agree with itself before a review round is spent on it.
@@ -692,11 +817,8 @@ export async function leaveTest(
       packProblems.push(...guard.problems);
     }
     if (!packProblems.length) {
-      let head = "";
-      try {
-        head = await headSha(state.worktree);
-      } catch {
-      }
+      // The head QA passed, so Review can tell when commits land after it.
+      const head = await worktreeHead(state.worktree);
       writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null, ...(head ? { head } : {}) });
       writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { verdict: TEST_DONE, qa_verdict_head: head || null });
       return { kind: "advanced", slice: id, phase: "review" };
@@ -759,13 +881,23 @@ export async function leaveReview(
 
   const session = state.agent ? (await ports.agents.ref(state.agent).refresh())?.agent : undefined;
   if (session?.status === "running" || session?.status === "initializing") return null;
-  const harnessFile = sliceHarnessPath(root, slice);
-  const worktreeState = readText(harnessFile);
-  const { marker } = readMarker(worktreeState);
+  // A follow-up slice's Review step writes the shared `.harness/state.md`, not the slice's own file: read whichever holds this
+  // reviewer's verdict, or a clean review would never be seen and the slice would sit in review.
+  const { text: worktreeState, marker } = sliceVerdictState(root, slice, [MARKERS.reviewDone, MARKERS.reviewFailed]);
   if (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed) {
     const gone = await confirmDead(ports.agents, state.agent, session);
     const ended = gone || session?.status === "idle" || session?.attentionReason === "finished";
     return ended ? launch("review", round, { attempt: state.attempt + 1 }) : null;
+  }
+  // A review of a head the branch has moved past is not a review of the current one: Review runs again on the current head.
+  // Not a restart of a dead step, so no restart is counted.
+  const moved = await staleVerdictHead(root, slice);
+  if (moved) {
+    retireAgent(root, slice, state.agent);
+    const relaunched = await launcher(root, { ...slice, state: { ...state, agent: "" } }, ports, ctx)("review", round);
+    return relaunched.kind === "restarted"
+      ? relaunched
+      : { kind: "waiting", slice: id, why: `the review covers ${short(moved.seen)}, but the branch head is ${short(moved.now)}` };
   }
   const maxRounds = repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds;
   const reviewRound = reviewRoundOf(meta);
@@ -788,19 +920,12 @@ export async function leaveReview(
   }
   if (slice.state.kind === "scout" || slice.state.kind === "scout-fix") {
     if (isReaScout(root, slice)) {
-      let head = "";
-      try {
-        head = await headSha(state.worktree);
-      } catch {
-      }
-      const fields = frontmatter(readText(join(sliceDir(root, mission, id), "state.md")));
-      const verdictHead = (fields.qa_verdict_head || "").trim();
+      // An REA scout's pack is proven by QA, not by Review: commits that landed after QA passed send it back to Test.
+      const head = await worktreeHead(state.worktree);
+      const verdictHead = (sliceFields(root, slice).qa_verdict_head ?? "").trim();
       if (head && verdictHead && head !== verdictHead) {
-        const harnessFile = sliceHarnessPath(root, slice);
-        if (existsSync(harnessFile)) {
-          const worktreeState = readText(harnessFile);
-          writeFileSync(harnessFile, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
-        }
+        const reviewed = sliceVerdictState(root, slice, [MARKERS.reviewDone, MARKERS.reviewFailed]);
+        writeFileSync(reviewed.file, writeMarker(reviewed.text, MARKERS.implementDone), "utf8");
         writeSliceState(root, mission, id, { phase: "test", seat: null, agent: null });
         writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null });
         return { kind: "advanced", slice: id, phase: "test" };
@@ -813,7 +938,9 @@ export async function leaveReview(
     }
     // The manager hears once: `ready` takes the slice out of the runnable set, so no later pass steers again.
     await toHuman(ports)?.(`Slice ${id} passed review and is ready for you. Nothing was pushed and no PR was opened.`, mission);
-    writeSliceState(root, mission, id, { ready: "review" });
+    // The reviewer is done: the slice no longer has a seat at work, so nothing reads it as mid-review.
+    retireAgent(root, slice, state.agent);
+    writeSliceState(root, mission, id, { ready: "review", seat: null, agent: null, idle_since: null });
     return { kind: "waiting", slice: id, why: "it is ready for the manager" };
   }
   writeSliceState(root, mission, id, { phase: "ship", seat: null, agent: null });

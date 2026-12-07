@@ -10,3 +10,8 @@
 ## Vocabulary
 
 `CONTEXT.md` defines the names the code uses and is long (over 130 KB). Search it for the term you need and read only that section; never read it whole.
+
+## Checks
+
+- Light type-check: `.harness/bin/brief npm run typecheck` (`tsc --noEmit` over the whole project; it is fast).
+- Changed-files lint: none. The repo has no linter.

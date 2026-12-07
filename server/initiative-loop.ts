@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { sliceStory } from "./factory-slice-story";
 import { namedStories, storyKey, writeSliceState } from "./factory-layout";
 import { promisify } from "node:util";
+import { APPROVE_MESSAGE } from "./gate-actions";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { LOOP_AGENT_KIND, type LoopConfig } from "../shared/initiative-loop";
 import { branchName } from "../shared/naming";
@@ -13,7 +14,13 @@ import { budgetMoney } from "../shared/stats-strip";
 import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { DEFAULT_PHASES, STEP_PHASES, stepSkills, type Phase, type SkillSource } from "../shared/pipeline";
 import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig, type RunnerProfiles } from "./agent-runner";
-import { isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "./factory-manager";
+import {
+  claudeOnlyStepConfig,
+  isOrchestratorRepo,
+  loopRepoRoot,
+  orchestratorStepConfig,
+  usesProductPlanReviewDefaults,
+} from "./factory-manager";
 import { repoAutoMerge, repoMaxFixes, repoReviewMode } from "./repo-pipeline";
 import type { ToolItem } from "../shared/exploration";
 import { midTurnCheck, toolRunningSince, type TimelineEntry } from "../shared/stuck";
@@ -111,8 +118,9 @@ type Initiative = { root: string; slug: string; dir: string };
 
 const KIND = LOOP_AGENT_KIND;
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
-// Repos with an initiative that has been started, so the tick knows where to look.
-const REGISTRY = join(homedir(), ".orchestrator", "initiative-loops.json");
+// Repos with an initiative that has been started, so the tick knows where to look. Each loop gets its
+// file from `createInitiativeLoop`, so a test can point it away from the real home folder.
+export const initiativeLoopsFile = (home = homedir()) => join(home, ".orchestrator", "initiative-loops.json");
 const ACTIVE = new Set(["planning", "awaiting-approval", "implementing", "reviewing", "pr-open"]);
 // The statuses whose step session the loop supervises. awaiting-approval waits on you and pr-open
 // has its own watcher.
@@ -147,20 +155,20 @@ const profilesOf = (host: LoopHost): RunnerProfiles => ({ config: { get: () => h
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
-function readRegistry(): string[] {
+function readRegistry(file: string): string[] {
   try {
-    const parsed: unknown = JSON.parse(readText(REGISTRY) || "[]");
+    const parsed: unknown = JSON.parse(readText(file) || "[]");
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
   } catch {
     return [];
   }
 }
 
-function register(root: string) {
-  const repos = readRegistry();
+function register(file: string, root: string) {
+  const repos = readRegistry(file);
   if (repos.includes(root)) return;
-  mkdirSync(dirname(REGISTRY), { recursive: true });
-  writeFileSync(REGISTRY, JSON.stringify([...repos, root], null, 2), "utf8");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify([...repos, root], null, 2), "utf8");
 }
 
 export function initiativeAt(repo: string, slug: string): Initiative {
@@ -200,6 +208,11 @@ async function baseBranch(init: Initiative) {
   const set = frontmatter(readText(join(init.dir, "initiative.md"))).base;
   if (set) return set.startsWith("origin/") ? set : `origin/${set}`;
   return (await git(init.root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).catch(() => "")) || "origin/main";
+}
+
+// initiative.md `approve: auto` lets the loop approve each story's plan itself instead of waiting at the plan gate.
+function autoApprovesPlans(init: Initiative) {
+  return frontmatter(readText(join(init.dir, "initiative.md"))).approve?.toLowerCase() === "auto";
 }
 
 function storyContext(init: Initiative, phaseDir: string, story: StoryFile): StoryContext {
@@ -274,6 +287,8 @@ export function createInitiativeLoop(
   // Told when a story's review is about to start round 3 (and again each tick until it says it reached someone),
   // with the agent whose turn it is and the line to say. Returns true once the line was delivered (Voice is live).
   onRoundNudge?: (agentId: string, line: string, spend?: string) => boolean | Promise<boolean>,
+  // The registry of started repos the tick sweeps. Absent, `~/.orchestrator/initiative-loops.json`; tests pass a temp file.
+  registryFile: string = initiativeLoopsFile(),
 ) {
   let host: LoopHost | null = null;
   // Providers at their plan limit, from the last read of live plan usage: since when the loop has seen
@@ -338,6 +353,7 @@ export function createInitiativeLoop(
     step: LoopStep,
     cwd: string | null,
     loopRepo: string | null = null,
+    slug: string | null = null,
   ) {
     let fallback: AgentCreateConfig;
     try {
@@ -372,6 +388,7 @@ export function createInitiativeLoop(
         // keep earlier config
       }
     }
+    agentConfig = claudeOnlyStepConfig(step, loopRepo ?? root, slug) ?? agentConfig;
     return agentConfig.provider.split("/")[0] || null;
   }
 
@@ -384,10 +401,11 @@ export function createInitiativeLoop(
     step: LoopStep,
     cwd: string | null = null,
     loopRepo: string | null = null,
+    slug: string | null = null,
   ) {
     if (!limits.size) return null;
-    const key = `${step}\0${cwd ?? ""}\0${loopRepo ?? ""}`;
-    if (!stepProviders.has(key)) stepProviders.set(key, await stepProviderId(loopHost, config, step, cwd, loopRepo));
+    const key = `${step}\0${cwd ?? ""}\0${loopRepo ?? ""}\0${slug ?? ""}`;
+    if (!stepProviders.has(key)) stepProviders.set(key, await stepProviderId(loopHost, config, step, cwd, loopRepo, slug));
     const provider = stepProviders.get(key);
     const limit = provider ? limits.get(provider) : undefined;
     // A limit that has reset no longer gates, even if the usage read hasn't confirmed it yet.
@@ -504,7 +522,7 @@ export function createInitiativeLoop(
     const step = fresh.meta.track === "diagnose" ? "diagnose" : "plan";
     // The worktree's pipeline file is the one this step runs with. Recheck here: the gate in advance
     // ran before this checkout existed, against the repo root.
-    const limit = await limitFor(loopHost, config, step, worktree, init.root);
+    const limit = await limitFor(loopHost, config, step, worktree, init.root, init.slug);
     if (limit) {
       writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider });
       return null;
@@ -559,6 +577,19 @@ export function createInitiativeLoop(
 
     if (step === "plan") {
       if (marker === MARKERS.planDone) await nextImplement(1);
+      // An initiative with `approve: auto` approves its plans itself, once per story: the planner ended its turn (or the
+      // story already waits at the gate) and gets the same message the Approve button sends. A second ask after that
+      // waits for you, so a planner that keeps asking can't loop.
+      else if (
+        on &&
+        meta.agent &&
+        !meta.auto_approved &&
+        autoApprovesPlans(init) &&
+        ((turnEnded && meta.status === "planning") || meta.status === "awaiting-approval")
+      ) {
+        await loopHost.sendToStep(meta.agent, APPROVE_MESSAGE);
+        writeFrontmatter(story.path, { status: "planning", auto_approved: "plan" });
+      }
       // The planner ended its turn without approval: it is asking you.
       else if (turnEnded && meta.status === "planning") writeFrontmatter(story.path, { status: "awaiting-approval" });
     } else if (step === "diagnose") {
@@ -767,7 +798,7 @@ export function createInitiativeLoop(
     for (const story of ready.slice(0, Math.max(0, config.parallel - inFlight))) {
       // Its first step's provider is at its plan limit: starting it would only hit the wall.
       // No worktree yet: the repo's pipeline file is the one this story will branch off with.
-      const limit = await limitFor(loopHost, config, story.meta.track === "diagnose" ? "diagnose" : "plan", init.root);
+      const limit = await limitFor(loopHost, config, story.meta.track === "diagnose" ? "diagnose" : "plan", init.root, null, init.slug);
       if (limit) {
         paused = `paused for the ${providerName(limit.provider)} limit until ${clockTime(limit.until)}`;
         continue;
@@ -848,7 +879,7 @@ export function createInitiativeLoop(
     if (!dead && !meta.stalled && !resuming && !waitedOut) return;
     // Its provider is at its plan limit (or still is, past an earlier pause): wait out the reset rather
     // than nudge or restart into it. Not a retry.
-    const limit = await limitFor(loopHost, config, step, meta.worktree || null, init.root);
+    const limit = await limitFor(loopHost, config, step, meta.worktree || null, init.root, init.slug);
     if (limit) {
       writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider, stalled: null });
       return;
@@ -995,7 +1026,7 @@ export function createInitiativeLoop(
     const step = meta.step as LoopStep;
     if (meta.status !== "blocked" || meta.block_kind !== "retry-limit" || !SUPERVISED_STEPS.has(step)) return false;
     const blockedAt = Date.parse(meta.blocked_at ?? "");
-    const limit = Number.isNaN(blockedAt) ? null : await limitFor(loopHost, config, step, meta.worktree || null, init.root);
+    const limit = Number.isNaN(blockedAt) ? null : await limitFor(loopHost, config, step, meta.worktree || null, init.root, init.slug);
     if (!limit || blockedAt < limit.since - LIMIT_GRACE_MS) return false;
     // Once per limit episode: a story that blocks again in the same one is broken, not caught by it.
     const episode = new Date(limit.since).toISOString();
@@ -1081,7 +1112,7 @@ export function createInitiativeLoop(
       return serial(async () => {
         try {
           const init = initiativeAt(input.repo, input.initiative);
-          register(init.root);
+          register(registryFile, init.root);
           writeFrontmatter(join(init.dir, "initiative.md"), { loop: "on" });
           await refreshLimits(loopHost);
           const result = await sweep(loopHost, await readConfig(), init);
@@ -1468,7 +1499,7 @@ export function createInitiativeLoop(
       return serial(async () => {
         const config = await readConfig();
         await refreshLimits(loopHost);
-        for (const root of readRegistry()) {
+        for (const root of readRegistry(registryFile)) {
           for (const slug of dirsIn(initiativesDir(root))) {
             try {
               const init = initiativeAt(root, slug);

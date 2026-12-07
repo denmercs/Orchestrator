@@ -26,7 +26,9 @@ import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { frontmatter } from "./harness-layout";
 
 process.env.HOME = mkdtempSync(join(tmpdir(), "loop-contract-home-"));
-const { createInitiativeLoop } = await import("./initiative-loop");
+const { createInitiativeLoop, initiativeLoopsFile } = await import("./initiative-loop");
+// The loops here register in this file's own registry: HOME alone doesn't move homedir() on Windows.
+const registry = initiativeLoopsFile(process.env.HOME);
 
 // A repo with one todo story and the loop on, a fake host, and the loop over them. `story` is the story file.
 function todoInitiative() {
@@ -43,9 +45,19 @@ function todoInitiative() {
   writeFileSync(join(phase, "phase.md"), "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
   const story = join(phase, "stories", "01-story.md");
   writeFileSync(story, "---\nid: S1\ntitle: Add search\nstatus: todo\n---\n\n## Goal\n\nShip it.\n", "utf8");
-  mkdirSync(join(process.env.HOME as string, ".orchestrator"), { recursive: true });
   const { host, created } = fakeLoopHost([]);
-  const loop = createInitiativeLoop(async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, async () => ({ phases: DEFAULT_PHASES, sources: [] }));
+  const loop = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    registry,
+  );
   return { root, story, host, created, loop };
 }
 
