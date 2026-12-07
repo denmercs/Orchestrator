@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { controlsLine, defaultControls } from "./controls.ts";
 import { frameLine, frameworkFrame } from "./frames.ts";
 import type { Uncovered } from "./select.ts";
-import type { Controls, FailureDetail, FailureSummary, RootCause, Summary, TestResult } from "./types.ts";
+import type { Baseline, Controls, FailureDetail, FailureSummary, FlakyTest, RootCause, Summary, TestResult } from "./types.ts";
 
 // What the run knew beyond the results: the map size, the diff's reach, and a note on why it ran everything.
-export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; note?: string };
+export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; skipped?: Summary["skipped"]; note?: string };
 
 // "expected <actual> to be|equal|deeply equal <expected>", with any trailing "// Object.is equality" note dropped.
 const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*)?$/;
@@ -72,11 +72,11 @@ const clip = (value: string, cap: number) => {
 };
 
 // Shortening steps in the order they apply: first low-confidence links lose their file, line and name (the id stays),
-// then the skipped/flaky-list step, which has nothing to shorten yet (S2e). Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays. No step drops a block,
-// and none drops the header, the Pinned line, the no-map note or an UNCOVERED line.
+// then the FLAKY lines collapse to one `Flaky: N (ignored)` line. Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays.
+// No step drops a block, and none drops the header, the Pinned line, the Baseline line, the no-map note or an UNCOVERED line.
 const valueCaps = [80, 40, 20, 10];
 
-type TextOptions = { valueCap?: number; failLinesOnly?: boolean; shortLowLinks?: boolean };
+type TextOptions = { valueCap?: number; failLinesOnly?: boolean; shortLowLinks?: boolean; collapseFlaky?: boolean };
 type TextInput = {
   total: number;
   durationMs: number;
@@ -85,16 +85,25 @@ type TextInput = {
   controls: Controls;
   /** True when any result ran in the e2e layer, so the Pinned line adds the e2e values. */
   e2e: boolean;
+  flaky: FlakyTest[];
+  baseline: Baseline;
   info: Required<Omit<RunInfo, "note">> & { note?: string };
 };
 
-function textOf({ total, durationMs, failures, rootCauses, controls, e2e, info }: TextInput, { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false }: TextOptions = {}): string {
+function baselineLine({ base, commit }: Baseline): string {
+  return commit ? `Baseline: ${base} @ ${commit.slice(0, 7)}` : `Baseline: unknown (no run on ${base})`;
+}
+
+function textOf(
+  { total, durationMs, failures, rootCauses, controls, e2e, flaky, baseline, info }: TextInput,
+  { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false, collapseFlaky = false }: TextOptions = {},
+): string {
   const header = `Ran ${total}/${info.mapTotal} tests · ${info.changedFunctions} changed functions · ${(durationMs / 1000).toFixed(2)}s`;
   const byId = new Map(failures.map((f) => [f.id, f]));
   const causeOf = new Map(rootCauses.map((c) => [c.failure, c]));
   const explained = new Set(rootCauses.flatMap((c) => c.links.map((l) => l.failure)));
   const failBlock = (f: FailureSummary) => {
-    const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]`;
+    const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]${f.baseline ? ` [${f.baseline}]` : ""}`;
     return failLinesOnly ? head : `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}`;
   };
   // A linked failure prints only as an explains line under its root cause, which sits at the unit failure's position.
@@ -109,14 +118,17 @@ function textOf({ total, durationMs, failures, rootCauses, controls, e2e, info }
     return [`ROOT CAUSE  ${cause.functions.join(", ")}`, failBlock(f), ...explains].join("\n");
   });
   const uncovered = info.uncovered.map((u) => `UNCOVERED ${u.file}:${u.start}-${u.end} ${u.name} (no test executes this)`);
-  return [header, controlsLine(controls, e2e), ...(info.note ? [info.note] : []), ...blocks, ...uncovered, `Failed: ${failures.length}`].join("\n");
+  const flakyLines = collapseFlaky ? (flaky.length ? [`Flaky: ${flaky.length} (ignored)`] : []) : flaky.map((f) => `FLAKY ${f.testId} ${f.passed}/${f.runs} (ignored)`);
+  const skipped = info.skipped.length ? [`SKIPPED ${info.skipped.length} e2e (depend on failing code)`] : [];
+  return [header, controlsLine(controls, e2e), ...(info.note ? [info.note] : []), baselineLine(baseline), ...blocks, ...skipped, ...uncovered, ...flakyLines, `Failed: ${failures.length}`].join("\n");
 }
 
 // The text, shortened step by step until it fits `tokenBudget` (a missing, zero, negative or non-finite budget does nothing).
 function fitText(input: TextInput, tokenBudget?: number): string {
   const full = textOf(input);
   if (!tokenBudget || !Number.isFinite(tokenBudget) || tokenBudget <= 0 || tokensOf(full) <= tokenBudget) return full;
-  const attempts: TextOptions[] = [{ shortLowLinks: true }, ...valueCaps.map((valueCap) => ({ shortLowLinks: true, valueCap })), { shortLowLinks: true, failLinesOnly: true }];
+  const short = { shortLowLinks: true, collapseFlaky: true };
+  const attempts: TextOptions[] = [{ shortLowLinks: true }, short, ...valueCaps.map((valueCap) => ({ ...short, valueCap })), { ...short, failLinesOnly: true }];
   let text = full;
   for (const attempt of attempts) {
     text = textOf(input, attempt);
@@ -133,12 +145,25 @@ export function buildSummary(
   results: TestResult[],
   scrub: (text: string) => string = (text) => text,
   wallMs?: number,
-  options: RunInfo & { tokenBudget?: number; controls?: Controls } = {},
+  options: RunInfo & {
+    tokenBudget?: number;
+    controls?: Controls;
+    baseline?: Baseline;
+    baselineFailureIds?: Set<string>;
+    flakyStats?: Map<string, { passed: number; runs: number }>;
+  } = {},
 ): Summary {
-  const failures = failuresOf(results, scrub).map(({ summary }) => summary);
+  const { baseline = { base: "main", commit: null }, baselineFailureIds, flakyStats } = options;
+  // Tags only when a baseline run was found; matched by failure id, so a new assertion on an old test reads [new].
+  const tagged = failuresOf(results, scrub).map(({ summary }) =>
+    baseline.commit && baselineFailureIds ? { ...summary, baseline: baselineFailureIds.has(summary.id) ? ("pre-existing" as const) : ("new" as const) } : summary,
+  );
+  // A flaky failure leaves the failures (and the failed count) but stays in the text as a FLAKY line.
+  const flaky: FlakyTest[] = [...(flakyStats ?? [])].map(([testId, stats]) => ({ testId, ...stats }));
+  const failures = tagged.filter((f) => !flakyStats?.has(`${f.file} > ${f.name}`));
   const controls = options.controls ?? defaultControls;
   const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
-  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], rootCauses: options.rootCauses ?? [], note: options.note };
+  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], rootCauses: options.rootCauses ?? [], skipped: options.skipped ?? [], note: options.note };
   const summary: Summary = {
     total: results.length,
     passed: results.filter((result) => result.status === "passed").length,
@@ -149,12 +174,25 @@ export function buildSummary(
     changedFunctions: full.changedFunctions,
     uncovered: full.uncovered,
     rootCauses: full.rootCauses,
+    skipped: full.skipped,
     controls,
+    flaky,
+    baseline,
     text: "",
   };
   // Scrub the fields first, then build and shorten the text from them, so a cut can never leave half a secret behind.
   const scrubbed = scrubStrings(summary, scrub);
-  const input = { total: results.length, durationMs, failures: scrubbed.failures, controls, e2e: results.some((r) => r.layer === "e2e"), rootCauses: scrubbed.rootCauses, info: { ...full, uncovered: scrubbed.uncovered } };
+  const input = {
+    total: results.length,
+    durationMs,
+    failures: scrubbed.failures,
+    controls,
+    e2e: results.some((r) => r.layer === "e2e"),
+    rootCauses: scrubbed.rootCauses,
+    flaky: scrubbed.flaky,
+    baseline: scrubbed.baseline,
+    info: { ...full, uncovered: scrubbed.uncovered },
+  };
   return { ...scrubbed, text: scrub(fitText(input, options.tokenBudget)) };
 }
 

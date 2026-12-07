@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
-import { env, root, tempDir } from "./fixtures/replay.ts";
+import { env, fakeCodeHash, fakeGit, root, tempDir } from "./fixtures/replay.ts";
+import { historyStore } from "./history.ts";
 import type { Layer, RunnerAdapter } from "./types.ts";
 
 // A fake runner: each spec is one test with the functions it ran, failing when `fails` holds the assertion message.
@@ -155,4 +156,24 @@ test("in a map of fewer than four tests every function counts as shared, so link
 
   // Assert: the same overlap that is high in a large map is low here.
   assert.deepEqual(summary.rootCauses.map((c) => c.links.map((l) => l.confidence)), [["low"]]);
+});
+
+test("a flaky unit failure is no root cause, so the e2e failures it would explain still print as FAIL lines", async () => {
+  // Arrange: history holds a pass of the unit test at this code hash, so its failure now is flaky.
+  const dataDir = tempDir();
+  const at = "2026-01-01T00:00:00.000Z";
+  historyStore(dataDir).appendRun({ at, kind: "changes", commit: fakeCodeHash, codeHash: fakeCodeHash, base: "main", results: [{ testId: `${unitFail.file} > ${unitFail.name}`, status: "passed" }] });
+  const e2e = [checkout(8, "checkout shows the discount", ["cart.js#applyDiscount"])];
+  const orchestrator = createOrchestrator({ root, dataDir, adapters: [fake("unit", [unitFail, ...fillers(12)]), fake("e2e", e2e)], env, git: fakeGit() });
+
+  // Act
+  const summary = await orchestrator.testChanges();
+
+  // Assert: no root cause; the unit test is a FLAKY line and the e2e failure is its own FAIL line.
+  assert.deepEqual(summary.rootCauses, []);
+  assert.equal(summary.failed, 1);
+  const lines = summary.text.split("\n");
+  assert.ok(lines.includes(`FLAKY ${unitFail.file} > ${unitFail.name} 1/2 (ignored)`));
+  assert.ok(lines.some((l) => l.startsWith("FAIL  e2e/checkout.spec.ts:8 checkout shows the discount [")));
+  assert.ok(!summary.text.includes("ROOT CAUSE"));
 });

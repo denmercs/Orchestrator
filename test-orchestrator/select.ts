@@ -65,7 +65,7 @@ export function select(map: TestMap | undefined, changes: FileChange[]): Selecti
       if (!running.length) uncovered.push({ file: c.file, name: fn.name, start: fn.start, end: fn.end });
     }
   }
-  const tests = ids.filter((id) => picked.has(id)).map((id) => ({ id, file: fileOf(id), line: map.tests[id].line, layer: map.tests[id].layer }));
+  const tests = ids.filter((id) => picked.has(id)).map((id) => ({ id, file: fileOf(id), line: map.tests[id].line, layer: map.tests[id].layer ?? "unit" }));
   const filters: LayerFilters = { unit: [], e2e: [] };
   for (const layer of ["unit", "e2e"] as const) {
     const mine = tests.filter((t) => t.layer === layer);

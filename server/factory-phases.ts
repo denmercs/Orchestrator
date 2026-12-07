@@ -33,6 +33,7 @@ import { setupGate } from "./factory-preflight";
 import { defaultE2ePorts, e2eBusyFor, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
 import { buildGateProblems } from "./factory-build-gate";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
+import { buildEvidence, evidenceCommand, evidenceProofLine } from "./factory-evidence";
 import { infraRetry } from "./factory-infra";
 import { failsOnBaseGate, noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
 
@@ -159,6 +160,31 @@ export async function finishBuildSeat(
     ...(head ? { head } : {}),
   });
   return { kind: "advanced", slice: id, phase: "test" };
+}
+
+// A build seat that stopped without `build-done`: a worktree with commits, a clean tree and `evidence_cmd` passing at its
+// head finishes the build in its place (proof line, build gate, test), with no new seat and no restart counted. A waiting
+// result while the command runs; null when the mission hasn't opted in or the worktree doesn't prove it.
+export async function finishFromEvidence(
+  root: string,
+  slice: FactorySlice,
+  ports: TickPaseo,
+  ctx: { title: string },
+  session?: SeatAgent | null,
+): Promise<TickResult | null> {
+  const verdict = await buildEvidence(root, slice, ports);
+  if (!verdict.proven) return verdict.waiting ? { kind: "waiting", slice: slice.id, why: verdict.waiting } : null;
+  const proofFile = join(sliceDir(root, slice.mission, slice.id), "proof.md");
+  const line = evidenceProofLine(verdict.facts, evidenceCommand(root, slice.mission) ?? "evidence_cmd");
+  const text = readText(proofFile);
+  const add = (before: string) => [before.trimEnd(), line].filter(Boolean).join("\n") + "\n";
+  writeFileSync(proofFile, add(text), "utf8");
+  const advanced = await finishBuildSeat(root, { ...slice, proof: add(slice.proof) }, ports, ctx, session);
+  if (advanced) {
+    await alsoReport(ports, `Slice ${slice.id}: its build seat stopped without build-done, but the worktree proves it (${verdict.facts.head.slice(0, 7)}, ${verdict.facts.ahead} commits, clean, specs pass). It went on to test with no new seat.`, slice.mission);
+    await Promise.resolve(ports.steer?.(`Slice ${slice.id} advanced to test from worktree evidence at ${verdict.facts.head.slice(0, 7)}; no seat was restarted.`, slice.mission)).catch(() => undefined);
+  }
+  return advanced;
 }
 
 // The build gate failed: the builder gets the list (in `fix-list.md`, and as a message when its session is still there) and
@@ -723,6 +749,9 @@ export async function leaveBuild(
       gone || (step !== "plan" && (session?.status === "idle" || session?.attentionReason === "finished"));
     if (ended) {
       const cycles = meta.cycles === "subagents" ? readCycles(worktreeState).filter((item) => !item.done) : undefined;
+      // Work already committed, clean and passing at its head finishes the step instead of a new seat.
+      const proven = await finishFromEvidence(root, slice, ports, ctx, session);
+      if (proven) return proven;
       // A session that failed on the provider or network: continue in it, or start the step again with no attempt or restart spent.
       const infra = state.agent ? await infraRetry(root, slice, state.agent, session, ports, (ports.now ?? Date.now)()) : null;
       if (infra?.kind === "done") return infra.result;

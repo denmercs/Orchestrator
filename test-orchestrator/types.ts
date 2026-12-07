@@ -16,7 +16,10 @@ export type Controls = {
   allowHosts: string[];
 };
 
-export type TestChangesRequest = { tests?: string[]; base?: string; controls?: Partial<Controls>; tokenBudget?: number };
+/** Which layers run: auto (unit then e2e, skipping e2e tests that depend on a failing unit test), unit, e2e (no unit pass), or all (both, no skipping). */
+export type Scope = "auto" | "unit" | "e2e" | "all";
+
+export type TestChangesRequest = { tests?: string[]; base?: string; scope?: Scope; controls?: Partial<Controls>; tokenBudget?: number };
 
 export type FailureSummary = {
   id: string;
@@ -25,6 +28,7 @@ export type FailureSummary = {
   name: string;
   expected: string;
   actual: string;
+  baseline?: "new" | "pre-existing";
 };
 
 export type FailureDetail = FailureSummary & { message: string; stack: string[] };
@@ -42,6 +46,10 @@ export type Summary = {
   uncovered: Uncovered[];
   /** Failures grouped by the unit failure that explains them; failures with no link are not listed here. */
   rootCauses: RootCause[];
+  /** E2e tests not run because they run code a failing unit test ran: the test map id and those failing functions. */
+  skipped: { id: string; functions: string[] }[];
+  flaky: FlakyTest[];
+  baseline: Baseline;
   text: string;
 };
 
@@ -50,8 +58,27 @@ export type RootCauseLink = { failure: string; confidence: "high" | "low"; via: 
 /** `failure` is the anchoring unit failure's id; `functions` are those its links share with it, non-shared first. */
 export type RootCause = { failure: string; functions: string[]; links: RootCauseLink[] };
 
-export type FlakeReport = { status: "unknown"; reason: string };
+// A test that both passed and failed at the same code hash. passed / runs counts the last 20 runs there, this run included.
+export type FlakyTest = { testId: string; passed: number; runs: number };
+
+// The main-branch run failures are compared with. commit is null when no clean run on the base was found.
+export type Baseline = { base: string; commit: string | null };
+
+// passed = runs in which the target test passed, out of runs; shuffled of those ran in Vitest's shuffled order.
+export type FlakeReport = { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string };
 export type CoverageInfo = { status: "unknown"; reason: string };
+
+export type HistoryResult = { testId: string; status: TestResult["status"]; failureId?: string };
+
+// One line of history.jsonl. commit and codeHash are null outside a git repo.
+export type HistoryRun = {
+  at: string;
+  kind: "changes" | "flake-check";
+  commit: string | null;
+  codeHash: string | null;
+  base?: string;
+  results: HistoryResult[];
+};
 
 export type TestResult = {
   file: string;
@@ -65,7 +92,16 @@ export type TestResult = {
   stack?: string[];
 };
 
-export type RunRequest = { root: string; tests: string[]; env: Record<string, string | undefined>; controls: Controls; coverage?: boolean };
+// testNamePattern runs only matching test names; shuffleSeed shuffles the order with that seed (flake checks use both).
+export type RunRequest = {
+  root: string;
+  tests: string[];
+  env: Record<string, string | undefined>;
+  controls: Controls;
+  coverage?: boolean;
+  testNamePattern?: string;
+  shuffleSeed?: number;
+};
 
 // `durationMs` is the run's wall time when the runner reports it; otherwise the reporter sums the tests.
 export type RunOutcome = { results: TestResult[]; durationMs?: number; coverage?: TestCoverage[] };
@@ -80,7 +116,7 @@ export type RunnerAdapter = {
 export type Orchestrator = {
   testChanges(request?: TestChangesRequest): Promise<Summary>;
   explain(id: string): Promise<FailureDetail | { status: "unknown"; reason: string }>;
-  flakeCheck(id: string): Promise<FlakeReport>;
+  flakeCheck(id: string, runs?: number): Promise<FlakeReport>;
   coverageFor(file: string): Promise<CoverageInfo>;
 };
 
@@ -90,6 +126,12 @@ export class OrchestratorConfigError extends Error {
     this.name = "OrchestratorConfigError";
   }
 }
+
+export type GitPort = {
+  commit(): string | null;
+  codeHash(): string | null;
+  mergeBase(base: string): string | null;
+};
 
 // One test's coverage: the named functions (`file#name`) it ran.
 export type TestCoverage = { id: string; file: string; line: number; functions: string[]; layer?: Layer };

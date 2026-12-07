@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
 import { createOrchestrator, defaultAdapters } from "./core.ts";
-import { env, orchestrator, replay, root, secret, shopOrchestrator, shopRoot, tempDir } from "./fixtures/replay.ts";
+import { env, fakeCodeHash, fakeCommit, fakeGit, fakeMergeBase, orchestrator, replay, root, secret, shopOrchestrator, shopRoot, tempDataDir, tempDir } from "./fixtures/replay.ts";
+import { historyStore } from "./history.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { RunRequest, RunnerAdapter } from "./types.ts";
+import type { GitPort, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
 import type { VitestProcess } from "./vitest.ts";
 
@@ -226,16 +227,11 @@ test("explain returns the scrubbed, ANSI-free FailureDetail of a failure from th
   assert.ok(second.stack.length > 0 && !second.stack.some((frame) => /node_modules|node:internal/.test(frame)), "no framework frame");
 });
 
-test("flakeCheck and coverageFor return status unknown with a reason and do not throw", async () => {
-  // Arrange: after a run, so a known id exists.
-  const run = orchestrator();
-  await run.testChanges();
-
-  // Act + Assert: unknown with a reason for a real id, an unknown id and a file; never a guess.
-  for (const result of [await run.flakeCheck("f1"), await run.flakeCheck("nope"), await run.coverageFor("cart.js")]) {
-    assert.equal(result.status, "unknown");
-    assert.ok(result.reason.length > 0);
-  }
+test("coverageFor returns status unknown with a reason and does not throw", async () => {
+  // Act + Assert: unknown with a reason, never a guess.
+  const result = await orchestrator().coverageFor("cart.js");
+  assert.equal(result.status, "unknown");
+  assert.ok(result.reason.length > 0);
 });
 
 test("the header's duration is the run's wall time from the report, not the sum of the tests' durations", async () => {
@@ -556,10 +552,45 @@ test("the same failures keep their ids across two fresh orchestrators, and a cha
   // Assert: the edited failure has a new id, the other two are unchanged.
   assert.notEqual(three.failures[0].id, one.failures[0].id);
   assert.deepEqual(three.failures.slice(1).map((f) => f.id), one.failures.slice(1).map((f) => f.id));
-  // Assert: each FAIL line ends with its id, so the text alone is enough to call explain.
+  // Assert: each FAIL line carries its id (a baseline tag may follow), so the text alone is enough to call explain.
   for (const failure of three.failures) {
-    assert.ok(three.text.split("\n").some((line) => line.startsWith("FAIL  ") && line.endsWith(` [${failure.id}]`)));
+    assert.ok(three.text.split("\n").some((line) => line.startsWith("FAIL  ") && line.includes(` [${failure.id}]`)));
   }
+});
+
+test("each testChanges call appends one 'changes' record with the code hash, every test's id and status, and scrubbed failure ids only", async () => {
+  // Arrange: a temp data folder, so the fixture stays untouched.
+  const dataDir = tempDataDir();
+  const run = orchestrator(dataDir);
+
+  // Act: two runs over the same recording; dropping the test map makes the second a full run too, not a diff selection.
+  const summary = await run.testChanges();
+  rmSync(join(dataDir, "test-map.json"), { force: true });
+  await run.testChanges();
+  const runs = historyStore(dataDir).readRuns();
+
+  // Assert: two records, tagged with the fake git's commit and code hash.
+  assert.equal(runs.length, 2);
+  for (const record of runs) {
+    assert.equal(record.kind, "changes");
+    assert.equal(record.commit, fakeCommit);
+    assert.equal(record.codeHash, fakeCodeHash);
+    assert.equal(record.base, "main");
+    assert.ok(!Number.isNaN(Date.parse(record.at)), "at is a timestamp");
+    assert.equal(record.results.length, 6);
+  }
+  // Assert: a failing test carries its id, status and the summary's failure id; a passing one has no failure id.
+  const [first] = summary.failures;
+  assert.deepEqual(runs[0].results.find((r) => r.testId === "cart.spec.js > cart applies a ten percent discount"), {
+    testId: "cart.spec.js > cart applies a ten percent discount",
+    status: "failed",
+    failureId: first.id,
+  });
+  assert.equal(runs[0].results.filter((r) => r.status === "failed").length, 3);
+  assert.ok(runs[0].results.filter((r) => r.status === "passed").every((r) => r.failureId === undefined));
+  // Assert: messages and the secret never reach the history file.
+  assert.ok(!JSON.stringify(runs).includes(secret));
+  assert.ok(!JSON.stringify(runs).includes("expected"));
 });
 
 test("explain's message has no stack frame lines, keeps the readable words, and the own frame stays in stack", async () => {
@@ -713,14 +744,14 @@ test("the default adapters are Vitest then Playwright, and both detect a root wi
 // price.js: formatPrice is lines 2-4 of the shop fixture; a -U0 diff against line 3.
 const inFormatPrice = async () => ["diff --git a/price.js b/price.js", "--- a/price.js", "+++ b/price.js", "@@ -3 +3 @@", ""].join(String.fromCharCode(10));
 
-test("across layers, a diff in a function both layers run sends each adapter its own test and links the e2e failure to the unit failure", async () => {
+test("across layers, a diff in a function both layers run sends each adapter its own test (scope all) and links the e2e failure to the unit failure", async () => {
   // Arrange: build the map from both recordings, then change only formatPrice.
   const dataDir = tempDir();
   await shopOrchestrator({ dataDir }).run.testChanges();
   const second = shopOrchestrator({ dataDir, diff: inFormatPrice });
 
-  // Act
-  const summary = await second.run.testChanges();
+  // Act: scope "all", so the e2e test runs even though the unit test on the same function fails (auto would skip it, see below).
+  const summary = await second.run.testChanges({ scope: "all" });
 
   // Assert: Vitest got only the unit file:line and Playwright only the e2e one, and the header counts both of the 9 mapped tests.
   assert.deepEqual(second.vitestRequests.map((r) => r.tests), [["price.spec.js:5"]]);
@@ -735,4 +766,255 @@ test("across layers, a diff in a function both layers run sends each adapter its
   assert.deepEqual(summary.rootCauses, [{ failure: unitId, functions: ["price.js#formatPrice"], links: [{ failure: e2eId, confidence: "high", via: ["price.js#formatPrice"] }] }]);
   // Assert: the text carries the e2e part of the Pinned line.
   assert.match(summary.text, /Pinned: .* · browser chromium · viewport 1280x720 · hosts /);
+
+  // Act: the same diff in the default "auto" scope.
+  const auto = shopOrchestrator({ dataDir, diff: inFormatPrice });
+  const autoSummary = await auto.run.testChanges();
+
+  // Assert: the e2e test runs formatPrice, which the failing unit test ran, so Playwright is not called and the test is listed as skipped.
+  assert.deepEqual(auto.vitestRequests.map((r) => r.tests), [["price.spec.js:5"]]);
+  assert.equal(auto.playwrightRequests.length, 0);
+  assert.deepEqual(autoSummary.skipped.map((t) => t.id), ["e2e/shop.e2e.js > " + (summary.failures.find((f) => f.file === "e2e/shop.e2e.js")?.name ?? "")]);
+});
+
+test("with no run on main in the history the text says the baseline is unknown and no FAIL line is tagged", async () => {
+  // Act: an empty history.
+  const summary = await orchestrator().testChanges();
+
+  // Assert: the Baseline line says why, and nothing claims new or pre-existing.
+  assert.ok(summary.text.split("\n").includes("Baseline: unknown (no run on main)"));
+  assert.ok(!summary.text.includes("[new]") && !summary.text.includes("[pre-existing]"));
+  assert.ok(summary.failures.every((f) => f.baseline === undefined));
+});
+
+test("a clean run at the merge base with one failure id makes that FAIL line [pre-existing] and the others [new]", async () => {
+  // Arrange: learn the failure ids from a throwaway run, then seed history. Only the last record qualifies as baseline.
+  const ids = (await orchestrator().testChanges()).failures.map((f) => f.id);
+  const dataDir = tempDataDir();
+  const seed = { at: "2026-01-01T00:00:00.000Z", commit: fakeMergeBase, base: "main" };
+  historyStore(dataDir).appendRun({ ...seed, kind: "flake-check", codeHash: fakeMergeBase, results: [{ testId: "x > y", status: "failed", failureId: ids[1] }] });
+  historyStore(dataDir).appendRun({ ...seed, kind: "changes", codeHash: fakeCodeHash, results: [{ testId: "x > y", status: "failed", failureId: ids[2] }] });
+  historyStore(dataDir).appendRun({ ...seed, kind: "changes", codeHash: fakeMergeBase, results: [{ testId: "a > b", status: "failed", failureId: ids[0] }] });
+
+  // Act
+  const summary = await orchestrator(dataDir).testChanges();
+
+  // Assert: only the run at the merge base counts (not a flake-check, not another code hash).
+  const line = (id: string) => summary.text.split("\n").find((l) => l.includes(` [${id}]`));
+  assert.ok(line(ids[0])?.endsWith(` [${ids[0]}] [pre-existing]`));
+  assert.ok(line(ids[1])?.endsWith(` [${ids[1]}] [new]`));
+  assert.ok(line(ids[2])?.endsWith(` [${ids[2]}] [new]`));
+  assert.deepEqual(summary.failures.map((f) => f.baseline), ["pre-existing", "new", "new"]);
+  assert.ok(summary.text.split("\n").includes(`Baseline: main @ ${fakeMergeBase.slice(0, 7)}`));
+});
+
+const flakyId = "cart.spec.js > cart applies a ten percent discount";
+const seedPass = (dataDir: string, codeHash: string) =>
+  historyStore(dataDir).appendRun({ at: "2026-01-01T00:00:00.000Z", kind: "changes", commit: codeHash, codeHash, base: "main", results: [{ testId: flakyId, status: "passed" }] });
+
+test("a failing test that passed earlier at the same code hash prints FLAKY 1/2 (ignored) and leaves failures and failed", async () => {
+  // Arrange: history holds a pass of a test this run fails, at the same code hash.
+  const dataDir = tempDataDir();
+  seedPass(dataDir, fakeCodeHash);
+
+  // Act
+  const summary = await orchestrator(dataDir).testChanges();
+
+  // Assert: the line is printed, the test is out of the failures, and the other two failures stay.
+  assert.ok(summary.text.split("\n").includes(`FLAKY ${flakyId} 1/2 (ignored)`));
+  assert.deepEqual(summary.flaky, [{ testId: flakyId, passed: 1, runs: 2 }]);
+  assert.equal(summary.failed, 2);
+  assert.equal(summary.failures.length, 2);
+  assert.ok(!summary.failures.some((f) => f.name === "cart applies a ten percent discount"));
+  assert.ok(summary.text.split("\n").includes("Failed: 2"));
+});
+
+test("a pass at a different code hash does not mark a failing test flaky", async () => {
+  // Arrange: the earlier pass was on other code.
+  const dataDir = tempDataDir();
+  seedPass(dataDir, "d1ffe00000000000000000000000000000000003");
+
+  // Act
+  const summary = await orchestrator(dataDir).testChanges();
+
+  // Assert: still a plain failure, no FLAKY line.
+  assert.deepEqual(summary.flaky, []);
+  assert.equal(summary.failed, 3);
+  assert.ok(!summary.text.includes("FLAKY"));
+});
+
+// A RunnerAdapter that records every request and answers from a script: `outcome(call, request)` gives the results of that run.
+function scripted(outcome: (call: number, request: RunRequest) => TestResult[]) {
+  const requests: RunRequest[] = [];
+  const adapter: RunnerAdapter = {
+    name: "scripted",
+    layer: "unit",
+    detect: async () => true,
+    run: async (request) => {
+      requests.push(request);
+      return { results: outcome(requests.length - 1, request) };
+    },
+  };
+  return { adapter, requests };
+}
+
+const targetName = "cart applies a (10%) discount [x]";
+const targetId = `cart.spec.js > ${targetName}`;
+const resultOf = (name: string, status: TestResult["status"]): TestResult => ({ file: "cart.spec.js", line: 3, name, status, durationMs: 1, message: status === "failed" ? "expected 1 to be 2" : undefined });
+// The target fails on the 3rd and 8th run (call 2 and 7); its neighbour always passes. An anchored run holds only the target.
+const flakyScript = (call: number, request: RunRequest) => [
+  resultOf(targetName, call === 2 || call === 7 ? "failed" : "passed"),
+  ...(request.testNamePattern === undefined ? [resultOf("cart empty cart totals zero", "passed")] : []),
+];
+
+test("flakeCheck runs the test's file 10 times, 5 in order with an anchored name pattern and 5 shuffled with distinct seeds, and reports the target's passes", async () => {
+  // Arrange
+  const { adapter, requests } = scripted(flakyScript);
+  const run = createOrchestrator({ root, adapters: [adapter], env, dataDir: tempDataDir(), git: fakeGit() });
+
+  // Act
+  const report = await run.flakeCheck(targetId, 10);
+
+  // Assert: 8 of 10 runs passed the target; 5 runs were shuffled.
+  assert.deepEqual(report, { status: "ok", passed: 8, runs: 10, shuffled: 5 });
+  assert.equal(requests.length, 10);
+  assert.ok(requests.every((r) => r.tests.length === 1 && r.tests[0] === "cart.spec.js"), "every run carries the test's file");
+  // Assert: the first 5 are in file order, filtered to the test by an anchored, regex-escaped pattern.
+  for (const r of requests.slice(0, 5)) {
+    assert.equal(r.shuffleSeed, undefined);
+    const pattern = new RegExp(r.testNamePattern ?? "$^");
+    assert.ok(r.testNamePattern?.startsWith("^") && r.testNamePattern.endsWith("$"));
+    assert.ok(pattern.test(targetName) && !pattern.test(`${targetName} and more`) && !pattern.test(`more ${targetName}`));
+  }
+  // Assert: the last 5 are shuffled with seeds 1..5 and the whole file (no name filter).
+  assert.deepEqual(requests.slice(5).map((r) => r.shuffleSeed), [1, 2, 3, 4, 5]);
+  assert.ok(requests.slice(5).every((r) => r.testNamePattern === undefined));
+});
+
+test("flakeCheck appends one 'flake-check' record per run to the history", async () => {
+  // Arrange
+  const dataDir = tempDataDir();
+  const run = createOrchestrator({ root, adapters: [scripted(flakyScript).adapter], env, dataDir, git: fakeGit() });
+
+  // Act
+  await run.flakeCheck(targetId, 10);
+  const records = historyStore(dataDir).readRuns();
+
+  // Assert: 10 flake-check records at the current code hash; the failing runs carry the target as failed.
+  assert.equal(records.length, 10);
+  assert.ok(records.every((r) => r.kind === "flake-check" && r.codeHash === fakeCodeHash && r.commit === fakeCommit));
+  assert.deepEqual(records.map((r) => r.results.find((t) => t.testId === targetId)?.status), [
+    "passed", "passed", "failed", "passed", "passed", "passed", "passed", "failed", "passed", "passed",
+  ]);
+  assert.equal(records[2].results[0].failureId?.[0], "f");
+  assert.equal(records[0].results[0].failureId, undefined);
+});
+
+test("flakeCheck accepts a failure id from the last run and checks that failure's test", async () => {
+  // Arrange: a run in which the target fails, so the summary holds its failure id.
+  const { adapter, requests } = scripted((_call, request) => flakyScript(2, request));
+  const run = createOrchestrator({ root, adapters: [adapter], env, dataDir: tempDataDir(), git: fakeGit() });
+  const summary = await run.testChanges();
+  requests.length = 0;
+
+  // Act
+  const report = await run.flakeCheck(summary.failures[0].id, 4);
+
+  // Assert: the id resolved to the test (anchored to its name), 4 runs, 2 shuffled; the stub fails it on every run.
+  assert.deepEqual(report, { status: "ok", passed: 0, runs: 4, shuffled: 2 });
+  assert.equal(requests.length, 4);
+  assert.ok(requests[0].testNamePattern?.includes("cart applies a"));
+});
+
+test("flakeCheck returns status unknown with a reason for an unknown test id or runs below 1, and records nothing", async () => {
+  // Arrange
+  const dataDir = tempDataDir();
+  const { adapter, requests } = scripted(flakyScript);
+  const run = createOrchestrator({ root, adapters: [adapter], env, dataDir, git: fakeGit() });
+
+  // Act + Assert: not an id of the form `file > name`, a test the file lacks, and bad run counts.
+  const cases = [await run.flakeCheck("nope"), await run.flakeCheck("cart.spec.js > no such test", 4), await run.flakeCheck(targetId, 0), await run.flakeCheck(targetId, -3)];
+  for (const report of cases) {
+    assert.equal(report.status, "unknown");
+    assert.ok("reason" in report && report.reason.length > 0);
+  }
+  // Assert: only the "test the file lacks" case needed a run (to find out); nothing reached the history.
+  assert.equal(requests.length, 1);
+  assert.equal(historyStore(dataDir).readRuns().length, 0);
+});
+
+test("a flaky failure's history record keeps its failure id, so a later branch run can match it as pre-existing", async () => {
+  // Arrange: a pass of the test at this code hash makes this run's failure flaky.
+  const dataDir = tempDataDir();
+  seedPass(dataDir, fakeCodeHash);
+
+  // Act
+  const summary = await orchestrator(dataDir).testChanges();
+  const record = historyStore(dataDir).readRuns().at(-1);
+
+  // Assert: the flaky test left `failures`, but its record is failed and carries a failure id.
+  assert.equal(summary.flaky.length, 1);
+  const entry = record?.results.find((r) => r.testId === flakyId);
+  assert.equal(entry?.status, "failed");
+  assert.ok(entry?.failureId, "failure id kept");
+  assert.equal(record?.results.filter((r) => r.failureId).length, 3);
+});
+
+test("a test that failed earlier at this code hash and passes now is also printed as FLAKY, never hidden", async () => {
+  // Arrange: history holds a fail of a test that passes in this run.
+  const dataDir = tempDataDir();
+  const passingId = "cart.spec.js > cart empty cart totals zero";
+  const { adapter } = scripted(() => [resultOf("cart empty cart totals zero", "passed")]);
+  historyStore(dataDir).appendRun({ at: "2026-01-01T00:00:00.000Z", kind: "changes", commit: fakeCodeHash, codeHash: fakeCodeHash, base: "main", results: [{ testId: passingId, status: "failed", failureId: "f1" }] });
+
+  // Act
+  const summary = await createOrchestrator({ root, adapters: [adapter], env, dataDir, git: fakeGit() }).testChanges();
+
+  // Assert: a FLAKY line for the passing test; it was no failure, so the counts stay clean.
+  assert.ok(summary.text.split("\n").includes(`FLAKY ${passingId} 1/2 (ignored)`));
+  assert.deepEqual(summary.flaky, [{ testId: passingId, passed: 1, runs: 2 }]);
+  assert.equal(summary.failed, 0);
+});
+
+test("a pass older than the last 19 runs at the code hash does not mark a failure flaky", async () => {
+  // Arrange: 20 earlier runs at this hash; the oldest passed, the 19 newer ones failed.
+  const dataDir = tempDataDir();
+  const at = "2026-01-01T00:00:00.000Z";
+  for (let i = 0; i < 20; i++) {
+    historyStore(dataDir).appendRun({ at, kind: "changes", commit: fakeCodeHash, codeHash: fakeCodeHash, base: "main", results: [{ testId: flakyId, status: i === 0 ? "passed" : "failed", ...(i === 0 ? {} : { failureId: "f1" }) }] });
+  }
+
+  // Act
+  const summary = await orchestrator(dataDir).testChanges();
+
+  // Assert: the pass fell out of the window, so the failure stands.
+  assert.deepEqual(summary.flaky, []);
+  assert.equal(summary.failed, 3);
+});
+
+test("flakeCheck reports only the runs that held the target", async () => {
+  // Arrange: the 3rd run lacks the target.
+  const { adapter } = scripted((call, request) => (call === 2 ? [resultOf("cart empty cart totals zero", "passed")] : flakyScript(0, request)));
+  const run = createOrchestrator({ root, adapters: [adapter], env, dataDir: tempDataDir(), git: fakeGit() });
+
+  // Act
+  const report = await run.flakeCheck(targetId, 4);
+
+  // Assert: 3 runs held the target (all passed); shuffled counts only the held ones (runs 3 and 4 were shuffled, run 3 lacked it).
+  assert.deepEqual(report, { status: "ok", passed: 3, runs: 3, shuffled: 1 });
+});
+
+test("flakeCheck reads the commit and code hash once, whatever the number of runs", async () => {
+  // Arrange: a git port that counts its calls and returns a new hash each time.
+  let calls = 0;
+  const git: GitPort = { commit: () => (calls++, fakeCommit), codeHash: () => (calls++, `${fakeCodeHash}+${calls}`), mergeBase: () => null };
+  const dataDir = tempDataDir();
+  const run = createOrchestrator({ root, adapters: [scripted(flakyScript).adapter], env, dataDir, git });
+
+  // Act
+  await run.flakeCheck(targetId, 6);
+
+  // Assert: two reads in total, and every record shares one code hash.
+  assert.equal(calls, 2);
+  assert.equal(new Set(historyStore(dataDir).readRuns().map((r) => r.codeHash)).size, 1);
 });
