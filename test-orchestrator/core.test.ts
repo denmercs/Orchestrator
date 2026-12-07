@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
 import { env, orchestrator, replay, root, secret } from "./fixtures/replay.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { RunnerAdapter } from "./types.ts";
-import { vitestAdapter } from "./vitest.ts";
+import type { RunRequest, RunnerAdapter } from "./types.ts";
+import { vitestAdapter, vitestArgs, vitestEnv, wrapperConfig } from "./vitest.ts";
 
 test("testChanges on the recorded Vitest run returns one failure per failing test with file, line, name, expected and actual, and no passing test", async () => {
   // Act: run "all unit tests" over the replayed report (3 pass, 3 fail).
@@ -288,4 +288,61 @@ test("an unexpected error from an adapter leaves the core as a scrubbed Orchestr
     assert.ok(!error.message.includes(secret), `${where}: secret leaked`);
     assert.ok(error.message.includes("[redacted]"));
   }
+});
+
+test("the core hands resolved controls to the adapter, a request seed overrides the default, and the Summary records them", async () => {
+  // Arrange: a spy adapter that captures the request it gets and runs nothing.
+  const seen: RunRequest[] = [];
+  const spy: RunnerAdapter = {
+    name: "spy",
+    detect: async () => true,
+    run: async (request) => (seen.push(request), { results: [] }),
+  };
+  const core = createOrchestrator({ root, adapters: [spy], env });
+
+  // Act: one default run, one with a seed.
+  const defaults = await core.testChanges();
+  const seeded = await core.testChanges({ controls: { seed: 42 } });
+
+  // Assert: the adapter sees the resolved controls (the core applies nothing itself).
+  assert.deepEqual(seen[0].controls, { seed: 1, clock: "2026-01-01T00:00:00.000Z", timeZone: "UTC", locale: "en-US" });
+  assert.equal(seen[1].controls.seed, 42);
+  // Assert: the record lists the pinned values, with the Pinned line right after the header.
+  assert.deepEqual(seeded.controls, seen[1].controls);
+  assert.equal(defaults.text.split("\n")[1], "Pinned: seed 1 · clock 2026-01-01T00:00:00.000Z · TZ UTC · locale en-US");
+  assert.equal(seeded.text.split("\n")[1], "Pinned: seed 42 · clock 2026-01-01T00:00:00.000Z · TZ UTC · locale en-US");
+});
+
+test("a bad seed or time zone rejects with OrchestratorConfigError before any adapter runs", async () => {
+  // Arrange: a spy adapter that would record a run.
+  let ran = false;
+  const spy: RunnerAdapter = { name: "spy", detect: async () => true, run: async () => ((ran = true), { results: [] }) };
+  const core = createOrchestrator({ root, adapters: [spy], env });
+
+  // Act + Assert: each bad control is a config error, and nothing ran.
+  await assert.rejects(core.testChanges({ controls: { seed: -1 } }), OrchestratorConfigError);
+  await assert.rejects(core.testChanges({ controls: { timeZone: "Mars/Base" } }), OrchestratorConfigError);
+  assert.equal(ran, false);
+});
+
+test("the vitest adapter carries the controls to the spawn: setup file, seed, TESTORCH_CONTROLS and TZ", async () => {
+  // Arrange: a spy spawn that captures the request and returns the recording.
+  const seen: RunRequest[] = [];
+  const spawn = async (request: RunRequest) => (seen.push(request), replay());
+  const core = createOrchestrator({ root, adapters: [vitestAdapter({ spawn })], env });
+
+  // Act: a run with a seed.
+  await core.testChanges({ controls: { seed: 42, timeZone: "Asia/Tokyo" } });
+
+  // Assert: the request reaches the spawn with the controls, and the adapter turns them into args and env.
+  const { controls } = seen[0];
+  assert.equal(controls.seed, 42);
+  const args = vitestArgs("out.json", [], controls, "tmp/wrap.mjs");
+  assert.ok(args.includes("--config=tmp/wrap.mjs"));
+  assert.match(wrapperConfig(root, undefined), /test-orchestrator\/vitest-setup\.ts/);
+  assert.ok(args.includes("--sequence.seed=42"));
+  const childEnv = vitestEnv({ A: "b" }, controls);
+  assert.deepEqual(JSON.parse(childEnv.TESTORCH_CONTROLS ?? ""), controls);
+  assert.equal(childEnv.TZ, "Asia/Tokyo");
+  assert.equal(childEnv.A, "b");
 });

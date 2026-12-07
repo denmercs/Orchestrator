@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createOrchestrator } from "./core.ts";
 import { runCli } from "./cli.ts";
+import { defaultControls } from "./controls.ts";
 import { env, orchestrator, root, secret } from "./fixtures/replay.ts";
 
 // Run the CLI with the given args and collect what it printed.
@@ -33,7 +34,7 @@ test("runCli(['test']) prints summary.text and returns 1; a bad command returns 
 
 test("runCli(['test']) returns 0 when no test fails", async () => {
   // Arrange: an orchestrator whose run has no failing test.
-  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], text: "Ran 2 tests · 0.0s" }) };
+  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], controls: defaultControls, text: "Ran 2 tests · 0.0s" }) };
 
   // Act
   const result = await run(["test"], passing);
@@ -55,4 +56,26 @@ test("an unusable repo makes runCli return 2 with a scrubbed message", async () 
   assert.match(result.printed, /root does not exist/);
   assert.ok(!result.printed.includes(secret));
   assert.ok(result.printed.includes("[redacted]"));
+});
+
+test("runCli(['test','--seed','42']) passes the seed to testChanges; a bad --seed exits 2 with usage and runs nothing", async () => {
+  // Arrange: an orchestrator that records the request it receives.
+  const requests: unknown[] = [];
+  const spy = { ...orchestrator(), testChanges: async (request?: unknown) => { requests.push(request); return orchestrator().testChanges(); } };
+
+  // Act
+  const spaced = await run(["test", "--seed", "42"], spy);
+  const joined = await run(["test", "--seed=7"], spy);
+  const bad = [await run(["test", "--seed", "x"], spy), await run(["test", "--seed"], spy), await run(["test", "--nope"], spy)];
+
+  // Assert: both forms reach testChanges with the number.
+  assert.deepEqual(requests, [{ controls: { seed: 42 } }, { controls: { seed: 7 } }]);
+  assert.equal(spaced.code, 1);
+  assert.equal(joined.code, 1);
+  // Assert: bad input exits 2 with usage, and no extra run happened.
+  for (const result of bad) {
+    assert.equal(result.code, 2);
+    assert.match(result.printed, /usage: testorch test \[--seed <n>\]/);
+  }
+  assert.equal(requests.length, 2);
 });

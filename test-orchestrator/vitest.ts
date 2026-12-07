@@ -1,10 +1,11 @@
 import { spawn as spawnProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { RunOutcome, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
+import type { Controls, RunOutcome, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
 
 export type VitestSpawn = (request: RunRequest) => Promise<string>;
 
@@ -21,16 +22,48 @@ const posix = (path: string) => path.replaceAll("\\", "/");
 // Frames from the framework or the runtime say nothing about the repo's own code.
 const frameworkFrame = /node_modules\/|node:internal|@vitest|vitest\/dist/;
 
-const vitestArgs = (outputFile: string, tests: string[]) =>
-  ["vitest", "run", "--reporter=json", `--outputFile=${outputFile}`, "--includeTaskLocation", ...tests];
+const setupFile = posix(fileURLToPath(new URL("./vitest-setup.ts", import.meta.url)));
+
+// Vitest 3 has no --setupFiles flag, so the setup file rides in a wrapper config that merges the repo's own config.
+const configNames = ["vitest.config", "vite.config"].flatMap((base) => ["ts", "mts", "js", "mjs", "cts", "cjs"].map((ext) => `${base}.${ext}`));
+
+export const wrapperConfig = (root: string, repoConfig: string | undefined): string =>
+  [
+    `import { createRequire } from "node:module";`,
+    `const { mergeConfig } = createRequire(${JSON.stringify(posix(root) + "/")})("vitest/config");`,
+    repoConfig ? `const base = (await import(${JSON.stringify(pathToFileURL(repoConfig).href)})).default;` : "const base = {};",
+    `const resolved = typeof base === "function" ? await base({ command: "serve", mode: "test" }) : base;`,
+    `export default mergeConfig({ root: ${JSON.stringify(posix(root))} }, mergeConfig(resolved, { test: { setupFiles: [${JSON.stringify(setupFile)}] } }));`,
+  ].join("\n");
+
+export const vitestArgs = (outputFile: string, tests: string[], controls: Controls, configFile: string) => [
+  "vitest",
+  "run",
+  "--reporter=json",
+  `--outputFile=${outputFile}`,
+  "--includeTaskLocation",
+  `--config=${posix(configFile)}`,
+  `--sequence.seed=${controls.seed}`,
+  ...tests,
+];
+
+// The child reads the controls as JSON in the setup file; TZ is set before the worker starts.
+export const vitestEnv = (env: RunRequest["env"], controls: Controls): RunRequest["env"] => ({
+  ...env,
+  TESTORCH_CONTROLS: JSON.stringify(controls),
+  TZ: controls.timeZone,
+});
 
 // Runs Vitest in the repo with the JSON reporter and returns the report text.
-const spawnVitest: VitestSpawn = ({ root, tests, env }) =>
+const spawnVitest: VitestSpawn = ({ root, tests, env, controls }) =>
   new Promise((resolve, reject) => {
     const dir = mkdtempSync(join(tmpdir(), "testorch-"));
     const outputFile = join(dir, "report.json");
-    const args = vitestArgs(outputFile, tests);
-    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd: root, env, shell: process.platform === "win32", stdio: "ignore" });
+    const repoConfig = configNames.map((name) => join(root, name)).find((file) => existsSync(file));
+    const configFile = join(dir, "vitest.testorch.config.mjs");
+    writeFileSync(configFile, wrapperConfig(root, repoConfig));
+    const args = vitestArgs(outputFile, tests, controls, configFile);
+    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd: root, env: vitestEnv(env, controls), shell: process.platform === "win32", stdio: "ignore" });
     child.on("error", reject);
     // Vitest exits non-zero when tests fail; the report is what matters.
     child.on("close", () => {

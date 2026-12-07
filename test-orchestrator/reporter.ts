@@ -1,4 +1,5 @@
-import type { FailureDetail, FailureSummary, Summary, TestResult } from "./types.ts";
+import { controlsLine } from "./controls.ts";
+import type { Controls, FailureDetail, FailureSummary, Summary, TestResult } from "./types.ts";
 
 // "expected <actual> to be|equal|deeply equal <expected>", with any trailing "// Object.is equality" note dropped.
 const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*)?$/;
@@ -32,12 +33,12 @@ export function buildDetails(results: TestResult[], scrub: (text: string) => str
   return scrubStrings(details, scrub);
 }
 
-function textOf(total: number, durationMs: number, failures: FailureSummary[]): string {
+function textOf(total: number, durationMs: number, failures: FailureSummary[], controls: Controls): string {
   const blocks = failures.map((f) => `FAIL  ${f.file}:${f.line} ${f.name}\n      expected ${f.expected}, got ${f.actual}`);
-  return [`Ran ${total} tests · ${(durationMs / 1000).toFixed(2)}s`, ...blocks, `Failed: ${failures.length}`].join("\n");
+  return [`Ran ${total} tests · ${(durationMs / 1000).toFixed(2)}s`, controlsLine(controls), ...blocks, `Failed: ${failures.length}`].join("\n");
 }
 
-export function buildSummary(results: TestResult[], scrub: (text: string) => string = (text) => text, wallMs?: number): Summary {
+export function buildSummary(results: TestResult[], scrub: (text: string) => string = (text) => text, wallMs: number | undefined, controls: Controls): Summary {
   const failures = results.filter((result) => result.status === "failed").map(failureOf);
   const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
   const summary: Summary = {
@@ -46,7 +47,8 @@ export function buildSummary(results: TestResult[], scrub: (text: string) => str
     failed: failures.length,
     durationMs,
     failures,
-    text: textOf(results.length, durationMs, failures),
+    controls,
+    text: textOf(results.length, durationMs, failures, controls),
   };
   return scrubStrings(summary, scrub);
 }
