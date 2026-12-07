@@ -1,17 +1,19 @@
 import { MODULE } from "./functions.ts";
 import type { FunctionRange } from "./functions.ts";
 import type { TestMap } from "./map.ts";
+import type { Layer } from "./types.ts";
 
 /**
  * One changed file with its changed functions and their current line ranges (from the current source;
  * `<module>` for lines outside any function). `removed` is a file deleted or renamed away.
  */
 export type FileChange = { file: string; functions: FunctionRange[]; removed?: boolean };
-export type SelectedTest = { id: string; file: string; line: number };
+export type SelectedTest = { id: string; file: string; line: number; layer: Layer };
+export type LayerFilters = Record<Layer, string[]>;
 export type Uncovered = { file: string; name: string; start: number; end: number };
 export type Selection =
   | { fullRun: string }
-  | { tests: SelectedTest[]; filters: string[]; uncovered: Uncovered[]; changedFunctions: number };
+  | { tests: SelectedTest[]; filters: LayerFilters; uncovered: Uncovered[]; changedFunctions: number };
 
 const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const SPEC = /\.(?:spec|test)\.[^.]+$/;
@@ -63,7 +65,12 @@ export function select(map: TestMap | undefined, changes: FileChange[]): Selecti
       if (!running.length) uncovered.push({ file: c.file, name: fn.name, start: fn.start, end: fn.end });
     }
   }
-  const tests = ids.filter((id) => picked.has(id)).map((id) => ({ id, file: fileOf(id), line: map.tests[id].line }));
-  const filters = [...wholeFiles, ...tests.filter((t) => !wholeFiles.has(t.file)).map((t) => `${t.file}:${t.line}`)];
+  const tests = ids.filter((id) => picked.has(id)).map((id) => ({ id, file: fileOf(id), line: map.tests[id].line, layer: map.tests[id].layer ?? "unit" }));
+  const filters: LayerFilters = { unit: [], e2e: [] };
+  for (const layer of ["unit", "e2e"] as const) {
+    const mine = tests.filter((t) => t.layer === layer);
+    const whole = [...wholeFiles].filter((file) => mine.some((t) => t.file === file));
+    filters[layer] = [...whole, ...mine.filter((t) => !wholeFiles.has(t.file)).map((t) => `${t.file}:${t.line}`)];
+  }
   return { tests, filters, uncovered, changedFunctions: changed.size };
 }

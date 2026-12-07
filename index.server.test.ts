@@ -321,9 +321,13 @@ test("the poll timer runs the factory tick on the harness repo once Paseo is kno
   writeFileSync(join(slice, "state.md"), `---\nphase: build\nrun: on\nworktree: ${worktree}\nagent: dead\nattempt: 1\n---\n`, "utf8");
 
   const factoryCreated: string[] = [];
+  // The agent the factory starts reports as running, so the 5 ms ticks that follow see a live seat and start nothing more.
+  // A missing agent (null) makes every tick start a new one, which raced the assertion below.
   const paseo = {
     agents: {
-      ref: () => ({ refresh: async () => null }),
+      ref: (id: string) => ({
+        refresh: async () => (id === "b1" && factoryCreated.length > 0 ? { agent: { id, status: "running" } } : null),
+      }),
       create: async () => {
         factoryCreated.push("create");
         return { id: "b1" };
@@ -339,6 +343,7 @@ test("the poll timer runs the factory tick on the harness repo once Paseo is kno
     assert.ok(created);
     created({ agent: { id: "a" } }, { paseo });
     await until(() => factoryCreated.length > 0);
+    await new Promise((r) => setTimeout(r, 50));
     assert.equal(factoryCreated.length, 1);
   } finally {
     stop();

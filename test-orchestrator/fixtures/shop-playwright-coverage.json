@@ -1,0 +1,16 @@
+[
+  {
+    "id": "e2e/shop.e2e.js > shop shows the formatted price",
+    "file": "e2e/shop.e2e.js",
+    "line": 4,
+    "functions": [
+      "price.js#formatPrice"
+    ]
+  },
+  {
+    "id": "e2e/shop.e2e.js > shop pinned browser environment",
+    "file": "e2e/shop.e2e.js",
+    "line": 10,
+    "functions": []
+  }
+]

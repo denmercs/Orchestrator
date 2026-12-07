@@ -83,6 +83,8 @@ type TextInput = {
   failures: FailureSummary[];
   rootCauses: RootCause[];
   controls: Controls;
+  /** True when any result ran in the e2e layer, so the Pinned line adds the e2e values. */
+  e2e: boolean;
   flaky: FlakyTest[];
   baseline: Baseline;
   info: Required<Omit<RunInfo, "note">> & { note?: string };
@@ -93,7 +95,7 @@ function baselineLine({ base, commit }: Baseline): string {
 }
 
 function textOf(
-  { total, durationMs, failures, rootCauses, controls, flaky, baseline, info }: TextInput,
+  { total, durationMs, failures, rootCauses, controls, e2e, flaky, baseline, info }: TextInput,
   { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false, collapseFlaky = false }: TextOptions = {},
 ): string {
   const header = `Ran ${total}/${info.mapTotal} tests · ${info.changedFunctions} changed functions · ${(durationMs / 1000).toFixed(2)}s`;
@@ -118,7 +120,7 @@ function textOf(
   const uncovered = info.uncovered.map((u) => `UNCOVERED ${u.file}:${u.start}-${u.end} ${u.name} (no test executes this)`);
   const flakyLines = collapseFlaky ? (flaky.length ? [`Flaky: ${flaky.length} (ignored)`] : []) : flaky.map((f) => `FLAKY ${f.testId} ${f.passed}/${f.runs} (ignored)`);
   const skipped = info.skipped.length ? [`SKIPPED ${info.skipped.length} e2e (depend on failing code)`] : [];
-  return [header, controlsLine(controls), ...(info.note ? [info.note] : []), baselineLine(baseline), ...blocks, ...skipped, ...uncovered, ...flakyLines, `Failed: ${failures.length}`].join("\n");
+  return [header, controlsLine(controls, e2e), ...(info.note ? [info.note] : []), baselineLine(baseline), ...blocks, ...skipped, ...uncovered, ...flakyLines, `Failed: ${failures.length}`].join("\n");
 }
 
 // The text, shortened step by step until it fits `tokenBudget` (a missing, zero, negative or non-finite budget does nothing).
@@ -185,6 +187,7 @@ export function buildSummary(
     durationMs,
     failures: scrubbed.failures,
     controls,
+    e2e: results.some((r) => r.layer === "e2e"),
     rootCauses: scrubbed.rootCauses,
     flaky: scrubbed.flaky,
     baseline: scrubbed.baseline,

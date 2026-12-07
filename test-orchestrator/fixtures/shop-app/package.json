@@ -1,0 +1,13 @@
+{
+  "name": "shop-fixture-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "record:unit": "vitest run --reporter=json --outputFile=../shop-vitest-report.json --includeTaskLocation",
+    "record:e2e": "playwright test --reporter=json"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "vitest": "3.2.4"
+  }
+}

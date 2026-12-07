@@ -76,6 +76,23 @@ test("merging fresh coverage replaces only the tests that ran and refreshes rang
   assert.deepEqual(merged.functions["user.js#login"], map.functions["user.js#login"]);
 });
 
+test("a map entry written before layers existed loads with no layer, which reads as unit, and a stored layer is kept", async () => {
+  // Arrange: an old map file with no layer on its entry, and a rebuilt entry that records e2e.
+  await mkdir(dataDir, { recursive: true });
+  const old = { version: 1, tests: { "a.spec.js > old": { line: 2, functions: ["a.js#x"] } }, functions: {} };
+  await writeFile(join(dataDir, "test-map.json"), JSON.stringify(old));
+
+  // Act
+  const loaded = await loadMap(dataDir);
+  const built = buildMap([{ id: "e.js > new", file: "e.js", line: 1, functions: [], layer: "e2e" }], []);
+
+  // Assert
+  assert.ok("map" in loaded);
+  // Readers treat a missing layer as unit (`layer ?? "unit"`), so the file is left as written.
+  assert.equal(loaded.map.tests["a.spec.js > old"].layer, undefined);
+  assert.equal(built.tests["e.js > new"].layer, "e2e");
+});
+
 test("the layer of a test's coverage is kept in its map entry, and an entry without one has none", () => {
   // Arrange: one e2e test and one test whose coverage names no layer (as maps written before layers did).
   const mixed: TestCoverage[] = [

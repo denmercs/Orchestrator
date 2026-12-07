@@ -3,8 +3,9 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createOrchestrator } from "./core.ts";
-import { env, fakeCodeHash, fakeCommit, fakeGit, fakeMergeBase, orchestrator, replay, root, secret, tempDataDir, tempDir } from "./fixtures/replay.ts";
+import { defaultControls } from "./controls.ts";
+import { createOrchestrator, defaultAdapters } from "./core.ts";
+import { env, fakeCodeHash, fakeCommit, fakeGit, fakeMergeBase, orchestrator, replay, root, secret, shopOrchestrator, shopRoot, tempDataDir, tempDir } from "./fixtures/replay.ts";
 import { historyStore } from "./history.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { GitPort, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
@@ -494,7 +495,7 @@ test("the core hands resolved controls to the adapter, a request seed overrides 
   const seeded = await core.testChanges({ controls: { seed: 42 } });
 
   // Assert: the adapter sees the resolved controls (the core applies nothing itself).
-  assert.deepEqual(seen[0].controls, { seed: 1, clock: "2026-01-01T00:00:00.000Z", timeZone: "UTC", locale: "en-US" });
+  assert.deepEqual(seen[0].controls, defaultControls);
   assert.equal(seen[1].controls.seed, 42);
   // Assert: the record lists the pinned values, with the Pinned line right after the header.
   assert.deepEqual(seeded.controls, seen[1].controls);
@@ -662,6 +663,118 @@ test("a failure whose message starts with a frame line keeps that first line, so
 
   // Assert: the first line survives as the message.
   assert.ok("message" in detail && detail.message.includes("at test"), "first line kept");
+});
+
+// A fake adapter for one layer: it records each request and, like a runner, runs everything or only what the filters name.
+function fakeLayer(layer: "unit" | "e2e", spec: { file: string; line: number; name: string; fn: string }) {
+  const requests: RunRequest[] = [];
+  const adapter: RunnerAdapter = {
+    name: `fake-${layer}`,
+    layer,
+    detect: async () => true,
+    run: async (request) => {
+      requests.push(request);
+      const results = [{ file: spec.file, line: spec.line, name: spec.name, status: "passed" as const, durationMs: 1 }];
+      const coverage = request.coverage ? [{ id: `${spec.file} > ${spec.name}`, file: spec.file, line: spec.line, functions: [spec.fn] }] : undefined;
+      return { results, coverage, durationMs: 1 };
+    },
+  };
+  return { requests, adapter };
+}
+
+test("with a unit and an e2e adapter, each gets only its own layer's filters, and an adapter with none does not run", async () => {
+  // Arrange: unit test runs applyDiscount, e2e test runs shippingFee; build the map with a full run first.
+  const dataDir = tempDir();
+  const build = () => {
+    const unit = fakeLayer("unit", { file: "cart.spec.js", line: 13, name: "cart applies a discount", fn: "cart.js#applyDiscount" });
+    const e2e = fakeLayer("e2e", { file: "e2e/shop.e2e.js", line: 4, name: "shop shows the shipping fee", fn: "cart.js#shippingFee" });
+    return { unit, e2e, with: (diff?: (root: string, base?: string) => Promise<string>) => createOrchestrator({ root, dataDir, diff, adapters: [unit.adapter, e2e.adapter], env }) };
+  };
+  await build().with().testChanges();
+  const map = JSON.parse(readFileSync(join(dataDir, "test-map.json"), "utf8"));
+
+  // Assert: the map stored each test with the layer of the adapter that ran it.
+  assert.equal(map.tests["cart.spec.js > cart applies a discount"].layer, "unit");
+  assert.equal(map.tests["e2e/shop.e2e.js > shop shows the shipping fee"].layer, "e2e");
+
+  // Act: a diff inside applyDiscount, which only the unit test runs.
+  const unitOnly = build();
+  const summary = await unitOnly.with(inApplyDiscount).testChanges();
+
+  // Assert: unit got its file:line, the e2e adapter was never run, and the Summary counts just the unit test.
+  assert.deepEqual(unitOnly.unit.requests.map((r) => r.tests), [["cart.spec.js:13"]]);
+  assert.equal(unitOnly.e2e.requests.length, 0);
+  assert.ok(summary.text.startsWith("Ran 1/2 tests"));
+
+  // Act: a diff inside shippingFee, which only the e2e test runs.
+  const e2eOnly = build();
+  await e2eOnly.with(inShippingFee).testChanges();
+
+  // Assert: the mirror image.
+  assert.deepEqual(e2eOnly.e2e.requests.map((r) => r.tests), [["e2e/shop.e2e.js:4"]]);
+  assert.equal(e2eOnly.unit.requests.length, 0);
+
+  // Act: explicit tests for a file the map does not know.
+  const explicit = build();
+  await explicit.with().testChanges({ tests: ["new.spec.js:3"] });
+
+  // Assert: they go to the unit adapter only.
+  assert.deepEqual(explicit.unit.requests.map((r) => r.tests), [["new.spec.js:3"]]);
+  assert.equal(explicit.e2e.requests.length, 0);
+
+  // Act: an explicit test in a file the map holds as e2e.
+  const mappedE2e = build();
+  await mappedE2e.with().testChanges({ tests: ["e2e/shop.e2e.js:4"] });
+
+  // Assert: it reaches the e2e adapter only.
+  assert.deepEqual(mappedE2e.e2e.requests.map((r) => r.tests), [["e2e/shop.e2e.js:4"]]);
+  assert.equal(mappedE2e.unit.requests.length, 0);
+});
+
+test("the default adapters are Vitest then Playwright, and both detect a root with both configs", async () => {
+  // Act
+  const adapters = defaultAdapters();
+
+  // Assert: the shop app has a Vitest config and a Playwright config; the Vitest-only app is not an e2e root.
+  assert.deepEqual(adapters.map((a) => [a.name, a.layer]), [["vitest", "unit"], ["playwright", "e2e"]]);
+  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(shopRoot))), [true, true]);
+  assert.equal(await adapters[1].detect(root), false);
+});
+
+// price.js: formatPrice is lines 2-4 of the shop fixture; a -U0 diff against line 3.
+const inFormatPrice = async () => ["diff --git a/price.js b/price.js", "--- a/price.js", "+++ b/price.js", "@@ -3 +3 @@", ""].join(String.fromCharCode(10));
+
+test("across layers, a diff in a function both layers run sends each adapter its own test (scope all) and links the e2e failure to the unit failure", async () => {
+  // Arrange: build the map from both recordings, then change only formatPrice.
+  const dataDir = tempDir();
+  await shopOrchestrator({ dataDir }).run.testChanges();
+  const second = shopOrchestrator({ dataDir, diff: inFormatPrice });
+
+  // Act: scope "all", so the e2e test runs even though the unit test on the same function fails (auto would skip it, see below).
+  const summary = await second.run.testChanges({ scope: "all" });
+
+  // Assert: Vitest got only the unit file:line and Playwright only the e2e one, and the header counts both of the 9 mapped tests.
+  assert.deepEqual(second.vitestRequests.map((r) => r.tests), [["price.spec.js:5"]]);
+  assert.deepEqual(second.playwrightRequests.map((r) => r.tests), [["e2e/shop.e2e.js:4"]]);
+  assert.ok(summary.text.split("\n")[0].startsWith("Ran 2/9 tests · 1 changed functions · "));
+  assert.equal(summary.failed, 2);
+  // Assert: one root cause anchored on the unit failure, linking the e2e failure with high confidence via formatPrice.
+  const idOf = (file: string) => summary.failures.find((f) => f.file === file)?.id;
+  const unitId = idOf("price.spec.js");
+  const e2eId = idOf("e2e/shop.e2e.js");
+  assert.ok(unitId && e2eId);
+  assert.deepEqual(summary.rootCauses, [{ failure: unitId, functions: ["price.js#formatPrice"], links: [{ failure: e2eId, confidence: "high", via: ["price.js#formatPrice"] }] }]);
+  // Assert: the text carries the e2e part of the Pinned line.
+  assert.match(summary.text, /Pinned: .* · browser chromium · viewport 1280x720 · hosts /);
+
+  // Act: the same diff in the default "auto" scope.
+  const auto = shopOrchestrator({ dataDir, diff: inFormatPrice });
+  const autoSummary = await auto.run.testChanges();
+
+  // Assert: the e2e test runs formatPrice, which the failing unit test ran, so Playwright is not called and the test is listed as skipped.
+  assert.deepEqual(auto.vitestRequests.map((r) => r.tests), [["price.spec.js:5"]]);
+  assert.equal(auto.playwrightRequests.length, 0);
+  assert.deepEqual(autoSummary.skipped.map((t) => t.id), ["e2e/shop.e2e.js > " + (summary.failures.find((f) => f.file === "e2e/shop.e2e.js")?.name ?? "")]);
 });
 
 test("with no run on main in the history the text says the baseline is unknown and no FAIL line is tagged", async () => {

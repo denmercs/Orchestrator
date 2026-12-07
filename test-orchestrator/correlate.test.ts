@@ -104,8 +104,8 @@ test("an explicit run with no coverage still links failures from the test map", 
   const e2e = [checkout(8, "checkout shows the discount", ["cart.js#applyDiscount"])];
   await core(unit, e2e, dataDir).testChanges();
 
-  // Act: an explicit run, which asks for no coverage, so the adapters send none.
-  const summary = await core(unit, e2e, dataDir).testChanges({ tests: ["cart.spec.js"] });
+  // Act: an explicit run naming a spec in each layer, which asks for no coverage, so the adapters send none.
+  const summary = await core(unit, e2e, dataDir).testChanges({ tests: ["cart.spec.js", "e2e/checkout.spec.ts"] });
 
   // Assert: the links come from the map's entries.
   assert.deepEqual(summary.rootCauses.map((c) => c.links.map((l) => l.confidence)), [["high"]]);

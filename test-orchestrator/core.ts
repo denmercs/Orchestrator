@@ -10,10 +10,11 @@ import { buildMap, dropSpecs, loadMap, mergeMap, saveMap } from "./map.ts";
 import type { FunctionEntry, TestMap } from "./map.ts";
 import { buildDetails, buildSummary, failuresOf } from "./reporter.ts";
 import type { RunInfo } from "./reporter.ts";
-import { dependents, failingFunctions, filtersByLayer } from "./schedule.ts";
+import { dependents, failingFunctions } from "./schedule.ts";
 import { scrubber } from "./scrub.ts";
 import { select } from "./select.ts";
 import type { FileChange } from "./select.ts";
+import { playwrightAdapter } from "./playwright.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type {
   FailureDetail,
@@ -93,8 +94,11 @@ async function changesFromDiff(root: string, diffText: string): Promise<FileChan
   });
 }
 
+// Vitest and Playwright; each one detects its own config, so a repo with only one of them runs only that one.
+export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), playwrightAdapter()];
+
 export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
-  const { root, adapters = [vitestAdapter()], env = process.env } = config;
+  const { root, adapters = defaultAdapters(), env = process.env } = config;
   const dataDir = config.dataDir ?? join(root, ".test-orchestrator");
   const diff = config.diff ?? gitDiff;
   const git = config.git ?? gitPort(root);
@@ -113,7 +117,10 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const map: TestMap | undefined = "map" in loaded ? loaded.map : undefined;
 
     // Explicit tests override selection; otherwise a map selects by diff, and no usable map means a full run.
-    let tests: string[] = explicit ?? [];
+    // An explicit test goes to the layer the map holds its file in; a file the map doesn't know goes to the unit adapter.
+    const layerOfFile = new Map(Object.entries(map?.tests ?? {}).map(([id, t]) => [id.split(" > ")[0], t.layer]));
+    let tests: Record<Layer, string[]> = { unit: [], e2e: [] };
+    for (const test of explicit ?? []) tests[layerOfFile.get(test.split(":")[0]) ?? "unit"].push(test);
     let info: RunInfo = {};
     let fullRun = !explicit;
     let skipRun = false;
@@ -132,8 +139,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       } else {
         fullRun = false;
         tests = selection.filters;
-        byLayer = filtersByLayer(selection.filters, map);
-        wholeSpecs = selection.filters.filter((f) => !f.includes(":"));
+        byLayer = selection.filters;
+        wholeSpecs = [...tests.unit, ...tests.e2e].filter((f) => !f.includes(":"));
         skipRun = selection.tests.length === 0;
         info = { changedFunctions: selection.changedFunctions, uncovered: selection.uncovered };
       }
@@ -154,8 +161,9 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     for (const adapter of ordered) {
       if (!(await adapter.detect(root))) continue;
       detected = true;
-      if (skipRun || (byLayer && !byLayer[adapter.layer].length)) continue;
-      let adapterTests = byLayer ? byLayer[adapter.layer] : tests;
+      // Off a full run an adapter with no filters of its own has nothing to run (an empty list would run everything).
+      if (skipRun || (!fullRun && !(byLayer ?? tests)[adapter.layer].length)) continue;
+      let adapterTests = (byLayer ?? tests)[adapter.layer];
       if (byLayer && map && scope === "auto" && adapter.layer === "e2e") {
         // After the unit pass, drop the e2e tests that run a function a failing unit test ran (shared utilities do not count).
         const ran = new Map(coverage.map((c) => [c.id, c.functions]));
