@@ -190,3 +190,33 @@ test("the merged text keeps its line order, and a budget too small drops no head
   assert.ok(tiny.text.includes("UNCOVERED cart.js:17-19 shippingFee (no test executes this)"));
   assert.ok(!tiny.text.includes("expected "));
 });
+
+test("skipped e2e tests print one SKIPPED line after the failure blocks and before UNCOVERED, which a tiny budget keeps", () => {
+  // Arrange: two skipped e2e tests, one uncovered function and three failures.
+  const info = {
+    mapTotal: 9,
+    changedFunctions: 2,
+    uncovered: [{ file: "cart.js", name: "shippingFee", start: 17, end: 19 }],
+    skipped: [
+      { id: "e2e/checkout.spec.ts > pays", functions: ["total"] },
+      { id: "e2e/cart.spec.ts > adds", functions: ["total"] },
+    ],
+  };
+  const skippedLine = "SKIPPED 2 e2e (depend on failing code)";
+  const kinds = (text: string) =>
+    text.split("\n").filter((line) => !line.startsWith("      ")).map((line) => line.split(/[ :]/)[0]);
+
+  // Act
+  const plain = buildSummary(wide(), undefined, 1000, info);
+  const tiny = buildSummary(wide(), undefined, 1000, { ...info, tokenBudget: 20 });
+  const none = buildSummary(wide(), undefined, 1000, { ...info, skipped: [] });
+
+  // Assert: one count line, placed between the FAIL blocks and UNCOVERED (after the header, its Pinned controls line and the Baseline line).
+  assert.equal(plain.text.split("\n").filter((line) => line === skippedLine).length, 1);
+  assert.deepEqual(kinds(plain.text), ["Ran", "Pinned", "Baseline", "FAIL", "FAIL", "FAIL", "SKIPPED", "UNCOVERED", "Failed"]);
+  // Assert: the token budget never drops it.
+  assert.ok(tiny.text.split("\n").includes(skippedLine));
+  assert.deepEqual(kinds(tiny.text), ["Ran", "Pinned", "Baseline", "FAIL", "FAIL", "FAIL", "SKIPPED", "UNCOVERED", "Failed", "Over"]);
+  // Assert: an empty list prints nothing.
+  assert.ok(!none.text.includes("SKIPPED"));
+});

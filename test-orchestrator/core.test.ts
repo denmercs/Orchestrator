@@ -562,8 +562,9 @@ test("each testChanges call appends one 'changes' record with the code hash, eve
   const dataDir = tempDataDir();
   const run = orchestrator(dataDir);
 
-  // Act: two runs over the same recording.
+  // Act: two runs over the same recording; dropping the test map makes the second a full run too, not a diff selection.
   const summary = await run.testChanges();
+  rmSync(join(dataDir, "test-map.json"), { force: true });
   await run.testChanges();
   const runs = historyStore(dataDir).readRuns();
 

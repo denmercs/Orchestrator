@@ -5,7 +5,10 @@ import type { Uncovered } from "./select.ts";
 // What the orchestrator pins for every run. Browser, viewport and network join when S3 applies them.
 export type Controls = { seed: number; clock: string; timeZone: string; locale: string };
 
-export type TestChangesRequest = { tests?: string[]; base?: string; controls?: Partial<Controls>; tokenBudget?: number };
+/** Which layers run: auto (unit then e2e, skipping e2e tests that depend on a failing unit test), unit, e2e (no unit pass), or all (both, no skipping). */
+export type Scope = "auto" | "unit" | "e2e" | "all";
+
+export type TestChangesRequest = { tests?: string[]; base?: string; scope?: Scope; controls?: Partial<Controls>; tokenBudget?: number };
 
 export type FailureSummary = {
   id: string;
@@ -32,6 +35,8 @@ export type Summary = {
   uncovered: Uncovered[];
   /** Failures grouped by the unit failure that explains them; failures with no link are not listed here. */
   rootCauses: RootCause[];
+  /** E2e tests not run because they run code a failing unit test ran: the test map id and those failing functions. */
+  skipped: { id: string; functions: string[] }[];
   flaky: FlakyTest[];
   baseline: Baseline;
   text: string;
@@ -118,4 +123,4 @@ export type GitPort = {
 };
 
 // One test's coverage: the named functions (`file#name`) it ran.
-export type TestCoverage = { id: string; file: string; line: number; functions: string[] };
+export type TestCoverage = { id: string; file: string; line: number; functions: string[]; layer?: Layer };

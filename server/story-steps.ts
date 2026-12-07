@@ -5,6 +5,7 @@ import { DEFAULT_PHASES, STEP_PHASES, pipelineSettings, stepSkills, type Phase, 
 import {
   STEP_LABELS,
   formatSkills,
+  readMarker,
   readSection,
   seedState,
   stepPrompt,
@@ -104,7 +105,10 @@ export type LaunchInput = {
 export async function launchStep(input: LaunchInput): Promise<string> {
   const { api, storyFile, worktree, ctx, step, round, labels } = input;
   const state = readText(stateFile(worktree)) || seedState(ctx);
-  writeFileSync(stateFile(worktree), writeMarker(state, `${step}-running`), "utf8");
+  // A restart of a step that already wrote its done marker keeps it: the work is proven, and the supervisor reads the
+  // marker to move on instead of having the new session redo it.
+  const keepDone = Boolean(input.attempt) && readMarker(state).marker === `${step}-done`;
+  if (!keepDone) writeFileSync(stateFile(worktree), writeMarker(state, `${step}-running`), "utf8");
   const base = input.cycle ? `${STEP_LABELS[step]} ${input.cycle.number}` : STEP_LABELS[step];
   const label = round > 1 ? `${base} r${round}` : base;
   // A missing wrapper costs the agent its short test output, not the step.
