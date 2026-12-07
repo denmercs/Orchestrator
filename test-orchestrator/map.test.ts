@@ -75,3 +75,21 @@ test("merging fresh coverage replaces only the tests that ran and refreshes rang
   assert.equal(merged.functions["cart.js#applyDiscount"], undefined); // cart.js ranges were refreshed
   assert.deepEqual(merged.functions["user.js#login"], map.functions["user.js#login"]);
 });
+
+test("the layer of a test's coverage is kept in its map entry, and an entry without one has none", () => {
+  // Arrange: one e2e test and one test whose coverage names no layer (as maps written before layers did).
+  const mixed: TestCoverage[] = [
+    { id: "e2e/checkout.spec.ts > pays", file: "e2e/checkout.spec.ts", line: 3, functions: ["cart.js#applyDiscount"], layer: "e2e" },
+    { id: "user.spec.js > login", file: "user.spec.js", line: 4, functions: ["user.js#login"] },
+  ];
+
+  // Act
+  const built = buildMap(mixed, ranges);
+  const merged = mergeMap(buildMap([], []), mixed, ranges);
+
+  // Assert: buildMap and mergeMap both record the layer; no layer means no key.
+  for (const map of [built, merged]) {
+    assert.deepEqual(map.tests["e2e/checkout.spec.ts > pays"], { line: 3, functions: ["cart.js#applyDiscount"], layer: "e2e" });
+    assert.deepEqual(map.tests["user.spec.js > login"], { line: 4, functions: ["user.js#login"] });
+  }
+});
