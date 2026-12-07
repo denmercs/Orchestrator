@@ -2,6 +2,7 @@ import { spawn as spawnProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { RunOutcome, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
 
@@ -20,12 +21,8 @@ const posix = (path: string) => path.replaceAll("\\", "/");
 // Frames from the framework or the runtime say nothing about the repo's own code.
 const frameworkFrame = /node_modules\/|node:internal|@vitest|vitest\/dist/;
 
-export const vitestArgs = (outputFile: string, tests: string[]) =>
+const vitestArgs = (outputFile: string, tests: string[]) =>
   ["vitest", "run", "--reporter=json", `--outputFile=${outputFile}`, "--includeTaskLocation", ...tests];
-
-// With `shell: true` on Windows Node joins the args unquoted, so an arg with a space (a temp dir, a test path) would split.
-export const shellArgs = (args: string[], platform: string) =>
-  platform === "win32" ? args.map((arg) => (/[\s"]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg)) : args;
 
 // Runs Vitest in the repo with the JSON reporter and returns the report text.
 const spawnVitest: VitestSpawn = ({ root, tests, env }) =>
@@ -33,7 +30,7 @@ const spawnVitest: VitestSpawn = ({ root, tests, env }) =>
     const dir = mkdtempSync(join(tmpdir(), "testorch-"));
     const outputFile = join(dir, "report.json");
     const args = vitestArgs(outputFile, tests);
-    const child = spawnProcess("npx", shellArgs(args, process.platform), { cwd: root, env, shell: process.platform === "win32", stdio: "ignore" });
+    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd: root, env, shell: process.platform === "win32", stdio: "ignore" });
     child.on("error", reject);
     // Vitest exits non-zero when tests fail; the report is what matters.
     child.on("close", () => {
