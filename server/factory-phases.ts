@@ -758,6 +758,14 @@ async function scoutBackToBuild(root: string, slice: FactorySlice, ports: TickPa
   writeFileSync(join(sliceDir(root, mission, id), FIX_LIST), `${list}\n`, "utf8");
   writeSliceState(root, mission, id, { phase: "build", seat: null, agent: null, idle_since: null, build_nudged: false });
   if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { step: "rea-scout", status: "rea-scouting", agent: null, failing: JSON.stringify(list) });
+  // The last QA verdict belongs to the round that just failed: left in place, the next Test phase would read it at once.
+  if (state.worktree && existsSync(state.worktree)) {
+    const old = sliceVerdictState(root, slice, [TEST_DONE, TEST_FAILED]);
+    if (old.marker === TEST_DONE || old.marker === TEST_FAILED) {
+      writeFileSync(old.file, writeMarker(old.text, MARKERS.implementDone), "utf8");
+    }
+  }
+  writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null });
   const stuck = await roundCapGate(root, slice, ports);
   if (stuck) return stuck;
   return { kind: "advanced", slice: id, phase: "build" };
@@ -774,9 +782,13 @@ export async function leaveTest(
   ctx: Parameters<typeof launchStep>[0]["ctx"],
 ): Promise<TickResult | null> {
   const { id, mission, state } = slice;
-  if (!ports.steps || !state.agent || !state.story || !existsSync(state.story) || !state.worktree) return null;
-  const session = (await ports.agents.ref(state.agent).refresh())?.agent;
-  if (session?.status === "running" || session?.status === "initializing") return null;
+  if (!ports.steps || !state.story || !existsSync(state.story) || !state.worktree) return null;
+  // A verdict is read even after the QA seat was cleared (a stall or restart): otherwise the pass would start another
+  // Test seat over a verdict that is already written.
+  if (state.agent) {
+    const session = (await ports.agents.ref(state.agent).refresh())?.agent;
+    if (session?.status === "running" || session?.status === "initializing") return null;
+  }
   const verdict = sliceVerdictState(root, slice, [TEST_DONE, TEST_FAILED]);
   const harnessFile = verdict.file;
   const worktreeState = verdict.text;
@@ -805,8 +817,10 @@ export async function leaveTest(
       packProblems.push(...guard.problems);
     }
     if (!packProblems.length) {
-      writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null });
-      writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { verdict: TEST_DONE });
+      // The head QA passed, so Review can tell when commits land after it.
+      const head = await worktreeHead(state.worktree);
+      writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null, ...(head ? { head } : {}) });
+      writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { verdict: TEST_DONE, qa_verdict_head: head || null });
       return { kind: "advanced", slice: id, phase: "review" };
     }
     const detail = ["Evidence pack check (before review):", ...packProblems.map((reason) => `- ${reason}`)].join("\n");
@@ -905,6 +919,18 @@ export async function leaveReview(
     return launch("implement", round + 1);
   }
   if (slice.state.kind === "scout" || slice.state.kind === "scout-fix") {
+    if (isReaScout(root, slice)) {
+      // An REA scout's pack is proven by QA, not by Review: commits that landed after QA passed send it back to Test.
+      const head = await worktreeHead(state.worktree);
+      const verdictHead = (sliceFields(root, slice).qa_verdict_head ?? "").trim();
+      if (head && verdictHead && head !== verdictHead) {
+        const reviewed = sliceVerdictState(root, slice, [MARKERS.reviewDone, MARKERS.reviewFailed]);
+        writeFileSync(reviewed.file, writeMarker(reviewed.text, MARKERS.implementDone), "utf8");
+        writeSliceState(root, mission, id, { phase: "test", seat: null, agent: null });
+        writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null });
+        return { kind: "advanced", slice: id, phase: "test" };
+      }
+    }
     // QuickPress REA scouts/audit follow-ups may not go ready: review without a passing evidence pack.
     if (isReaScout(root, slice)) {
       const packHold = await quickpressReaReviewGate(root, slice, ports);

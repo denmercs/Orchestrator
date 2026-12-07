@@ -257,6 +257,14 @@ export const SUPERVISOR_RETRIES = 1;
 // and a fresh restart count. The human may always retry. The supervisor (`resolved_by: supervisor`) may retry only a
 // `stalls` hold, once per slice: anything else is refused, switched back off and marked `escalated: refused` so the
 // human hears it. Null when the slice isn't held (or was just released).
+// Why a held or escalated slice must not start another factory seat (Test, Review, builder).
+export function factorySeatBlocked(root: string, slice: FactorySlice): string | null {
+  const fields = fieldsOf(root, slice);
+  if (fields.escalated === "human") return "escalated to human (no more agent seats)";
+  if (fields.hold === STUCK_HOLD && fields.resolve !== "retry") return `held as stuck (${fields.stuck_reason || "see stuck.md"})`;
+  return null;
+}
+
 export async function stuckHoldGate(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer" | "report"> = {}): Promise<TickResult | null> {
   const fields = fieldsOf(root, slice);
   if (fields.hold !== STUCK_HOLD) return null;

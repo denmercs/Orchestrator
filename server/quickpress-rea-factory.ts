@@ -159,6 +159,9 @@ export async function quickpressQaSpawnGate(
   if (slice.mission !== QUICKPRESS_REA_MISSION || seat !== "qa" || slice.state.phase !== "test") return null;
   if (!slice.state.run) return { kind: "waiting", slice: slice.id, why: "run is off (QA cap or manager)" };
   const fields = sliceFields(root, slice);
+  if (fields.hold === "stuck" || fields.escalated === "human") {
+    return { kind: "waiting", slice: slice.id, why: fields.escalated === "human" ? "escalated to human" : "held as stuck (no Test seat)" };
+  }
   const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
   const resumed = fields.qa_resume === "on";
   if (resumed) {

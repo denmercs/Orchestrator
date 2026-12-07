@@ -124,6 +124,16 @@ test("quickpressQaSpawnGate stops the slice after qa_spawn_cap Test seats in one
   assert.doesNotMatch(readFileSync(join(sliceDir(root, "quickpress-rea", "s1"), "state.md"), "utf8"), /^qa_spawns:/m);
 });
 
+test("quickpressQaSpawnGate blocks Test seats when escalated to human or held stuck", async () => {
+  const root = capRoot("qa_spawn_cap: 3", "run: on\nphase: test\nescalated: human");
+  const slice = qpSlice();
+  const human = await quickpressQaSpawnGate(root, slice, "qa", idlePorts);
+  assert.match(human?.why ?? "", /escalated to human/);
+  writeFrontmatter(join(sliceDir(root, "quickpress-rea", "s1"), "state.md"), { escalated: null, hold: "stuck", resolve: null });
+  const held = await quickpressQaSpawnGate(root, slice, "qa", idlePorts);
+  assert.match(held?.why ?? "", /held as stuck/);
+});
+
 test("quickpressQaSpawnGate gives a new test phase a fresh spawn budget", async () => {
   const root = capRoot("qa_spawn_cap: 1", "run: on\nphase: test\nqa_spawns: 1\nqa_spawn_key: t1");
   const later = { ...qpSlice(), state: { ...qpSlice().state, phase_since: "t2" } };
