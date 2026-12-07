@@ -5,7 +5,7 @@ import type { Uncovered } from "./select.ts";
 import type { Controls, FailureDetail, FailureSummary, RootCause, Summary, TestResult } from "./types.ts";
 
 // What the run knew beyond the results: the map size, the diff's reach, and a note on why it ran everything.
-export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; note?: string };
+export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; skipped?: Summary["skipped"]; note?: string };
 
 // "expected <actual> to be|equal|deeply equal <expected>", with any trailing "// Object.is equality" note dropped.
 const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*)?$/;
@@ -107,7 +107,8 @@ function textOf({ total, durationMs, failures, rootCauses, controls, info }: Tex
     return [`ROOT CAUSE  ${cause.functions.join(", ")}`, failBlock(f), ...explains].join("\n");
   });
   const uncovered = info.uncovered.map((u) => `UNCOVERED ${u.file}:${u.start}-${u.end} ${u.name} (no test executes this)`);
-  return [header, controlsLine(controls), ...(info.note ? [info.note] : []), ...blocks, ...uncovered, `Failed: ${failures.length}`].join("\n");
+  const skipped = info.skipped.length ? [`SKIPPED ${info.skipped.length} e2e (depend on failing code)`] : [];
+  return [header, controlsLine(controls), ...(info.note ? [info.note] : []), ...blocks, ...skipped, ...uncovered, `Failed: ${failures.length}`].join("\n");
 }
 
 // The text, shortened step by step until it fits `tokenBudget` (a missing, zero, negative or non-finite budget does nothing).
@@ -136,7 +137,7 @@ export function buildSummary(
   const failures = failuresOf(results, scrub).map(({ summary }) => summary);
   const controls = options.controls ?? defaultControls;
   const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
-  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], rootCauses: options.rootCauses ?? [], note: options.note };
+  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], rootCauses: options.rootCauses ?? [], skipped: options.skipped ?? [], note: options.note };
   const summary: Summary = {
     total: results.length,
     passed: results.filter((result) => result.status === "passed").length,
@@ -147,6 +148,7 @@ export function buildSummary(
     changedFunctions: full.changedFunctions,
     uncovered: full.uncovered,
     rootCauses: full.rootCauses,
+    skipped: full.skipped,
     controls,
     text: "",
   };
