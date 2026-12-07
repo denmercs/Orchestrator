@@ -206,3 +206,36 @@ test("the wrapper is removed even when the process cannot start", async () => {
   assert.deepEqual(wrappersIn(root), []);
   rmSync(root, { recursive: true, force: true });
 });
+
+test("host blocking still works on a Playwright without routeWebSocket", async () => {
+  // Arrange: a context from before Playwright 1.48 (no routeWebSocket) that records its route handler.
+  const { blockOutsideHosts } = await import("./playwright-block.mjs");
+  let handler: ((route: { request: () => { url: () => string }; abort: () => string; fallback: () => string }) => string) | undefined;
+  const context = { route: async (_glob: string, fn: typeof handler) => void (handler = fn) };
+  const route = (url: string) => ({ request: () => ({ url: () => url }), abort: () => "aborted", fallback: () => "allowed" });
+
+  // Act
+  await blockOutsideHosts(context, new Set(["localhost"]));
+
+  // Assert: requests are still filtered, and nothing threw on the missing method.
+  assert.equal(handler?.(route("http://localhost:4173/")), "allowed");
+  assert.equal(handler?.(route("https://example.com/")), "aborted");
+});
+
+test("host blocking also closes WebSockets to outside hosts when routeWebSocket exists", async () => {
+  // Arrange
+  const { blockOutsideHosts } = await import("./playwright-block.mjs");
+  let socketHandler: ((ws: { url: () => string; close: () => string; connectToServer: () => string }) => string) | undefined;
+  const context = {
+    route: async () => {},
+    routeWebSocket: async (_glob: string, fn: typeof socketHandler) => void (socketHandler = fn),
+  };
+  const socket = (url: string) => ({ url: () => url, close: () => "closed", connectToServer: () => "connected" });
+
+  // Act
+  await blockOutsideHosts(context, new Set(["localhost"]));
+
+  // Assert
+  assert.equal(socketHandler?.(socket("ws://localhost:4173/")), "connected");
+  assert.equal(socketHandler?.(socket("wss://example.com/")), "closed");
+});

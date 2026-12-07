@@ -3,6 +3,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test as base } from "@playwright/test";
+import { blockOutsideHosts } from "./playwright-block.mjs";
 
 export * from "@playwright/test";
 
@@ -21,12 +22,7 @@ const repoFile = (url) => {
 
 export const test = base.extend({
   page: async ({ page, context }, use, testInfo) => {
-    await context.route("**/*", (route) => {
-      const { hostname } = new URL(route.request().url());
-      return allowHosts.has(hostname) ? route.fallback() : route.abort();
-    });
-    // `context.route` does not see WebSockets, so they get their own block.
-    await context.routeWebSocket("**/*", (ws) => (allowHosts.has(new URL(ws.url()).hostname) ? ws.connectToServer() : ws.close()));
+    await blockOutsideHosts(context, allowHosts);
     if (dump) await page.coverage.startJSCoverage({ resetOnNavigation: false });
     await use(page);
     if (!dump) return;
