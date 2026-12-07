@@ -1,5 +1,5 @@
 import type { ContextStatus } from "../shared/context";
-import { pillView, type PillTone } from "./context-pill-model";
+import { formatTokens, pillView, type PillTone } from "./context-pill-model";
 
 export type PanelMessage = { role: "user" | "assistant" | "system"; text: string };
 export type PanelReading = { sultiId: string | null; messages: PanelMessage[]; error: string | null };
@@ -33,7 +33,7 @@ export function nextReading(prev: PanelReading | null, next: PanelReading): Pane
   return { sultiId: next.sultiId ?? prev.sultiId, messages: prev.messages, error: next.error };
 }
 
-// Rephrase: idle, busy (remembers the text that was sent), or rewritten (remembers the original for Undo).
+// Tighten (the user-facing name; the code keeps Rephrase): idle, busy (remembers the text that was sent), or rewritten (remembers the original for Undo).
 export type RephraseState =
   | { kind: "idle" }
   | { kind: "busy"; sent: string; id: number }
@@ -68,13 +68,28 @@ export function rephraseFailed(_state: RephraseState): RephraseState {
 }
 
 export function rephrasePill(state: RephraseState, text: string): { label: string; disabled: boolean } {
-  if (state.kind === "busy") return { label: "Rephrasing…", disabled: true };
+  if (state.kind === "busy") return { label: "Tightening…", disabled: true };
   if (state.kind === "rewritten") return { label: "↶ Undo", disabled: false };
-  return { label: "✎ Rephrase", disabled: text.trim().length === 0 };
+  return { label: "✎ Tighten", disabled: text.trim().length === 0 };
+}
+
+// The screen-reader label for the Tighten pill; `noun` is what gets tightened.
+export function rephraseA11y(state: RephraseState, noun: "message" | "reply"): string {
+  return state.kind === "rewritten" ? "Undo tightening" : `Tighten ${noun}`;
+}
+
+// The Slack pill: the text beside the icon (count and open/closed chevron) and the screen-reader label.
+export function slackPill(unread: number, open: boolean): { text: string; label: string } {
+  return { text: `${unread} ${open ? "▴" : "▾"}`, label: `Slack, ${unread} unread` };
 }
 
 // The panel's context pill reading (the view draws the dot). Unknown reads "unknown", not the shared "Context ?".
+// A session with no user message yet (`started === false`) and no usage reads 0: nothing is in its context.
 export function contextPill(status: ContextStatus | null): { text: string; tone: PillTone } {
+  if (status && status.started === false && status.reading.used === null) {
+    const { max } = status.reading;
+    return { text: max === null ? "0" : `0 / ${formatTokens(max)}`, tone: "ok" };
+  }
   const view = pillView(status);
   return view.tone === "unknown" ? { text: "unknown", tone: "unknown" } : { text: view.label, tone: view.tone };
 }

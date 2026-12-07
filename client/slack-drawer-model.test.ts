@@ -199,10 +199,12 @@ test("isHttps accepts https links only", () => {
   }
 });
 
-test("isDarkSurface: relative luminance below 0.5 is dark; invalid hex counts as dark", () => {
+test("isDarkSurface: relative luminance below 0.5 is dark; anything it cannot parse is null", () => {
   for (const hex of ["#181B1A", "#14171C", "#000000", "#000", "#808080", "#181B1AFF"]) assert.equal(isDarkSurface(hex), true, hex);
   for (const hex of ["#FFFFFF", "#ffffff", "#fff", "#FAFAFA", "#E4E4E7"]) assert.equal(isDarkSurface(hex), false, hex);
-  for (const bad of ["", "white", "rgb(255,255,255)", "#GGGGGG", "#12345", "181B1A"]) assert.equal(isDarkSurface(bad), true, bad);
+  for (const bad of ["", "white", "var(--x)", "#GGGGGG", "#12345", "181B1A", "rgb(1,2)", "rgb(a, b, c)", "rgb(300, 0, 0)"]) assert.equal(isDarkSurface(bad), null, bad);
+  for (const rgb of ["rgb(24, 27, 26)", "rgba(24,27,26,0.9)", "rgb(24 27 26 / 50%)", "RGB(0,0,0)"]) assert.equal(isDarkSurface(rgb), true, rgb);
+  for (const rgb of ["rgb(255, 255, 255)", "rgba(250,250,250,1)"]) assert.equal(isDarkSurface(rgb), false, rgb);
 });
 
 /** WCAG contrast ratio of two #rrggbb colours. */
@@ -215,12 +217,16 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-test("countBlue is #9CC3FF on a dark surface and #2F6FD6 on a light one, which is at least 4.5:1 on white", () => {
+test("countBlue is #9CC3FF on a dark surface and #2F6FD6 on a light or unreadable one", () => {
   assert.equal(countBlue("#181B1A"), "#9CC3FF");
+  assert.equal(countBlue("rgb(24, 27, 26)"), "#9CC3FF");
   assert.equal(countBlue("#ffffff"), "#2F6FD6");
-  assert.equal(countBlue("not a colour"), "#9CC3FF");
+  assert.equal(countBlue("not a colour"), "#2F6FD6");
+  assert.equal(countBlue("var(--x)"), "#2F6FD6");
   assert.ok(contrast("#2F6FD6", "#FFFFFF") >= 4.5, String(contrast("#2F6FD6", "#FFFFFF")));
   assert.ok(contrast("#9CC3FF", "#181B1A") >= 4.5);
+  // No single blue passes AA on both themes; the fallback is the one with the better worst case.
+  assert.ok(contrast("#2F6FD6", "#181B1A") < 4.5);
   assert.equal(SLACK_BLUE, "#6EA8FE", "the dot stays the same on both themes");
 });
 

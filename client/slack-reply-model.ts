@@ -116,6 +116,15 @@ export function draftPlacement(
   return { where: "above", note: "Hidden by your filter" };
 }
 
+/**
+ * The focused draft key after the draft changed. A draft's key is the row it opened on, so if the draft closes while its
+ * input has focus (the input unmounts and `onBlur` may not fire), the next draft on that row would start out "focused".
+ * Any change of draft key, including to or from null, drops focus; otherwise it is kept.
+ */
+export function focusAfterDraft(focusedKey: string | null, previousDraftKey: string | null, draftKey: string | null): string | null {
+  return previousDraftKey === draftKey ? focusedKey : null;
+}
+
 /** One entry of the tray's flat list. The tray renders these as siblings, so moving the draft is a keyed move and its input stays mounted. */
 export type TrayEntry =
   | { kind: "title"; key: string; section: "needs" | "recent" }

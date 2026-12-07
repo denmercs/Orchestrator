@@ -1,12 +1,13 @@
 // Sulti panel: the Sulti session's conversation, a text box with Send, and a pill row, in the Explorer (right-hand) pane.
 import { useMemo, useRef } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Icon } from "@getpaseo/plugin/client/react-native";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { cardFromItem } from "./ask-sulti-card-model";
 import { SlackTray } from "./slack-tray";
 import { useSlackReply } from "./use-slack-reply";
 import { useSlackTray } from "./use-slack-tray";
-import { bodyState, contextPill, rephrasePill, roleLabel } from "./sulti-panel-model";
+import { bodyState, contextPill, rephraseA11y, rephrasePill, roleLabel, slackPill } from "./sulti-panel-model";
 import { useSultiPanel } from "./use-sulti-panel";
 
 export const SULTI_PANEL = "sulti-panel";
@@ -28,6 +29,7 @@ function createStyles(theme: Theme, compact: boolean) {
     input: { color: c.foreground, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 8, minHeight: 56, marginTop: 8, fontSize: 13 },
     pills: { flexDirection: "row" as const, alignItems: "center" as const, justifyContent: "space-between" as const, marginTop: 8 },
     pill: { flexDirection: "row" as const, alignItems: "center" as const, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: c.surface2 },
+    pillIcon: { marginRight: 4 },
     pillText: { color: c.foreground, fontSize: 12 },
     pillOff: { opacity: 0.5 },
     right: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
@@ -50,6 +52,7 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
   const body = bodyState(reading);
   const sultiId = reading?.sultiId ?? null;
   const rephrasing = rephrasePill(rephrase, text);
+  const slack = slackPill(tray.unread, tray.open);
   const meter = contextPill(context);
   const c = theme.colors;
   const toneColor = { ok: c.statusSuccess, amber: c.statusWarning, red: c.statusDanger, unknown: c.foregroundMuted }[meter.tone];
@@ -112,10 +115,11 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
         accessibilityLabel="Message Sulti"
       />
       <View style={styles.pills}>
-        <Pressable style={styles.pill} accessibilityRole="button" accessibilityLabel="Toggle Slack tray" onPress={tray.toggle}>
-          <Text style={styles.pillText}>
-            Slack · {tray.unread} {tray.open ? "▴" : "▾"}
-          </Text>
+        <Pressable style={styles.pill} accessibilityRole="button" accessibilityLabel={slack.label} accessibilityState={{ expanded: tray.open }} onPress={tray.toggle}>
+          <View style={styles.pillIcon}>
+            <Icon name="Hash" size={14} color={theme.colors.foreground} />
+          </View>
+          <Text style={styles.pillText}>{slack.text}</Text>
         </Pressable>
         {navigation && sultiId ? (
           <Pressable style={styles.pill} accessibilityRole="button" accessibilityLabel="Open Sulti in Paseo chat" onPress={() => navigation.openAgent({ agentId: sultiId })}>
@@ -132,7 +136,7 @@ export function SultiPanel({ theme, layout, navigation }: PluginWorkspacePanelPr
           <Pressable
             style={[styles.pill, rephrasing.disabled ? styles.pillOff : null]}
             accessibilityRole="button"
-            accessibilityLabel={rephrase.kind === "rewritten" ? "Undo rephrase" : "Rephrase message"}
+            accessibilityLabel={rephraseA11y(rephrase, "message")}
             disabled={rephrasing.disabled}
             onPress={() => void rephraseOrUndo()}
           >

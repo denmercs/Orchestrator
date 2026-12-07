@@ -38,6 +38,8 @@ export type WatchAgent = {
   // Mid-turn now, and whether a permission request is waiting; both hold off an auto-compact.
   running: boolean;
   pendingPermissions: boolean;
+  // Whether the session has had a user message (`lastUserMessageAt` is set). Absent when unknown.
+  started?: boolean;
 };
 
 export type WatchPort = {
@@ -147,6 +149,7 @@ export function paseoPort(
         tokens: usageTokens(refreshed.agent.lastUsage),
         running: refreshed.agent.status === "running",
         pendingPermissions: refreshed.agent.pendingPermissions.length > 0,
+        started: refreshed.agent.lastUserMessageAt !== null,
       };
     },
     async send(agentId, text) {
@@ -475,6 +478,8 @@ export function createContextWatch(port: WatchPort) {
           const state = sessions.get(agentId);
           let reading = state?.reading ?? null;
           let replay = state?.replay ?? false;
+          // A session the watch has a turn end for has had a user message; otherwise take what Paseo says.
+          let started: boolean | undefined = reading ? true : undefined;
           let manager = isManager(agentId, state?.labels ?? {});
           let policy = meterPolicy(config, state?.labels ?? {}, manager);
           if (!reading) {
@@ -484,10 +489,11 @@ export function createContextWatch(port: WatchPort) {
             policy = meterPolicy(config, agent.labels, manager);
             reading = readContext(agent, policy);
             replay = agent.labels["replay-step"] !== undefined;
+            started = agent.started;
           }
           const memory = state?.memory ?? { warned: [], mode: "normal", auto: "armed" };
           const auto = (enabled || manager) && !replay && memory.mode !== "ignore" && memory.auto !== "skipped";
-          return { agentId, reading, warned: [...memory.warned], mode: memory.mode, red: thresholdsFor(policy, reading.max).red, auto };
+          return { agentId, reading, warned: [...memory.warned], mode: memory.mode, red: thresholdsFor(policy, reading.max).red, auto, ...(started === undefined ? {} : { started }) };
         }),
       );
     },

@@ -145,21 +145,39 @@ export function isHttps(link: string): boolean {
 /** Slack blue for the unread dot, on both themes. The theme's accent is green, so it cannot stand in. */
 export const SLACK_BLUE = "#6EA8FE";
 const COUNT_BLUE_DARK = "#9CC3FF";
-/** 4.81:1 on #FFFFFF (WCAG), for the reply count on a light surface. */
+/**
+ * The reply count's light-surface blue, and the fallback when the surface colour cannot be read. 4.81:1 on #FFFFFF but
+ * 3.61:1 on #181B1A, so it fails AA (4.5:1) for 12px text on dark. No single blue passes 4.5:1 on both: that needs a
+ * relative luminance of at most 0.183 for white and at least 0.223 for #181B1A. This one is the safer guess, since its
+ * worst case is 3.6:1, against 1.8:1 for #9CC3FF on white.
+ */
 const COUNT_BLUE_LIGHT = "#2F6FD6";
 
-/** True when a #rgb, #rrggbb or #rrggbbaa colour has a relative luminance below 0.5. Anything that is not such a hex counts as dark. */
-export function isDarkSurface(hex: string): boolean {
-  const match = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(hex);
-  if (!match) return true;
-  const digits = match[1].length === 3 ? [...match[1]].map((d) => d + d).join("") : match[1];
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+function channels(color: string): [number, number, number] | null {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color);
+  if (hex) {
+    const digits = hex[1].length === 3 ? [...hex[1]].map((d) => d + d).join("") : hex[1];
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16));
+    return [r, g, b];
+  }
+  // rgb(r, g, b), rgba(r, g, b, a) and the space form rgb(r g b / a); the alpha is ignored, as in the 8-digit hex.
+  const fn = /^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*(?:[,/]\s*[\d.]+%?\s*)?\)$/i.exec(color);
+  if (!fn) return null;
+  const [r, g, b] = [fn[1], fn[2], fn[3]].map(Number);
+  return r > 255 || g > 255 || b > 255 ? null : [r, g, b];
+}
+
+/** True when the colour has a relative luminance below 0.5, false when above. Reads #rgb, #rrggbb, #rrggbbaa, rgb() and rgba(); null for anything else. */
+export function isDarkSurface(color: string): boolean | null {
+  const rgb = channels(color);
+  if (!rgb) return null;
+  const [r, g, b] = rgb.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5;
 }
 
-/** The reply count's blue in Needs your reply: light on a dark surface, darker on a light one. The plugin theme has no appearance field, so surface0 stands in. */
+/** The reply count's blue in Needs your reply: light on a dark surface, darker on a light one or one it cannot read. The plugin theme has no appearance field, so surface0 stands in. */
 export function countBlue(surface0: string): string {
-  return isDarkSurface(surface0) ? COUNT_BLUE_DARK : COUNT_BLUE_LIGHT;
+  return isDarkSurface(surface0) === true ? COUNT_BLUE_DARK : COUNT_BLUE_LIGHT;
 }
 
 /** The accessibility label of a row's link. Unread rows say so first. */

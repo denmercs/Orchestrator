@@ -48,7 +48,7 @@ test("the rewrite is trimmed", async () => {
 // Blank input is refused before any model call is made.
 test("blank text is rejected without calling the CLI", async () => {
   const { calls, rephrase } = fakeCli("x");
-  await assert.rejects(rephrase({ text: "  \n" }), /nothing to rephrase/i);
+  await assert.rejects(rephrase({ text: "  \n" }), /nothing to tighten/i);
   assert.equal(calls.length, 0);
 });
 
