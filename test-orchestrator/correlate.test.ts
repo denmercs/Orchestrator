@@ -147,7 +147,7 @@ test("an e2e failure that links high to two unit failures is anchored on the ear
 });
 
 test("in a map of fewer than four tests every function counts as shared, so links are low", async () => {
-  // Arrange: three tests in all; applyDiscount is run by 3 of 3, over the 25% threshold (literal d6).
+  // Arrange: two tests in all (one unit, one e2e); applyDiscount is run by 2 of 2, over the 25% threshold (literal d6).
   const e2e = [checkout(8, "checkout shows the discount", ["cart.js#applyDiscount"])];
 
   // Act
