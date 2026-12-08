@@ -10,7 +10,11 @@ export * from "@playwright/test";
 const controls = JSON.parse(process.env.TESTORCH_CONTROLS ?? "{}");
 const allowHosts = new Set(controls.allowHosts ?? []);
 const dump = process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP;
+const marker = process.env.TEST_ORCHESTRATOR_SHIM_MARKER;
 const root = (process.env.TEST_ORCHESTRATOR_ROOT ?? process.cwd()).replaceAll("\\", "/");
+
+// Tells the adapter the hook reached a spec: it checks this file after the run (see spawnPlaywrightWith).
+if (marker) appendFileSync(marker, "loaded\n");
 
 // "http://localhost:4173/price.js" -> "price.js" when that file is in the repo (how Vite dev and static servers serve it).
 const repoFile = (url) => {

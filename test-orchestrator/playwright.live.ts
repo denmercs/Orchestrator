@@ -46,3 +46,20 @@ test("real per-test browser coverage records the same function sets per test as 
   assert.ok(recorded.length > 0);
   assert.deepEqual(names(live.coverage ?? []), names(recorded));
 });
+
+// The same shop app with `.ts` specs and a `.ts` config in a package without `"type": "module"`: Playwright loads these through `require`.
+const shopCtsRoot = join(import.meta.dirname, "fixtures", "shop-app-cts");
+const ctsInstalled = existsSync(join(shopCtsRoot, "node_modules", "@playwright", "test"));
+const ctsSkip = ctsInstalled ? false : "shop-app-cts has no node_modules/@playwright/test; run `npm install` in test-orchestrator/fixtures/shop-app-cts (and `npx playwright install chromium`)";
+
+test("TypeScript specs in a CommonJS package still get host blocking and per-test coverage", { skip: ctsSkip }, async () => {
+  // Act: a real run on the TS/CommonJS fixture through the wrapper config, hook and shim.
+  const live = await playwrightAdapter().run({ root: shopCtsRoot, tests: [], env: { ...process.env } as Record<string, string>, controls: defaultControls, coverage: true });
+
+  // Assert: the pinned test passing proves the outside host was aborted (the hook reached the spec's import).
+  assert.equal(live.results.find((t) => t.name === "shop pinned browser environment")?.status, "passed");
+  // Coverage has one entry per test, and the price test ran price.js.
+  const coverage = names(live.coverage ?? []);
+  assert.equal(Object.keys(coverage).length, live.results.length);
+  assert.ok(Object.values(coverage).flat().some((f) => f.startsWith("price.js#")));
+});

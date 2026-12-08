@@ -55,12 +55,13 @@ const wrapperConfig = (repoConfig: string, controls: Controls): string =>
 export const playwrightArgs = (tests: string[], configFile: string) => ["playwright", "test", "--reporter=json", `--config=${posix(configFile)}`, ...tests];
 
 // The shim reads the controls and the coverage paths; the hook is loaded into every Playwright process, workers included.
-export const playwrightEnv = (env: RunRequest["env"], controls: Controls, root: string, dump?: string): RunRequest["env"] => ({
+export const playwrightEnv = (env: RunRequest["env"], controls: Controls, root: string, dump?: string, marker?: string): RunRequest["env"] => ({
   ...env,
   NODE_OPTIONS: [env.NODE_OPTIONS, `--import ${hookUrl}`].filter(Boolean).join(" "),
   TESTORCH_CONTROLS: JSON.stringify(controls),
   TEST_ORCHESTRATOR_ROOT: posix(root),
   ...(dump ? { TEST_ORCHESTRATOR_COVERAGE_DUMP: dump } : {}),
+  ...(marker ? { TEST_ORCHESTRATOR_SHIM_MARKER: marker } : {}),
 });
 
 // Playwright exits non-zero when tests fail, so only a failure to start is an error.
@@ -81,13 +82,19 @@ const spawnPlaywrightWith = (run: PlaywrightProcess): PlaywrightSpawn => async (
   const wrapper = join(root, `playwright.testorch-${randomBytes(4).toString("hex")}.config.mjs`);
   try {
     const dump = join(dir, "coverage.jsonl");
+    const marker = join(dir, "shim-loaded");
     if (coverage) writeFileSync(dump, "");
     writeFileSync(wrapper, wrapperConfig(join(root, repoConfig), controls));
     const reportFile = join(dir, "report.json");
     // The JSON reporter writes to this file instead of stdout.
-    const childEnv = { ...playwrightEnv(env, controls, root, coverage ? dump : undefined), PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile };
+    const childEnv = { ...playwrightEnv(env, controls, root, coverage ? dump : undefined, coverage ? marker : undefined), PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile };
     await run(playwrightArgs(tests, wrapper), { cwd: root, env: childEnv });
-    return { report: readFileSync(reportFile, "utf8"), coverage: coverage ? parseCoverageDump(readFileSync(dump, "utf8")) : undefined };
+    const report = readFileSync(reportFile, "utf8");
+    // Host blocking and coverage both come from the shim; tests that ran without it loaded mean the hook missed the spec's import.
+    if (coverage && !existsSync(marker) && parse(report, root).results.some((t) => t.status !== "skipped")) {
+      throw new OrchestratorConfigError("playwright ran tests but the orchestrator shim never loaded, so there is no host blocking or per-test coverage; the specs probably import `@playwright/test` in a way the --import hook does not reach");
+    }
+    return { report, coverage: coverage ? parseCoverageDump(readFileSync(dump, "utf8")) : undefined };
   } finally {
     rmSync(wrapper, { force: true });
     rmSync(dir, { recursive: true, force: true });
