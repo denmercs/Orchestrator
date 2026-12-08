@@ -8,8 +8,12 @@ import { defaultControls } from "./controls.ts";
 import { createOrchestrator } from "./core.ts";
 import { fakeGit, tempDir } from "./fixtures/replay.ts";
 import { jestRoot, jestReplay } from "./fixtures/jest-replay.ts";
+import { lineFilters } from "./filters.ts";
 import { jestAdapter } from "./jest.ts";
+import { fitsCommandLine } from "./shell-args.ts";
 import type { RunRequest } from "./types.ts";
+
+const runnerPath = fileURLToPath(new URL("./argv-runner.mjs", import.meta.url));
 
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -205,6 +209,63 @@ test("a flake check's test name wins over the titles read from line filters", as
   assert.deepEqual(pathsOf(args), ["cart.spec.js"]);
   assert.deepEqual(args.slice(-2), ["-t", "cart totals line items"]);
   assert.equal(args.filter((arg) => arg === "-t").length, 1);
+});
+
+// `count` specs under long directory names.
+const longListFiles = (count: number) =>
+  Array.from({ length: count }, (_, i) => `packages/a-rather-long-package-name-${i}/src/features/some-deeply-nested-feature-folder/spec-${i}.spec.js`);
+
+// Runs the adapter on a request with a fake process that reads the wrapper and the argv file before the adapter deletes them.
+const spawnedWith = async (dir: string, extra: Partial<RunRequest>) => {
+  const seen: { args: string[]; node?: boolean; config: string; argvFile?: string[] }[] = [];
+  const spawnProcess = async (args: string[], options: { node?: boolean }) => {
+    const argvFile = options.node ? (JSON.parse(readFileSync(args[2]!, "utf8")) as string[]) : undefined;
+    const configArg = (argvFile ?? args).find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
+    seen.push({ args, node: options.node, config: readFileSync(configArg, "utf8"), argvFile });
+  };
+  await assert.rejects(jestAdapter({ spawnProcess }).run({ ...request, root: dir, ...extra }), { message: /jest produced no usable report/ });
+  return seen[0]!;
+};
+
+test("a long file:line list spawns the argv runner with an argv file holding every path and the titles, and the wrapper has no filters", async () => {
+  // Arrange: ~500 long filters would overflow cmd.exe's command line if they rode in argv.
+  const dir = mkdtempSync(join(tmpdir(), "testorch-long-"));
+  const files = longListFiles(500);
+  try {
+    for (const [i, file] of files.entries()) {
+      mkdirSync(join(dir, file, ".."), { recursive: true });
+      writeFileSync(join(dir, file), `test("title number ${i}", () => {});\n`);
+    }
+
+    // Act
+    const { args, node, argvFile, config } = await spawnedWith(dir, { tests: files.map((file) => `${file}:1`) });
+
+    // Assert: the runner starts through node with the jest package and the argv file; nothing else rides on the command line.
+    assert.equal(node, true);
+    assert.deepEqual([args[0], args[1], args.length], [runnerPath, "jest", 3]);
+    assert.ok(fitsCommandLine(args));
+    // Assert: the file holds the argv a short list uses (after the bin name): every path after --runTestsByPath, then the titles.
+    const at = argvFile!.indexOf("--runTestsByPath");
+    assert.deepEqual(argvFile!.slice(at + 1, at + 1 + files.length), files);
+    assert.deepEqual(argvFile!.slice(-2), ["-t", lineFilters(dir, files.map((file) => `${file}:1`)).titles]);
+    assert.ok(argvFile!.at(-1)!.includes("title number 499"));
+    // Assert: the wrapper carries only the setup files, no test filters.
+    assert.ok(!/testMatch|testRegex|testNamePattern/.test(config));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a long list with a flake check's test name puts that name after -t in the argv file, not the line titles", async () => {
+  // Arrange
+  const files = longListFiles(500);
+
+  // Act
+  const { args, argvFile } = await spawnedWith(tmpdir(), { tests: files.map((file) => `${file}:1`), testNamePattern: "flake name" });
+
+  // Assert
+  assert.deepEqual(argvFile!.slice(-2), ["-t", "flake name"]);
+  assert.ok(!args.includes("-t"));
 });
 
 // --- Per-test coverage: the setup file's dump becomes the test map's input ---
@@ -433,6 +494,65 @@ test("the wrapper config finds jest-config through jest and jest-cli when the re
     // Assert
     assert.ok(config.length > 0);
     assert.equal(reached, "jest-cli");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("the wrapper config turns object and string projects into objects that carry our setup file and have a rootDir", async () => {
+  // Arrange: a stub jest-config that reads `projects.json` from a folder if present, else answers with a config named after the match.
+  const repo = mkdtempSync(join(tmpdir(), "testorch-projects-"));
+  const stub = [
+    `const fs = require("node:fs");`,
+    `const path = require("node:path");`,
+    `exports.readInitialOptions = async (_, { packageRootOrConfig: p }) => {`,
+    `  const isDir = fs.statSync(p).isDirectory();`,
+    `  const list = isDir && path.join(p, "projects.json");`,
+    `  if (list && fs.existsSync(list)) return { config: JSON.parse(fs.readFileSync(list, "utf8")), configPath: path.join(p, "jest.config.js") };`,
+    `  return { config: { displayName: path.basename(isDir ? p : path.dirname(p)) }, configPath: isDir ? path.join(p, "jest.config.js") : p };`,
+    `};`,
+  ].join("\n");
+  const jest = join(repo, "node_modules", "jest");
+  const jestConfig = join(repo, "node_modules", "jest-config");
+  for (const [dir, index] of [[jest, ""], [jestConfig, stub]] as const) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: basename(dir), version: "1.0.0", main: "index.js" }));
+    writeFileSync(join(dir, "index.js"), index);
+  }
+  for (const dir of ["packages/dir", "x", "globbed/one", "globbed/two"]) mkdirSync(join(repo, dir), { recursive: true });
+  writeFileSync(join(repo, "x", "jest.config.js"), "module.exports = {};");
+  writeFileSync(
+    join(repo, "projects.json"),
+    JSON.stringify({ projects: [{ displayName: "obj", setupFilesAfterEnv: ["./own.js"] }, "packages/dir", "<rootDir>/x/jest.config.js", "globbed/*", "typo/*"] }),
+  );
+  let projects: { displayName?: string; rootDir?: string; setupFilesAfterEnv: string[] }[] = [];
+  const spawnProcess = async (args: string[]) => {
+    const file = args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
+    const wrapper = (await import(pathToFileURL(file).href)) as { default: () => Promise<{ projects: typeof projects }> };
+    projects = (await wrapper.default()).projects;
+    return "[]";
+  };
+  try {
+    // Act
+    await assert.rejects(jestAdapter({ spawnProcess }).run({ ...request, root: repo }), { message: /jest produced no usable report/ });
+
+    // Assert: four entries become five objects (the glob has two matches); each ends with ours; string ones are rooted at their folder.
+    const norm = (path: unknown) => String(path).replaceAll("\\", "/");
+    assert.deepEqual(projects.map((p) => p.displayName), ["obj", "dir", "x", "one", "two", undefined]);
+    // A glob matching nothing stays as the string, so Jest reports it.
+    assert.equal(projects.at(-1) as unknown, "typo/*");
+    projects = projects.slice(0, -1);
+    for (const project of projects) assert.equal(typeof project, "object");
+    assert.equal(projects[0].rootDir, undefined);
+    assert.equal(projects[0].setupFilesAfterEnv[0], "./own.js");
+    for (const project of projects) {
+      assert.match(norm(project.setupFilesAfterEnv.at(-1)), /test-orchestrator\/jest-setup\.cjs$/);
+      assert.equal(project.setupFilesAfterEnv.length, project === projects[0] ? 2 : 1);
+    }
+    assert.match(norm(projects[1].rootDir), /\/packages\/dir$/);
+    assert.match(norm(projects[2].rootDir), /\/x$/);
+    assert.match(norm(projects[3].rootDir), /\/globbed\/one$/);
+    assert.match(norm(projects[4].rootDir), /\/globbed\/two$/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

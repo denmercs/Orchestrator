@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
+import { fitsCommandLine } from "./shell-args.ts";
 import { replay, root } from "./fixtures/replay.ts";
 import type { RunRequest } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
@@ -142,4 +144,67 @@ test("a failed file with no message and no tests (a filtered-out file) stays emp
 
   // Assert
   assert.deepEqual(outcome.results, []);
+});
+
+// --- Long filter lists ride in an argv file replayed by the runner, not on the command line ---
+
+const runnerPath = fileURLToPath(new URL("./argv-runner.mjs", import.meta.url));
+
+// `count` specs under long directory names, one with brackets (a positional filter is not a glob, so it must pass through as given).
+const longListFiles = (count: number) =>
+  Array.from({ length: count }, (_, i) => `packages/a-rather-long-package-name-${i}/src/features/some-deeply-nested-feature-folder/spec-${i}${i === 7 ? "[x]" : ""}.test.js`);
+
+// Runs the adapter on a request with a fake process that reads the wrapper and the argv file before the adapter deletes them.
+const spawnedWith = async (extra: Partial<RunRequest>) => {
+  const seen: { args: string[]; node?: boolean; config: string; argvFile?: string[] }[] = [];
+  const spawnProcess = async (args: string[], options: { node?: boolean }) => {
+    const argvFile = options.node ? (JSON.parse(readFileSync(args[2]!, "utf8")) as string[]) : undefined;
+    const configArg = (argvFile ?? args).find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
+    seen.push({ args, node: options.node, config: readFileSync(configArg, "utf8"), argvFile });
+  };
+  await assert.rejects(vitestAdapter({ spawnProcess }).run({ root, env: {}, controls: defaultControls, tests: [], ...extra }), { message: /vitest produced no usable report/ });
+  return seen[0]!;
+};
+
+test("a long file:line list spawns the argv runner with an argv file holding every file:line, and the wrapper has no filters", async () => {
+  // Arrange: ~500 long filters would overflow cmd.exe's command line if they rode in argv.
+  const tests = longListFiles(500).map((file) => `${file}:1`);
+
+  // Act
+  const { args, node, argvFile, config } = await spawnedWith({ tests });
+
+  // Assert: the runner starts through node with the vitest package and the argv file; nothing else rides on the command line.
+  assert.equal(node, true);
+  assert.deepEqual([args[0], args[1], args.length], [runnerPath, "vitest", 3]);
+  assert.ok(fitsCommandLine(args));
+  // Assert: the file holds the argv a short list uses (after the bin name), every file:line included.
+  assert.equal(argvFile![0], "run");
+  assert.deepEqual(argvFile!.filter((arg) => arg.endsWith(":1")), tests);
+  assert.ok(argvFile!.includes("packages/a-rather-long-package-name-7/src/features/some-deeply-nested-feature-folder/spec-7[x].test.js:1"));
+  assert.ok(!argvFile!.includes("-t"));
+  // Assert: the wrapper carries only the setup files.
+  assert.ok(!/^const filters/m.test(config));
+});
+
+test("a long list with a flake check's test name puts -t and the name in the argv file", async () => {
+  // Arrange
+  const tests = longListFiles(500).map((file) => `${file}:1`);
+
+  // Act
+  const { args, argvFile } = await spawnedWith({ tests, testNamePattern: "flake name" });
+
+  // Assert: -t rides at the end of the file, and not on the command line.
+  assert.deepEqual(argvFile!.slice(-2), ["-t", "flake name"]);
+  assert.ok(!args.includes("-t"));
+});
+
+test("a short file:line list keeps file:line positional on the npx command and adds no filters to the wrapper", async () => {
+  // Act
+  const { args, node, config } = await spawnedWith({ tests: ["cart.spec.js:13"] });
+
+  // Assert: exactly today's argv, no node runner, and the wrapper is unchanged.
+  assert.ok(args.includes("cart.spec.js:13"));
+  assert.equal(args[0], "vitest");
+  assert.notEqual(node, true);
+  assert.ok(!/^const filters/m.test(config));
 });

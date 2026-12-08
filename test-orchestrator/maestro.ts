@@ -7,7 +7,7 @@ import { OrchestratorConfigError } from "./types.ts";
 import type { Controls, Platform, RunOutcome, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
 
 const flowPattern = /\.ya?ml$/;
-const platforms: Platform[] = ["ios", "android"];
+const platforms: Platform[] = ["ios", "android", "android-tv"];
 
 // Flows live directly in `.maestro/` at the repo root.
 export const flowsDir = (root: string) => join(root, ".maestro");
@@ -64,11 +64,21 @@ const spawnMaestroWith = (run: MaestroProcess): MaestroSpawn => async ({ root, d
 const capture = (command: string, args: string[]) =>
   new Promise<string>((resolve) => execFile(command, args, (error, stdout) => resolve(error ? "" : stdout)));
 
-// Android: the first `adb devices` line in state `device`. iOS: the first booted simulator, on macOS only.
+// `ro.build.characteristics` is a comma list; a `tv` entry marks an Android TV.
+export const androidPlatformOf = (characteristics: string): "android" | "android-tv" =>
+  characteristics.split(",").map((entry) => entry.trim()).includes("tv") ? "android-tv" : "android";
+
+// The first serial in state `device` (from `adb devices` output) whose platform matches.
+export async function pickAndroidDevice(platform: Platform, adbDevicesOutput: string, getprop: (serial: string) => Promise<string>): Promise<string | undefined> {
+  const serials = adbDevicesOutput.split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter(([serial, state]) => serial && state === "device").map(([serial]) => serial);
+  for (const serial of serials) if (androidPlatformOf(await getprop(serial)) === platform) return serial;
+  return undefined;
+}
+
+// Android and Android TV: the first `adb devices` entry in state `device` with that platform. iOS: the first booted simulator, on macOS only.
 const probeDevices: MaestroDevices = async (platform) => {
-  if (platform === "android") {
-    const line = (await capture("adb", ["devices"])).split("\n").slice(1).map((l) => l.trim().split(/\s+/)).find(([, state]) => state === "device");
-    return line?.[0];
+  if (platform === "android" || platform === "android-tv") {
+    return pickAndroidDevice(platform, await capture("adb", ["devices"]), (serial) => capture("adb", ["-s", serial, "shell", "getprop", "ro.build.characteristics"]));
   }
   if (process.platform !== "darwin") return undefined;
   try {
@@ -109,6 +119,16 @@ const flowName = (root: string, file: string) => {
   return /^name:\s*(.+?)\s*$/m.exec(config)?.[1].replace(/^(["'])(.*)\1$/, "$2");
 };
 
+// The tags in a flow's config section (before `---`): `tags: [tv, smoke]` or a block list of `- tv` lines.
+export const flowTags = (root: string, file: string): string[] => {
+  const config = readFileSync(join(flowsDir(root), file), "utf8").split(/^---\s*$/m)[0];
+  const unquote = (tag: string) => tag.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const inline = /^tags:[ \t]*\[(.*)\]/m.exec(config);
+  if (inline) return inline[1].split(",").map(unquote).filter(Boolean);
+  const block = /^tags:[ \t]*\r?\n((?:[ \t]*-[ \t]*.+\r?\n?)+)/m.exec(config);
+  return block ? block[1].split(/\r?\n/).map((line) => unquote(line.replace(/^\s*-\s*/, ""))).filter(Boolean) : [];
+};
+
 // Maps a testcase back to the flow file that ran: by file base name, then by the yaml's `name:`; else the key as a .yaml.
 const flowFileFor = (root: string, files: string[], testcase: { key: string; name: string }) => {
   const byBase = files.find((file) => [testcase.key, testcase.name].includes(file.replace(flowPattern, "")));
@@ -131,8 +151,11 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
       return flowFiles(root).length > 0;
     },
     async run(request): Promise<RunOutcome> {
-      const wanted = (request.platforms ?? platforms).filter((platform) => platforms.includes(platform));
       const allFlows = flowFiles(request.root);
+      // Without a request, android-tv is in scope only when the repo has a TV flow.
+      const tvFlows = new Set(allFlows.filter((file) => flowTags(request.root, file).includes("tv")));
+      const hasTvFlow = tvFlows.size > 0;
+      const wanted = (request.platforms ?? platforms.filter((platform) => platform !== "android-tv" || hasTvFlow)).filter((platform) => platforms.includes(platform));
       const keyOf = (file: string) => file.replace(flowPattern, "");
       let flows: string[];
       if (request.flows || !request.tests.length) {
@@ -152,12 +175,24 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
       const pins: { platform: Platform; pins: string[] }[] = [];
       let seconds = 0;
       for (const platform of wanted) {
+        // An android-tv request on a repo with no TV-tagged flow at all: say so, rather than probing for a device.
+        if (platform === "android-tv" && !hasTvFlow) {
+          notTested.push({ platform, reason: "no tv flows" });
+          continue;
+        }
+        // TV-tagged flows run only on android-tv; untagged flows only on ios and android.
+        const platformFlows = flows.filter((flow) => tvFlows.has(flow.replace(/^\.maestro\//, "")) === (platform === "android-tv"));
+        if (!platformFlows.length) {
+          // A requested phone platform on a repo whose flows are all tv-tagged: say so (flows merely selected away stay silent).
+          if (request.platforms && platform !== "android-tv" && tvFlows.size === allFlows.length) notTested.push({ platform, reason: "no phone flows" });
+          continue;
+        }
         const device = await devices(platform);
         if (!device) {
           notTested.push({ platform, reason: "no device" });
           continue;
         }
-        const report = await spawnMaestro({ root: request.root, platform, device, flows, env: request.env, controls: request.controls });
+        const report = await spawnMaestro({ root: request.root, platform, device, flows: platformFlows, env: request.env, controls: request.controls });
         pins.push({ platform, pins: pinsFor() });
         for (const testcase of parseJunit(report)) {
           seconds += testcase.seconds;
