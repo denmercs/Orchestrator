@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeStub } from "../test-support/platform.mjs";
-import { briefCiLog, gh } from "./pr-checks";
+import { briefCiLog, gh, ghCommands } from "./pr-checks";
 
 // `gh run view --log-failed` prefixes every line with `<job>\t<step>\t<timestamp> `.
 const prefix = (line: string) => `test\tRun npm test\t2026-10-08T12:00:00.1234567Z ${line}`;
@@ -66,5 +66,27 @@ test("gh runs a script GH_BIN through node, so a stub works on every OS", async 
     if (before === undefined) delete process.env.GH_BIN;
     else process.env.GH_BIN = before;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ghCommands runs a script GH_BIN through node, a plain GH_BIN as-is, and falls back to gh when unset", () => {
+  const before = process.env.GH_BIN;
+  try {
+    // A script override goes first, started by node.
+    process.env.GH_BIN = "/tmp/stub/gh.mjs";
+    const script = ghCommands(["x"]);
+    assert.deepEqual(script[0], { file: process.execPath, args: ["/tmp/stub/gh.mjs", "x"] });
+    assert.equal(script[1].file, "gh");
+
+    // A plain path is run as itself.
+    process.env.GH_BIN = "/opt/custom/gh";
+    assert.deepEqual(ghCommands(["x"])[0], { file: "/opt/custom/gh", args: ["x"] });
+
+    // No override: only the real-gh fallbacks, in order.
+    delete process.env.GH_BIN;
+    assert.deepEqual(ghCommands(["x"]).map((command) => command.file), ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"]);
+  } finally {
+    if (before === undefined) delete process.env.GH_BIN;
+    else process.env.GH_BIN = before;
   }
 });

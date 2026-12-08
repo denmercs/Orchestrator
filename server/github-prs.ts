@@ -7,7 +7,6 @@ import { formatDate, splitTicket } from "./standup-note";
 
 const execFileAsync = promisify(execFile);
 
-
 export type MergedPr = RpcOutput<typeof listOrchestrationMergedPrs>["prs"][number];
 
 export async function listMergedPrs(

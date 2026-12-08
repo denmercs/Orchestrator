@@ -6,23 +6,20 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { classify, countLines, globToRegExp, parseArgs, report, verdict } from "./count-lines.mjs";
-import { mkdtempSync as probeMkdtemp, rmSync as probeRm, symlinkSync as probeSymlink } from "node:fs";
-import { tmpdir as probeTmpdir } from "node:os";
-import { join as probeJoin } from "node:path";
 
 // True when this OS lets the process create symlinks (Windows needs admin or Developer Mode).
 function canSymlink() {
-  const dir = probeMkdtemp(probeJoin(probeTmpdir(), "symlink-probe-"));
+  const dir = mkdtempSync(join(tmpdir(), "symlink-probe-"));
   try {
-    probeSymlink(dir, probeJoin(dir, "link"), "dir");
+    symlinkSync(dir, join(dir, "link"), "dir");
     return true;
   } catch {
     return false;
   } finally {
-    probeRm(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 }
-const NO_SYMLINKS = "this OS refuses symlinks (Windows without Developer Mode)";
+const SKIP_NO_SYMLINKS = canSymlink() ? false : "this OS refuses symlinks (Windows without Developer Mode)";
 
 test("test files, test folders and snapshots count as tests", () => {
   for (const path of [
@@ -128,7 +125,7 @@ test("parseArgs takes base, an optional head and repeated --skip", () => {
   assert.throws(() => parseArgs(["main", "--skp", "x"]), /unknown option --skp/);
 });
 
-test("the command runs through a symlink to its folder", { skip: !canSymlink() && NO_SYMLINKS }, () => {
+test("the command runs through a symlink to its folder", { skip: SKIP_NO_SYMLINKS }, () => {
   const here = fileURLToPath(new URL(".", import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), "count-lines-"));
   try {

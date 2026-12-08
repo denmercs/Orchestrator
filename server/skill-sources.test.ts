@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { MACHINE_SOURCE, type SkillSource } from "../shared/pipeline";
-import { canSymlink, NO_SYMLINKS, withHome as setHome } from "../test-support/platform.mjs";
+import { SKIP_NO_SYMLINKS, withHome as setHome } from "../test-support/platform.mjs";
 import {
   addSource,
   installSkills,
@@ -379,7 +379,7 @@ test("a plain frontmatter value drops a trailing # comment", () => {
   assert.equal(readFrontmatter("---\nname: c#-tips\n---\n").name, "c#-tips");
 });
 
-test("readSkill lists only files inside the skill folder, without following links out or in loops", { skip: !canSymlink() && NO_SYMLINKS }, async () => {
+test("readSkill lists only files inside the skill folder, without following links out or in loops", { skip: SKIP_NO_SYMLINKS }, async () => {
   const outside = await folderSource("outside", { "secret.md": "not part of the skill\n" });
   const source = await folderSource("linked", {
     "skills/linked/SKILL.md": "---\nname: linked\n---\nBody\n",

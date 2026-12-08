@@ -23,7 +23,7 @@ import type { PrStatus } from "./pr-checks";
 import { RESTART_LINE } from "./story-steps";
 import type { StoryWorkspaceCreate } from "../shared/loop-host";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
-import { canSymlink, NO_SYMLINKS, withHome } from "../test-support/platform.mjs";
+import { SKIP_NO_SYMLINKS, withHome } from "../test-support/platform.mjs";
 
 // The loops here never read or write ~/.orchestrator's registry of started repos.
 const loopRegistry = () => join(mkdtempSync(join(tmpdir(), "loop-registry-")), "initiative-loops.json");
@@ -517,7 +517,7 @@ test("namedStories lists the story files slices name, so the loop skips them", (
   assert.deepEqual([...namedStories(root)], [resolve("/x/y/story.md")]);
 });
 
-test("namedStories matches relative and symlinked story paths under any root", { skip: !canSymlink() && NO_SYMLINKS }, () => {
+test("namedStories matches relative and symlinked story paths under any root", { skip: SKIP_NO_SYMLINKS }, () => {
   const { root } = setup("story: stories/story.md");
   const real = join(root, "stories", "story.md");
   put(real, "---\nstatus: todo\n---\n");

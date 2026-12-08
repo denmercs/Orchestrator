@@ -27,7 +27,6 @@ const home = mkdtempSync(join(tmpdir(), "loop-home-"));
 process.env.HOME = home;
 // gh answers `pr view` with whatever ghPr() last set, and fails when nothing is set.
 const ghReply = join(home, "gh-reply.json");
-
 // Every call's arguments are appended to ghCalls, so a test can see that `pr merge` was never run.
 const ghCalls = join(home, "gh-calls.txt");
 process.env.GH_BIN = nodeStub(

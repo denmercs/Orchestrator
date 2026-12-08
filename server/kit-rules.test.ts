@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { prepareRules } from "./kit-rules";
-import { canSymlink, NO_SYMLINKS } from "../test-support/platform.mjs";
+import { SKIP_NO_SYMLINKS } from "../test-support/platform.mjs";
 
 const CLAUDE = join(".claude", "rules", "orchestrator");
 const KIRO = join(".kiro", "steering", "orchestrator");
@@ -227,7 +227,7 @@ const LINKS = [
   { at: CLAUDE, blocks: CLAUDE, other: KIRO },
 ];
 
-test("a committed symlink in the path leaves the folder it points at untouched, with or without a rules key", { skip: !canSymlink() && NO_SYMLINKS }, async () => {
+test("a committed symlink in the path leaves the folder it points at untouched, with or without a rules key", { skip: SKIP_NO_SYMLINKS }, async () => {
   for (const link of LINKS) {
     for (const pipeline of [{ rules: ["frontend-engineering"] }, { reviewRounds: 2 }, { rules: [] }]) {
       const label = `${link.at} ${JSON.stringify(pipeline)}`;

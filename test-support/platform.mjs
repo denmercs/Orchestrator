@@ -26,7 +26,8 @@ export function canSymlink() {
   }
 }
 
-export const NO_SYMLINKS = "this OS refuses symlinks (Windows without Developer Mode)";
+// Pass as a test's `skip` option: false when symlinks work, else the reason. Probed once per module.
+export const SKIP_NO_SYMLINKS = canSymlink() ? false : "this OS refuses symlinks (Windows without Developer Mode)";
 
 // Points the home folder at `dir`; os.homedir() reads HOME on POSIX and USERPROFILE on Windows.
 // Returns a function that restores both.
