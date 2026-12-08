@@ -24,3 +24,23 @@ test("the shim's own import of @playwright/test resolves the real package from t
   // Assert: no loop back to the shim; the parent becomes a file in the repo root so the repo's copy is found.
   assert.deepEqual(redirect("@playwright/test", fileURLToPath(shopShim).replaceAll("\\", "/"), root, shopShim), { parent: "/work/shop/package.json" });
 });
+
+test("the shim marker is written by a worker only, not by the runner that loads the shim through the config", async () => {
+  // Arrange
+  const { mkdtempSync, existsSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { markShimLoaded } = await import("./playwright-marker.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "pw-marker-"));
+  try {
+    const marker = join(dir, "shim-loaded");
+
+    // Act + Assert: the runner has no worker index and leaves no marker; a worker writes it.
+    markShimLoaded({ TEST_ORCHESTRATOR_SHIM_MARKER: marker });
+    assert.equal(existsSync(marker), false);
+    markShimLoaded({ TEST_ORCHESTRATOR_SHIM_MARKER: marker, TEST_WORKER_INDEX: "0" });
+    assert.equal(existsSync(marker), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

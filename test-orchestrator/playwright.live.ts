@@ -61,5 +61,6 @@ test("TypeScript specs in a CommonJS package still get host blocking and per-tes
   // Coverage has one entry per test, and the price test ran price.js.
   const coverage = names(live.coverage ?? []);
   assert.equal(Object.keys(coverage).length, live.results.length);
-  assert.ok(Object.values(coverage).flat().some((f) => f.startsWith("price.js#")));
+  const priceTest = Object.entries(coverage).find(([id]) => id.endsWith("shop shows the formatted price"));
+  assert.ok(priceTest?.[1].some((f) => f.startsWith("price.js#")));
 });

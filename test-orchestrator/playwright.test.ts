@@ -246,21 +246,31 @@ test("host blocking also closes WebSockets to outside hosts when routeWebSocket 
 test("a coverage run whose shim never loaded fails loudly, and a run where it loaded returns coverage", async () => {
   // Arrange: a fake process that runs tests but never loads the shim (no marker), and one that does.
   const root = tempRoot("export default {};");
-  const fake = (loadShim: boolean) => async (_args: string[], { env }: { cwd: string; env: RunRequest["env"] }) => {
-    writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_NAME!, read("shop-playwright-report.json").replaceAll("{{ROOT}}", root.replaceAll("\\", "/")));
-    writeFileSync(env.TEST_ORCHESTRATOR_COVERAGE_DUMP!, read("shop-playwright-coverage.json"));
-    if (loadShim) writeFileSync(env.TEST_ORCHESTRATOR_SHIM_MARKER!, "loaded\n");
+  const fake = (loadShim: boolean, statuses = false) => async (_args: string[], { env }: { cwd: string; env: RunRequest["env"] }) => {
+    const report = read("shop-playwright-report.json").replaceAll("{{ROOT}}", root.replaceAll("\\", "/"));
+    // statuses=true turns every result into a skipped one.
+    writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_NAME!, statuses ? report.replaceAll('"status": "passed"', '"status": "skipped"').replaceAll('"status": "failed"', '"status": "skipped"') : report);
+    if (env.TEST_ORCHESTRATOR_COVERAGE_DUMP) writeFileSync(env.TEST_ORCHESTRATOR_COVERAGE_DUMP, read("shop-playwright-coverage.json"));
+    if (loadShim && env.TEST_ORCHESTRATOR_SHIM_MARKER) writeFileSync(env.TEST_ORCHESTRATOR_SHIM_MARKER, "loaded\n");
   };
   const request = { root, tests: [], env: {}, controls: defaultControls, coverage: true };
-
-  // Act + Assert: without the marker the run is rejected with a message naming the shim.
-  await assert.rejects(playwrightAdapter({ spawnProcess: fake(false) }).run(request), (error: Error) => {
-    assert.ok(error instanceof OrchestratorConfigError);
-    assert.match(error.message, /shim never loaded/);
-    return true;
-  });
-  // With the marker the same run returns its coverage.
-  const outcome = await playwrightAdapter({ spawnProcess: fake(true) }).run(request);
-  assert.equal(outcome.coverage?.length, 2);
-  rmSync(root, { recursive: true, force: true });
+  try {
+    // Act + Assert: without the marker the run is rejected with a message naming the shim.
+    await assert.rejects(playwrightAdapter({ spawnProcess: fake(false) }).run(request), (error: Error) => {
+      assert.ok(error instanceof OrchestratorConfigError);
+      assert.match(error.message, /shim never loaded/);
+      return true;
+    });
+    // With the marker the same run returns its coverage.
+    const outcome = await playwrightAdapter({ spawnProcess: fake(true) }).run(request);
+    assert.equal(outcome.coverage?.length, 2);
+    // No error when coverage was not asked for, or when every test was skipped, even with no marker.
+    const noCoverage = await playwrightAdapter({ spawnProcess: fake(false) }).run({ ...request, coverage: false });
+    assert.equal(noCoverage.coverage, undefined);
+    assert.ok(noCoverage.results.length > 0);
+    const allSkipped = await playwrightAdapter({ spawnProcess: fake(false, true) }).run(request);
+    assert.ok(allSkipped.results.every((t) => t.status === "skipped"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
