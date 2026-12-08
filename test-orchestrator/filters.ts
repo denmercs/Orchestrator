@@ -31,6 +31,3 @@ export const lineFilters = (root: string, filters: string[]): { paths: string[];
   }
   return { paths: [...paths], titles: readable && titles.size > 0 ? `(^| )(${[...titles].join("|")})$` : undefined };
 };
-
-// Escapes glob metacharacters so an exact path in `include`/`testMatch` matches only itself.
-export const globEscape = (path: string): string => path.replace(/[\[\]{}()*?!]/g, "\\$&");

@@ -1,0 +1,8 @@
+{
+  "name": "projects-fixture-app",
+  "private": true,
+  "devDependencies": {
+    "jest": "30.5.2",
+    "vitest": "3.2.4"
+  }
+}
