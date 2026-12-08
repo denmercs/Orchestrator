@@ -10,10 +10,11 @@ const execFileAsync = promisify(execFile);
 // so it works where a shebang file cannot execute (Windows).
 export function ghCommands(args: string[]): { file: string; args: string[] }[] {
   const override = process.env.GH_BIN;
-  const first = override
-    ? [/\.(mjs|cjs|js)$/.test(override) ? { file: process.execPath, args: [override, ...args] } : { file: override, args }]
-    : [];
-  return [...first, ...["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"].map((file) => ({ file, args }))];
+  // A set override is the only command: a stub that can't start must fail, never reach the real gh.
+  if (override) {
+    return [/\.(mjs|cjs|js)$/.test(override) ? { file: process.execPath, args: [override, ...args] } : { file: override, args }];
+  }
+  return ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"].map((file) => ({ file, args }));
 }
 
 // Conclusions that mean the PR broke something. CANCELLED is left out: CI concurrency cancels superseded runs.

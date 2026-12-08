@@ -799,22 +799,25 @@ test("peer-review has an own-branch mode that skips Phases 1 and 5 and maps seve
   assert.match(section, /step prompt wins/i);
 });
 
-// list-prs.cjs runs against a stub gh first on PATH; no network.
+// list-prs.cjs runs against a node stub passed as GH_BIN (PATH untouched, so it works on Windows); no network.
 function withStubGh({ exitCode = 0, json = "[]" }, fn) {
   const dir = mkdtempSync(join(tmpdir(), "stub-gh-"));
   try {
     writeFileSync(join(dir, "fixture.json"), json);
+    const stub = join(dir, "gh.mjs");
     writeFileSync(
-      join(dir, "gh"),
-      `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(dir, "argv.txt")}"\nif [ ${exitCode} -ne 0 ]; then echo "gh: boom" >&2; exit ${exitCode}; fi\ncat "${join(dir, "fixture.json")}"\n`,
-      { mode: 0o755 },
+      stub,
+      `import { readFileSync, writeFileSync } from "node:fs";\n` +
+        `writeFileSync(${JSON.stringify(join(dir, "argv.txt"))}, process.argv.slice(2).join("\\n") + "\\n");\n` +
+        `if (${exitCode} !== 0) { console.error("gh: boom"); process.exit(${exitCode}); }\n` +
+        `process.stdout.write(readFileSync(${JSON.stringify(join(dir, "fixture.json"))}, "utf8"));\n`,
     );
     const script = join(REPO_ROOT, "skills", "review", "peer-review", "scripts", "list-prs.cjs");
     const run = (...args) =>
       spawnSync(process.execPath, [script, ...args], {
         encoding: "utf8",
         timeout: 10000,
-        env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+        env: { ...process.env, GH_BIN: stub },
       });
     const argv = () => readFileSync(join(dir, "argv.txt"), "utf8").trim().split("\n");
     return fn({ run, argv });
@@ -835,7 +838,7 @@ const PR_FIXTURE = JSON.stringify([
   },
 ]);
 
-test("list-prs prints one PR as a line plus its URL", { skip: SKIP_PATH_STUBS }, () => {
+test("list-prs prints one PR as a line plus its URL", () => {
   withStubGh({ json: PR_FIXTURE }, ({ run }) => {
     const r = run();
     assert.equal(r.status, 0, r.stderr);
@@ -843,7 +846,7 @@ test("list-prs prints one PR as a line plus its URL", { skip: SKIP_PATH_STUBS },
   });
 });
 
-test("list-prs --json prints the parsed array", { skip: SKIP_PATH_STUBS }, () => {
+test("list-prs --json prints the parsed array", () => {
   withStubGh({ json: PR_FIXTURE }, ({ run }) => {
     const r = run("--json");
     assert.equal(r.status, 0, r.stderr);
@@ -851,7 +854,7 @@ test("list-prs --json prints the parsed array", { skip: SKIP_PATH_STUBS }, () =>
   });
 });
 
-test("list-prs asks gh for search prs and passes --repo through", { skip: SKIP_PATH_STUBS }, () => {
+test("list-prs asks gh for search prs and passes --repo through", () => {
   withStubGh({ json: PR_FIXTURE }, ({ run, argv }) => {
     run("--repo", "acme/web");
     const args = argv();
@@ -861,7 +864,7 @@ test("list-prs asks gh for search prs and passes --repo through", { skip: SKIP_P
   });
 });
 
-test("list-prs exits 1 with a message on stderr when gh fails", { skip: SKIP_PATH_STUBS }, () => {
+test("list-prs exits 1 with a message on stderr when gh fails", () => {
   withStubGh({ exitCode: 1 }, ({ run }) => {
     const r = run();
     assert.equal(r.status, 1);
