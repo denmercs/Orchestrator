@@ -38,5 +38,13 @@ test("the real Jest lists the fixture app's spec files", { skip }, async () => {
   const specs = await jestAdapter().listSpecs!(root, env);
 
   // Assert: the spec files on disk, relative to the root.
-  assert.deepEqual([...specs].sort(), ["cart.spec.js", "controls.spec.js"]);
+  assert.deepEqual([...specs].sort(), ["cart.spec.js", "controls.spec.js", "fake-timers.spec.js"]);
+});
+
+test("fake-timers.spec.js passes: a spec's own fake clock is not overridden by the pin", { skip }, async () => {
+  // Act: the spec turns fake timers on at its top level and sets 2030-06-15.
+  const run = await jestAdapter().run({ root, tests: ["fake-timers.spec.js"], env, controls: defaultControls });
+
+  // Assert: both tests ran and passed, so the spec read 2030 and advanced its own clock.
+  assert.deepEqual(run.results.map((r) => r.status), ["passed", "passed"]);
 });
