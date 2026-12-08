@@ -1,17 +1,4 @@
 import type { TestMap } from "./map.ts";
-import type { Layer } from "./types.ts";
-
-/**
- * Pure: splits runner filters (`file` or `file:line`) by the layer their spec file is mapped under, so each
- * adapter gets only its own tests. A spec whose entries have no layer (maps written before layers) counts as unit.
- */
-export function filtersByLayer(filters: string[], map: TestMap): Record<Layer, string[]> {
-  const layerOfFile = new Map<string, Layer>();
-  for (const [id, test] of Object.entries(map.tests)) layerOfFile.set(id.split(" > ")[0], test.layer ?? "unit");
-  const split: Record<Layer, string[]> = { unit: [], e2e: [] };
-  for (const filter of filters) split[layerOfFile.get(filter.split(":")[0]) ?? "unit"].push(filter);
-  return split;
-}
 
 /** Pure: the non-shared functions that the failed unit tests ran (shared utilities would explain nearly every e2e test). */
 export function failingFunctions(

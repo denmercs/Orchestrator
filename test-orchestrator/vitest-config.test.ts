@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { wrapperConfig } from "./vitest.ts";
+import { defaultControls } from "./controls.ts";
+import { vitestAdapter } from "./vitest.ts";
 
 // The wrapper is generated code that runs against the target repo's own Vitest, so these tests import it for real.
 // They need Vitest installed in the determinism fixture (`npm install` there); without it they are skipped.
@@ -17,10 +18,19 @@ async function loadWrapper(files: Record<string, string>) {
   try {
     symlinkSync(fixtureModules, join(root, "node_modules"), "junction");
     for (const [name, content] of Object.entries(files)) writeFileSync(join(root, name), content);
-    const repoConfig = existsSync(join(root, "vitest.config.ts")) ? join(root, "vitest.config.ts") : undefined;
-    const wrapper = join(root, "wrapper.mjs");
-    writeFileSync(wrapper, wrapperConfig(root, repoConfig));
-    return (await import(pathToFileURL(wrapper).href)).default as { test: { include?: string[]; setupFiles: string[] } };
+    // The stub stands in for Vitest: it imports the wrapper from the --config= arg while the adapter's temp dir still exists.
+    let loaded: { test: { include?: string[]; setupFiles: string[] } } | undefined;
+    const adapter = vitestAdapter({
+      spawnProcess: async (args) => {
+        const configArg = args.find((arg) => arg.startsWith("--config="));
+        assert.ok(configArg);
+        loaded = (await import(pathToFileURL(configArg.slice("--config=".length)).href)).default;
+      },
+    });
+    // The stub writes no report, so the run then fails with a missing-report error.
+    await assert.rejects(adapter.run({ root, tests: [], env: {}, controls: defaultControls }), { message: /vitest produced no usable report/ });
+    assert.ok(loaded);
+    return loaded;
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

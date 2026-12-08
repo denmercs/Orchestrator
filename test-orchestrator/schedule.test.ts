@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestMap } from "./map.ts";
-import { dependents, failingFunctions, filtersByLayer } from "./schedule.ts";
+import { dependents, failingFunctions } from "./schedule.ts";
 
 const map: TestMap = {
   version: 1,
@@ -13,22 +13,6 @@ const map: TestMap = {
   },
   functions: {},
 };
-
-test("filters split into unit and e2e lists by the layer of the spec file in the map", () => {
-  // Act
-  const split = filtersByLayer(["cart.spec.js:14", "e2e/checkout.spec.ts:8", "e2e/checkout.spec.ts:20"], map);
-
-  // Assert
-  assert.deepEqual(split, { unit: ["cart.spec.js:14"], e2e: ["e2e/checkout.spec.ts:8", "e2e/checkout.spec.ts:20"] });
-});
-
-test("a changed spec (bare file filter) goes to the layer its tests are mapped under", () => {
-  assert.deepEqual(filtersByLayer(["e2e/checkout.spec.ts"], map), { unit: [], e2e: ["e2e/checkout.spec.ts"] });
-});
-
-test("a spec whose map entries have no layer counts as unit", () => {
-  assert.deepEqual(filtersByLayer(["old.spec.js:3", "old.spec.js"], map), { unit: ["old.spec.js:3", "old.spec.js"], e2e: [] });
-});
 
 test("failing functions are the non-shared functions the failed unit tests ran", () => {
   // Arrange: util.js#round is shared, so it must not count as a cause

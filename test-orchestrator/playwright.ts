@@ -37,7 +37,7 @@ const configPattern = /^playwright\.config\.(ts|mts|js|mjs|cts|cjs)$/;
 
 // Wraps the repo's config: one Chromium project, the controls pinned in `use`, and no retries.
 // It sits next to the repo config so every relative path in that config still resolves.
-export const wrapperConfig = (repoConfig: string, controls: Controls): string =>
+const wrapperConfig = (repoConfig: string, controls: Controls): string =>
   [
     `import loaded from ${JSON.stringify(pathToFileURL(repoConfig).href)};`,
     `const base = loaded?.default ?? loaded;`,

@@ -38,7 +38,7 @@ export function parseCoverageDump(text: string): TestCoverage[] {
 const configNames = ["vitest.config", "vite.config"].flatMap((base) => ["ts", "mts", "js", "mjs", "cts", "cjs"].map((ext) => `${base}.${ext}`));
 
 // The repo config is loaded the way Vitest loads it (Vite bundles TS, extensionless imports and aliases), not with plain Node import().
-export const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles: string[] = [setupFile]): string =>
+const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles: string[] = [setupFile]): string =>
   [
     `import { createRequire } from "node:module";`,
     `import { pathToFileURL } from "node:url";`,
@@ -57,9 +57,9 @@ export const wrapperConfig = (root: string, repoConfig: string | undefined, setu
 
 // A flake check's controls: `-t` filters to one test (the pattern stays one argv element, quoteForShell handles it on
 // Windows), and a shuffle seed turns on seeded shuffling in place of the pinned seed, so an order can be repeated.
-export type FlakeArgs = Pick<RunRequest, "testNamePattern" | "shuffleSeed">;
+type FlakeArgs = Pick<RunRequest, "testNamePattern" | "shuffleSeed">;
 
-export const vitestArgs = (outputFile: string, tests: string[], controls: Controls, configFile: string, { testNamePattern, shuffleSeed }: FlakeArgs = {}) => [
+const vitestArgs = (outputFile: string, tests: string[], controls: Controls, configFile: string, { testNamePattern, shuffleSeed }: FlakeArgs = {}) => [
   "vitest",
   "run",
   "--reporter=json",
