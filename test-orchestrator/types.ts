@@ -19,7 +19,11 @@ export type Controls = {
 /** Which layers run: auto (unit then e2e, skipping e2e tests that depend on a failing unit test), unit, e2e (no unit pass), or all (both, no skipping). */
 export type Scope = "auto" | "unit" | "e2e" | "all";
 
-export type TestChangesRequest = { tests?: string[]; base?: string; scope?: Scope; controls?: Partial<Controls>; tokenBudget?: number };
+/** The platforms a test can run on. */
+export const PLATFORMS = ["web", "ios", "android", "android-tv", "tvos"] as const;
+export type Platform = (typeof PLATFORMS)[number];
+
+export type TestChangesRequest = { tests?: string[]; base?: string; scope?: Scope; controls?: Partial<Controls>; tokenBudget?: number; platforms?: Platform[] };
 
 export type FailureSummary = {
   id: string;
@@ -48,6 +52,8 @@ export type Summary = {
   rootCauses: RootCause[];
   /** E2e tests not run because they run code a failing unit test ran: the test map id and those failing functions. */
   skipped: { id: string; functions: string[] }[];
+  /** Requested platforms that could not run, with why (for example "no device"). */
+  notTested: { platform: Platform; reason: string }[];
   flaky: FlakyTest[];
   baseline: Baseline;
   text: string;
@@ -91,6 +97,8 @@ export type TestResult = {
   status: "passed" | "failed" | "skipped";
   /** Set by the core from the adapter that ran the test. */
   layer?: Layer;
+  /** Set by the adapter that ran the test (e2e adapters only). */
+  platform?: Platform;
   durationMs: number;
   message?: string;
   stack?: string[];
@@ -105,14 +113,18 @@ export type RunRequest = {
   coverage?: boolean;
   testNamePattern?: string;
   shuffleSeed?: number;
+  /** For an e2e adapter: which of its platforms to run (the requested ones it declares). */
+  platforms?: Platform[];
 };
 
 // `durationMs` is the run's wall time when the runner reports it; otherwise the reporter sums the tests.
-export type RunOutcome = { results: TestResult[]; durationMs?: number; coverage?: TestCoverage[] };
+export type RunOutcome = { results: TestResult[]; durationMs?: number; coverage?: TestCoverage[]; notTested?: { platform: Platform; reason: string }[] };
 
 export type RunnerAdapter = {
   name: string;
   layer: Layer;
+  /** The platforms an e2e adapter can run. */
+  platforms?: Platform[];
   detect(root: string): Promise<boolean>;
   run(request: RunRequest): Promise<RunOutcome>;
   // The spec files the runner would run under `root`, relative to it, without running any.

@@ -74,6 +74,7 @@ test("a bad input or a config error is an error result and a later call still wo
   const wrongType = await call(client, "flake_check", { test_id: "x", runs: "many" });
   const missing = await call(client, "explain", {});
   const scope = await call(client, "test_changes", { scope: "nope" });
+  const platform = await call(client, "test_changes", { platforms: ["mac"] });
   const config = await call(client, "test_changes", {});
   const later = await call(client, "coverage_for", { file: "cart.js" });
 
@@ -84,6 +85,9 @@ test("a bad input or a config error is an error result and a later call still wo
   assert.match(textOf(missing), /failure_id/);
   assert.equal(scope.isError, true);
   assert.match(textOf(scope), /scope/);
+  assert.equal(platform.isError, true);
+  assert.match(textOf(platform), /platforms/);
+  assert.match(textOf(platform), /expected one of web, ios, android, android-tv, tvos/);
   assert.equal(config.isError, true);
   assert.match(textOf(config), /bad config/);
   assert.notEqual(later.isError, true);

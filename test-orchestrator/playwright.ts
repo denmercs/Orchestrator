@@ -153,6 +153,7 @@ function parse(reportText: string, root: string, coverage?: CoverageDumpLine[]):
           line: spec.line,
           name: [...titles, spec.title].join(" "),
           status: last?.status === "passed" ? "passed" : last?.status === "skipped" ? "skipped" : "failed",
+          platform: "web",
           durationMs: last?.duration ?? 0,
           message: lines && (cut < 0 ? raw : lines.slice(0, Math.max(cut, 1)).join("\n")),
           stack: stack.filter((frame) => !frameworkFrame.test(frame)),
@@ -167,6 +168,7 @@ export function playwrightAdapter({ spawnProcess = runProcess, spawn = spawnPlay
   return {
     name: "playwright",
     layer: "e2e",
+    platforms: ["web"],
     // A playwright config file at the root.
     async detect(root) {
       return existsSync(root) && readdirSync(root).some((file) => configPattern.test(file));

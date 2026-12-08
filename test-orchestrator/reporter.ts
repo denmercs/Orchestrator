@@ -5,7 +5,7 @@ import type { Uncovered } from "./select.ts";
 import type { Baseline, Controls, CoveredFunction, FailureDetail, FailureSummary, FlakyTest, Layer, RootCause, Summary, TestResult } from "./types.ts";
 
 // What the run knew beyond the results: the map size, the diff's reach, and a note on why it ran everything.
-export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; skipped?: Summary["skipped"]; note?: string };
+export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; skipped?: Summary["skipped"]; notTested?: Summary["notTested"]; note?: string };
 
 // "expected <actual> to be|equal|deeply equal <expected>", with any trailing "// Object.is equality" note dropped.
 const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*)?$/;
@@ -73,7 +73,7 @@ const clip = (value: string, cap: number) => {
 
 // Shortening steps in the order they apply: first low-confidence links lose their file, line and name (the id stays),
 // then the FLAKY lines collapse to one `Flaky: N (ignored)` line. Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays.
-// No step drops a block, and none drops the header, the Pinned line, the Baseline line, the no-map note or an UNCOVERED line.
+// No step drops a block, and none drops the header, the Pinned line, the Baseline line, the no-map note, a NOT TESTED line or an UNCOVERED line.
 const valueCaps = [80, 40, 20, 10];
 
 type TextOptions = { valueCap?: number; failLinesOnly?: boolean; shortLowLinks?: boolean; collapseFlaky?: boolean };
@@ -119,8 +119,9 @@ function textOf(
   });
   const uncovered = info.uncovered.map((u) => `UNCOVERED ${u.file}:${u.start}-${u.end} ${u.name} (no test executes this)`);
   const flakyLines = collapseFlaky ? (flaky.length ? [`Flaky: ${flaky.length} (ignored)`] : []) : flaky.map((f) => `FLAKY ${f.testId} ${f.passed}/${f.runs} (ignored)`);
+  const notTested = info.notTested.map((n) => `NOT TESTED ${n.platform}: ${n.reason}`);
   const skipped = info.skipped.length ? [`SKIPPED ${info.skipped.length} e2e (depend on failing code)`] : [];
-  return [header, controlsLine(controls, e2e), ...(info.note ? [info.note] : []), baselineLine(baseline), ...blocks, ...skipped, ...uncovered, ...flakyLines, `Failed: ${failures.length}`].join("\n");
+  return [header, controlsLine(controls, e2e), ...(info.note ? [info.note] : []), baselineLine(baseline), ...blocks, ...skipped, ...notTested, ...uncovered, ...flakyLines, `Failed: ${failures.length}`].join("\n");
 }
 
 // The text, shortened step by step until it fits `tokenBudget` (a missing, zero, negative or non-finite budget does nothing).
@@ -163,7 +164,7 @@ export function buildSummary(
   const failures = tagged.filter((f) => !flakyStats?.has(`${f.file} > ${f.name}`));
   const controls = options.controls ?? defaultControls;
   const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
-  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], rootCauses: options.rootCauses ?? [], skipped: options.skipped ?? [], note: options.note };
+  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], rootCauses: options.rootCauses ?? [], skipped: options.skipped ?? [], notTested: options.notTested ?? [], note: options.note };
   const summary: Summary = {
     total: results.length,
     passed: results.filter((result) => result.status === "passed").length,
@@ -175,6 +176,7 @@ export function buildSummary(
     uncovered: full.uncovered,
     rootCauses: full.rootCauses,
     skipped: full.skipped,
+    notTested: full.notTested,
     controls,
     flaky,
     baseline,
@@ -191,7 +193,7 @@ export function buildSummary(
     rootCauses: scrubbed.rootCauses,
     flaky: scrubbed.flaky,
     baseline: scrubbed.baseline,
-    info: { ...full, uncovered: scrubbed.uncovered },
+    info: { ...full, uncovered: scrubbed.uncovered, notTested: scrubbed.notTested },
   };
   return { ...scrubbed, text: scrub(fitText(input, options.tokenBudget)) };
 }
