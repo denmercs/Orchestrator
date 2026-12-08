@@ -1,0 +1,9 @@
+appId: com.example.tvshop
+name: browse
+tags: [tv]
+---
+- launchApp
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- assertVisible: "Featured"

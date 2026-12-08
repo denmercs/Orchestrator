@@ -1,24 +1,24 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
-import { maestroAdapter, parseJunit } from "./maestro.ts";
+import { androidPlatformOf, flowTags, maestroAdapter, parseJunit, pickAndroidDevice } from "./maestro.ts";
 import type { MaestroSpawnRequest } from "./maestro.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { Platform, RunRequest } from "./types.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
 
-test("the maestro adapter declares an e2e layer on ios and android", () => {
+test("the maestro adapter declares an e2e layer on ios, android and android-tv", () => {
   // Arrange and act
   const adapter = maestroAdapter();
 
   // Assert
   assert.equal(adapter.name, "maestro");
   assert.equal(adapter.layer, "e2e");
-  assert.deepEqual(adapter.platforms, ["ios", "android"]);
+  assert.deepEqual(adapter.platforms, ["ios", "android", "android-tv"]);
   // The core only hands flow keys to, and calls on an empty selection, an adapter that sets this.
   assert.equal(adapter.selectsByFlowKey, true);
 });
@@ -255,4 +255,153 @@ test("parseJunit reads a skipped testcase, a CDATA failure body and a failure wi
     { key: "b", status: "failed", message: "Element <Pay> & friends not found" },
     { key: "c", status: "failed", message: 'Timed out waiting for "Done"' },
   ]);
+});
+
+test("androidPlatformOf reads the tv characteristic from a comma list", () => {
+  // Arrange and act and assert: tv anywhere in the list is a TV; a phone or empty value is android.
+  assert.equal(androidPlatformOf("tv"), "android-tv");
+  assert.equal(androidPlatformOf("nosdcard,tv"), "android-tv");
+  assert.equal(androidPlatformOf("emulator"), "android");
+  assert.equal(androidPlatformOf(""), "android");
+});
+
+test("pickAndroidDevice returns the serial whose characteristics match the platform", async () => {
+  // Arrange: a recorded `adb devices` listing with a phone, a TV and an offline device
+  const listing = "List of devices attached\nemulator-5554\tdevice\nemulator-5556\tdevice\nemulator-5558\toffline\n";
+  const characteristics = async (serial: string) => (serial === "emulator-5556" ? "nosdcard,tv\n" : "emulator\n");
+
+  // Act and assert: each platform gets its own device, and none fits when the listing has no such device
+  assert.equal(await pickAndroidDevice("android", listing, characteristics), "emulator-5554");
+  assert.equal(await pickAndroidDevice("android-tv", listing, characteristics), "emulator-5556");
+  assert.equal(await pickAndroidDevice("android-tv", "List of devices attached\nemulator-5554\tdevice\n", characteristics), undefined);
+  assert.equal(await pickAndroidDevice("android", "List of devices attached\nemulator-5556\tdevice\n", characteristics), undefined);
+  assert.equal(await pickAndroidDevice("android", "List of devices attached\n", characteristics), undefined);
+});
+
+const tvRoot = join(fixtures, "maestro-tv-app");
+const junitFor = (...names: string[]) => `<testsuites>${names.map((name) => `<testcase id="${name}" name="${name}" time="1"/>`).join("")}</testsuites>`;
+
+test("run hands .maestro/checkout.yaml to android and the tv-tagged .maestro/browse.yaml to android-tv", async () => {
+  // Arrange: a repo with one TV flow and one phone flow; the spawn seam records the flows each platform gets.
+  const handed: Record<string, string[]> = {};
+  const adapter = maestroAdapter({ devices, spawn: async ({ platform, flows }) => ((handed[platform] = flows), junitFor("browse")) });
+
+  // Act
+  await adapter.run({ root: tvRoot, tests: [], env: {}, controls: defaultControls, platforms: ["android", "android-tv"] });
+
+  // Assert: the phone flow never reaches the TV and the TV flow never reaches the phone.
+  assert.deepEqual(handed, { android: [".maestro/checkout.yaml"], "android-tv": [".maestro/browse.yaml"] });
+});
+
+test("without a platforms request, android-tv runs only when the repo has a tv flow", async () => {
+  // Arrange
+  const seen = async (rootDir: string) => {
+    const platformsRun: Platform[] = [];
+    await maestroAdapter({ devices, spawn: async ({ platform }) => (platformsRun.push(platform), recorded("android")) }).run({ root: rootDir, tests: [], env: {}, controls: defaultControls });
+    return platformsRun;
+  };
+
+  // Act and assert: a positive and a negative case.
+  assert.deepEqual(await seen(tvRoot), ["ios", "android", "android-tv"]);
+  assert.deepEqual(await seen(root), ["ios", "android"]);
+});
+
+test("the recorded tv report runs through the adapter as android-tv results named for the tv platform", async () => {
+  // Arrange: the tv fixture repo, asked for android-tv only; the spawn seam replays the recorded TV report.
+  const adapter = maestroAdapter({ devices, spawn: async ({ platform }) => recorded(platform) });
+
+  // Act
+  const outcome = await adapter.run({ root: tvRoot, tests: [], env: {}, controls: defaultControls, platforms: ["android-tv"] });
+
+  // Assert: every result is android-tv, named `<flow> [android-tv]`, and none is android.
+  assert.deepEqual(outcome.results.map((r) => [r.file, r.name, r.platform, r.status]), [[".maestro/browse.yaml", "browse [android-tv]", "android-tv", "failed"]]);
+  assert.match(outcome.results[0].message ?? "", /"Featured" is visible/);
+  assert.equal(outcome.results.some((r) => r.platform === "android"), false);
+});
+
+test("without a platforms request on a repo with no tv flows, android-tv is never asked for a device and not reported", async () => {
+  // Arrange
+  const asked: Platform[] = [];
+  const adapter = maestroAdapter({ devices: async (platform) => (asked.push(platform), `${platform}-device-1`), spawn: async ({ platform }) => recorded(platform) });
+
+  // Act
+  const outcome = await adapter.run(request());
+
+  // Assert: the phone platforms ran; android-tv produced no device probe and no NOT TESTED entry.
+  assert.deepEqual(asked, ["ios", "android"]);
+  assert.equal(outcome.results.length > 0, true);
+  assert.equal((outcome.notTested ?? []).some((entry) => entry.platform === "android-tv"), false);
+});
+
+test("an android-tv request on a repo with no tv-tagged flow is not tested for want of tv flows, with nothing spawned", async () => {
+  // Arrange
+  let spawned = 0;
+  const probed: Platform[] = [];
+  const adapter = maestroAdapter({ devices: async (platform) => (probed.push(platform), "d"), spawn: async () => (spawned++, "") });
+
+  // Act
+  const outcome = await adapter.run(request(["android-tv"]));
+
+  // Assert
+  assert.deepEqual(outcome.results, []);
+  assert.deepEqual(outcome.notTested, [{ platform: "android-tv", reason: "no tv flows" }]);
+  assert.equal(spawned, 0);
+  assert.deepEqual(probed, []);
+});
+
+test("an android-tv request where every tv flow is selected away does not claim there are no tv flows", async () => {
+  // Arrange: browse is tv-tagged; the filter selects only checkout, and browse has a web twin so it is dropped.
+  const adapter = maestroAdapter({ devices, spawn: async () => "" });
+
+  // Act
+  const outcome = await adapter.run({ root: tvRoot, tests: [], env: {}, controls: defaultControls, platforms: ["android-tv"], flows: { selected: ["checkout"], twinned: ["browse", "checkout"] } });
+
+  // Assert
+  assert.deepEqual(outcome.results, []);
+  assert.equal((outcome.notTested ?? []).length, 0);
+});
+
+test("flowTags reads an inline tags list and a block tags list from the config section only", () => {
+  // Arrange: a temp repo with an inline-list flow, a block-list flow, an untagged flow and a flow whose step text mentions tags.
+  const temp = mkdtempSync(join(tmpdir(), "testorch-tags-"));
+  try {
+    mkdirSync(join(temp, ".maestro"));
+    const write = (file: string, text: string) => writeFileSync(join(temp, ".maestro", file), text);
+    write("inline.yaml", "appId: a\ntags: [tv, smoke]\n---\n- launchApp\n");
+    write("block.yaml", "appId: a\ntags:\n  - smoke\n  - tv\nname: block\n---\n- launchApp\n");
+    write("plain.yaml", "appId: a\n---\n- launchApp\n");
+    write("steps.yaml", "appId: a\n---\n- inputText: \"tags: [tv]\"\n");
+
+    // Act and assert
+    assert.deepEqual(flowTags(temp, "inline.yaml"), ["tv", "smoke"]);
+    assert.deepEqual(flowTags(temp, "block.yaml"), ["smoke", "tv"]);
+    assert.deepEqual(flowTags(temp, "plain.yaml"), []);
+    assert.deepEqual(flowTags(temp, "steps.yaml"), []);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("a phone platform requested on a repo whose flows are all tv-tagged reports no phone flows", async () => {
+  // Arrange: a temp repo with one tv-tagged flow only.
+  const temp = mkdtempSync(join(tmpdir(), "testorch-tvonly-"));
+  try {
+    mkdirSync(join(temp, ".maestro"));
+    writeFileSync(join(temp, ".maestro", "browse.yaml"), "appId: a\ntags: [tv]\n---\n- launchApp\n");
+    let spawned = 0;
+    const adapter = maestroAdapter({ devices, spawn: async () => (spawned++, "") });
+
+    // Act
+    const outcome = await adapter.run({ root: temp, tests: [], env: {}, controls: defaultControls, platforms: ["android", "ios"] });
+
+    // Assert: both requested platforms say why they ran nothing, and nothing was spawned.
+    assert.deepEqual(outcome.results, []);
+    assert.deepEqual(outcome.notTested, [
+      { platform: "android", reason: "no phone flows" },
+      { platform: "ios", reason: "no phone flows" },
+    ]);
+    assert.equal(spawned, 0);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });

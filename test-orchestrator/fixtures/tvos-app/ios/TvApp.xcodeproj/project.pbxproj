@@ -1,0 +1,14 @@
+// !$*UTF8*$!
+{
+	objects = {
+		A1B2C3D4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = TvApp;
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Debug;
+		};
+	};
+}
