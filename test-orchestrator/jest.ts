@@ -1,10 +1,10 @@
 import { spawn as spawnProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, parseCoverageDump, posix } from "./json-report.ts";
-import { globEscape, lineFilters } from "./filters.ts";
+import { lineFilters } from "./filters.ts";
 import { fitsCommandLine, quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { Controls, RunRequest, RunnerAdapter, TestCoverage } from "./types.ts";
@@ -19,12 +19,8 @@ const coverageSetupFile = posix(fileURLToPath(new URL("./jest-coverage-setup.cjs
 // Jest has no flag that adds setup files to the repo's config, so a wrapper config loads the repo's own (through the
 // repo's jest-config, the way Jest does) and appends ours. jest-config is a dependency of jest-cli, not of jest, so under
 // pnpm or PnP it is only reachable through Jest's own chain (jest -> jest-cli -> jest-config); the repo root is the fallback.
-//
-// A long filter list would overflow the command line, so it can ride here instead: `testMatch` holds the exact paths,
-// `testRegex` is cleared (Jest rejects both set) and `testNamePattern` carries the titles.
-type ConfigFilters = { testMatch: string[]; testNamePattern?: string };
 
-const wrapperConfig = (root: string, setupFiles: string[], filters?: ConfigFilters): string =>
+const wrapperConfig = (root: string, setupFiles: string[]): string =>
   [
     `const { createRequire } = require("node:module");`,
     `const rootRequire = createRequire(${JSON.stringify(posix(root) + "/")});`,
@@ -37,10 +33,9 @@ const wrapperConfig = (root: string, setupFiles: string[], filters?: ConfigFilte
     `  }`,
     `})();`,
     `const { readInitialOptions } = jestConfig;`,
-    `const filters = ${JSON.stringify(filters === undefined ? {} : { testMatch: filters.testMatch, testRegex: [], ...(filters.testNamePattern === undefined ? {} : { testNamePattern: filters.testNamePattern }) })};`,
     `module.exports = async () => {`,
     `  const { config } = await readInitialOptions(undefined, { packageRootOrConfig: ${JSON.stringify(posix(root))} });`,
-    `  return { ...config, rootDir: config.rootDir ?? ${JSON.stringify(posix(root))}, setupFilesAfterEnv: [...(config.setupFilesAfterEnv ?? []), ...${JSON.stringify(setupFiles)}], ...filters };`,
+    `  return { ...config, rootDir: config.rootDir ?? ${JSON.stringify(posix(root))}, setupFilesAfterEnv: [...(config.setupFilesAfterEnv ?? []), ...${JSON.stringify(setupFiles)}] };`,
     `};`,
   ].join("\n");
 
@@ -48,7 +43,7 @@ const wrapperConfig = (root: string, setupFiles: string[], filters?: ConfigFilte
 // in place of the pinned seed, so an order can be repeated.
 type FlakeArgs = Pick<RunRequest, "testNamePattern" | "shuffleSeed">;
 
-const jestArgs = (outputFile: string, tests: string[] | undefined, controls: Controls, configFile: string, { testNamePattern, shuffleSeed }: FlakeArgs = {}) => [
+const jestArgs = (outputFile: string, tests: string[], controls: Controls, configFile: string, { testNamePattern, shuffleSeed }: FlakeArgs = {}) => [
   "jest",
   "--json",
   `--outputFile=${outputFile}`,
@@ -56,9 +51,9 @@ const jestArgs = (outputFile: string, tests: string[] | undefined, controls: Con
   `--config=${posix(configFile)}`,
   ...(shuffleSeed === undefined ? [] : ["--randomize"]),
   `--seed=${shuffleSeed ?? controls.seed}`,
-  // `tests` is undefined when the paths and the name pattern ride in the wrapper config instead.
-  ...(tests === undefined ? [] : ["--runTestsByPath", ...tests]),
-  ...(tests === undefined || testNamePattern === undefined ? [] : ["-t", testNamePattern]),
+  "--runTestsByPath",
+  ...tests,
+  ...(testNamePattern === undefined ? [] : ["-t", testNamePattern]),
 ];
 
 // The setup file reads the controls as JSON; TZ is set before the worker starts and colour is off so messages carry no ANSI codes.
@@ -102,12 +97,18 @@ export function jestAdapter({ spawnProcess = runProcess, spawn = spawnJestWith(s
   };
 }
 
-// Starts the child process and resolves with what it printed (stdout, or both streams). Jest exits non-zero when tests fail, so only a failure to start is an error.
-export type JestProcess = (args: string[], options: { cwd: string; env: RunRequest["env"] }) => Promise<string | { stdout: string; stderr: string } | void>;
+// A long filter list would overflow the command line, so its argv is replayed from a JSON file by this runner.
+const argvRunner = fileURLToPath(new URL("./argv-runner.mjs", import.meta.url));
 
-const runProcess: JestProcess = (args, { cwd, env }) =>
+// Starts the child process and resolves with what it printed (stdout, or both streams). Jest exits non-zero when tests fail, so only a failure to start is an error.
+export type JestProcess = (args: string[], options: { cwd: string; env: RunRequest["env"]; node?: boolean }) => Promise<string | { stdout: string; stderr: string } | void>;
+
+// `node` starts the script in args[0] with this Node and no shell (`npx node` could fetch the npm package named node).
+const runProcess: JestProcess = (args, { cwd, env, node }) =>
   new Promise((resolve, reject) => {
-    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd, env, shell: process.platform === "win32", stdio: ["ignore", "pipe", "pipe"] });
+    const child = node
+      ? spawnProcess(process.execPath, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] })
+      : spawnProcess("npx", quoteForShell(args, process.platform), { cwd, env, shell: process.platform === "win32", stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout!.on("data", (chunk: Buffer) => (stdout += chunk));
@@ -161,11 +162,16 @@ const spawnJestWith = (run: JestProcess): JestSpawn => async ({ root, tests, env
     if (coverage) writeFileSync(dump, "");
     const setupFiles = coverage ? [setupFile, coverageSetupFile] : [setupFile];
     const flake = { testNamePattern: testNamePattern ?? filtered.titles, shuffleSeed };
-    // Today's argv when it fits; otherwise the paths and the name pattern move into the wrapper config, which has no length cap.
+    writeFileSync(configFile, wrapperConfig(root, setupFiles));
     const inline = jestArgs(outputFile, filtered.paths, controls, configFile, flake);
-    const fits = fitsCommandLine(inline);
-    writeFileSync(configFile, wrapperConfig(root, setupFiles, fits ? undefined : { testMatch: filtered.paths.map((path) => globEscape(posix(resolve(root, path)))), testNamePattern: flake.testNamePattern }));
-    await run(fits ? inline : jestArgs(outputFile, undefined, controls, configFile, { shuffleSeed }), { cwd: root, env: jestEnv(env, controls, coverage ? { dump, root } : undefined) });
+    const childEnv = jestEnv(env, controls, coverage ? { dump, root } : undefined);
+    if (fitsCommandLine(inline)) await run(inline, { cwd: root, env: childEnv });
+    else {
+      // Too long for the command line: the runner replays the same argv (after the bin name) from a file.
+      const argvFile = join(dir, "argv.json");
+      writeFileSync(argvFile, JSON.stringify(inline.slice(1)));
+      await run([argvRunner, "jest", argvFile], { cwd: root, env: childEnv, node: true });
+    }
     const report = readFileSync(outputFile, "utf8");
     return { report, coverage: coverage ? withLines(parseCoverageDump(readFileSync(dump, "utf8")), report, root) : undefined };
   } finally {
