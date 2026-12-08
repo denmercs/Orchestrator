@@ -101,6 +101,12 @@ export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), playwrig
 
 type TextlessFlake = { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string };
 
+/** The layer the map holds a spec file in; unit when the map doesn't know the file. */
+function layerOf(tests: TestMap["tests"] | undefined, file: string): Layer {
+  for (const [id, t] of Object.entries(tests ?? {})) if (id.split(" > ")[0] === file) return t.layer ?? "unit";
+  return "unit";
+}
+
 export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const { root, adapters = defaultAdapters(), env = process.env } = config;
   const dataDir = config.dataDir ?? join(root, ".test-orchestrator");
@@ -145,9 +151,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
 
     // Explicit tests override selection; otherwise a map selects by diff, and no usable map means a full run.
     // An explicit test goes to the layer the map holds its file in; a file the map doesn't know goes to the unit adapter.
-    const layerOfFile = new Map(Object.entries(map?.tests ?? {}).map(([id, t]) => [id.split(" > ")[0], t.layer]));
     let tests: Record<Layer, string[]> = { unit: [], e2e: [] };
-    for (const test of explicit ?? []) tests[layerOfFile.get(test.split(":")[0]) ?? "unit"].push(test);
+    for (const test of explicit ?? []) tests[layerOf(map?.tests, test.split(":")[0])].push(test);
     let info: RunInfo = {};
     let fullRun = !explicit;
     let skipRun = false;
@@ -285,7 +290,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     return summary;
   }
 
-  // Runs the test's file `runs` times: floor(runs / 2) shuffled (whole file, seeds 1..k), the rest in file order filtered to the test.
+  // Runs the test's file `runs` times. A unit test: floor(runs / 2) shuffled (whole file, seeds 1..k), the rest in file order filtered to the test.
+  // An e2e test runs every time in file order (narrowed to `file:line` when the map holds it), with no shuffle: Playwright has no seeded one.
   async function flakeCheck(id: string, runs: number): Promise<TextlessFlake & { testId: string; layer?: Layer }> {
     const scrub = scrubber(env);
     if (!Number.isInteger(runs) || runs < 1) return { status: "unknown", reason: "runs must be a whole number of at least 1", testId: id };
@@ -299,7 +305,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     // The test goes to the adapter of its layer: the one the map holds its file in, unit when the map doesn't know it.
     const loaded = await loadMap(dataDir);
     const mapped = "map" in loaded ? loaded.map.tests : {};
-    const layer: Layer = Object.entries(mapped).find(([key]) => key.split(" > ")[0] === file)?.[1].layer ?? "unit";
+    const layer = layerOf(mapped, file);
     let adapter: RunnerAdapter | undefined;
     for (const candidate of adapters) {
       if (candidate.layer === layer && (await candidate.detect(root))) {

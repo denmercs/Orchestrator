@@ -1189,7 +1189,9 @@ test("flakeCheck of an e2e test goes to Playwright only, every run in file order
     assert.equal(r.testNamePattern, undefined);
   }
   assert.equal(report.status, "ok");
-  assert.ok(report.status === "ok" && report.runs === 4 && report.shuffled === 0);
+  assert.ok(report.status === "ok");
+  assert.equal(report.runs, 4);
+  assert.equal(report.shuffled, 0);
 });
 
 test("flakeCheck's text for an e2e test says it ran in file order only", async () => {
@@ -1243,6 +1245,10 @@ test("flakeCheck of an e2e test the map does not hold runs the whole file and re
 
   // Assert: one run of the whole file (no line), and the unknown reason names the test.
   assert.deepEqual(e2e.requests.map((r) => r.tests), [["e2e/shop.e2e.js"]]);
+  for (const r of e2e.requests) {
+    assert.equal(r.shuffleSeed, undefined);
+    assert.equal(r.testNamePattern, undefined);
+  }
   assert.equal(report.status, "unknown");
   assert.match(report.text, /no such test in e2e\/shop\.e2e\.js: no such test/);
 });

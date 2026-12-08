@@ -221,7 +221,7 @@ export function detailText(message: string, stack: string[]): string {
   return [message, ...stack].join("\n");
 }
 
-/** The text of a flake check: `<testId> passed p/n (s shuffled)`, or the reason when unknown. */
+/** The text of a flake check: `<testId> passed p/n (s shuffled)`, or the reason when unknown. An e2e test says it ran in file order only (Playwright has no seeded shuffle). */
 export function flakeText(testId: string, report: { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string }, layer: Layer = "unit"): string {
   if (report.status !== "ok") return report.reason;
   const how = layer === "e2e" ? "in file order only: Playwright has no seeded shuffle" : `${report.shuffled} shuffled`;
