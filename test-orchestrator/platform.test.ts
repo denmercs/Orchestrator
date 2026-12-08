@@ -165,6 +165,14 @@ test("a repo without a tvOS target and no tvos request prints no tvos line", asy
   assert.deepEqual(summary.notTested, []);
 });
 
+test("a repo with a tvOS target and no detected runner is still a config error", async () => {
+  // Act and assert: the implicit tvOS line must not hide the missing-runner error.
+  await assert.rejects(
+    buildAt(tvosRoot).testChanges(),
+    (error) => error instanceof OrchestratorConfigError && /no test runner detected/.test(error.message),
+  );
+});
+
 test("a tvos not-tested reported by an adapter is not duplicated", async () => {
   // Arrange: an adapter that already reports tvos.
   const adapter = fakeE2e(["tvos"], [{ platform: "tvos", reason: "no simulator" }]);

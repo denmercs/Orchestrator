@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -364,16 +364,44 @@ test("an android-tv request where every tv flow is selected away does not claim 
 test("flowTags reads an inline tags list and a block tags list from the config section only", () => {
   // Arrange: a temp repo with an inline-list flow, a block-list flow, an untagged flow and a flow whose step text mentions tags.
   const temp = mkdtempSync(join(tmpdir(), "testorch-tags-"));
-  mkdirSync(join(temp, ".maestro"));
-  const write = (file: string, text: string) => writeFileSync(join(temp, ".maestro", file), text);
-  write("inline.yaml", "appId: a\ntags: [tv, smoke]\n---\n- launchApp\n");
-  write("block.yaml", "appId: a\ntags:\n  - smoke\n  - tv\nname: block\n---\n- launchApp\n");
-  write("plain.yaml", "appId: a\n---\n- launchApp\n");
-  write("steps.yaml", "appId: a\n---\n- inputText: \"tags: [tv]\"\n");
+  try {
+    mkdirSync(join(temp, ".maestro"));
+    const write = (file: string, text: string) => writeFileSync(join(temp, ".maestro", file), text);
+    write("inline.yaml", "appId: a\ntags: [tv, smoke]\n---\n- launchApp\n");
+    write("block.yaml", "appId: a\ntags:\n  - smoke\n  - tv\nname: block\n---\n- launchApp\n");
+    write("plain.yaml", "appId: a\n---\n- launchApp\n");
+    write("steps.yaml", "appId: a\n---\n- inputText: \"tags: [tv]\"\n");
 
-  // Act and assert
-  assert.deepEqual(flowTags(temp, "inline.yaml"), ["tv", "smoke"]);
-  assert.deepEqual(flowTags(temp, "block.yaml"), ["smoke", "tv"]);
-  assert.deepEqual(flowTags(temp, "plain.yaml"), []);
-  assert.deepEqual(flowTags(temp, "steps.yaml"), []);
+    // Act and assert
+    assert.deepEqual(flowTags(temp, "inline.yaml"), ["tv", "smoke"]);
+    assert.deepEqual(flowTags(temp, "block.yaml"), ["smoke", "tv"]);
+    assert.deepEqual(flowTags(temp, "plain.yaml"), []);
+    assert.deepEqual(flowTags(temp, "steps.yaml"), []);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("a phone platform requested on a repo whose flows are all tv-tagged reports no phone flows", async () => {
+  // Arrange: a temp repo with one tv-tagged flow only.
+  const temp = mkdtempSync(join(tmpdir(), "testorch-tvonly-"));
+  try {
+    mkdirSync(join(temp, ".maestro"));
+    writeFileSync(join(temp, ".maestro", "browse.yaml"), "appId: a\ntags: [tv]\n---\n- launchApp\n");
+    let spawned = 0;
+    const adapter = maestroAdapter({ devices, spawn: async () => (spawned++, "") });
+
+    // Act
+    const outcome = await adapter.run({ root: temp, tests: [], env: {}, controls: defaultControls, platforms: ["android", "ios"] });
+
+    // Assert: both requested platforms say why they ran nothing, and nothing was spawned.
+    assert.deepEqual(outcome.results, []);
+    assert.deepEqual(outcome.notTested, [
+      { platform: "android", reason: "no phone flows" },
+      { platform: "ios", reason: "no phone flows" },
+    ]);
+    assert.equal(spawned, 0);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });

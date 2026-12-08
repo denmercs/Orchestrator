@@ -319,7 +319,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const notTested: { platform: Platform; reason: string }[] = [];
     const toReport: Platform[] = requested ?? [...new Set(adapterNotTested.map((n) => n.platform))];
     // tvOS has no runner: a repo with a tvOS target reports it unless the request left it out.
-    if (!toReport.includes("tvos") && !requested && hasTvosTarget(root)) toReport.push("tvos");
+    // Only once some runner detected the repo, so a repo with no runner at all still fails below.
+    if (detected && !toReport.includes("tvos") && !requested && hasTvosTarget(root)) toReport.push("tvos");
     for (const platform of toReport) {
       if (notTested.some((n) => n.platform === platform)) continue;
       const fromAdapter = adapterNotTested.find((n) => n.platform === platform);

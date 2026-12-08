@@ -128,7 +128,6 @@ export const flowTags = (root: string, file: string): string[] => {
   const block = /^tags:[ \t]*\r?\n((?:[ \t]*-[ \t]*.+\r?\n?)+)/m.exec(config);
   return block ? block[1].split(/\r?\n/).map((line) => unquote(line.replace(/^\s*-\s*/, ""))).filter(Boolean) : [];
 };
-const isTvFlow = (root: string, file: string) => flowTags(root, file).includes("tv");
 
 // Maps a testcase back to the flow file that ran: by file base name, then by the yaml's `name:`; else the key as a .yaml.
 const flowFileFor = (root: string, files: string[], testcase: { key: string; name: string }) => {
@@ -154,7 +153,8 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
     async run(request): Promise<RunOutcome> {
       const allFlows = flowFiles(request.root);
       // Without a request, android-tv is in scope only when the repo has a TV flow.
-      const hasTvFlow = allFlows.some((file) => isTvFlow(request.root, file));
+      const tvFlows = new Set(allFlows.filter((file) => flowTags(request.root, file).includes("tv")));
+      const hasTvFlow = tvFlows.size > 0;
       const wanted = (request.platforms ?? platforms.filter((platform) => platform !== "android-tv" || hasTvFlow)).filter((platform) => platforms.includes(platform));
       const keyOf = (file: string) => file.replace(flowPattern, "");
       let flows: string[];
@@ -181,8 +181,12 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
           continue;
         }
         // TV-tagged flows run only on android-tv; untagged flows only on ios and android.
-        const platformFlows = flows.filter((flow) => isTvFlow(request.root, flow.replace(/^\.maestro\//, "")) === (platform === "android-tv"));
-        if (!platformFlows.length) continue;
+        const platformFlows = flows.filter((flow) => tvFlows.has(flow.replace(/^\.maestro\//, "")) === (platform === "android-tv"));
+        if (!platformFlows.length) {
+          // A requested phone platform on a repo whose flows are all tv-tagged: say so (flows merely selected away stay silent).
+          if (request.platforms && platform !== "android-tv" && tvFlows.size === allFlows.length) notTested.push({ platform, reason: "no phone flows" });
+          continue;
+        }
         const device = await devices(platform);
         if (!device) {
           notTested.push({ platform, reason: "no device" });
