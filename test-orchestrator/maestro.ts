@@ -37,9 +37,9 @@ export const maestroArgs = (device: string, flows: string[], output: string, con
   ...flows,
 ];
 
-// Every control, pinned through a launch argument or with the reason it is not.
+// Every control, passed as a Maestro `-e` variable (a flow reads it in `launchApp: arguments:`) or with the reason it is not pinned.
 const pinsFor = (): string[] => [
-  ...["seed", "clock", "locale", "time zone"].map((control) => `${control} via launch argument`),
+  ...[["seed", "SEED"], ["clock", "CLOCK"], ["locale", "LOCALE"], ["time zone", "TIME_ZONE"]].map(([control, key]) => `${control} passed as -e TESTORCH_${key}`),
   "device locale and time zone not pinned: the adapter does not change device settings",
   "browser not pinned: no browser on a device",
   "viewport not pinned: no browser on a device",
@@ -103,6 +103,19 @@ export function parseJunit(xml: string): Testcase[] {
   });
 }
 
+// The `name:` in a flow's config section (before `---`), which Maestro reports as the testcase id.
+const flowName = (root: string, file: string) => {
+  const config = readFileSync(join(flowsDir(root), file), "utf8").split(/^---\s*$/m)[0];
+  return /^name:\s*(.+?)\s*$/m.exec(config)?.[1].replace(/^(["'])(.*)\1$/, "$2");
+};
+
+// Maps a testcase back to the flow file that ran: by file base name, then by the yaml's `name:`; else the key as a .yaml.
+const flowFileFor = (root: string, files: string[], testcase: { key: string; name: string }) => {
+  const byBase = files.find((file) => [testcase.key, testcase.name].includes(file.replace(flowPattern, "")));
+  const file = byBase ?? files.find((candidate) => [testcase.key, testcase.name].includes(flowName(root, candidate) ?? ""));
+  return `.maestro/${file ?? `${testcase.key}.yaml`}`;
+};
+
 export type MaestroOptions = { spawn?: MaestroSpawn; spawnProcess?: MaestroProcess; devices?: MaestroDevices };
 
 export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: MaestroOptions = {}): RunnerAdapter {
@@ -111,6 +124,8 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
     name: "maestro",
     layer: "e2e",
     platforms,
+    // The core hands this adapter the selected and twinned flow keys, and calls it even when no e2e test was selected.
+    selectsByFlowKey: true,
     // A `.maestro/` folder holding at least one yaml flow.
     async detect(root) {
       return flowFiles(root).length > 0;
@@ -119,7 +134,8 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
       const wanted = (request.platforms ?? platforms).filter((platform) => platforms.includes(platform));
       // A flow runs when its key (file base name) is selected, or has no twin among the map's e2e tests.
       const { selected = [], twinned = [] } = request.flows ?? {};
-      const flows = flowFiles(request.root)
+      const allFlows = flowFiles(request.root);
+      const flows = allFlows
         .filter((file) => !request.flows || selected.includes(file.replace(flowPattern, "")) || !twinned.includes(file.replace(flowPattern, "")))
         .map((file) => `.maestro/${file}`);
       const results: TestResult[] = [];
@@ -137,7 +153,7 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
         for (const testcase of parseJunit(report)) {
           seconds += testcase.seconds;
           results.push({
-            file: `.maestro/${testcase.key}.yaml`,
+            file: flowFileFor(request.root, allFlows, testcase),
             line: 1,
             name: `${testcase.name} [${platform}]`,
             status: testcase.status,

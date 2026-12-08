@@ -123,7 +123,7 @@ export type RunRequest = {
 
 // `durationMs` is the run's wall time when the runner reports it; otherwise the reporter sums the tests.
 export type RunOutcome = { results: TestResult[]; durationMs?: number; coverage?: TestCoverage[]; notTested?: { platform: Platform; reason: string }[];
-  /** Per platform, every control as `<control> via launch argument` or `<control> not pinned: <reason>`. */
+  /** Per platform, every control as `<control> passed as -e TESTORCH_<CONTROL>` or `<control> not pinned: <reason>`. */
   pins?: { platform: Platform; pins: string[] }[];
 };
 

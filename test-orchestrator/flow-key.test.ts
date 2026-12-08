@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createOrchestrator, defaultAdapters } from "./core.ts";
 import { saveMap } from "./map.ts";
 import { env, fakeGit, replay, root, tempDataDir } from "./fixtures/replay.ts";
 import type { Platform, RunRequest, RunnerAdapter } from "./types.ts";
+import { maestroAdapter } from "./maestro.ts";
 import { vitestAdapter } from "./vitest.ts";
 
 // A fake e2e adapter that returns the given notTested list.
@@ -53,7 +55,7 @@ function recording(layer: "unit" | "e2e", selectsByFlowKey = false) {
 // A -U0 diff in a file the root does not hold reads as a module-level change, which selects every test that ran a function of that file.
 const diffIn = (file: string) => async () => [`diff --git a/${file} b/${file}`, `--- a/${file}`, `+++ b/${file}`, "@@ -1 +1 @@", ""].join("\n");
 
-async function flowRun(diff: (root: string, base?: string) => Promise<string>) {
+async function flowRun(diff: (root: string, base?: string) => Promise<string>, flowAdapter?: RunnerAdapter, repo = root) {
   const dataDir = tempDataDir();
   await saveMap(dataDir, {
     version: 1,
@@ -68,36 +70,55 @@ async function flowRun(diff: (root: string, base?: string) => Promise<string>) {
   });
   const unit = recording("unit");
   const flows = recording("e2e", true);
-  await createOrchestrator({ root, adapters: [unit.adapter, flows.adapter], env, dataDir, git: fakeGit(), diff }).testChanges();
+  await createOrchestrator({ root: repo, adapters: [unit.adapter, flowAdapter ?? flows.adapter], env, dataDir, git: fakeGit(), diff }).testChanges();
   return flows.requests;
 }
 
 test("a diff hitting a web test named with a flow key hands the flow adapter the selected and twinned keys", async () => {
+  // Arrange and act: the diff is in src/cart.ts, which the checkout web test ran, so that test is selected.
   const requests = await flowRun(diffIn("src/cart.ts"));
 
+  // Assert
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].flows, { selected: ["checkout"], twinned: ["checkout"] });
 });
 
 test("a diff hitting only a unit test still calls the flow adapter, with nothing selected, so flows without a twin run", async () => {
+  // Arrange and act: the diff is in src/tax.ts, which only the unit test ran, so no e2e test is selected.
   const requests = await flowRun(diffIn("src/tax.ts"));
 
+  // Assert: still called, because a flow without a twin must run on every selected run.
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].flows, { selected: [], twinned: ["checkout"] });
 });
 
 test("a full run gives the flow adapter no flows, so it runs them all", async () => {
+  // Arrange and act: a README change maps to no function, so the whole suite runs.
   const requests = await flowRun(diffIn("README.md"));
 
+  // Assert
   assert.equal(requests.length, 1);
   assert.equal(requests[0].flows, undefined);
 });
 
+test("the real Maestro adapter runs flows without a twin on a unit-only diff and skips twinned flows that were not selected", async () => {
+  // Arrange: the real adapter behind a device and a spawn seam that notes which flows it was handed.
+  const handed: string[][] = [];
+  const adapter = maestroAdapter({ devices: async () => "device-1", spawn: async ({ flows }) => (handed.push(flows), "<testsuites></testsuites>") });
+
+  // Act: a diff that selects only the unit test; the seeded map twins checkout.
+  await flowRun(diffIn("src/tax.ts"), adapter, join(import.meta.dirname, "fixtures", "maestro-app"));
+
+  // Assert: checkout is twinned and not selected, so it is left out on both platforms; login and settings have no twin, so they run.
+  const twinless = [".maestro/login.yaml", ".maestro/settings.yaml"];
+  assert.deepEqual(handed, [twinless, twinless]);
+});
+
 test("a device adapter's pins print as a Pinned on line that survives a tiny token budget", async () => {
   // Arrange: a fake e2e adapter that reports what it pinned on ios.
-  const pins = [{ platform: "ios" as Platform, pins: ["seed via launch argument", "browser not pinned: no browser on a device"] }];
+  const pins = [{ platform: "ios" as Platform, pins: ["seed passed as -e TESTORCH_SEED", "browser not pinned: no browser on a device"] }];
   const adapter: RunnerAdapter = { name: "fake-e2e", layer: "e2e", detect: async () => true, run: async () => ({ results: [], pins }) };
-  const line = "Pinned on ios: seed via launch argument · browser not pinned: no browser on a device";
+  const line = "Pinned on ios: seed passed as -e TESTORCH_SEED · browser not pinned: no browser on a device";
 
   // Act: once with no budget and once with a budget far below the text length.
   const plain = await build(adapter).testChanges();

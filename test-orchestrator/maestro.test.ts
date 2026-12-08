@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
-import { maestroAdapter } from "./maestro.ts";
+import { maestroAdapter, parseJunit } from "./maestro.ts";
 import type { MaestroSpawnRequest } from "./maestro.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { Platform, RunRequest } from "./types.ts";
@@ -18,6 +19,8 @@ test("the maestro adapter declares an e2e layer on ios and android", () => {
   assert.equal(adapter.name, "maestro");
   assert.equal(adapter.layer, "e2e");
   assert.deepEqual(adapter.platforms, ["ios", "android"]);
+  // The core only hands flow keys to, and calls on an empty selection, an adapter that sets this.
+  assert.equal(adapter.selectsByFlowKey, true);
 });
 
 test("detect is true for a repo with a .maestro folder of flows and false for one without", async () => {
@@ -180,15 +183,49 @@ test("run starts maestro on the device with a junit report and the pinned contro
     {
       platform: "ios",
       pins: [
-        "seed via launch argument",
-        "clock via launch argument",
-        "locale via launch argument",
-        "time zone via launch argument",
+        "seed passed as -e TESTORCH_SEED",
+        "clock passed as -e TESTORCH_CLOCK",
+        "locale passed as -e TESTORCH_LOCALE",
+        "time zone passed as -e TESTORCH_TIME_ZONE",
         "device locale and time zone not pinned: the adapter does not change device settings",
         "browser not pinned: no browser on a device",
         "viewport not pinned: no browser on a device",
         "hosts not pinned: no host block on a device",
       ],
     },
+  ]);
+});
+
+test("a renamed flow with a .yml extension maps back to its own file, by the yaml name", async () => {
+  // Arrange: a flow file checkout.yml whose config name is "Checkout happy path", which Maestro reports as the testcase id.
+  const repo = mkdtempSync(join(tmpdir(), "maestro-renamed-"));
+  mkdirSync(join(repo, ".maestro"));
+  writeFileSync(join(repo, ".maestro", "checkout.yml"), "appId: com.example.shop\nname: Checkout happy path\n---\n- launchApp\n");
+  const report = `<testsuites><testsuite><testcase id="Checkout happy path" name="Checkout happy path" time="1"/></testsuite></testsuites>`;
+  const adapter = maestroAdapter({ devices, spawn: async () => report });
+
+  // Act
+  const outcome = await adapter.run({ ...request(["ios"]), root: repo });
+
+  // Assert: the file is the one that exists, with its real extension, so its flow key is "checkout".
+  assert.deepEqual(outcome.results.map((r) => r.file), [".maestro/checkout.yml"]);
+});
+
+test("parseJunit reads a skipped testcase, a CDATA failure body and a failure with only a message attribute", () => {
+  // Arrange
+  const xml = `<testsuites><testsuite>
+    <testcase id="a" name="a" time="1"><skipped/></testcase>
+    <testcase id="b" name="b" time="1"><failure><![CDATA[Element <Pay> & friends not found]]></failure></testcase>
+    <testcase id="c" name="c" time="1"><failure message="Timed out waiting for &quot;Done&quot;"/></testcase>
+  </testsuite></testsuites>`;
+
+  // Act
+  const cases = parseJunit(xml).map(({ key, status, message }) => ({ key, status, message }));
+
+  // Assert
+  assert.deepEqual(cases, [
+    { key: "a", status: "skipped", message: undefined },
+    { key: "b", status: "failed", message: "Element <Pay> & friends not found" },
+    { key: "c", status: "failed", message: 'Timed out waiting for "Done"' },
   ]);
 });
