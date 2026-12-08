@@ -11,6 +11,7 @@ import type { FunctionEntry, TestMap } from "./map.ts";
 import { buildDetails, buildSummary, coverageText, failuresOf, flakeText, scrubStrings } from "./reporter.ts";
 import type { RunInfo } from "./reporter.ts";
 import { dependents, failingFunctions } from "./schedule.ts";
+import { ownersOf, routeFilters } from "./route.ts";
 import { scrubber } from "./scrub.ts";
 import { CODE, SPEC, select } from "./select.ts";
 import type { FileChange } from "./select.ts";
@@ -216,6 +217,42 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     // Unit before e2e: a fast failure can save the slow layer. The sort is stable, so adapters keep their listed order within a layer.
     const inScope = (layer: Layer) => scope === "auto" || scope === "all" || scope === layer;
     const ordered = adapters.filter((a) => inScope(a.layer)).sort((a, b) => Number(a.layer === "e2e") - Number(b.layer === "e2e"));
+    // Mixed unit repo (two or more unit adapters detect): split the selected unit filters by owner, so each runner gets only its own specs.
+    let routed: Record<string, string[]> | undefined;
+    let notRun: string[] = [];
+    // Unit filters to split by owner: a selected run's, or an explicit run's.
+    const splitUnit = byLayer && map ? byLayer.unit : explicit ? tests.unit : undefined;
+    if (splitUnit || fullRun) {
+      const units: RunnerAdapter[] = [];
+      for (const a of ordered) if (a.layer === "unit" && (await a.detect(root))) units.push(a);
+      if (units.length >= 2 && fullRun) {
+        // Full run: each runner is handed its own spec files (an empty list would run everything, so Vitest would also run Jest's specs).
+        const lists: { name: string; files: string[] }[] = [];
+        for (const u of units) {
+          try {
+            lists.push({ name: u.name, files: u.listSpecs ? await u.listSpecs(root, env) : [] });
+          } catch (error) {
+            throw new OrchestratorConfigError(`could not list ${u.name} test files: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        const { owner, overlap } = ownersOf(lists);
+        routed = {};
+        for (const l of lists) routed[l.name] = l.files.filter((f) => owner(f) === l.name);
+        if (overlap.length) info = { ...info, note: [info.note, `${overlap.join(", ")} listed by more than one unit runner: ran with ${lists[0].name}.`].filter(Boolean).join(" ") };
+      } else if (units.length >= 2 && splitUnit) {
+        // The map's recorded runner owns a file; only a file without one needs the adapters' listings (asked once each).
+        const recorded = new Map<string, string>();
+        for (const [id, t] of Object.entries(map?.tests ?? {})) if (t.runner) recorded.set(id.split(" > ")[0], t.runner);
+        const files = splitUnit.map((f) => f.replace(/:\d+$/, ""));
+        let listed: ReturnType<typeof ownersOf> | undefined;
+        if (files.some((f) => !recorded.has(f))) {
+          listed = ownersOf(await Promise.all(units.map(async (u) => ({ name: u.name, files: u.listSpecs ? await u.listSpecs(root, env) : [] }))));
+        }
+        const split = routeFilters(splitUnit,(file) => recorded.get(file) ?? listed?.owner(file));
+        routed = split.byRunner;
+        notRun = split.unowned;
+      }
+    }
     for (const adapter of ordered) {
       if (!(await adapter.detect(root))) continue;
       detected = true;
@@ -227,8 +264,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         if (!adapterPlatforms.length) continue;
       }
       // Off a full run an adapter with no filters of its own has nothing to run (an empty list would run everything).
-      if (skipRun || (!fullRun && !(byLayer ?? tests)[adapter.layer].length)) continue;
-      let adapterTests = (byLayer ?? tests)[adapter.layer];
+      let adapterTests = routed && adapter.layer === "unit" ? (routed[adapter.name] ?? []) : (byLayer ?? tests)[adapter.layer];
+      if (skipRun || ((!fullRun || (routed && adapter.layer === "unit")) && !adapterTests.length)) continue;
       if (byLayer && map && scope === "auto" && adapter.layer === "e2e") {
         // After the unit pass, drop the e2e tests that run a function a failing unit test ran (shared utilities do not count).
         const ran = new Map(coverage.map((c) => [c.id, c.functions]));
@@ -241,8 +278,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       }
       const outcome = await adapter.run({ root, tests: adapterTests, env, controls, coverage: !explicit, ...(adapterPlatforms && { platforms: adapterPlatforms }) });
       for (const n of outcome.notTested ?? []) if (adapterPlatforms?.includes(n.platform)) adapterNotTested.push(n);
-      results.push(...outcome.results.map((result) => ({ ...result, layer: adapter.layer })));
-      if (outcome.coverage) coverage.push(...outcome.coverage.map((c) => ({ ...c, layer: adapter.layer })));
+      results.push(...outcome.results.map((result) => ({ ...result, layer: adapter.layer, runner: adapter.name })));
+      if (outcome.coverage) coverage.push(...outcome.coverage.map((c) => ({ ...c, layer: adapter.layer, runner: adapter.name })));
       else covered = false;
       // One adapter without a wall time makes the total unknown, so the reporter falls back to summing tests.
       wallMs = wallMs === undefined || outcome.durationMs === undefined ? undefined : wallMs + outcome.durationMs;
@@ -315,6 +352,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       rootCauses,
       skipped,
       notTested,
+      notRun,
       mapTotal: current ? Object.keys(current.tests).length : undefined,
       tokenBudget: request.tokenBudget,
       controls,
@@ -349,14 +387,20 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const loaded = await loadMap(dataDir);
     const mapped = "map" in loaded ? loaded.map.tests : {};
     const layer = layerOf(mapped, file);
-    let adapter: RunnerAdapter | undefined;
-    for (const candidate of adapters) {
-      if (candidate.layer === layer && (await candidate.detect(root))) {
-        adapter = candidate;
-        break;
-      }
-    }
+    const detected: RunnerAdapter[] = [];
+    for (const candidate of adapters) if (candidate.layer === layer && (await candidate.detect(root))) detected.push(candidate);
+    let adapter: RunnerAdapter | undefined = detected[0];
     if (!adapter) throw new OrchestratorConfigError(`no ${layer} test runner detected in ${root}`);
+    // In a mixed unit repo the test goes to the runner that owns its file: the map's recorded one, else the one that lists it.
+    if (layer === "unit" && detected.length >= 2) {
+      let owner = mapped[testId]?.runner;
+      if (!owner) {
+        const lists = await Promise.all(detected.map(async (u) => ({ name: u.name, files: u.listSpecs ? await u.listSpecs(root, env) : [] })));
+        owner = ownersOf(lists).owner(file);
+      }
+      adapter = detected.find((u) => u.name === owner);
+      if (!adapter) return { status: "unknown", reason: `NOT RUN ${scrub(file)}: no unit runner lists it`, testId };
+    }
     // Playwright has no seeded shuffle: an e2e check runs every time in file order, narrowed to the test's line when the map holds it.
     const line = mapped[testId]?.line;
     const e2eTests = layer === "e2e" ? [line === undefined ? file : `${file}:${line}`] : undefined;

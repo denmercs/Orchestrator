@@ -36,7 +36,7 @@ test("runCli(['test']) prints summary.text and returns 1; a bad command returns 
 
 test("runCli(['test']) returns 0 when no test fails", async () => {
   // Arrange: an orchestrator whose run has no failing test.
-  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], mapTotal: 2, changedFunctions: 0, uncovered: [], rootCauses: [], skipped: [], notTested: [], flaky: [], baseline: { base: "main", commit: null }, controls: defaultControls, text: "Ran 2/2 tests · 0 changed functions · 0.0s" }) };
+  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], mapTotal: 2, changedFunctions: 0, uncovered: [], rootCauses: [], skipped: [], notTested: [], notRun: [], flaky: [], baseline: { base: "main", commit: null }, controls: defaultControls, text: "Ran 2/2 tests · 0 changed functions · 0.0s" }) };
 
   // Act
   const result = await run(["test"], passing);
