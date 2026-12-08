@@ -125,6 +125,18 @@ test("a new spec file the map does not know forces a full run", () => {
   assert.deepEqual(result, { fullRun: "new test file new.spec.js is not in the test map" });
 });
 
+test("a file the runner lists as a spec is a new test file, and without that listing it is a source change", () => {
+  const change = [{ file: "e2e/checkout.e2e.js", functions: [f("<module>")] }];
+
+  assert.deepEqual(select(map, change, new Set(["e2e/checkout.e2e.js"])), { fullRun: "new test file e2e/checkout.e2e.js is not in the test map" });
+  assert.deepEqual(select(map, change), {
+    tests: [],
+    filters: { unit: [], e2e: [] },
+    uncovered: [{ file: "e2e/checkout.e2e.js", name: "<module>", start: 1, end: 1 }],
+    changedFunctions: 1,
+  });
+});
+
 test("a non-code file forces a full run that names it", () => {
   const result = select(map, [
     { file: "cart.js", functions: [f("applyDiscount")] },

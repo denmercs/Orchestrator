@@ -1,0 +1,82 @@
+{
+  "config": {
+    "configFile": "{{ROOT}}/playwright.config.js",
+    "rootDir": "{{ROOT}}/e2e",
+    "projects": [
+      {
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "{{ROOT}}/e2e",
+        "testMatch": [
+          "*.e2e.js"
+        ]
+      }
+    ],
+    "version": "1.63.0"
+  },
+  "suites": [
+    {
+      "title": "shop.e2e.js",
+      "file": "shop.e2e.js",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "shop",
+          "file": "shop.e2e.js",
+          "line": 3,
+          "column": 6,
+          "specs": [
+            {
+              "title": "shows the formatted price",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": []
+                }
+              ],
+              "id": "list-4",
+              "file": "shop.e2e.js",
+              "line": 4,
+              "column": 1
+            },
+            {
+              "title": "pinned browser environment",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": []
+                }
+              ],
+              "id": "list-12",
+              "file": "shop.e2e.js",
+              "line": 12,
+              "column": 1
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "duration": 0,
+    "expected": 0,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

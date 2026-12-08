@@ -73,3 +73,11 @@ test("a different seed fails only the random test", { skip: skipDeterminism }, a
   // Assert: the seed changed random values and nothing else.
   assert.deepEqual(summary.failures.map((f) => f.name), ["random values follow the seed"]);
 });
+
+test("the real Vitest lists the fixture app's spec files", { skip }, async () => {
+  // Act
+  const specs = await vitestAdapter().listSpecs!(root, { ...process.env, ...env });
+
+  // Assert: the spec files on disk, relative to the root.
+  assert.deepEqual([...specs].sort(), ["cart.spec.js"]);
+});

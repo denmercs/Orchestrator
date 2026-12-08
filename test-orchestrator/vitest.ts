@@ -91,6 +91,28 @@ const runProcess: VitestProcess = (args, { cwd, env }) =>
     child.on("close", () => resolve());
   });
 
+// Writes the wrapper config (the repo's own config plus the setup files) into `dir` and returns its path.
+const writeWrapper = (dir: string, root: string, setupFiles: string[]): string => {
+  const repoConfig = configNames.map((name) => join(root, name)).find((file) => existsSync(file));
+  const configFile = join(dir, "vitest.testorch.config.mjs");
+  writeFileSync(configFile, wrapperConfig(root, repoConfig, setupFiles));
+  return configFile;
+};
+
+// Asks Vitest to list its spec files with the same wrapper config `run` uses; paths come back relative to the root.
+const listSpecsWith = (run: VitestProcess) => async (root: string, env: RunRequest["env"]): Promise<string[]> => {
+  const dir = mkdtempSync(join(tmpdir(), "testorch-"));
+  try {
+    const listFile = join(dir, "list.json");
+    const configFile = writeWrapper(dir, root, [setupFile]);
+    await run(["vitest", "list", "--filesOnly", `--json=${listFile}`, `--config=${posix(configFile)}`], { cwd: root, env });
+    const entries = JSON.parse(readFileSync(listFile, "utf8")) as { file: string }[];
+    return [...new Set(entries.map((entry) => posix(relative(root, entry.file))))];
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // Runs Vitest in the repo with the JSON reporter and returns the report text; with `coverage`, also per-test coverage.
 const spawnVitestWith = (run: VitestProcess): VitestSpawn => async ({ root, tests, env, controls, coverage, testNamePattern, shuffleSeed }) => {
   const dir = mkdtempSync(join(tmpdir(), "testorch-"));
@@ -98,9 +120,7 @@ const spawnVitestWith = (run: VitestProcess): VitestSpawn => async ({ root, test
     const outputFile = join(dir, "report.json");
     const dump = join(dir, "coverage.jsonl");
     if (coverage) writeFileSync(dump, "");
-    const repoConfig = configNames.map((name) => join(root, name)).find((file) => existsSync(file));
-    const configFile = join(dir, "vitest.testorch.config.mjs");
-    writeFileSync(configFile, wrapperConfig(root, repoConfig, coverage ? [setupFile, coverageSetupFile] : [setupFile]));
+    const configFile = writeWrapper(dir, root, coverage ? [setupFile, coverageSetupFile] : [setupFile]);
     await run(vitestArgs(outputFile, tests, controls, configFile, { testNamePattern, shuffleSeed }), { cwd: root, env: vitestEnv(env, controls, coverage ? { dump, root } : undefined) });
     return { report: readFileSync(outputFile, "utf8"), coverage: coverage ? parseCoverageDump(readFileSync(dump, "utf8")) : undefined };
   } finally {
@@ -146,6 +166,7 @@ export function vitestAdapter({ spawnProcess = runProcess, spawn = spawnVitestWi
   return {
     name: "vitest",
     layer: "unit",
+    listSpecs: listSpecsWith(spawnProcess),
     // A vitest/vite config file, or vitest named in package.json.
     async detect(root) {
       if (readdirSync(root).some((file) => /^(vitest|vite)\.config\./.test(file))) return true;

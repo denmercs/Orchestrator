@@ -302,7 +302,8 @@ function spied(dataDir: string, diff?: (root: string, base?: string) => Promise<
     }
     return { ...replayed, report: JSON.stringify(report) };
   };
-  return { requests, run: createOrchestrator({ root, dataDir, diff, adapters: [vitestAdapter({ spawn })], env }) };
+  // A fake empty listing: an unknown changed file triggers the list probe, which would otherwise start the real runner.
+  return { requests, run: createOrchestrator({ root, dataDir, diff, adapters: [{ ...vitestAdapter({ spawn }), listSpecs: async () => [] }], env }) };
 }
 
 test("with no test map the first run runs everything, says so, and saves the map", async () => {
@@ -793,6 +794,66 @@ test("a diff in server-only code selects the unit specs and the e2e test whose p
   assert.deepEqual(second.vitestRequests.map((r) => r.tests), [["stock.spec.js:5", "stock.spec.js:9"]]);
   assert.deepEqual(second.playwrightRequests.map((r) => r.tests), [["e2e/shop.e2e.js:4"]]);
   assert.ok(summary.text.split("\n")[0].startsWith("Ran 3/11 tests · 1 changed functions · "));
+});
+
+const addsCheckout = async () => ["diff --git a/e2e/checkout.e2e.js b/e2e/checkout.e2e.js", "new file mode 100644", "--- /dev/null", "+++ b/e2e/checkout.e2e.js", "@@ -0,0 +1,3 @@", ""].join(String.fromCharCode(10));
+
+test("a new e2e spec the runner lists but the map lacks runs everything and is not reported as uncovered source", async () => {
+  // Arrange: build the map, then add e2e/checkout.e2e.js (not matching the .spec/.test pattern) that Playwright's list mode includes.
+  const dataDir = tempDir();
+  await shopOrchestrator({ dataDir }).run.testChanges();
+  const second = shopOrchestrator({ dataDir, diff: addsCheckout, listSpecs: { playwright: async () => ["e2e/shop.e2e.js", "e2e/checkout.e2e.js"] } });
+
+  // Act
+  const summary = await second.run.testChanges();
+
+  // Assert: a full run with the new-file note, both adapters asked to run all, and no UNCOVERED line for the spec's own functions.
+  assert.match(summary.text, /Ran all tests: new test file e2e\/checkout\.e2e\.js is not in the test map/);
+  assert.deepEqual(second.vitestRequests.map((r) => r.tests), [[]]);
+  assert.deepEqual(second.playwrightRequests.map((r) => r.tests), [[]]);
+  assert.ok(!summary.text.includes("UNCOVERED"));
+});
+
+test("a change to price.js alone never lists test files", async () => {
+  // Arrange: counting listings on both adapters.
+  const dataDir = tempDir();
+  await shopOrchestrator({ dataDir }).run.testChanges();
+  let listed = 0;
+  const count = async () => {
+    listed++;
+    return [];
+  };
+  const second = shopOrchestrator({ dataDir, diff: inFormatPrice, listSpecs: { vitest: count, playwright: count } });
+
+  // Act
+  const summary = await second.run.testChanges({ scope: "all" });
+
+  // Assert: the change was selected (not a full run) and no probe started.
+  assert.deepEqual(second.vitestRequests.map((r) => r.tests), [["price.spec.js:5"]]);
+  assert.ok(summary.text.split("\n")[0].startsWith("Ran 2/11 tests"));
+  assert.equal(listed, 0);
+});
+
+test("a runner whose list probe throws gives a full run that names the runner", async () => {
+  // Arrange: an unknown changed file, and a Playwright listing that fails.
+  const dataDir = tempDir();
+  await shopOrchestrator({ dataDir }).run.testChanges();
+  const second = shopOrchestrator({
+    dataDir,
+    diff: addsCheckout,
+    listSpecs: {
+      playwright: async () => {
+        throw new Error("config is broken");
+      },
+    },
+  });
+
+  // Act
+  const summary = await second.run.testChanges();
+
+  // Assert
+  assert.match(summary.text, /Ran all tests: could not list playwright test files: config is broken/);
+  assert.deepEqual(second.playwrightRequests.map((r) => r.tests), [[]]);
 });
 
 test("with no run on main in the history the text says the baseline is unknown and no FAIL line is tagged", async () => {

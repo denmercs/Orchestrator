@@ -16,8 +16,8 @@ export type PlaywrightSpawn = (request: RunRequest) => Promise<{ report: string;
 
 type PlaywrightResult = { status: string; duration?: number; error?: { message?: string; stack?: string } };
 type Spec = { title: string; file: string; line: number; tests: { results: PlaywrightResult[]; status?: string }[] };
-type Suite = { title: string; specs?: Spec[]; suites?: Suite[] };
-type PlaywrightReport = { config: { rootDir: string }; suites: Suite[]; stats?: { duration?: number } };
+type Suite = { title: string; file?: string; specs?: Spec[]; suites?: Suite[] };
+type PlaywrightReport = { config: { rootDir: string }; suites: Suite[]; errors?: { message?: string }[]; stats?: { duration?: number } };
 
 const posix = (path: string) => path.replaceAll("\\", "/");
 // Terminal colour codes Playwright puts in its messages.
@@ -121,6 +121,23 @@ const spawnPlaywrightWith = (run: PlaywrightProcess): PlaywrightSpawn => async (
   }
 };
 
+// Asks Playwright to list its tests with the repo's own config; the files come back relative to the root.
+const listSpecsWith = (run: PlaywrightProcess) => async (root: string, env: RunRequest["env"]): Promise<string[]> => {
+  const repoConfig = readdirSync(root).find((file) => configPattern.test(file));
+  if (!repoConfig) throw new Error("no playwright.config file at the root");
+  const dir = mkdtempSync(join(tmpdir(), "testorch-"));
+  try {
+    const reportFile = join(dir, "list.json");
+    await run(["playwright", "test", "--list", "--reporter=json", `--config=${posix(join(root, repoConfig))}`], { cwd: root, env: { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile } });
+    const report = JSON.parse(readFileSync(reportFile, "utf8")) as PlaywrightReport;
+    // A spec that fails to load is missing from the suites; surface why instead of returning a listing that lacks it.
+    if (report.errors?.length) throw new Error(report.errors.map((e) => (e.message ?? "unknown error").replace(ansi, "").split("\n")[0]).join("; "));
+    return [...new Set(report.suites.map((file) => posix(relative(root, join(report.config.rootDir, file.file ?? file.title)))))];
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 function parse(reportText: string, root: string, coverage?: CoverageDumpLine[]): RunOutcome {
   const report = JSON.parse(reportText) as PlaywrightReport;
   const results = report.suites.flatMap((file) =>
@@ -154,6 +171,7 @@ export function playwrightAdapter({ spawnProcess = runProcess, spawn = spawnPlay
     async detect(root) {
       return existsSync(root) && readdirSync(root).some((file) => configPattern.test(file));
     },
+    listSpecs: listSpecsWith(spawnProcess),
     async run(request) {
       try {
         const { report, coverage } = await spawn(request);
