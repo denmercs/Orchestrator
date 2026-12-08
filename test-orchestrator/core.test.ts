@@ -996,17 +996,17 @@ test("in a mixed unit repo, a changed spec that is NOT RUN keeps its tests in th
   assert.ok(JSON.parse(readFileSync(mapFile, "utf8")).tests["b.test.js > b adds"]);
 });
 
-test("the default adapters are Vitest, Jest then Playwright, and the Vitest and Playwright ones detect a root with both configs", async () => {
+test("the default adapters are Vitest, Jest, Playwright then Maestro, and the Vitest and Playwright ones detect a root with both configs", async () => {
   // Act
   const adapters = defaultAdapters();
 
   // Assert: the shop app has a Vitest config and a Playwright config; the Vitest-only app is not an e2e root.
-  assert.deepEqual(adapters.map((a) => [a.name, a.layer]), [["vitest", "unit"], ["jest", "unit"], ["playwright", "e2e"]]);
-  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(shopRoot))), [true, false, true]);
+  assert.deepEqual(adapters.map((a) => [a.name, a.layer]), [["vitest", "unit"], ["jest", "unit"], ["playwright", "e2e"], ["maestro", "e2e"]]);
+  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(shopRoot))), [true, false, true, false]);
   assert.equal(await adapters[2].detect(root), false);
 });
 
-test("on the mixed-app fixture the default adapters detect Vitest and Jest but not Playwright", async () => {
+test("on the mixed-app fixture the default adapters detect Vitest and Jest but not Playwright or Maestro", async () => {
   // Arrange: a repo with a Vitest config and a Jest config side by side (a mixed unit repo).
   const mixedRoot = join(import.meta.dirname, "fixtures", "mixed-app");
 
@@ -1014,7 +1014,7 @@ test("on the mixed-app fixture the default adapters detect Vitest and Jest but n
   const adapters = defaultAdapters();
 
   // Assert: both unit runners detect it, so routing applies; there is no e2e config.
-  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(mixedRoot))), [true, true, false]);
+  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(mixedRoot))), [true, true, false, false]);
 });
 
 // price.js: formatPrice is lines 2-4 of the shop fixture; a -U0 diff against line 3.

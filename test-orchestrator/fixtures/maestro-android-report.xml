@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Recording: hand-written in the shape of `maestro test --format junit` output for an Android emulator. Not a live capture. -->
+<testsuites>
+  <testsuite name="Test Suite" device="Pixel 7 (emulator-5554)" tests="3" failures="2" time="40.1">
+    <testcase id="checkout" name="checkout" classname="checkout" time="15.3" status="FAILED">
+      <failure>Element not found: Text matching regex: Place order &amp; pay</failure>
+    </testcase>
+    <testcase id="login" name="login" classname="login" time="10.1" status="SUCCESS"/>
+    <testcase id="settings" name="settings" classname="settings" time="14.7" status="FAILED">
+      <failure>Assertion is false: &quot;Order updates&quot; is visible</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

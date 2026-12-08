@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Recording: hand-written in the shape of `maestro test --format junit` output for an iOS simulator. Not a live capture. -->
+<testsuites>
+  <testsuite name="Test Suite" device="iPhone 15 (simulator)" tests="3" failures="1" time="31.4">
+    <testcase id="checkout" name="checkout" classname="checkout" time="14.2" status="SUCCESS"/>
+    <testcase id="login" name="login" classname="login" time="9.7" status="FAILED">
+      <failure>Assertion is false: &quot;Welcome back&quot; is visible</failure>
+    </testcase>
+    <testcase id="settings" name="settings" classname="settings" time="7.5" status="SUCCESS"/>
+  </testsuite>
+</testsuites>

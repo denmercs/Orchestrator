@@ -1,0 +1,11 @@
+appId: com.example.shop
+name: checkout
+---
+- launchApp:
+    clearState: true
+- tapOn: "Add to cart"
+- tapOn: "Cart"
+- tapOn: "Checkout"
+- assertVisible: "Order total"
+- tapOn: "Place order"
+- assertVisible: "Thank you for your order"
