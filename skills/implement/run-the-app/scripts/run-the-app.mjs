@@ -10,7 +10,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -84,6 +85,28 @@ function loadChromium(root) {
 function headSha(root) {
 	const run = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
 	return run.status === 0 ? run.stdout.trim() : null;
+}
+
+/**
+ * Git tree hash of the worktree outside .harness/, which equals HEAD^{tree} once the work is committed.
+ * Uses a temp index so the real index is untouched. Null when git cannot say.
+ */
+function worktreeTree(root) {
+	const dir = mkdtempSync(join(tmpdir(), 'run-the-app-index-'));
+	try {
+		const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') };
+		const git = (...args) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
+		// Seed from HEAD so tracked files that .gitignore matches (force-added dist/, vendored code) stay, as in commitStory.
+		// With no commit yet there is no HEAD to seed from; add -A alone then matches a first commit.
+		git('read-tree', 'HEAD');
+		// Like commitStory: stage all, then unstage .harness. An exclude pathspec makes add exit 1 when .harness is ignored.
+		if (git('add', '-A').status !== 0) return null;
+		git('reset', '-q', '--', '.harness');
+		const tree = git('write-tree');
+		return tree.status === 0 ? tree.stdout.trim() : null;
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 }
 
 /** Write the evidence file (always), setting ok from the verdict. Returns the evidence. */
@@ -229,6 +252,7 @@ export async function main(argv) {
 		blocked: [],
 		screenshot: null,
 		sha: headSha(root),
+		tree: worktreeTree(root),
 		environment: null,
 		startedAt: new Date().toISOString(),
 	};

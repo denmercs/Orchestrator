@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +62,68 @@ test('tooling failure without Playwright: exit 1 and the evidence file names ste
 	}
 });
 
+test('tree: the evidence carries the tree a commit of the same worktree gets, and the real index is untouched', () => {
+	// Arrange: a repo with one commit, .harness/ excluded like the plugin does, and uncommitted work (unstaged edit + new file)
+	const root = mkdtempSync(join(tmpdir(), 'run-the-app-'));
+	const git = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root, encoding: 'utf8' });
+	try {
+		git('init', '-q');
+		writeFileSync(join(root, 'a.txt'), 'one\n');
+		git('add', '-A');
+		git('commit', '-q', '-m', 'init');
+		mkdirSync(join(root, '.git', 'info'), { recursive: true });
+		writeFileSync(join(root, '.git', 'info', 'exclude'), '.harness/\n');
+		// the plugin's story folder already exists (and is ignored) when run-the-app takes the tree
+		mkdirSync(join(root, '.harness'), { recursive: true });
+		writeFileSync(join(root, '.harness', 'state.md'), '# story\n');
+		writeFileSync(join(root, 'a.txt'), 'two\n');
+		writeFileSync(join(root, 'b.txt'), 'new\n');
+		const statusBefore = git('status', '--porcelain').stdout;
+		// Act: run (no Playwright here, the evidence is still written), then commit the same worktree
+		spawnSync(process.execPath, [SCRIPT, '--url', 'http://localhost:1/', '--slug', 't', '--wait-for', '#ready', '--root', root], { encoding: 'utf8' });
+		const evidence = JSON.parse(readFileSync(join(root, '.harness', 'evidence', 'run-t.json'), 'utf8'));
+		const statusAfter = git('status', '--porcelain').stdout;
+		git('add', '-A');
+		git('commit', '-q', '-m', 'work');
+		// Assert: the recorded tree is the committed tree (so it survives the commit the plugin makes), .harness/ is not in it,
+		// and recording it did not stage anything
+		assert.equal(evidence.tree, git('rev-parse', 'HEAD^{tree}').stdout.trim());
+		assert.equal(git('ls-tree', '-r', '--name-only', 'HEAD').stdout.includes('.harness'), false);
+		assert.equal(statusAfter, statusBefore);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('tree: a tracked file that .gitignore matches stays in the recorded tree, as in the commit', () => {
+	// Arrange: a force-added file under an ignored folder, then uncommitted work
+	const root = mkdtempSync(join(tmpdir(), 'run-the-app-'));
+	const git = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root, encoding: 'utf8' });
+	try {
+		git('init', '-q');
+		writeFileSync(join(root, '.gitignore'), 'dist/\n');
+		mkdirSync(join(root, 'dist'));
+		writeFileSync(join(root, 'dist', 'a.js'), 'one\n');
+		git('add', '-A');
+		git('add', '-f', 'dist/a.js');
+		git('commit', '-q', '-m', 'init');
+		mkdirSync(join(root, '.git', 'info'), { recursive: true });
+		writeFileSync(join(root, '.git', 'info', 'exclude'), '.harness/\n');
+		mkdirSync(join(root, '.harness'), { recursive: true });
+		writeFileSync(join(root, '.harness', 'state.md'), '# story\n');
+		writeFileSync(join(root, 'b.txt'), 'new\n');
+		// Act
+		spawnSync(process.execPath, [SCRIPT, '--url', 'http://localhost:1/', '--slug', 't', '--wait-for', '#ready', '--root', root], { encoding: 'utf8' });
+		const evidence = JSON.parse(readFileSync(join(root, '.harness', 'evidence', 'run-t.json'), 'utf8'));
+		git('add', '-A');
+		git('commit', '-q', '-m', 'work');
+		// Assert: the tree still matches what the commit made, so the evidence is not stale
+		assert.equal(evidence.tree, git('rev-parse', 'HEAD^{tree}').stdout.trim());
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 // Browser tests need a real Chromium. CI installs one (so they really run there); locally they skip when none launches.
 const browserProblem = await (async () => {
 	try {
@@ -98,6 +160,8 @@ async function runApp(path, extraArgs = [], files = {}) {
 	for (const [name, content] of Object.entries(files)) writeFileSync(join(root, name), content);
 	symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'), 'junction');
 	spawnSync('git', ['init', '-q'], { cwd: root });
+	// Like a real app repo: the borrowed node_modules is ignored, so the tree hash does not walk it
+	writeFileSync(join(root, '.git', 'info', 'exclude'), 'node_modules\n.harness/\n');
 	spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--allow-empty', '-q', '-m', 'init'], { cwd: root });
 	const child = spawn(process.execPath, [SCRIPT, '--url', path.startsWith('http') ? path : BASE + path, '--slug', 't', '--root', root, '--timeout', '5000', ...extraArgs], { cwd: root });
 	const status = await new Promise((done) => child.on('close', done));

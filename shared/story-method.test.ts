@@ -676,3 +676,54 @@ test("finishedCycles: a subagents parent finished all, a cycle agent its own num
   assert.equal(finishedCycles({ cycle: "2" }), 2);
   assert.equal(finishedCycles({}), null);
 });
+
+const RUN_APP_SCRIPT = /\.harness\/skills\/run-the-app\/scripts\/run-the-app\.mjs/;
+
+test("implement with runApp set tells the agent to run the app on the story's journey before the done marker, in every variant", () => {
+  const cycles = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser\n- [ ] Cycle 2 — Rank: test order → sort"));
+  const variants: [string, StepExtra][] = [
+    ["single agent", { round: 1 }],
+    ["fix round", { round: 2 }],
+    ["last cycle", { round: 1, cycle: cycles[1] }],
+    ["parent", { round: 1, cycles }],
+  ];
+  for (const [name, extra] of variants) {
+    // Arrange/Act: the same step with and without the flag, so the line is the only difference being judged
+    const withLine = stepPrompt("implement", story, { ...extra, runApp: true });
+    const without = stepPrompt("implement", story, extra);
+    assert.match(withLine, RUN_APP_SCRIPT, name);
+    assert.match(withLine, /journey/, name);
+    assert.match(withLine, /before (you set|the done marker)/i, name);
+    assert.doesNotMatch(without, /run-the-app/, name);
+  }
+});
+
+test("the subagent parent gets the run-the-app line before the cycle brief, and the brief itself has none", () => {
+  // Arrange
+  const cycles = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser\n- [ ] Cycle 2 — Rank: test order → sort"));
+  // Act
+  const prompt = stepPrompt("implement", story, { round: 1, cycles, runApp: true });
+  const [parent, brief] = prompt.split("\n## Cycle brief\n");
+  // Assert: the parent runs the app once every cycle is ticked; subagents never do
+  assert.match(parent, /When every cycle is ticked[^\n]*run-the-app\.mjs/);
+  assert.doesNotMatch(brief, /run-the-app/);
+});
+
+test("review names the runtime evidence verdict: fail is blocking with the reason, not-run is one non-blocking line, pass and absent add nothing", () => {
+  const base = stepPrompt("review", story, { round: 1 });
+  const fail = stepPrompt("review", story, { round: 1, evidence: { status: "fail", reason: "runtime evidence is stale: it was not taken at the current head" } });
+  assert.match(fail, /`blocking:` line[^\n]*runtime evidence is stale: it was not taken at the current head/);
+  const notRun = stepPrompt("review", story, { round: 1, evidence: { status: "not-run", reason: "no start script in package.json" } });
+  assert.equal(notRun.match(/`non-blocking:` line[^\n]*app was not run/g)?.length, 1);
+  assert.match(notRun, /no start script in package\.json/);
+  assert.doesNotMatch(notRun, /`blocking:` line[^\n]*runtime evidence/);
+  assert.equal(stepPrompt("review", story, { round: 1, evidence: { status: "pass" } }), base);
+  // Every live variant carries it; the memory replay's findings-only does not.
+  for (const extra of [{ round: 2 }, { round: 1, light: true }, { round: 2, light: true }]) {
+    assert.match(stepPrompt("review", story, { ...extra, evidence: { status: "fail", reason: "missing" } }), /`blocking:` line[^\n]*missing/, JSON.stringify(extra));
+  }
+  for (const round of [1, 2]) {
+    const findingsOnly = { round, findingsOnly: true };
+    assert.equal(stepPrompt("review", story, { ...findingsOnly, evidence: { status: "fail", reason: "missing" } }), stepPrompt("review", story, findingsOnly));
+  }
+});

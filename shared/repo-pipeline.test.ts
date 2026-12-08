@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
-import { applyRepoPipeline, parseRepoPipeline, reviewModeOf, rulesOf } from "./repo-pipeline";
+import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
+import { applyRepoPipeline, parseRepoPipeline, reviewModeOf, rulesOf, uiGlobsOf } from "./repo-pipeline";
 
 const host: PipelineConfig = {
   enabled: true,
@@ -101,4 +102,32 @@ test("rules rejects anything that is not a bare rule name", () => {
     assert.equal(override, null, value);
     assert.match(error ?? "", /rules\.0/);
   }
+});
+
+test("uiGlobs takes a custom list or false, and true or no key means the default list", () => {
+  const parse = (file: object) => parseRepoPipeline(JSON.stringify(file));
+  // Arrange and act: each setting a repo can write
+  const custom = parse({ uiGlobs: ["**/*.astro"] });
+  const off = parse({ uiGlobs: false });
+  // Assert: the custom list replaces the default, false turns the check off
+  assert.equal(custom.error, null);
+  assert.deepEqual(uiGlobsOf(custom.override), ["**/*.astro"]);
+  assert.equal(off.error, null);
+  assert.equal(uiGlobsOf(off.override), false);
+  // Assert: absent, true and no file at all keep the default
+  assert.deepEqual(uiGlobsOf(null), DEFAULT_UI_GLOBS);
+  assert.deepEqual(uiGlobsOf(parse({ reviewRounds: 2 }).override), DEFAULT_UI_GLOBS);
+  assert.deepEqual(uiGlobsOf(parse({ uiGlobs: true }).override), DEFAULT_UI_GLOBS);
+});
+
+test("uiGlobs rejects an empty list", () => {
+  const { override, error } = parseRepoPipeline(JSON.stringify({ uiGlobs: [] }));
+  assert.equal(override, null);
+  assert.match(error ?? "", /uiGlobs/);
+});
+
+test("appUrl is read from the file", () => {
+  const { override, error } = parseRepoPipeline(JSON.stringify({ appUrl: "http://localhost:4321" }));
+  assert.equal(error, null);
+  assert.equal(override?.appUrl, "http://localhost:4321");
 });
