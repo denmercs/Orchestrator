@@ -138,6 +138,16 @@ function factory({ mission = "quickpress-rea", missionMeta = "round_cap: 3", kin
   const home = join(root, ".harness", "factory");
   put(join(home, "project.md"), "Ship the thing.\n");
   put(join(home, "missions", mission, "mission.md"), `---\n${missionMeta}\n---\nOutcome: one slice lands.\n`);
+  // quickpress-rea seats start only on the models its pipeline.json names (server/mission-models.ts).
+  if (mission === "quickpress-rea") {
+    put(
+      join(home, "missions", mission, "pipeline.json"),
+      JSON.stringify({
+        steps: { plan: { provider: "cursor/gemini-4-neon", thinkingOptionId: "medium" }, review: { provider: "cursor/gemini-4-neon", thinkingOptionId: "medium" }, implement: { provider: "cursor/composer-2.5" } },
+        seats: { reviewer: { provider: "cursor/gemini-4-neon", thinkingOptionId: "medium" } },
+      }),
+    );
+  }
   const dir = sliceDir(root, mission, "s1");
   put(join(dir, "spec.md"), "Capture the Bricks advanced tab.\n");
   put(join(dir, "proof.md"), proof);

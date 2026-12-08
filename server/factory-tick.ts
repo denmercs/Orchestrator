@@ -22,6 +22,7 @@ import { ensureSliceWorkspace } from "./factory-slice-workspace";
 import { answerSeatPrompts, type PromptAnswer, type SeatPrompt } from "./factory-prompts";
 import { factoryDir, factoryTick, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceHarnessStateRel } from "./factory-slice-harness";
+import { missionModelsApply, missionSeatModel } from "./mission-models";
 import {
   FIX_LIST,
   deltaReviewLines,
@@ -473,6 +474,13 @@ async function seatConfigs(
   }
 }
 
+// A seat's model on a mission that pins its models, read from the mission's pipeline.json; the daemon's profiles only add
+// mode and features, so a failed profile read still resolves the model.
+export async function pinnedSeatModel(root: string, mission: string, role: string, ports: Pick<TickPaseo, "profiles">) {
+  const list = ports.profiles ? await ports.profiles().then(({ list }) => list).catch(() => [] as AgentProfile[]) : [];
+  return missionSeatModel(root, mission, role, list);
+}
+
 // One pass over every runnable slice, one after another so the seat file and the slice files never get two writers.
 // Each slice has its own try: one slice's failure doesn't stop the others, and once all have run a lone error is rethrown as is, several as one AggregateError.
 async function pass(root: string, ports: TickPaseo): Promise<TickResult> {
@@ -747,7 +755,13 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   const prompt = seatPrompt(seat, slice, mission?.outcome ?? "", factory.project, sliceDir(root, slice.mission, slice.id));
   const spend = sliceSpendKey(slice);
   let failure: unknown;
-  const configs = await seatConfigs(factory.seats.find((item) => item.role === seat), seat, root, state.worktree, ports);
+  // A mission that pins its models (quickpress-rea) starts the seat on its pipeline.json model only, with no fallbacks.
+  const pinned = missionModelsApply(slice.mission) ? await pinnedSeatModel(root, slice.mission, seat, ports) : null;
+  if (pinned && "refused" in pinned) {
+    console.warn(`orchestrator: refused to start ${slice.mission} ${seat} seat on slice ${slice.id}: ${pinned.refused}`);
+    return { kind: "waiting", slice: slice.id, why: `model refused: ${pinned.refused}` };
+  }
+  const configs = pinned ? [pinned.config] : await seatConfigs(factory.seats.find((item) => item.role === seat), seat, root, state.worktree, ports);
   if (!configs.length) return { kind: "waiting", slice: slice.id, why: `no model of its provider is set for the ${seat} seat` };
   // The head the seat starts on: its verdict is checked against the branch head before the slice moves on it.
   await noteSeatStart(root, slice, seat);

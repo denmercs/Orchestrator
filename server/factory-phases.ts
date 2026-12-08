@@ -36,6 +36,8 @@ import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { buildEvidence, evidenceCheckOn, evidenceCommand, evidenceProofLine } from "./factory-evidence";
 import { infraRetry } from "./factory-infra";
 import { failsOnBaseGate, noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
+import { guardMissionSeat, missionModelsApply, missionStepModel, type MissionModel } from "./mission-models";
+import { profilesFromConfigGet, type AgentProfile } from "../shared/agent-runner";
 
 const execFileAsync = promisify(execFile);
 
@@ -472,6 +474,8 @@ export async function startSeat(
   spec: { config: Parameters<TickPaseo["agents"]["create"]>[0]["config"]; prompt: string; title: string; labels: Record<string, string> },
 ): Promise<{ id: string }> {
   const { workspace, worktree } = slice.state;
+  // A mission that pins its models (quickpress-rea) never starts a seat on anything else: refuse and log instead.
+  guardMissionSeat(slice.mission, spec.config, `${spec.labels.seat ?? "seat"} on slice ${slice.id}`);
   if (workspace && ports.host) {
     try {
       return await ports.host.startStepAgent(workspace, spec);
@@ -510,6 +514,28 @@ async function liveStepAgent(ports: TickPaseo, ids: (string | undefined)[]): Pro
   return undefined;
 }
 
+// The daemon's agent profiles for a mission model (the tick's profile port, else the steps' config); none on a failed read.
+async function missionProfiles(ports: TickPaseo): Promise<AgentProfile[]> {
+  try {
+    if (ports.profiles) return (await ports.profiles()).list;
+    if (ports.steps) return profilesFromConfigGet(await ports.steps.api.config.get());
+  } catch {
+    // The mission file still names the model; the profile only adds its mode and features.
+  }
+  return [];
+}
+
+// A loop step's model on a mission that pins its models; null for every other mission.
+export async function missionLaunchModel(
+  root: string,
+  mission: string,
+  step: LoopStep,
+  ports: TickPaseo,
+): Promise<MissionModel | null> {
+  if (!missionModelsApply(mission)) return null;
+  return missionStepModel(root, mission, step, await missionProfiles(ports));
+}
+
 // Starts one loop step in the slice's worktree, as the slice's builder (the reviewer for Review), and records the agent. `attempt` marks a restart
 // of a step whose session died: its prompt gets the refocus lines. `failing` is the checks a QA seat saw fail.
 function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Parameters<typeof launchStep>[0]["ctx"]) {
@@ -528,6 +554,14 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
     // was lost) also holds the slice: two agents must never work one worktree.
     const orphan = await listedSeatAgent(root, slice, ports, { exclude: state.agent ? [state.agent] : [] });
     if (orphan) return { kind: "waiting", slice: id, why: `seat agent ${orphan} is still running on this slice` } as TickResult;
+    // A mission that pins its models (quickpress-rea) takes the step's model from its own pipeline.json, whatever the
+    // product, Orchestrator or Hearthplay defaults would pick. A model it can't resolve, or one outside its allowed set,
+    // starts nothing.
+    const pinned = await missionLaunchModel(root, mission, step, ports);
+    if (pinned && "refused" in pinned) {
+      console.warn(`orchestrator: refused to start ${mission} ${step} on slice ${id}: ${pinned.refused}`);
+      return { kind: "waiting", slice: id, why: `model refused: ${pinned.refused}` } as TickResult;
+    }
     // A broken preview site or browser port is the setup's problem: nothing starts and no restart is counted. The story keeps
     // the step, round and failing checks, so the launch resumes as it was once the setup answers.
     if (step !== "review") {
@@ -567,7 +601,7 @@ function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Para
       readAgentConfig: () => steps.readAgentConfig(step, mission),
       create: (spec) =>
         startSeat(slice, ports, {
-          config: spec.config,
+          config: pinned?.config ?? spec.config,
           prompt: [
             spec.prompt,
             ...(seat === "builder"

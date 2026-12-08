@@ -7,6 +7,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { seatModel } from "./factory-seat-model.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const [mission, slice, seat] = process.argv.slice(2);
@@ -32,8 +33,13 @@ const NODE_RUNNER =
 const CLI_ENTRY =
   "C:/Program Files (x86)/Paseo/resources/app.asar/node_modules/@getpaseo/cli/dist/index.js";
 
-const providers = { qa: "cursor/composer-2.5", builder: "cursor/composer-2.5", reviewer: "cursor/grok-4.7" };
-const provider = providers[seat] ?? "cursor/composer-2.5";
+// quickpress-rea seats take their model from the mission's pipeline.json and refuse any other; other missions keep the table.
+const model = seatModel(repoRoot, mission, seat);
+if (model.refused) {
+  console.error(`Refused to spawn ${mission} ${seat} seat for ${slice}: ${model.refused}`);
+  process.exit(1);
+}
+const provider = model.provider;
 
 const args = [
   "run",
@@ -45,6 +51,7 @@ const args = [
   meta.seatTitle,
   "--provider",
   provider,
+  ...(model.thinkingOptionId ? ["--thinking", model.thinkingOptionId] : []),
   "--env",
   "PASEO_AUTO_PREVIEW=0",
   "--label",
