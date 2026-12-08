@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
@@ -14,7 +14,8 @@ import { DEFAULT_REA_EVIDENCE_REL } from "./quickpress-rea-pack-check";
 // (server/pack-guard-program.ts, run as `node -e`) runs it twice from the slice's repo root, with the evidence directory in `PACK_EVIDENCE_DIR`:
 // the real pack (must exit 0), then a fresh empty temp directory (must exit non-zero). The tick never waits on the runs: it
 // spawns the script detached, answers "waiting", and reads the result the script writes to logs/pack-guard.json in the slice
-// folder. A result belongs to one head and command; a new head or command runs again. A script that died or hung (its pid is
+// folder. A result belongs to one head, command and evidence listing (file names, sizes and mtimes); a new head or command, or
+// changed evidence, runs again, and the same key reads the kept result again. A script that died or hung (its pid is
 // gone, or it started more than twice the run timeout ago) is respawned, up to MAX_SPAWNS runs per head, then it is a problem.
 // Nothing in the repo is renamed or deleted. No `pack_guard:` skips the check, unless the mission sets `pack_guard_required: on`
 // (then it is a problem).
@@ -70,7 +71,34 @@ function writeResult(dir: string, result: Record<string, unknown>): void {
   renameSync(tmp, file);
 }
 
-type Stored = { head?: string; command?: string; status?: string; started_at?: string | null; pid?: number; ok?: boolean | null; problems?: string[] };
+// A fingerprint of an evidence directory's listing: every file's path, size and mtime, recursively, hashed. A builder fix
+// that rewrites the evidence without a new commit changes it. Not the file contents: the listing is cheap on every tick.
+export function evidenceFingerprint(dir: string): string {
+  const lines: string[] = [];
+  const walk = (folder: string) => {
+    let entries;
+    try {
+      entries = readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else {
+        try {
+          const stat = statSync(path);
+          lines.push(`${relative(dir, path).replace(/\\/g, "/")}\t${stat.size}\t${Math.floor(stat.mtimeMs)}`);
+        } catch {
+        }
+      }
+    }
+  };
+  walk(dir);
+  return createHash("sha1").update(lines.sort().join("\n")).digest("hex").slice(0, 16);
+}
+
+type Stored = { head?: string; command?: string; evidence?: string; status?: string; started_at?: string | null; pid?: number; ok?: boolean | null; problems?: string[] };
 function readResult(dir: string): Stored | null {
   try {
     return JSON.parse(readFileSync(join(dir, RESULT_FILE), "utf8")) as Stored;
@@ -113,10 +141,15 @@ export async function packGuardGate(
 
   const now = ports.now ?? Date.now;
   const result = readResult(folder);
-  const mine = result && (result.head ?? "") === head && result.command === command ? result : null;
+  // A builder fix that changes the evidence but not the head must run again, not hit an old result: the evidence listing's
+  // fingerprint is part of the key, so a result is kept and read again only while head, command and evidence all match.
+  const evidence = evidenceFingerprint(real);
+  // A run still going is waited on whatever the evidence; its result is checked against the evidence once it is done.
+  const same = result && (result.head ?? "") === head && result.command === command ? result : null;
+  const mine = same && (same.status !== "done" || same.evidence === undefined || same.evidence === evidence) ? same : null;
   if (mine?.status === "done") {
-    // Consumed: a builder fix that changes the evidence but not the head must run again, not hit this result.
-    rmSync(join(folder, RESULT_FILE), { force: true });
+    // A result with no fingerprint (written before it was recorded) can't show the evidence is unchanged: used once, then dropped.
+    if (mine.evidence === undefined) rmSync(join(folder, RESULT_FILE), { force: true });
     return { problems: mine.ok ? [] : mine.problems?.length ? mine.problems : ["pack guard failed (no detail in logs/pack-guard.json)"] };
   }
   if (mine?.status === "running") {
@@ -131,9 +164,9 @@ export async function packGuardGate(
   }
   writeFrontmatter(stateFile, { pack_guard_key: key, pack_guard_spawns: String(spawns + 1) });
   rmSync(join(folder, RESULT_FILE), { force: true });
-  const job: GuardJob = { command, cwd: sliceRepoRoot(worktree, factoryDir(root)), real, sliceDir: folder, head, timeoutMs };
+  const job: GuardJob = { command, cwd: sliceRepoRoot(worktree, factoryDir(root)), real, sliceDir: folder, head, timeoutMs, evidence };
   const pid = ports.spawn(job, join(folder, "logs", "pack-guard.log"));
   // The script writes its own running record at start; this one covers the gap and never overwrites the script's.
-  if (!readResult(folder)) writeResult(folder, { head, command, started_at: new Date(now()).toISOString(), finished_at: null, pid, status: "running", ok: null, problems: [], tails: {} });
+  if (!readResult(folder)) writeResult(folder, { head, command, evidence, started_at: new Date(now()).toISOString(), finished_at: null, pid, status: "running", ok: null, problems: [], tails: {} });
   return { waiting: "pack guard running" };
 }

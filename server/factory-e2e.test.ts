@@ -162,6 +162,46 @@ test("the full suite starts once per PR head, posts pending, and reports the fai
   assert.deepEqual(fake.statuses.at(-1), { sha: "def67890aaaa", state: "success", description: "3 passed" });
 });
 
+test("evidence_check: a new head with the same tree keeps the finished result; a changed tree runs again", async () => {
+  const { root, dir, stateFile } = factory({ mission: `${MISSION}\nevidence_check: on` });
+  const fake = fakeE2e();
+  const trees: Record<string, string> = { aaa11111aaaa: "tree-one", bbb22222bbbb: "tree-one", ccc33333cccc: "tree-two" };
+  fake.e2e.tree = async (_cwd, sha) => trees[sha] ?? "";
+  const ports = { e2e: fake.e2e };
+
+  await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "aaa11111aaaa" });
+  assert.equal(fields(stateFile).e2e_tree, "tree-one");
+  fake.finish("Running 3 tests using 1 worker\n  3 passed (2.0m)\n", 0);
+  assert.equal((await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "aaa11111aaaa" })).state, "passed");
+
+  // Same tree, new head (a merge from main that changed nothing): no run, the result carries over and is posted on it.
+  const carried = await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "bbb22222bbbb" });
+  assert.equal(carried.state, "passed");
+  assert.equal(fake.runs.length, 1, "no rerun on the same tree");
+  assert.equal(fields(stateFile).e2e_sha, "bbb22222bbbb");
+  assert.deepEqual(fake.statuses.at(-1), { sha: "bbb22222bbbb", state: "success", description: "3 passed (same tree as aaa11111; not rerun)" });
+  assert.equal((await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "bbb22222bbbb" })).state, "passed");
+  assert.equal(fake.runs.length, 1);
+
+  // A different tree runs again.
+  const next = await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "ccc33333cccc" });
+  assert.equal(next.state, "running");
+  assert.equal(fake.runs.length, 2);
+  assert.equal(fields(stateFile).e2e_tree, "tree-two");
+});
+
+test("without evidence_check a new head runs the suite again even with the same tree", async () => {
+  const { root, dir } = factory();
+  const fake = fakeE2e();
+  fake.e2e.tree = async () => "tree-one";
+  const ports = { e2e: fake.e2e };
+  await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "aaa11111aaaa" });
+  fake.finish("Running 3 tests using 1 worker\n  3 passed (2.0m)\n", 0);
+  await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "aaa11111aaaa" });
+  assert.equal((await shipSuite(root, sliceOf(root, dir), ports, { number: "41", headSha: "bbb22222bbbb" })).state, "running");
+  assert.equal(fake.runs.length, 2);
+});
+
 test("tests already failing on main in the nightly run don't fail the story", async () => {
   const { root, dir } = factory();
   put(join(factoryDir(root), "missions", "m1", "e2e-nightly.json"), JSON.stringify({ date: "2026-12-03", state: "done", failing: [STICKY] }));

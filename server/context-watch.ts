@@ -14,7 +14,7 @@ import {
 import { meterPolicy, type ContextAction, type ContextConfig, type ContextStatus } from "../shared/context";
 import { toolOutputChars, type SplitInput, type TimelineItem } from "../shared/context-panel";
 import { exploration, toolSteps, type Explore, type ToolItem, type ToolStep } from "../shared/exploration";
-import { freshCompactor, keepList, nativeCompactor, type FreshPort } from "./compactor";
+import { freshCompactor, keepList, nativeCompactor, readStepState, type FreshPort } from "./compactor";
 import { excludeHarness } from "./harness-layout";
 import { recordTelemetry, type FactoryAgentRole, type TelemetryEvent, type TelemetryRow } from "./context-telemetry";
 import { factoryAgentLookup } from "./factory-agents";
@@ -120,6 +120,7 @@ function paseoFreshPort(paseo: () => PaseoApi | null, loop: LoopHandover): Fresh
     },
     loopPrompt: (labels) => loop.resumePrompt(labels),
     handOver: (labels, fromId, toId) => loop.handOver(labels, fromId, toId),
+    stepState: readStepState,
   };
 }
 

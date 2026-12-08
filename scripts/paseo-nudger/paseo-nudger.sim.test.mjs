@@ -336,6 +336,25 @@ test("supervisor: a retry the plugin refused goes straight to Den", () => {
   cleanup(w);
 });
 
+test("supervisor: a slice whose stuck hold was released is skipped: no stuck, unanswered or refused alert, and its record is dropped", () => {
+  const w = world({ supervisor: { ...grok, escalateMinutes: 30 } });
+  withGrok(w);
+  stuckSlice(w);
+  const first = run(w);
+  assert.match(first.out, /SIMULATED supervisor send.*"kind":"stuck"/, "held: the supervisor hears");
+  const stateFile = join(w.logDir, "supervisor-stuck.json");
+  const st = JSON.parse(readFileSync(stateFile, "utf8"));
+  for (const k of Object.keys(st)) st[k].sentAt = Date.now() - 31 * MIN;
+  writeFileSync(stateFile, JSON.stringify(st));
+  // The plugin released the hold (resolve: retry consumed): same stuck_at and reason, but no `hold: stuck`.
+  slice(w, "held", { kind: "ship", phase: "build", run: "on", stuck_reason: "stalls", stuck_at: "2026-12-03T10:00:00.000Z", escalated: "refused", resolved_by: "supervisor" }, 1);
+  const after = run(w);
+  assert.doesNotMatch(after.out, /"kind":"stuck(-unanswered|-refused)?"/, "a released slice gets no supervisor alert");
+  assert.deepEqual(JSON.parse(readFileSync(stateFile, "utf8")), {}, "its record is dropped");
+  note("stuck released", "hold: stuck removed after a retry", /"kind":"stuck/.test(after.out), false);
+  cleanup(w);
+});
+
 test("supervisor webhook: the Grok bot app gets stuck slices and alerts by webhook; no Paseo session is needed", () => {
   const w = world({ supervisor: { name: "Grok bot", id: "bot-app-1", webhook: "https://example.invalid/hook" } });
   stuckSlice(w);
