@@ -139,6 +139,8 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
         // A flow runs when its key (file base name) is selected, or has no twin among the map's e2e tests; with no `flows` it is a full run.
         const { selected = [], twinned = [] } = request.flows ?? {};
         flows = allFlows.filter((file) => !request.flows || selected.includes(keyOf(file)) || !twinned.includes(keyOf(file))).map((file) => `.maestro/${file}`);
+        // Every flow has an unselected web twin: nothing to run, and maestro would write no report.
+        if (!flows.length) return { results: [], durationMs: 0, coverage: [] };
       } else {
         // An explicit run names its tests: only the `.maestro/` entries are flows, the rest (Playwright specs) are not ours.
         const named = request.tests.map((entry) => entry.replace(/\\/g, "/").replace(/:\d+$/, ""));

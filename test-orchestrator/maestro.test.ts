@@ -171,6 +171,19 @@ test("an explicit run naming only a Playwright spec spawns no flows, and one nam
   assert.deepEqual(handed, [[".maestro/login.yaml"]]);
 });
 
+test("a selected run where every flow has an unselected web twin spawns nothing and returns no results", async () => {
+  // Arrange: the spawn seam counts calls.
+  let spawned = 0;
+  const adapter = maestroAdapter({ devices, spawn: async ({ platform }) => (spawned++, recorded(platform)) });
+
+  // Act: all three flows are twinned, none selected.
+  const outcome = await adapter.run({ ...request(["ios"]), flows: { selected: [], twinned: ["checkout", "login", "settings"] } });
+
+  // Assert
+  assert.equal(spawned, 0);
+  assert.deepEqual(outcome.results, []);
+});
+
 test("run starts maestro on the device with a junit report and the pinned controls as -e arguments, and reports each control as pinned or not", async () => {
   // Arrange: the process seam captures the args and writes a recording where --output points.
   const calls: string[][] = [];
