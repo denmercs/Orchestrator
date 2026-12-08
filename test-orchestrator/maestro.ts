@@ -132,12 +132,19 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
     },
     async run(request): Promise<RunOutcome> {
       const wanted = (request.platforms ?? platforms).filter((platform) => platforms.includes(platform));
-      // A flow runs when its key (file base name) is selected, or has no twin among the map's e2e tests.
-      const { selected = [], twinned = [] } = request.flows ?? {};
       const allFlows = flowFiles(request.root);
-      const flows = allFlows
-        .filter((file) => !request.flows || selected.includes(file.replace(flowPattern, "")) || !twinned.includes(file.replace(flowPattern, "")))
-        .map((file) => `.maestro/${file}`);
+      const keyOf = (file: string) => file.replace(flowPattern, "");
+      let flows: string[];
+      if (request.flows || !request.tests.length) {
+        // A flow runs when its key (file base name) is selected, or has no twin among the map's e2e tests; with no `flows` it is a full run.
+        const { selected = [], twinned = [] } = request.flows ?? {};
+        flows = allFlows.filter((file) => !request.flows || selected.includes(keyOf(file)) || !twinned.includes(keyOf(file))).map((file) => `.maestro/${file}`);
+      } else {
+        // An explicit run names its tests: only the `.maestro/` entries are flows, the rest (Playwright specs) are not ours.
+        const named = request.tests.map((entry) => entry.replace(/\\/g, "/").replace(/:\d+$/, ""));
+        flows = allFlows.map((file) => `.maestro/${file}`).filter((file) => named.includes(file));
+        if (!flows.length) return { results: [], durationMs: 0, coverage: [] };
+      }
       const results: TestResult[] = [];
       const notTested: { platform: Platform; reason: string }[] = [];
       const pins: { platform: Platform; pins: string[] }[] = [];

@@ -157,6 +157,20 @@ test("run hands spawn only the selected flows plus the flows with no twin, and e
   ]);
 });
 
+test("an explicit run naming only a Playwright spec spawns no flows, and one naming a flow runs just that flow", async () => {
+  // Arrange: the spawn seam notes the flows it is handed.
+  const handed: string[][] = [];
+  const adapter = maestroAdapter({ devices, spawn: async ({ platform, flows }) => (handed.push(flows), recorded(platform)) });
+
+  // Act: first a Playwright-only list, then a list naming one flow (with a line suffix).
+  const none = await adapter.run({ ...request(["ios"]), tests: ["e2e/cart.spec.ts:5"] });
+  await adapter.run({ ...request(["ios"]), tests: ["e2e/cart.spec.ts:5", ".maestro/login.yaml:1"] });
+
+  // Assert: nothing ran for the spec; only the named flow ran in the second call.
+  assert.deepEqual(none.results, []);
+  assert.deepEqual(handed, [[".maestro/login.yaml"]]);
+});
+
 test("run starts maestro on the device with a junit report and the pinned controls as -e arguments, and reports each control as pinned or not", async () => {
   // Arrange: the process seam captures the args and writes a recording where --output points.
   const calls: string[][] = [];
