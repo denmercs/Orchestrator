@@ -102,6 +102,18 @@ test("runCli(['test','--seed','42']) passes the seed to testChanges; a bad --see
   assert.equal(requests.length, 2);
 });
 
+test("runCli(['test','--platforms','ios,android']) passes the platforms to testChanges", async () => {
+  // Arrange
+  const requests: unknown[] = [];
+  const spy = { ...orchestrator(), testChanges: async (request?: unknown) => { requests.push(request); return orchestrator().testChanges(); } };
+
+  // Act
+  await run(["test", "--platforms", "ios,android"], spy);
+
+  // Assert
+  assert.deepEqual(requests, [{ platforms: ["ios", "android"] }]);
+});
+
 test("a well-formed but out-of-range --seed exits 2 with the config error and runs nothing", async () => {
   // Arrange: the real orchestrator, whose adapter would record a run.
   let ran = false;

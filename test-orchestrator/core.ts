@@ -240,8 +240,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       }
       const outcome = await adapter.run({ root, tests: adapterTests, env, controls, coverage: !explicit, ...(adapterPlatforms && { platforms: adapterPlatforms }) });
       for (const n of outcome.notTested ?? []) if (adapterPlatforms?.includes(n.platform)) adapterNotTested.push(n);
-      // Unit evidence is platform-independent: only an e2e result keeps its platform.
-      results.push(...outcome.results.map(({ platform, ...result }) => ({ ...result, ...(adapter.layer === "e2e" && platform && { platform }), layer: adapter.layer })));
+      results.push(...outcome.results.map((result) => ({ ...result, layer: adapter.layer })));
       if (outcome.coverage) coverage.push(...outcome.coverage.map((c) => ({ ...c, layer: adapter.layer })));
       else covered = false;
       // One adapter without a wall time makes the total unknown, so the reporter falls back to summing tests.

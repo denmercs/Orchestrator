@@ -53,22 +53,43 @@ test("a platform nothing declares prints NOT TESTED no runner, and an adapter fo
   assert.equal(summary.passed, 3);
 });
 
-test("the web adapter is not called for ios, and an adapter without platforms runs only when platforms is absent", async () => {
+test("the web adapter is not called when only ios is requested", async () => {
   // Arrange
   const web = fakeE2e(["web"]);
-  const plain = fakeE2e(undefined);
 
-  // Act: ios requested, then nothing requested.
-  await build(unit(), web.adapter, plain.adapter).testChanges({ platforms: ["ios"] });
-  const calledForIos = web.requests.length + plain.requests.length;
-  const summary = await build(unit(), web.adapter, plain.adapter).testChanges();
+  // Act
+  await build(unit(), web.adapter).testChanges({ platforms: ["ios"] });
 
-  // Assert: neither ran for ios; both ran with no request filter; no NOT TESTED line without platforms.
-  assert.equal(calledForIos, 0);
-  assert.equal(web.requests.length, 1);
-  assert.equal(plain.requests.length, 1);
+  // Assert
+  assert.equal(web.requests.length, 0);
+});
+
+test("an adapter without platforms is skipped for ios and runs when platforms is absent, with no NOT TESTED line", async () => {
+  // Arrange: fresh fakes per orchestrator.
+  const skipped = fakeE2e(undefined);
+  const ran = fakeE2e(undefined);
+
+  // Act
+  await build(unit(), skipped.adapter).testChanges({ platforms: ["ios"] });
+  const summary = await build(unit(), ran.adapter).testChanges();
+
+  // Assert
+  assert.equal(skipped.requests.length, 0);
+  assert.equal(ran.requests.length, 1);
   assert.deepEqual(summary.notTested, []);
   assert.ok(!summary.text.includes("NOT TESTED"));
+});
+
+test("NOT TESTED lines follow request order, one per platform, and the first reason wins", async () => {
+  // Arrange: two ios adapters with different reasons.
+  const first = fakeE2e(["ios"], [{ platform: "ios", reason: "no device" }]);
+  const second = fakeE2e(["ios"], [{ platform: "ios", reason: "no simulator" }]);
+
+  // Act
+  const summary = await build(unit(), first.adapter, second.adapter).testChanges({ platforms: ["android", "ios", "ios"] });
+
+  // Assert
+  assert.deepEqual(summary.text.split("\n").filter((l) => l.startsWith("NOT TESTED")), ["NOT TESTED android: no runner", "NOT TESTED ios: no device"]);
 });
 
 test("an adapter gets only the requested platforms it declares", async () => {
