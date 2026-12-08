@@ -261,6 +261,36 @@ test("NOT TESTED lines print after SKIPPED and before UNCOVERED, are scrubbed in
   assert.ok(!none.text.includes("NOT TESTED"));
 });
 
+test("NOT RUN lines print next to NOT TESTED, never count as passed or failed, and survive any budget", () => {
+  // Arrange: a platform that could not run and two spec files no unit runner lists (one name holds a secret).
+  const info = {
+    mapTotal: 9,
+    changedFunctions: 2,
+    notTested: [{ platform: "ios" as const, reason: "no device" }],
+    notRun: ["old.spec.js", "hunter2.test.js"],
+  };
+  const scrub = (text: string) => text.replaceAll("hunter2", "[secret]");
+
+  // Act
+  const plain = buildSummary(wide(), scrub, 1000, info);
+  const tiny = buildSummary(wide(), scrub, 1000, { ...info, tokenBudget: 1 });
+  const none = buildSummary(wide(), scrub, 1000, { ...info, notRun: [] });
+
+  // Assert: one line per file, right after NOT TESTED, with the file scrubbed.
+  const lines = plain.text.split("\n");
+  const at = lines.indexOf("NOT TESTED ios: no device");
+  assert.deepEqual(lines.slice(at + 1, at + 3), ["NOT RUN old.spec.js: no unit runner lists it", "NOT RUN [secret].test.js: no unit runner lists it"]);
+  assert.deepEqual(plain.notRun, ["old.spec.js", "[secret].test.js"]);
+  // Assert: a file that did not run adds nothing to the counts.
+  assert.equal(plain.total, none.total);
+  assert.equal(plain.passed, none.passed);
+  assert.equal(plain.failed, none.failed);
+  // Assert: a budget too small for anything keeps every NOT RUN line.
+  assert.equal(tiny.text.split("\n").filter((line) => line.startsWith("NOT RUN ")).length, 2);
+  // Assert: an empty list prints nothing.
+  assert.ok(!none.text.includes("NOT RUN"));
+});
+
 test("coverageText prints one line per function with its range, tests and layer, and UNCOVERED for a function no test runs", () => {
   // Act
   const text = coverageText("cart.js", [

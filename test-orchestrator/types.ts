@@ -54,6 +54,8 @@ export type Summary = {
   skipped: { id: string; functions: string[] }[];
   /** Requested platforms that could not run, with why (for example "no device"). */
   notTested: { platform: Platform; reason: string }[];
+  /** Selected unit spec files that no unit runner lists, so they ran nowhere. */
+  notRun: string[];
   flaky: FlakyTest[];
   baseline: Baseline;
   text: string;
@@ -97,6 +99,8 @@ export type TestResult = {
   status: "passed" | "failed" | "skipped";
   /** Set by the core from the adapter that ran the test. */
   layer?: Layer;
+  /** Set by the core: the name of the adapter that ran the test. */
+  runner?: string;
   /** Set by the adapter that ran the test (e2e adapters only). */
   platform?: Platform;
   durationMs: number;
@@ -152,7 +156,7 @@ export type GitPort = {
 };
 
 // One test's coverage: the named functions (`file#name`) it ran.
-export type TestCoverage = { id: string; file: string; line: number; functions: string[]; layer?: Layer };
+export type TestCoverage = { id: string; file: string; line: number; functions: string[]; layer?: Layer; runner?: string };
 
 /** A coverage dump line: runners may send `file:line` hits in `lines` for the adapter to fold into `functions`. */
 export type CoverageDumpLine = TestCoverage & { lines?: string[] };

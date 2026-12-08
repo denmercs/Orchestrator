@@ -5,7 +5,7 @@ import type { Layer, TestCoverage } from "./types.ts";
 export type FunctionEntry = { file: string; name: string; start: number; end: number };
 export type TestMap = {
   version: 1;
-  tests: Record<string, { line: number; functions: string[]; layer?: Layer }>;
+  tests: Record<string, { line: number; functions: string[]; layer?: Layer; runner?: string }>;
   functions: Record<string, FunctionEntry>;
 };
 export type LoadResult = { map: TestMap } | { reason: string };
@@ -26,7 +26,7 @@ export function dropSpecs(map: TestMap, files: Iterable<string>): TestMap {
 /** Replaces the entries of the tests in `coverage` and the ranges of files in `ranges`. */
 export function mergeMap(map: TestMap, coverage: TestCoverage[], ranges: FunctionEntry[]): TestMap {
   const tests = { ...map.tests };
-  for (const c of coverage) tests[c.id] = { line: c.line, functions: c.functions, ...(c.layer && { layer: c.layer }) };
+  for (const c of coverage) tests[c.id] = { line: c.line, functions: c.functions, ...(c.layer && { layer: c.layer }), ...(c.runner && { runner: c.runner }) };
   const touched = new Set(ranges.map((r) => r.file));
   const functions: TestMap["functions"] = {};
   for (const [key, f] of Object.entries(map.functions)) if (!touched.has(f.file)) functions[key] = f;
