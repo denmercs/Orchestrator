@@ -23,27 +23,35 @@ function mulberry32(seed) {
 }
 
 let restore;
+// The real Date found underneath our wrappers, and every frozen Date we installed. Any other Date (fake timers) is not ours.
+let baseDate;
+const frozenDates = new WeakSet();
+const owns = (date) => date === baseDate || frozenDates.has(date);
 
 // Applies the controls and returns `unpin`. Pinning again first restores the real globals, so wrappers never stack.
 function pin(controls) {
   restore?.();
-  const realDate = globalThis.Date;
+  baseDate ??= globalThis.Date;
+  const ownsDate = owns(globalThis.Date);
   const realRandom = Math.random;
   const realTz = process.env.TZ;
   const realIntl = {};
   const realMethods = methods.map(([target, name]) => target[name]);
-  const instant = realDate.parse(controls.clock);
+  const instant = baseDate.parse(controls.clock);
   const { locale } = controls;
 
   process.env.TZ = controls.timeZone;
   Math.random = mulberry32(controls.seed);
 
-  const FrozenDate = new Proxy(realDate, {
-    construct: (target, args, newTarget) => Reflect.construct(target, args.length === 0 ? [instant] : args, newTarget),
-    apply: () => new realDate(instant).toString(),
-    get: (target, key, receiver) => (key === "now" ? () => instant : Reflect.get(target, key, receiver)),
-  });
-  globalThis.Date = FrozenDate;
+  if (ownsDate) {
+    const FrozenDate = new Proxy(baseDate, {
+      construct: (target, args, newTarget) => Reflect.construct(target, args.length === 0 ? [instant] : args, newTarget),
+      apply: () => new baseDate(instant).toString(),
+      get: (target, key, receiver) => (key === "now" ? () => instant : Reflect.get(target, key, receiver)),
+    });
+    frozenDates.add(FrozenDate);
+    globalThis.Date = FrozenDate;
+  }
 
   const intl = Intl;
   for (const name of intlNames) {
@@ -77,7 +85,7 @@ function pin(controls) {
   const unpin = () => {
     if (restore !== unpin) return;
     restore = undefined;
-    globalThis.Date = realDate;
+    if (owns(globalThis.Date)) globalThis.Date = baseDate;
     Math.random = realRandom;
     if (realTz === undefined) delete process.env.TZ;
     else process.env.TZ = realTz;

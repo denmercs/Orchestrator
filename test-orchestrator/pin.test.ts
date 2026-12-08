@@ -112,3 +112,82 @@ test("unpin restores the real clock, random, zone and locale", () => {
   assert.equal(process.env.TZ, realZone);
   assert.ok(Math.abs(Date.now() - realDate.now()) < 5000);
 });
+
+test("a Date swapped in between two pins survives the second pin and its unpin, while random is re-seeded", () => {
+  const trueDate = Date;
+  const trueRandom = Math.random;
+  unpin = pin(resolveControls({ seed: 7 }));
+  const freshSequence = [Math.random(), Math.random(), Math.random()];
+
+  // Arrange: a stand-in Date, as fake timers install, whose clock differs from the pinned instant.
+  const standInInstant = Date.parse("2030-06-15T12:00:00.000Z");
+  const Base = Date;
+  class StandInDate extends Base {
+    static now() {
+      return standInInstant;
+    }
+  }
+  try {
+    globalThis.Date = StandInDate as unknown as DateConstructor;
+
+    // Act: pin again, then unpin.
+    const second = pin(resolveControls({ seed: 7 }));
+    unpin = second;
+    const during = { sameDate: Date === StandInDate, now: Date.now(), random: [Math.random(), Math.random(), Math.random()] };
+    second();
+    unpin = undefined;
+
+    // Assert: the stand-in stayed through the re-pin and the unpin, and random was re-seeded.
+    assert.equal(during.sameDate, true);
+    assert.equal(during.now, standInInstant);
+    assert.notEqual(during.now, Date.parse("2026-01-01T00:00:00.000Z"));
+    assert.deepEqual(during.random, freshSequence);
+    assert.equal(Date, StandInDate);
+    assert.equal(Math.random, trueRandom);
+  } finally {
+    // Cleanup: always put back the true Date, even when an assertion above failed, then drop any pin still held.
+    globalThis.Date = trueDate;
+    unpin?.();
+    unpin = undefined;
+    globalThis.Date = trueDate;
+  }
+});
+
+test("the pinned clock comes back once the earlier frozen Date is put back, and one unpin restores the real Date", () => {
+  const trueDate = Date;
+  unpin = pin(resolveControls());
+  const earlierFrozen = Date;
+
+  // Arrange: fake timers swap in a stand-in Date, and a re-pin leaves it alone.
+  const Base = Date;
+  class StandInDate extends Base {
+    static now() {
+      return Date.parse("2030-06-15T12:00:00.000Z");
+    }
+  }
+  try {
+    globalThis.Date = StandInDate as unknown as DateConstructor;
+    unpin = pin(resolveControls());
+
+    // Act: `useRealTimers` hands back the earlier frozen Date, then the next pin runs.
+    globalThis.Date = earlierFrozen;
+    unpin = pin(resolveControls());
+    const during = { iso: new Date().toISOString(), now: Date.now() };
+    const wrapped = Date !== trueDate;
+    unpin();
+    unpin = undefined;
+
+    // Assert: the clock reads the pinned instant again, and one unpin leaves no frozen wrapper behind.
+    assert.equal(during.iso, "2026-01-01T00:00:00.000Z");
+    assert.equal(during.now, Date.parse("2026-01-01T00:00:00.000Z"));
+    assert.equal(wrapped, true);
+    assert.equal(Date, trueDate);
+    assert.ok(Math.abs(Date.now() - trueDate.now()) < 5000);
+  } finally {
+    // Cleanup: always put back the true Date, even when an assertion above failed, then drop any pin still held.
+    globalThis.Date = trueDate;
+    unpin?.();
+    unpin = undefined;
+    globalThis.Date = trueDate;
+  }
+});

@@ -60,10 +60,18 @@ test("two default runs of the determinism app pass: clock, random, zone and loca
   const second = await createOrchestrator({ root: determinismRoot, dataDir: tempDir() }).testChanges();
 
   // Assert: every test passes both times, so the app read the same values each run.
-  assert.equal(first.total, 4);
-  assert.equal(second.total, 4);
+  assert.equal(first.total, 6);
+  assert.equal(second.total, 6);
   assert.deepEqual([first.failed, second.failed], [0, 0]);
   assert.match(first.text, /Pinned: seed 1 /);
+});
+
+test("fake-timers.spec.js passes: a spec's own fake clock is not overridden by the pin", { skip: skipDeterminism }, async () => {
+  // Act: the spec turns fake timers on at its top level and sets 2030-06-15.
+  const run = await vitestAdapter().run({ root: determinismRoot, tests: ["fake-timers.spec.js"], env: { ...process.env }, controls: defaultControls });
+
+  // Assert: both tests ran and passed, so the spec read 2030 and advanced its own clock.
+  assert.deepEqual(run.results.map((r) => r.status), ["passed", "passed"]);
 });
 
 test("a different seed fails only the random test", { skip: skipDeterminism }, async () => {
