@@ -753,10 +753,10 @@ test("across layers, a diff in a function both layers run sends each adapter its
   // Act: scope "all", so the e2e test runs even though the unit test on the same function fails (auto would skip it, see below).
   const summary = await second.run.testChanges({ scope: "all" });
 
-  // Assert: Vitest got only the unit file:line and Playwright only the e2e one, and the header counts both of the 9 mapped tests.
+  // Assert: Vitest got only the unit file:line and Playwright only the e2e one, and the header counts both of the 11 mapped tests.
   assert.deepEqual(second.vitestRequests.map((r) => r.tests), [["price.spec.js:5"]]);
   assert.deepEqual(second.playwrightRequests.map((r) => r.tests), [["e2e/shop.e2e.js:4"]]);
-  assert.ok(summary.text.split("\n")[0].startsWith("Ran 2/9 tests · 1 changed functions · "));
+  assert.ok(summary.text.split("\n")[0].startsWith("Ran 2/11 tests · 1 changed functions · "));
   assert.equal(summary.failed, 2);
   // Assert: one root cause anchored on the unit failure, linking the e2e failure with high confidence via formatPrice.
   const idOf = (file: string) => summary.failures.find((f) => f.file === file)?.id;
@@ -775,6 +775,24 @@ test("across layers, a diff in a function both layers run sends each adapter its
   assert.deepEqual(auto.vitestRequests.map((r) => r.tests), [["price.spec.js:5"]]);
   assert.equal(auto.playwrightRequests.length, 0);
   assert.deepEqual(autoSummary.skipped.map((t) => t.id), ["e2e/shop.e2e.js > " + (summary.failures.find((f) => f.file === "e2e/shop.e2e.js")?.name ?? "")]);
+});
+
+// stock.js: inStock is lines 3-5 of the shop fixture; only the app server and a unit spec run it.
+const inStockFn = async () => ["diff --git a/stock.js b/stock.js", "--- a/stock.js", "+++ b/stock.js", "@@ -4 +4 @@", ""].join(String.fromCharCode(10));
+
+test("a diff in server-only code selects the unit specs and the e2e test whose page request reached it", async () => {
+  // Arrange: build the map from both recordings, then change only inStock, which no browser code runs.
+  const dataDir = tempDir();
+  await shopOrchestrator({ dataDir }).run.testChanges();
+  const second = shopOrchestrator({ dataDir, diff: inStockFn });
+
+  // Act
+  const summary = await second.run.testChanges({ scope: "all" });
+
+  // Assert: both stock.spec.js tests and the e2e price test are selected, each adapter getting only its own.
+  assert.deepEqual(second.vitestRequests.map((r) => r.tests), [["stock.spec.js:5", "stock.spec.js:9"]]);
+  assert.deepEqual(second.playwrightRequests.map((r) => r.tests), [["e2e/shop.e2e.js:4"]]);
+  assert.ok(summary.text.split("\n")[0].startsWith("Ran 3/11 tests · 1 changed functions · "));
 });
 
 test("with no run on main in the history the text says the baseline is unknown and no FAIL line is tagged", async () => {

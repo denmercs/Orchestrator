@@ -47,11 +47,7 @@ export function functionsIn(file: string, text: string): FunctionRange[] {
 export function changedRanges(lines: number[], fns: FunctionRange[]): FunctionRange[] {
   const found = new Map<string, FunctionRange>();
   for (const l of lines) {
-    let best: FunctionRange | undefined;
-    for (const f of fns) {
-      if (l < f.start || l > f.end) continue;
-      if (!best || f.end - f.start < best.end - best.start) best = f;
-    }
+    const best = innermost(l, fns);
     if (best) found.set(best.name, best);
     else {
       const m = found.get(MODULE);
@@ -59,6 +55,16 @@ export function changedRanges(lines: number[], fns: FunctionRange[]): FunctionRa
     }
   }
   return [...found.values()];
+}
+
+/** The smallest function range holding the line, or undefined when no function does. */
+export function innermost(line: number, fns: FunctionRange[]): FunctionRange | undefined {
+  let best: FunctionRange | undefined;
+  for (const f of fns) {
+    if (line < f.start || line > f.end) continue;
+    if (!best || f.end - f.start < best.end - best.start) best = f;
+  }
+  return best;
 }
 
 /** Distinct innermost function names for the changed lines; lines outside any function give <module>. */

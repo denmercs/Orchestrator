@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
 import { shopRoot } from "./fixtures/replay.ts";
+import { resolveMappedLines } from "./mapped-coverage.ts";
 import { playwrightAdapter } from "./playwright.ts";
 import { parseCoverageDump } from "./vitest.ts";
 
@@ -37,7 +39,7 @@ test("the real Playwright run on the shop app fails the recorded test and passes
 
 test("real per-test browser coverage records the same function sets per test as the recording", { skip }, async () => {
   // Arrange
-  const recorded = parseCoverageDump(recording("shop-playwright-coverage.json"));
+  const recorded = parseCoverageDump(recording("shop-playwright-coverage.json")).map((entry) => resolveMappedLines(entry, shopRoot)); // the recording holds source-mapped `lines`
 
   // Act
   const live = await liveRun();
@@ -45,4 +47,32 @@ test("real per-test browser coverage records the same function sets per test as 
   // Assert: same test ids and same functions per id, so a broken shim or hook cannot pass.
   assert.ok(recorded.length > 0);
   assert.deepEqual(names(live.coverage ?? []), names(recorded));
+});
+
+test("a test that only uses the request fixture still records the server functions it reached", { skip }, async () => {
+  // Arrange: a copy of the shop app with one API-only spec (no page), sharing the installed node_modules.
+  const copy = mkdtempSync(join(tmpdir(), "shop-api-"));
+  try {
+    cpSync(shopRoot, copy, { recursive: true, filter: (from) => !/node_modules|test-results/.test(from) });
+    symlinkSync(join(shopRoot, "node_modules"), join(copy, "node_modules"), "junction");
+    writeFileSync(
+      join(copy, "e2e", "api.e2e.js"),
+      [
+        'import { expect, test } from "@playwright/test";',
+        'test("api stock", async ({ request }) => {',
+        '  expect((await request.get("/api/stock")).ok()).toBe(true);',
+        "});",
+        "",
+      ].join("\n"),
+    );
+
+    // Act
+    const live = await playwrightAdapter().run({ root: copy, tests: [], env: { ...process.env } as Record<string, string>, controls: defaultControls, coverage: true });
+
+    // Assert
+    const entry = live.coverage?.find((c) => c.id.endsWith("api stock"));
+    assert.deepEqual(entry?.functions, ["stock.js#inStock"]);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
 });
