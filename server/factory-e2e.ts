@@ -51,6 +51,8 @@ export type E2ePorts = {
   postStatus(cwd: string, sha: string, state: "pending" | "success" | "failure" | "error", context: string, description: string): Promise<void>;
   markReady(cwd: string, pr: string): Promise<void>;
   head(cwd: string): Promise<string>;
+  // The tree hash of a commit (`git rev-parse <sha>^{tree}`), or "" when git can't answer. Used only with `evidence_check: on`.
+  tree?(cwd: string, sha: string): Promise<string>;
 };
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
@@ -203,6 +205,21 @@ export const defaultE2ePorts: E2ePorts = {
     const { execFileSync } = await import("node:child_process");
     return execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   },
+  async tree(cwd, sha) {
+    const { execFileSync } = await import("node:child_process");
+    const read = () => execFileSync("git", ["rev-parse", `${sha}^{tree}`], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 }).trim();
+    try {
+      return read();
+    } catch {
+      // A head made on GitHub (a merge from the base branch) may not be in the worktree yet.
+    }
+    try {
+      execFileSync("git", ["fetch", "-q", "origin", sha], { cwd, stdio: "ignore", timeout: 60_000 });
+      return read();
+    } catch {
+      return "";
+    }
+  },
 };
 
 // One full run at a time per mission: the preview site and its post are shared.
@@ -303,9 +320,12 @@ export async function shipSuite(root: string, slice: FactorySlice, ports: Ports,
     }
     writeFrontmatter(stateFile, { e2e_reruns: String(reruns + 1), e2e_state: null });
   } else if (fields.e2e_sha) {
+    // With `evidence_check: on`, a new head with the same tree as the last finished run (a merge-only change) keeps its result.
+    const carried = await sameTreeResult(root, slice, e2e, config, pr, fields, worktree);
+    if (carried) return carried;
     // A new head: last head's result no longer applies.
     dropLock(root, slice.mission, `${slice.id}@${fields.e2e_sha}`);
-    writeFrontmatter(stateFile, { e2e_sha: null, e2e_state: null, e2e_reruns: null, e2e_summary: null, e2e_pid: null });
+    writeFrontmatter(stateFile, { e2e_sha: null, e2e_state: null, e2e_reruns: null, e2e_summary: null, e2e_pid: null, e2e_tree: null });
   }
 
   const busy = suiteRunning(root, slice.mission, e2e);
@@ -329,9 +349,42 @@ export async function shipSuite(root: string, slice: FactorySlice, ports: Ports,
     env: shipE2eEnv(fields, config, log),
   });
   takeLock(root, slice.mission, owner, pid, now);
-  writeFrontmatter(stateFile, { e2e_sha: pr.headSha, e2e_state: "running", e2e_pid: String(pid), e2e_started: now.toISOString(), e2e_log: logName });
+  const tree = sameTreeOn(root, slice.mission) ? await treeOf(e2e, worktree, pr.headSha) : "";
+  writeFrontmatter(stateFile, { e2e_sha: pr.headSha, e2e_state: "running", e2e_pid: String(pid), e2e_started: now.toISOString(), e2e_log: logName, ...(tree ? { e2e_tree: tree } : {}) });
   await e2e.postStatus(worktree, pr.headSha, "pending", config.context, "ship smoke+story e2e running locally").catch(() => undefined);
   return { state: "running", why: `the ship e2e gate started on ${short(pr.headSha)}` };
+}
+
+// `evidence_check: on` in mission.md (read here, not through factory-evidence, which imports this module).
+const sameTreeOn = (root: string, mission: string) => (frontmatter(readText(missionFile(root, mission))).evidence_check ?? "").trim() === "on";
+const treeOf = (e2e: E2ePorts, cwd: string, sha: string) => (e2e.tree ? e2e.tree(cwd, sha).catch(() => "") : Promise.resolve(""));
+
+// A finished run's result carried to a new PR head whose tree is the same (`git rev-parse <sha>^{tree}`): identical files,
+// so the suite would test the same thing. The result moves to the new head (state, report, commit status). Null when the
+// mission hasn't opted in, the last run didn't finish, or the trees differ.
+async function sameTreeResult(
+  root: string,
+  slice: FactorySlice,
+  e2e: E2ePorts,
+  config: E2eConfig,
+  pr: { number: string; headSha: string },
+  fields: Record<string, string>,
+  worktree: string,
+): Promise<ShipSuite | null> {
+  const state = fields.e2e_state;
+  const was = (fields.e2e_sha ?? "").trim();
+  const tree = (fields.e2e_tree ?? "").trim();
+  if (!sameTreeOn(root, slice.mission) || !tree || !was || (state !== "passed" && state !== "failed")) return null;
+  if ((await treeOf(e2e, worktree, pr.headSha)) !== tree) return null;
+  const dir = sliceDir(root, slice.mission, slice.id);
+  const report = readText(join(dir, "logs", `e2e-${short(was)}-failing.txt`));
+  mkdirSync(join(dir, "logs"), { recursive: true });
+  writeFileSync(join(dir, "logs", `e2e-${short(pr.headSha)}-failing.txt`), report, "utf8");
+  const summary = (fields.e2e_summary ?? "").replace(/ \(same tree as \w+; not rerun\)$/, "");
+  const why = `${summary} (same tree as ${short(was)}; not rerun)`.trim();
+  writeFrontmatter(join(dir, "state.md"), { e2e_sha: pr.headSha, e2e_summary: why, e2e_reruns: null, e2e_pid: null });
+  await e2e.postStatus(worktree, pr.headSha, state === "passed" ? "success" : "failure", config.context, why).catch(() => undefined);
+  return { state, why, report };
 }
 
 async function finishShipSuite(

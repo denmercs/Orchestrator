@@ -7,7 +7,7 @@
 //   1. PACK_EVIDENCE_DIR = the real evidence pack: must exit 0.
 //   2. PACK_EVIDENCE_DIR = a fresh empty temp directory: must exit non-zero.
 // It removes its temp directory, never touches the real evidence, and writes <sliceDir>/logs/pack-guard.json atomically:
-//   { head, command, started_at, finished_at, pid, status: "running" | "done", ok, problems, tails }
+//   { head, command, evidence?, started_at, finished_at, pid, status: "running" | "done", ok, problems, tails }
 // The tick reads that file. A program that dies leaves status "running" with a dead pid, which the tick treats as stale.
 //
 // No backticks or dollar-brace in the source below: it sits inside a template literal.
@@ -72,7 +72,7 @@ function writeResult(sliceDir, result) {
 
 // Mark running, run both passes, write the result. A throw is a result too, never a silent exit.
 async function runJob(job, run = runCommand) {
-  const base = { head: job.head || "", command: job.command, started_at: new Date().toISOString(), pid: process.pid };
+  const base = Object.assign({ head: job.head || "", command: job.command, started_at: new Date().toISOString(), pid: process.pid }, job.evidence ? { evidence: job.evidence } : {});
   writeResult(job.sliceDir, Object.assign({}, base, { status: "running", finished_at: null, ok: null, problems: [], tails: {} }));
   let outcome;
   try {
@@ -89,7 +89,9 @@ async function runJob(job, run = runCommand) {
 export const PACK_GUARD_RUNNER = `${PACK_GUARD_PROGRAM}
 runJob(JSON.parse(process.argv[1])).then(() => process.exit(0), (error) => { console.error(error); process.exit(1); });`;
 
-export type GuardJob = { command: string; cwd: string; real: string; sliceDir: string; head: string; timeoutMs: number };
+// `evidence`: a fingerprint of the real evidence directory's listing, echoed into the result so a reused result is known
+// to cover the same evidence.
+export type GuardJob = { command: string; cwd: string; real: string; sliceDir: string; head: string; timeoutMs: number; evidence?: string };
 export type GuardResult = { code: number; output: string; timedOut?: boolean };
 export type GuardRun = (command: string, cwd: string, timeoutMs: number, env: Record<string, string>) => Promise<GuardResult>;
 export type GuardOutcome = { ok: boolean; problems: string[]; tails: { with_evidence?: string; without_evidence?: string } };

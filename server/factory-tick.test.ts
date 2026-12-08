@@ -1150,6 +1150,46 @@ test("a QA verdict on the current head moves the slice to review", async () => {
   assert.deepEqual(await runFactoryTick(ctx.root, paseo), { kind: "advanced", slice: "s1", phase: "review" });
 });
 
+const evidenceOn = (root: string) => put(join(root, ".harness", "factory", "missions", "m1", "mission.md"), "---\nevidence_check: on\n---\nOutcome: one slice lands.\n");
+
+// A slice back in test with no QA seat and no verdict on the worktree, whose state records QA's test-done for `recorded`.
+function backInTest(recorded: (repo: ReturnType<typeof gitWorktree>) => string) {
+  const { ctx } = testSlice("implement-done", "");
+  writeProof(ctx.root, "All checks pass.\n");
+  const repo = gitWorktree(ctx.worktree);
+  writeFrontmatter(ctx.stateFile, { verdict: "test-done", qa_verdict_head: recorded(repo) });
+  return { ctx, repo };
+}
+
+test("evidence_check: same head, QA's test-done already recorded: no QA seat, the slice goes on to review", async () => {
+  const { ctx } = backInTest((git) => git.commit("build round 1"));
+  evidenceOn(ctx.root);
+  const head = field(ctx.stateFile, "qa_verdict_head");
+  const { paseo, created } = fakePaseo({ "i-1": { status: "idle" } });
+  assert.deepEqual(await runFactoryTick(ctx.root, paseo), { kind: "advanced", slice: "s1", phase: "review" });
+  assert.equal(created.length, 0, "no QA seat");
+  assert.equal(field(ctx.stateFile, "phase"), "review");
+  assert.equal(field(ctx.stateFile, "qa_verdict_head"), head);
+});
+
+test("evidence_check: head changed since QA's test-done: QA runs again", async () => {
+  const { ctx, repo } = backInTest((git) => git.commit("build round 1"));
+  evidenceOn(ctx.root);
+  repo.commit("a fix after QA passed");
+  const { paseo, created } = fakePaseo({ "i-1": { status: "idle" } });
+  assert.equal((await runFactoryTick(ctx.root, paseo)).kind, "restarted");
+  assert.equal(created.length, 1);
+  assert.equal(created[0].labels.seat, "qa");
+});
+
+test("without evidence_check, QA runs again even on the head it already passed", async () => {
+  const { ctx } = backInTest((git) => git.commit("build round 1"));
+  const { paseo, created } = fakePaseo({ "i-1": { status: "idle" } });
+  assert.equal((await runFactoryTick(ctx.root, paseo)).kind, "restarted");
+  assert.equal(created.length, 1);
+  assert.equal(created[0].labels.seat, "qa");
+});
+
 test("test-failed goes back to build as Implement round 2 with the failing checks in its prompt, never fix", async () => {
   const { ctx, story } = testSlice("test-failed\nwidget renders blank\nnpm test: 2 failing");
   const { paseo, created } = fakePaseo({ "q-1": { status: "idle" }, "i-1": { status: "idle" } });
@@ -1302,6 +1342,47 @@ test("a follow-up's shared verdict file written before its seat started is not t
   assert.equal(field(ctx.stateFile, "phase"), "test");
   assert.equal(created.length, 0);
   assert.match(sent[0], /\.harness\/factory-slices\/s1\/state\.md/);
+});
+
+test("evidence_check: a clean review records its head; same head with review-done recorded: no reviewer, on to ship", async () => {
+  const done = reviewSlice("review-done", { findings: CLEAN });
+  evidenceOn(done.ctx.root);
+  const head = gitWorktree(done.ctx.worktree).commit("round 1");
+  writeFrontmatter(done.ctx.stateFile, { seat_head: head });
+  assert.deepEqual(await runFactoryTick(done.ctx.root, fakePaseo({ "r-1": { status: "idle" } }).paseo), { kind: "advanced", slice: "s1", phase: "ship" });
+  assert.equal(field(done.ctx.stateFile, "review_done_head"), head);
+
+  // Back in review on that head (QA skipped on the same head): Review is not launched again.
+  const { ctx } = reviewSlice("test-done", { entering: true });
+  evidenceOn(ctx.root);
+  writeFrontmatter(ctx.stateFile, { review_done_head: gitWorktree(ctx.worktree).commit("round 1") });
+  const { paseo, created } = fakePaseo({ "i-1": { status: "idle" } });
+  assert.deepEqual(await runFactoryTick(ctx.root, paseo), { kind: "advanced", slice: "s1", phase: "ship" });
+  assert.equal(created.length, 0, "no reviewer seat");
+});
+
+test("evidence_check: head changed since the clean review: Review runs again", async () => {
+  const { ctx } = reviewSlice("test-done", { entering: true });
+  evidenceOn(ctx.root);
+  const repo = gitWorktree(ctx.worktree);
+  writeFrontmatter(ctx.stateFile, { review_done_head: repo.commit("round 1") });
+  repo.commit("a fix after the review");
+  const { paseo, created } = fakePaseo({ "i-1": { status: "idle" } });
+  assert.deepEqual(await runFactoryTick(ctx.root, paseo), { kind: "restarted", slice: "s1", agent: "new-1" });
+  assert.equal(created.length, 1);
+  assert.equal(created[0].labels.seat, "reviewer");
+});
+
+test("without evidence_check a clean review records no head and Review launches as before", async () => {
+  const done = reviewSlice("review-done", { findings: CLEAN });
+  writeFrontmatter(done.ctx.stateFile, { seat_head: gitWorktree(done.ctx.worktree).commit("round 1") });
+  await runFactoryTick(done.ctx.root, fakePaseo({ "r-1": { status: "idle" } }).paseo);
+  assert.equal(field(done.ctx.stateFile, "review_done_head"), undefined);
+  const { ctx } = reviewSlice("test-done", { entering: true });
+  writeFrontmatter(ctx.stateFile, { review_done_head: gitWorktree(ctx.worktree).commit("round 1") });
+  const { paseo, created } = fakePaseo({ "i-1": { status: "idle" } });
+  assert.equal((await runFactoryTick(ctx.root, paseo)).kind, "restarted");
+  assert.equal(created.length, 1);
 });
 
 test("a review of a head the branch has moved past runs Review again on the current head", async () => {

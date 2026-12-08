@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { freshCompactor, handoffAsk, keepList, nativeCompactor, type FreshPort, type FreshSession } from "./compactor";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { freshCompactor, handoffAsk, keepList, nativeCompactor, readStepState, stepStateLines, type FreshPort, type FreshSession } from "./compactor";
 
 test("keepList: a plain session keeps the base list", () => {
   assert.deepEqual(keepList({}), [".harness/state.md", "files changed this session", "failing tests and their output"]);
@@ -127,6 +130,45 @@ test("a factory slice's build agent restarts its step like a loop agent: step pr
     ["session", "loopPrompt", "create", "handOver", "archive"],
   );
   assert.deepEqual(calls[3], ["handOver", labels, "a1", "a2"]);
+});
+
+test("a factory step restarted by a compact is told its Status marker and head, and not to redo a step marked done", async () => {
+  const labels = { kind: "factory-seat", seat: "builder", "factory-slice": "s1", "factory-mission": "m1", "loop-step": "implement", "loop-round": "1" };
+  const { port, calls } = fakeFresh(session(labels), { loopPrompt: "Implement s1." });
+  const seen: string[] = [];
+  port.stepState = async (cwd) => {
+    seen.push(cwd);
+    return { marker: "implement-done", head: "abc1234567890def" };
+  };
+
+  await freshCompactor(port).compact("a1", keepList(labels));
+
+  assert.deepEqual(seen, ["/repo"]);
+  const created = calls[2][1] as { prompt: string };
+  assert.match(created.prompt, /^Implement s1\.\n\n/);
+  assert.match(created.prompt, /reads `implement-done`, at head `abc123456789`/);
+  assert.match(created.prompt, /Do not redo a step already marked done/);
+});
+
+test("a plain loop agent's restart prompt is unchanged by the step state", async () => {
+  const labels = { kind: "initiative-loop", "loop-step": "implement", "loop-story": "S3", "loop-round": "1" };
+  const { port, calls } = fakeFresh(session(labels), { loopPrompt: "Implement S3." });
+  port.stepState = async () => ({ marker: "implement-done", head: "abc" });
+  await freshCompactor(port).compact("a1", keepList(labels));
+  assert.equal((calls[2][1] as { prompt: string }).prompt, "Implement S3.");
+});
+
+test("readStepState reads the worktree's Status marker; an unreadable head is null", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "step-state-"));
+  try {
+    mkdirSync(join(dir, ".harness"), { recursive: true });
+    writeFileSync(join(dir, ".harness", "state.md"), "# S\n\n## Status\ntest-done\n");
+    const state = await readStepState(dir);
+    assert.equal(state.marker, "test-done");
+    assert.deepEqual(stepStateLines({ marker: null, head: null })[0], "Where this step stands: `## Status` in `.harness/state.md` reads `(none)`, at head `(unknown)`.");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a loop agent's fresh session keeps the step's profile config", async () => {

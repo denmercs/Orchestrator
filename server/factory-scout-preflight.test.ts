@@ -9,7 +9,7 @@ import { DEFAULT_PHASES } from "../shared/pipeline";
 import { readMarker } from "../shared/story-method";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
-import { type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
+import { evidenceFingerprint, type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { type GuardJob, loadPackGuardProgram, PACK_GUARD_RUNNER } from "./pack-guard-program";
@@ -820,6 +820,41 @@ test("pack guard tick: a result for an old head or another command is ignored an
   put(resultFile(other.f), JSON.stringify({ head: "h1", command: "some other command", status: "done", ok: true, problems: [] }));
   await runFactoryTick(other.f.root, paseo);
   assert.equal(g.spawned.length, 2);
+});
+
+test("pack guard tick: a done result is kept for its head, command and evidence; changed evidence or a new head runs again", async () => {
+  const { f, dir } = guardFactory();
+  const g = guardPorts();
+  const slice = { id: "s1", mission: f.mission, state: { worktree: f.worktree, jira: "" } } as unknown as FactorySlice;
+  const gate = (head = "h1") => packGuardGate(f.root, slice, "", head, g.ports, 1000);
+  assert.deepEqual(await gate(), { waiting: "pack guard running" });
+  assert.equal(g.spawned.length, 1);
+  const evidence = g.spawned[0]!.job.evidence;
+  assert.equal(evidence, evidenceFingerprint(dir));
+  assert.equal(readResultFile(f).evidence, evidence);
+  // The script finishes: same head, command and evidence read the kept result, with no new run.
+  put(resultFile(f), JSON.stringify({ head: "h1", command: "yarn vitest run guard.spec.ts", evidence, status: "done", ok: true, problems: [] }));
+  assert.deepEqual(await gate(), { problems: [] });
+  assert.deepEqual(await gate(), { problems: [] }, "read again, not consumed");
+  assert.equal(g.spawned.length, 1);
+  assert.ok(existsSync(resultFile(f)));
+  // A builder fix rewrites the evidence on the same head: it runs again.
+  put(join(dir, "settings-after.json"), JSON.stringify({ settings: { _cssId: "fixed-and-longer" } }));
+  assert.notEqual(evidenceFingerprint(dir), evidence);
+  assert.deepEqual(await gate(), { waiting: "pack guard running" });
+  assert.equal(g.spawned.length, 2);
+  // A new head runs again too.
+  put(resultFile(f), JSON.stringify({ head: "h1", command: "yarn vitest run guard.spec.ts", evidence: evidenceFingerprint(dir), status: "done", ok: true, problems: [] }));
+  assert.deepEqual(await gate("h2"), { waiting: "pack guard running" });
+  assert.equal(g.spawned.length, 3);
+});
+
+test("pack guard script: the evidence fingerprint is written into the result", async () => {
+  const program = loadPackGuardProgram(createRequire(import.meta.url));
+  const folder = mkdtempSync(join(tmpdir(), "guard-slice-"));
+  roots.push(folder);
+  await program.runJob({ command: "x", cwd: folder, real: folder, sliceDir: folder, head: "h1", timeoutMs: 1000, evidence: "fp1" }, async () => ({ code: 0, output: "" }));
+  assert.equal(JSON.parse(readFileSync(join(folder, "logs", "pack-guard.json"), "utf8")).evidence, "fp1");
 });
 
 test("pack guard tick: a dead pid or a stale start is respawned, then capped with a problem", async () => {

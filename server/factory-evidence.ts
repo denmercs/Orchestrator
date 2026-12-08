@@ -69,10 +69,16 @@ export const defaultEvidencePorts: EvidencePorts = {
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 const missionMeta = (root: string, mission: string) => frontmatter(readText(join(factoryDir(root), "missions", mission, "mission.md")));
 
+// Whether the mission opted in to `evidence_check: on`. Besides the build evidence above, it turns on the same-head skips:
+// a QA or review verdict already recorded for the current head is not run again, and a ship e2e result carries over to a
+// head with the same tree.
+export function evidenceCheckOn(root: string, mission: string): boolean {
+  return (missionMeta(root, mission).evidence_check ?? "").trim() === "on";
+}
+
 export function evidenceCommand(root: string, mission: string): string | null {
-  const meta = missionMeta(root, mission);
-  if ((meta.evidence_check ?? "").trim() !== "on") return null;
-  return (meta.evidence_cmd ?? "").trim() || null;
+  if (!evidenceCheckOn(root, mission)) return null;
+  return (missionMeta(root, mission).evidence_cmd ?? "").trim() || null;
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {

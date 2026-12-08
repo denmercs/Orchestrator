@@ -33,7 +33,7 @@ import { setupGate } from "./factory-preflight";
 import { defaultE2ePorts, e2eBusyFor, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
 import { buildGateProblems } from "./factory-build-gate";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
-import { buildEvidence, evidenceCommand, evidenceProofLine } from "./factory-evidence";
+import { buildEvidence, evidenceCheckOn, evidenceCommand, evidenceProofLine } from "./factory-evidence";
 import { infraRetry } from "./factory-infra";
 import { failsOnBaseGate, noteFailedRound, noteRespawn, openFindings, roundCapGate, shipProvenLines } from "./factory-stuck-cap";
 
@@ -397,6 +397,23 @@ export async function staleVerdictHead(root: string, slice: FactorySlice): Promi
 }
 
 const short = (sha: string) => sha.slice(0, 8);
+
+// Same-head skips (`evidence_check: on` only): QA's test-done recorded for the branch head now (`verdict` and
+// `qa_verdict_head` in the slice state, written when Test passed).
+export async function qaPassedThisHead(root: string, slice: FactorySlice): Promise<boolean> {
+  if (!evidenceCheckOn(root, slice.mission)) return false;
+  const fields = sliceFields(root, slice);
+  const recorded = (fields.qa_verdict_head ?? "").trim();
+  if ((fields.verdict ?? "").trim() !== TEST_DONE || !recorded) return false;
+  return recorded === (await worktreeHead(slice.state.worktree));
+}
+
+// A clean review recorded for the branch head now (`review_done_head`, written when a review passed).
+export async function reviewPassedThisHead(root: string, slice: FactorySlice): Promise<boolean> {
+  if (!evidenceCheckOn(root, slice.mission)) return false;
+  const recorded = (sliceFields(root, slice).review_done_head ?? "").trim();
+  return Boolean(recorded) && recorded === (await worktreeHead(slice.state.worktree));
+}
 
 // The QA seat's verdicts. Local to the factory: the loop never reads them, so `MARKERS` doesn't list them.
 export const TEST_DONE = "test-done";
@@ -827,8 +844,13 @@ export async function leaveTest(
   const verdict = sliceVerdictState(root, slice, [TEST_DONE, TEST_FAILED]);
   const harnessFile = verdict.file;
   const worktreeState = verdict.text;
-  const { marker } = verdict;
-  if (marker === TEST_DONE || marker === TEST_FAILED) {
+  let { marker } = verdict;
+  // With `evidence_check: on`, QA that would run again on a head it already passed is skipped: the slice goes on as if the
+  // QA seat had written test-done (pack checks included). The recorded verdict is cleared whenever a QA seat starts, so this
+  // only covers a slice that comes back to test with no new commit.
+  const reused = marker !== TEST_DONE && marker !== TEST_FAILED && (await qaPassedThisHead(root, slice));
+  if (reused) marker = TEST_DONE;
+  if (!reused && (marker === TEST_DONE || marker === TEST_FAILED)) {
     // A verdict on a head the branch has moved past says nothing about the current one: it is cleared and QA runs again on
     // the current head, as a new seat (no restart counted).
     const moved = await staleVerdictHead(root, slice);
@@ -911,8 +933,11 @@ export async function leaveReview(
   const meta = frontmatter(readText(state.story));
   const launch = launcher(root, slice, ports, ctx);
   const round = Number(meta.round) || 1;
+  // With `evidence_check: on`, a Review about to start again on a head that already passed review is skipped: the slice
+  // goes on as after that clean review.
+  const passed = async () => ((await reviewPassedThisHead(root, slice)) ? cleanReview(root, slice, ports) : null);
   // Test's QA seat cleared the agent: the story's step is still the builder's, so Review starts fresh.
-  if (meta.step !== "review") return launch("review", round);
+  if (meta.step !== "review") return (await passed()) ?? launch("review", round);
 
   const session = state.agent ? (await ports.agents.ref(state.agent).refresh())?.agent : undefined;
   if (session?.status === "running" || session?.status === "initializing") return null;
@@ -922,7 +947,7 @@ export async function leaveReview(
   if (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed) {
     const gone = await confirmDead(ports.agents, state.agent, session);
     const ended = gone || session?.status === "idle" || session?.attentionReason === "finished";
-    return ended ? launch("review", round, { attempt: state.attempt + 1 }) : null;
+    return ended ? ((await passed()) ?? launch("review", round, { attempt: state.attempt + 1 })) : null;
   }
   // A review of a head the branch has moved past is not a review of the current one: Review runs again on the current head.
   // Not a restart of a dead step, so no restart is counted.
@@ -953,6 +978,18 @@ export async function leaveReview(
     }
     return launch("implement", round + 1);
   }
+  // The head this clean review covers, so a Review that would start again on it is skipped (`evidence_check: on` only).
+  if (evidenceCheckOn(root, mission)) {
+    const head = await worktreeHead(state.worktree);
+    if (head) writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { review_done_head: head });
+  }
+  return cleanReview(root, slice, ports);
+}
+
+// What a clean review leads to: a scout waits on the manager (an REA scout closes audit-done, or goes back to Test when
+// commits landed after QA), a ship slice goes on to ship.
+async function cleanReview(root: string, slice: FactorySlice, ports: TickPaseo): Promise<TickResult> {
+  const { id, mission, state } = slice;
   if (slice.state.kind === "scout" || slice.state.kind === "scout-fix") {
     if (isReaScout(root, slice)) {
       // An REA scout's pack is proven by QA, not by Review: commits that landed after QA passed send it back to Test.
