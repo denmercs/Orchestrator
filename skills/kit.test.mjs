@@ -893,3 +893,22 @@ test("list-prs names the flag that is missing its value", () => {
     assert.match(r.stderr, /--repo needs a value/);
   });
 });
+
+test("list-prs fails loudly when a set GH_BIN cannot start, instead of using the real gh", () => {
+  // Arrange: GH_BIN points at a path that does not exist
+  const dir = mkdtempSync(join(tmpdir(), "stub-gh-missing-"));
+  try {
+    const script = join(REPO_ROOT, "skills", "review", "peer-review", "scripts", "list-prs.cjs");
+    // Act
+    const r = spawnSync(process.execPath, [script], {
+      encoding: "utf8",
+      timeout: 10000,
+      env: { ...process.env, GH_BIN: join(dir, "no-such-gh") },
+    });
+    // Assert: exit 1 with the spawn error, no fallback results
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /could not run gh/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
