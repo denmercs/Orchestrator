@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { controlsLine, defaultControls } from "./controls.ts";
 import { frameLine, frameworkFrame } from "./frames.ts";
 import type { Uncovered } from "./select.ts";
-import type { Baseline, Controls, CoveredFunction, FailureDetail, FailureSummary, FlakyTest, RootCause, Summary, TestResult } from "./types.ts";
+import type { Baseline, Controls, CoveredFunction, FailureDetail, FailureSummary, FlakyTest, Layer, RootCause, Summary, TestResult } from "./types.ts";
 
 // What the run knew beyond the results: the map size, the diff's reach, and a note on why it ran everything.
 export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; skipped?: Summary["skipped"]; note?: string };
@@ -221,7 +221,9 @@ export function detailText(message: string, stack: string[]): string {
   return [message, ...stack].join("\n");
 }
 
-/** The text of a flake check: `<testId> passed p/n (s shuffled)`, or the reason when unknown. */
-export function flakeText(testId: string, report: { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string }): string {
-  return report.status === "ok" ? `${testId} passed ${report.passed}/${report.runs} (${report.shuffled} shuffled)` : report.reason;
+/** The text of a flake check: `<testId> passed p/n (s shuffled)`, or the reason when unknown. An e2e test says it ran in file order only (Playwright has no seeded shuffle). */
+export function flakeText(testId: string, report: { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string }, layer: Layer = "unit"): string {
+  if (report.status !== "ok") return report.reason;
+  const how = layer === "e2e" ? "in file order only: Playwright has no seeded shuffle" : `${report.shuffled} shuffled`;
+  return `${testId} passed ${report.passed}/${report.runs} (${how})`;
 }

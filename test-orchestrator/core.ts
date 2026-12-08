@@ -101,6 +101,12 @@ export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), playwrig
 
 type TextlessFlake = { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string };
 
+/** The layer the map holds a spec file in; unit when the map doesn't know the file. */
+function layerOf(tests: TestMap["tests"] | undefined, file: string): Layer {
+  for (const [id, t] of Object.entries(tests ?? {})) if (id.split(" > ")[0] === file) return t.layer ?? "unit";
+  return "unit";
+}
+
 export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const { root, adapters = defaultAdapters(), env = process.env } = config;
   const dataDir = config.dataDir ?? join(root, ".test-orchestrator");
@@ -145,9 +151,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
 
     // Explicit tests override selection; otherwise a map selects by diff, and no usable map means a full run.
     // An explicit test goes to the layer the map holds its file in; a file the map doesn't know goes to the unit adapter.
-    const layerOfFile = new Map(Object.entries(map?.tests ?? {}).map(([id, t]) => [id.split(" > ")[0], t.layer]));
     let tests: Record<Layer, string[]> = { unit: [], e2e: [] };
-    for (const test of explicit ?? []) tests[layerOfFile.get(test.split(":")[0]) ?? "unit"].push(test);
+    for (const test of explicit ?? []) tests[layerOf(map?.tests, test.split(":")[0])].push(test);
     let info: RunInfo = {};
     let fullRun = !explicit;
     let skipRun = false;
@@ -285,8 +290,9 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     return summary;
   }
 
-  // Runs the test's file `runs` times: floor(runs / 2) shuffled (whole file, seeds 1..k), the rest in file order filtered to the test.
-  async function flakeCheck(id: string, runs: number): Promise<TextlessFlake & { testId: string }> {
+  // Runs the test's file `runs` times. A unit test: floor(runs / 2) shuffled (whole file, seeds 1..k), the rest in file order filtered to the test.
+  // An e2e test runs every time in file order (narrowed to `file:line` when the map holds it), with no shuffle: Playwright has no seeded one.
+  async function flakeCheck(id: string, runs: number): Promise<TextlessFlake & { testId: string; layer?: Layer }> {
     const scrub = scrubber(env);
     if (!Number.isInteger(runs) || runs < 1) return { status: "unknown", reason: "runs must be a whole number of at least 1", testId: id };
     // A failure id from the last run stands for its test.
@@ -296,17 +302,24 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     if (split < 1) return { status: "unknown", reason: `not a test id (file > name) or a failure id from the last run: ${scrub(id)}`, testId: id };
     const file = testId.slice(0, split);
     const pattern = `^${escapeRegExp(testId.slice(split + 3))}$`;
+    // The test goes to the adapter of its layer: the one the map holds its file in, unit when the map doesn't know it.
+    const loaded = await loadMap(dataDir);
+    const mapped = "map" in loaded ? loaded.map.tests : {};
+    const layer = layerOf(mapped, file);
     let adapter: RunnerAdapter | undefined;
     for (const candidate of adapters) {
-      if (await candidate.detect(root)) {
+      if (candidate.layer === layer && (await candidate.detect(root))) {
         adapter = candidate;
         break;
       }
     }
-    if (!adapter) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
+    if (!adapter) throw new OrchestratorConfigError(`no ${layer} test runner detected in ${root}`);
+    // Playwright has no seeded shuffle: an e2e check runs every time in file order, narrowed to the test's line when the map holds it.
+    const line = mapped[testId]?.line;
+    const e2eTests = layer === "e2e" ? [line === undefined ? file : `${file}:${line}`] : undefined;
     // The pinned defaults, so a check sees the same clock, time zone and locale as an ordinary run.
     const controls = resolveControls();
-    const shuffled = Math.floor(runs / 2);
+    const shuffled = e2eTests ? 0 : Math.floor(runs / 2);
     const records: HistoryRun[] = [];
     // Read once, so a tree edited mid-check cannot split the records over several code hashes.
     const commit = git.commit();
@@ -316,7 +329,9 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     let heldShuffled = 0;
     for (let i = 0; i < runs; i++) {
       const shuffleSeed = i - (runs - shuffled) + 1;
-      const request: RunRequest = { root, tests: [file], env, controls, ...(shuffleSeed >= 1 ? { shuffleSeed } : { testNamePattern: pattern }) };
+      const request: RunRequest = e2eTests
+        ? { root, tests: e2eTests, env, controls }
+        : { root, tests: [file], env, controls, ...(shuffleSeed >= 1 ? { shuffleSeed } : { testNamePattern: pattern }) };
       const { results } = await adapter.run(request);
       const target = results.find((r) => scrub(`${r.file} > ${r.name}`) === scrub(testId));
       if (!target) {
@@ -337,7 +352,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     }
     for (const record of records) history.appendRun(record);
     // Only runs that held the target count, so passed/runs is never undercounted.
-    return { status: "ok", passed, runs: held, shuffled: heldShuffled, testId };
+    return { status: "ok", passed, runs: held, shuffled: heldShuffled, testId, layer };
   }
   return {
     async testChanges(request = {}) {
@@ -359,9 +374,9 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     },
     async flakeCheck(id, runs = 10) {
       try {
-        const { testId, ...report } = await flakeCheck(id, runs);
+        const { testId, layer, ...report } = await flakeCheck(id, runs);
         const scrub = scrubber(env);
-        return { ...report, text: scrub(flakeText(testId, report)) };
+        return { ...report, text: scrub(flakeText(testId, report, layer)) };
       } catch (error) {
         throw new OrchestratorConfigError(scrubber(env)(error instanceof Error ? error.message : String(error)));
       }
