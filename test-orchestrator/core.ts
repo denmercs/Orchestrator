@@ -1,6 +1,7 @@
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveControls } from "./controls.ts";
+import { applyRuntimeErrors } from "./runtime-errors.ts";
 import { correlate, notClaimed, platformOnly, sharedFunctions, testIdOf } from "./correlate.ts";
 import { gitDiff, parseDiff } from "./diff.ts";
 import { changedRanges, functionsIn, MODULE } from "./functions.ts";
@@ -27,6 +28,7 @@ import type {
   HistoryResult,
   HistoryRun,
   Layer,
+  RuntimeWarning,
   Orchestrator,
   Platform,
   RunnerAdapter,
@@ -117,6 +119,8 @@ function layerOf(tests: TestMap["tests"] | undefined, file: string): Layer {
   return "unit";
 }
 
+const warningText = (w: RuntimeWarning) => [`${w.kind}  ${w.file}:${w.line} ${w.name} [${w.id}]`, ...w.entries.map((e) => `  ${e}`)].join("\n");
+
 export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
   const { root, adapters = defaultAdapters(), env = process.env } = config;
   const dataDir = config.dataDir ?? join(root, ".test-orchestrator");
@@ -139,6 +143,25 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     try {
       const parsed: unknown = JSON.parse(readFileSync(failuresFile, "utf8"));
       return Array.isArray(parsed) ? (parsed as FailureDetail[]) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  // Runtime warnings are saved the same way, beside the failures.
+  let lastWarnings: RuntimeWarning[] = [];
+  const warningsFile = join(dataDir, "last-warnings.json");
+  function saveWarnings(warnings: RuntimeWarning[]) {
+    try {
+      prepareDataDir(dataDir);
+      writeFileSync(warningsFile, JSON.stringify(warnings));
+    } catch {
+      // Best effort: explain still answers from memory.
+    }
+  }
+  function savedWarnings(): RuntimeWarning[] | undefined {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(warningsFile, "utf8"));
+      return Array.isArray(parsed) ? (parsed as RuntimeWarning[]) : undefined;
     } catch {
       return undefined;
     }
@@ -349,6 +372,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       await saveMap(dataDir, current);
     }
     const scrub = scrubber(env);
+    results.splice(0, results.length, ...applyRuntimeErrors(results, controls.runtimeErrors));
     lastFailures = buildDetails(results, scrub);
     hasRun = true;
     saveFailures(lastFailures);
@@ -402,6 +426,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       baseline: { base, commit: baselineRun ? mergeBase : null },
       baselineFailureIds,
     });
+    lastWarnings = summary.runtimeWarnings ?? [];
+    saveWarnings(lastWarnings);
     history.appendRun({
       at: new Date().toISOString(),
       kind: "changes",
@@ -494,6 +520,9 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       const { failures, saved } = knownFailures();
       const found = failures.find((failure) => failure.id === id);
       if (found) return found;
+      // A warning id: this process's run first, then the file another process saved.
+      const warning = (hasRun ? lastWarnings : (savedWarnings() ?? lastWarnings)).find((w) => w.id === id);
+      if (warning) return { ...warning, text: warningText(warning) };
       // The id is caller input, so it is scrubbed before it is echoed.
       const reason = hasRun || saved ? `no such failure: ${scrubber(env)(id)}` : "no run yet";
       return { status: "unknown", reason, text: reason };

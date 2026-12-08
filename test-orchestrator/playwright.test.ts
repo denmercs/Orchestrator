@@ -92,7 +92,7 @@ test("a replayed Playwright run parses into e2e results that line up with the co
   const pinned = outcome.results.find((result) => result.name === "shop pinned browser environment");
   assert.deepEqual([failed?.file, failed?.line, failed?.name], ["e2e/shop.e2e.js", 4, "shop shows the formatted price"]);
   assert.deepEqual([pinned?.status, pinned?.line], ["passed", 10]);
-  assert.equal(outcome.results.length, 2);
+  assert.equal(outcome.results.length, 3);
   // The message says what the assertion said: no frames, no terminal colour codes.
   assert.match(failed?.message ?? "", /toHaveText\(expected\) failed/);
   assert.doesNotMatch(failed?.message ?? "", /\n\s+at |\u001b/);
@@ -100,8 +100,9 @@ test("a replayed Playwright run parses into e2e results that line up with the co
   assert.ok(failed?.stack?.some((frame) => frame.includes("e2e/shop.e2e.js:7")));
   assert.ok(failed?.stack?.every((frame) => !frame.includes("node_modules")));
   // The coverage ids are file > name, so a map can join them.
+  // (the console-error spec ran no app code, so it has no coverage entry)
   assert.deepEqual(
-    outcome.results.map((result) => result.file + " > " + result.name).sort(),
+    outcome.results.filter((result) => result.name !== "shop logs a console error while passing").map((result) => result.file + " > " + result.name).sort(),
     outcome.coverage?.map((entry) => entry.id).sort(),
   );
 });
@@ -111,9 +112,9 @@ test("a replayed Playwright run tags every result as web, and the adapter declar
   const adapter = playwrightAdapter({ spawn: replayShop });
   const outcome = await adapter.run({ root: shopRoot, tests: [], env: {}, controls: defaultControls });
 
-  // Assert: both recorded tests (one failed, one passed) carry the platform, so it does not depend on status.
-  assert.equal(outcome.results.length, 2);
-  assert.deepEqual(outcome.results.map((result) => result.platform), ["web", "web"]);
+  // Assert: all recorded tests (one failed, two passed) carry the platform, so it does not depend on status.
+  assert.equal(outcome.results.length, 3);
+  assert.deepEqual(outcome.results.map((result) => result.platform), ["web", "web", "web"]);
   assert.deepEqual(adapter.platforms, ["web"]);
 });
 
@@ -181,7 +182,7 @@ test("the spawn runs Playwright through a wrapper config that pins the environme
   assert.ok(run.env.TEST_ORCHESTRATOR_COVERAGE_DUMP);
   assert.ok(run.env.TEST_ORCHESTRATOR_SHIM_MARKER);
   // The report and the coverage dump the process wrote come back parsed, and the wrapper is gone.
-  assert.equal(outcome.results.length, 2);
+  assert.equal(outcome.results.length, 3);
   assert.equal(outcome.coverage?.length, 2);
   assert.deepEqual(wrappersIn(root), []);
   rmSync(root, { recursive: true, force: true });
@@ -333,6 +334,56 @@ test("host blocking also closes WebSockets to outside hosts when routeWebSocket 
   // Assert
   assert.equal(socketHandler?.(socket("ws://localhost:4173/")), "connected");
   assert.equal(socketHandler?.(socket("wss://example.com/")), "closed");
+});
+
+test("annotate attaches the entries as a testorch-runtime annotation, and nothing when there are none", async () => {
+  // Arrange: the shim cannot be imported here (@playwright/test belongs to the repo under test), so its annotate helper stands in.
+  const { annotate } = await import("./playwright-runtime.mjs");
+  const quiet = { annotations: [] as { type: string; description?: string }[] };
+  const noisy = { annotations: [] as { type: string; description?: string }[] };
+
+  // Act: one test recorded an error, another recorded nothing.
+  annotate(quiet, []);
+  annotate(noisy, [{ kind: "CONSOLE", text: "boom" }]);
+
+  // Assert: the entries ride along as JSON; a test with none gets no annotation.
+  assert.deepEqual(quiet.annotations, []);
+  assert.deepEqual(noisy.annotations, [{ type: "testorch-runtime", description: JSON.stringify([{ kind: "CONSOLE", text: "boom" }]) }]);
+});
+
+test("a report whose test carries a testorch-runtime annotation yields TestResult.runtime; a malformed annotation is ignored", async () => {
+  // Arrange: one report with a test per annotation shape (valid, mixed entries, bad JSON, non-array, none).
+  const annotated = (title: string, description?: string) => ({
+    title,
+    file: "e2e/a.e2e.js",
+    line: 1,
+    tests: [{ results: [{ status: "passed", duration: 1 }], annotations: description === undefined ? [] : [{ type: "testorch-runtime", description }] }],
+  });
+  const report = JSON.stringify({
+    config: { rootDir: shopRoot },
+    suites: [{
+      title: "e2e/a.e2e.js",
+      file: "e2e/a.e2e.js",
+      specs: [
+        annotated("valid", JSON.stringify([{ kind: "CONSOLE", text: "boom" }, { kind: "NETWORK", text: "GET /api 500" }])),
+        annotated("mixed", JSON.stringify([{ kind: "CONSOLE", text: "ok" }, { kind: "OTHER", text: "x" }, { kind: "NETWORK" }, null, 7])),
+        annotated("bad json", "{not json"),
+        annotated("not an array", JSON.stringify({ kind: "CONSOLE", text: "boom" })),
+        annotated("empty", "[]"),
+        annotated("none"),
+      ],
+    }],
+  });
+
+  // Act
+  const outcome = await playwrightAdapter({ spawn: async () => ({ report }) }).run({ root: shopRoot, tests: [], env: {}, controls: defaultControls });
+  const byName = Object.fromEntries(outcome.results.map((result) => [result.name, result]));
+
+  // Assert: valid entries are copied; junk entries are dropped; unusable annotations leave no `runtime` key at all.
+  assert.deepEqual(byName["valid"].runtime, [{ kind: "CONSOLE", text: "boom" }, { kind: "NETWORK", text: "GET /api 500" }]);
+  assert.deepEqual(byName["mixed"].runtime, [{ kind: "CONSOLE", text: "ok" }]);
+  for (const name of ["bad json", "not an array", "empty", "none"]) assert.equal("runtime" in byName[name], false, name);
+  assert.equal(outcome.results.length, 6);
 });
 
 test("a coverage run whose shim never loaded fails loudly, and a run where it loaded returns coverage", async () => {

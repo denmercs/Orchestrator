@@ -1588,3 +1588,61 @@ test("flakeCheck of an e2e test the map does not hold runs the whole file and re
   assert.equal(report.status, "unknown");
   assert.match(report.text, /no such test in e2e\/shop\.e2e\.js: no such test/);
 });
+
+test("explain expands a warning id from this process and from another process's saved file", async () => {
+  // Arrange: a passing test that logged two console errors; one orchestrator runs, a second on the same folder never does (another process).
+  const dataDir = tempDataDir();
+  const logged: TestResult = { ...resultOf("cart logs errors", "passed"), runtime: [{ kind: "CONSOLE", text: "boom one" }, { kind: "CONSOLE", text: `boom two ${secret}` }] };
+  const first = createOrchestrator({ root, adapters: [scripted(() => [logged]).adapter], env, dataDir, git: fakeGit() });
+  const summary = await first.testChanges();
+  const warning = summary.runtimeWarnings?.[0];
+  assert.ok(warning, "the run reports the warning");
+  assert.equal(summary.failed, 0, "a warning is never a failure");
+
+  // Act
+  const here = await first.explain(warning.id);
+  const there = await createOrchestrator({ root, adapters: [], env, dataDir, git: fakeGit() }).explain(warning.id);
+
+  // Assert: both processes get the full entry list, scrubbed, with the id and where it happened.
+  for (const detail of [here, there]) {
+    assert.ok("entries" in detail, "a warning detail, not unknown");
+    assert.deepEqual(detail.entries.map((e) => e.split(" ").slice(0, 2).join(" ")), ["boom one", "boom two"]);
+    assert.ok(detail.text.includes("boom one") && detail.text.includes("boom two") && detail.text.includes(warning.id));
+    assert.ok(!JSON.stringify(detail).includes(secret), "scrubbed");
+  }
+
+  // Act: a later run with no warnings overwrites the saved file.
+  const clean = createOrchestrator({ root, adapters: [scripted(() => [resultOf("cart ok", "passed")]).adapter], env, dataDir, git: fakeGit() });
+  await clean.testChanges();
+
+  // Assert: the old warning id is unknown, in memory and from the file.
+  assert.ok("status" in (await clean.explain(warning.id)));
+  assert.ok("status" in (await createOrchestrator({ root, adapters: [], env, dataDir, git: fakeGit() }).explain(warning.id)));
+});
+
+test("the console-error spec shows one CONSOLE line by default and is a FAIL with its own id under runtimeErrors fail", async () => {
+  // Arrange: the shop replay holds a passing e2e spec that logged a console error; the S3 pinned test blocks a host and must stay clean.
+  const shopName = "shop logs a console error while passing";
+
+  // Act: the default (warn), then the same replay under fail.
+  const warned = await shopOrchestrator({ dataDir: tempDir() }).run.testChanges();
+  const failed = await shopOrchestrator({ dataDir: tempDir() }).run.testChanges({ controls: { runtimeErrors: "fail" } });
+
+  // Assert (warn): exactly one CONSOLE line for the new spec, no failure for it, and none for the pinned test.
+  assert.equal(warned.runtimeWarnings?.length, 1);
+  assert.equal(warned.runtimeWarnings?.[0]?.kind, "CONSOLE");
+  assert.equal(warned.runtimeWarnings?.[0]?.name, shopName);
+  assert.equal(warned.text.split("\n").filter((l) => l.startsWith("CONSOLE ")).length, 1);
+  assert.match(warned.text, /CONSOLE {2}e2e\/shop\.e2e\.js:31 shop logs a console error while passing \[w[0-9a-f]{8}\] 1 error: shop banner failed to load/);
+  assert.ok(!warned.failures.some((f) => f.name === shopName), "a warning is not a failure");
+  assert.ok(!warned.runtimeWarnings?.some((w) => w.name === "shop pinned browser environment"));
+
+  // Assert (fail): the spec is a FAIL with its own id, distinct from the recorded failure, and carries the CONSOLE message.
+  const own = failed.failures.find((f) => f.name === shopName);
+  assert.ok(own, "the console error fails the test");
+  assert.match(own.id, /^f[0-9a-f]{8}$/);
+  assert.equal(failed.failures.filter((f) => f.id === own.id).length, 1);
+  assert.equal(failed.failures.length, warned.failures.length + 1);
+  assert.match(failed.text, /FAIL {2}e2e\/shop\.e2e\.js:31 shop logs a console error while passing \[f[0-9a-f]{8}\]/);
+  assert.equal(failed.runtimeWarnings?.find((w) => w.name === shopName)?.failure, own.id, "the warning names the failure it explains");
+});

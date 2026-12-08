@@ -35,6 +35,9 @@ test("the real Playwright run on the shop app fails the recorded test and passes
   assert.ok(failing(live).length > 0);
   assert.deepEqual(failing(live), failing(recorded));
   assert.equal(live.results.find((t) => t.name === "shop pinned browser environment")?.status, "passed");
+  // The console error is recorded for its spec, and the blocked-host abort in the pinned test leaves no entries.
+  assert.deepEqual(live.results.find((t) => t.name === "shop logs a console error while passing")?.runtime, [{ kind: "CONSOLE", text: "shop banner failed to load" }]);
+  assert.equal(live.results.find((t) => t.name === "shop pinned browser environment")?.runtime, undefined);
 });
 
 test("real per-test browser coverage records the same function sets per test as the recording", { skip }, async () => {

@@ -9,19 +9,34 @@ import { quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import { resolveMappedLines } from "./mapped-coverage.ts";
 import { parseCoverageDump } from "./vitest.ts";
-import type { Controls, CoverageDumpLine, RunOutcome, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
+import type { Controls, CoverageDumpLine, RunOutcome, RunRequest, RunnerAdapter, RuntimeEntry, TestResult } from "./types.ts";
 
 // `coverage` is set when the request asked for it.
 export type PlaywrightSpawn = (request: RunRequest) => Promise<{ report: string; coverage?: CoverageDumpLine[] }>;
 
 type PlaywrightResult = { status: string; duration?: number; error?: { message?: string; stack?: string } };
-type Spec = { title: string; file: string; line: number; tests: { results: PlaywrightResult[]; status?: string }[] };
+type Spec = { title: string; file: string; line: number; tests: { results: PlaywrightResult[]; status?: string; annotations?: { type: string; description?: string }[] }[] };
 type Suite = { title: string; file?: string; specs?: Spec[]; suites?: Suite[] };
 type PlaywrightReport = { config: { rootDir: string }; suites: Suite[]; errors?: { message?: string }[]; stats?: { duration?: number } };
 
 const posix = (path: string) => path.replaceAll("\\", "/");
 // Terminal colour codes Playwright puts in its messages.
 const ansi = /\u001b\[[0-9;]*m/g;
+
+// The entries the shim attached as a `testorch-runtime` annotation; anything unusable is dropped.
+function runtimeOf(annotations: { type: string; description?: string }[] | undefined): RuntimeEntry[] {
+  const annotation = annotations?.find((a) => a.type === "testorch-runtime");
+  if (!annotation?.description) return [];
+  try {
+    const parsed: unknown = JSON.parse(annotation.description);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((entry): RuntimeEntry[] =>
+      entry && (entry.kind === "CONSOLE" || entry.kind === "NETWORK") && typeof entry.text === "string" ? [{ kind: entry.kind, text: entry.text }] : [],
+    );
+  } catch {
+    return [];
+  }
+}
 
 // Every spec with the describe titles above it; the top suite is the file and is not part of the name.
 function specsOf(suite: Suite, titles: string[]): { spec: Spec; titles: string[] }[] {
@@ -148,6 +163,7 @@ function parse(reportText: string, root: string, coverage?: CoverageDumpLine[]):
         const lines = raw?.split("\n");
         const cut = lines?.findIndex((line) => frameLine.test(line)) ?? -1;
         const stack = (last?.error?.stack ?? "").replace(ansi, "").split("\n").filter((line) => frameLine.test(line)).map((line) => posix(line.trim()));
+        const runtime = runtimeOf(test.annotations);
         return {
           file: posix(relative(root, join(report.config.rootDir, spec.file))),
           line: spec.line,
@@ -157,6 +173,7 @@ function parse(reportText: string, root: string, coverage?: CoverageDumpLine[]):
           durationMs: last?.duration ?? 0,
           message: lines && (cut < 0 ? raw : lines.slice(0, Math.max(cut, 1)).join("\n")),
           stack: stack.filter((frame) => !frameworkFrame.test(frame)),
+          ...(runtime.length ? { runtime } : {}),
         };
       }),
     ),

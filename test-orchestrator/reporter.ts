@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { controlsLine, defaultControls } from "./controls.ts";
 import { frameLine, frameworkFrame } from "./frames.ts";
 import type { Uncovered } from "./select.ts";
-import type { Baseline, Controls, CoveredFunction, FailureDetail, FailureSummary, FlakyTest, Layer, RootCause, Summary, TestResult } from "./types.ts";
+import type { Baseline, Controls, CoveredFunction, FailureDetail, FailureSummary, FlakyTest, Layer, RootCause, RuntimeWarning, Summary, TestResult } from "./types.ts";
 
 // What the run knew beyond the results: the map size, the diff's reach, and a note on why it ran everything.
 export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; platformOnly?: Summary["platformOnly"]; notClaimed?: Summary["notClaimed"]; skipped?: Summary["skipped"]; notTested?: Summary["notTested"]; devicePins?: Summary["devicePins"]; notRun?: Summary["notRun"]; note?: string };
@@ -64,6 +64,31 @@ export function buildDetails(results: TestResult[], scrub: (text: string) => str
   return scrubStrings(details, scrub);
 }
 
+// "w" + 8 hex chars over file, name, kind and the scrubbed first entry; a repeat within one run gets -2, -3.
+// A warning on a failing test also names that test's failure id.
+function warningsOf(results: TestResult[], failures: { result: TestResult; summary: FailureSummary }[], scrub: (text: string) => string): RuntimeWarning[] {
+  const seen = new Map<string, number>();
+  const failureOfResult = new Map(failures.map(({ result, summary }) => [result, summary.id]));
+  return results.flatMap((result) =>
+    (["CONSOLE", "NETWORK"] as const).flatMap((kind) => {
+      const entries = (result.runtime ?? []).filter((e) => e.kind === kind).map((e) => scrub(stripAnsi(e.text)));
+      if (!entries.length) return [];
+      const hash = createHash("sha256").update([result.file, result.name, kind, entries[0]].join("\n")).digest("hex").slice(0, 8);
+      const base = `w${hash}`;
+      const count = (seen.get(base) ?? 0) + 1;
+      seen.set(base, count);
+      const failure = failureOfResult.get(result);
+      return [{ id: count > 1 ? `${base}-${count}` : base, kind, file: result.file, line: result.line, name: result.name, entries, ...(failure ? { failure } : {}) }];
+    }),
+  );
+}
+
+const warningLine = (w: RuntimeWarning, valueCap: number) => {
+  const n = w.entries.length;
+  const what = w.kind === "CONSOLE" ? (n === 1 ? "1 error" : `${n} errors`) : n === 1 ? "1 request" : `${n} requests`;
+  return `${w.kind}  ${w.file}:${w.line} ${w.name} [${w.id}] ${what}: ${clip(w.entries[0].split("\n")[0], valueCap)}`;
+};
+
 const tokensOf = (text: string) => Math.ceil(text.length / 4);
 // Cuts by code point, so a cap never splits a surrogate pair (an emoji) in half.
 const clip = (value: string, cap: number) => {
@@ -72,11 +97,11 @@ const clip = (value: string, cap: number) => {
 };
 
 // Shortening steps in the order they apply: first low-confidence links lose their file, line and name (the id stays),
-// then the FLAKY lines collapse to one `Flaky: N (ignored)` line. Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays.
-// No step drops a block, and none drops the header, the Pinned line, the Baseline line, the no-map note, a NOT TESTED or NOT RUN line or an UNCOVERED line.
+// then (collapseNoise) the FLAKY lines collapse to one `Flaky: N (ignored)` line and the CONSOLE/NETWORK warning lines to one `Runtime: N CONSOLE, M NETWORK (warnings)` line. Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays.
+// No step drops a block, and none drops the header, the Runtime line, the Pinned line, the Baseline line, the no-map note, a NOT TESTED or NOT RUN line or an UNCOVERED line.
 const valueCaps = [80, 40, 20, 10];
 
-type TextOptions = { valueCap?: number; failLinesOnly?: boolean; shortLowLinks?: boolean; collapseFlaky?: boolean };
+type TextOptions = { valueCap?: number; failLinesOnly?: boolean; shortLowLinks?: boolean; collapseNoise?: boolean };
 type TextInput = {
   total: number;
   durationMs: number;
@@ -88,6 +113,7 @@ type TextInput = {
   /** True when any result ran in the e2e layer, so the Pinned line adds the e2e values. */
   e2e: boolean;
   flaky: FlakyTest[];
+  warnings: RuntimeWarning[];
   baseline: Baseline;
   info: Required<Omit<RunInfo, "note">> & { note?: string };
 };
@@ -97,8 +123,8 @@ function baselineLine({ base, commit }: Baseline): string {
 }
 
 function textOf(
-  { total, durationMs, failures, rootCauses, platformOnly, notClaimed, controls, e2e, flaky, baseline, info }: TextInput,
-  { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false, collapseFlaky = false }: TextOptions = {},
+  { total, durationMs, failures, rootCauses, platformOnly, notClaimed, controls, e2e, flaky, warnings, baseline, info }: TextInput,
+  { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false, collapseNoise = false }: TextOptions = {},
 ): string {
   const header = `Ran ${total}/${info.mapTotal} tests · ${info.changedFunctions} changed functions · ${(durationMs / 1000).toFixed(2)}s`;
   const byId = new Map(failures.map((f) => [f.id, f]));
@@ -106,9 +132,12 @@ function textOf(
   const platformOnlyOf = new Map(platformOnly.map((p) => [p.failure, p]));
   const notClaimedOf = new Map(notClaimed.map((n) => [n.failure, n]));
   const explained = new Set(rootCauses.flatMap((c) => c.links.map((l) => l.failure)));
+  // Warning lines go under their test's FAIL block when it prints one; the rest get their own block after the failure blocks.
+  const placed = new Set(failures.filter((f) => !explained.has(f.id)).map((f) => f.id));
+  const warningsUnder = (id: string) => (collapseNoise ? [] : warnings.filter((w) => w.failure === id).map((w) => `      ${warningLine(w, valueCap)}`));
   const failBlock = (f: FailureSummary) => {
     const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]${f.baseline ? ` [${f.baseline}]` : ""}`;
-    return failLinesOnly ? head : `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}`;
+    return [failLinesOnly ? head : `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}`, ...warningsUnder(f.id)].join("\n");
   };
   // A linked failure prints only as an explains line under its root cause, which sits at the unit failure's position.
   const blocks = failures.filter((f) => !explained.has(f.id)).map((f) => {
@@ -130,20 +159,24 @@ function textOf(
     const allOld = [f.id, ...cause.links.map((l) => l.failure)].every((id) => byId.get(id)?.baseline === "pre-existing");
     return [`ROOT CAUSE  ${title}${allOld ? " [pre-existing]" : ""}`, failBlock(f), ...explains].join("\n");
   });
+  const loose = warnings.filter((w) => !w.failure || !placed.has(w.failure));
+  const runtimeLines = collapseNoise
+    ? warnings.length ? [`Runtime: ${warnings.filter((w) => w.kind === "CONSOLE").length} CONSOLE, ${warnings.filter((w) => w.kind === "NETWORK").length} NETWORK (warnings)`] : []
+    : loose.map((w) => warningLine(w, valueCap));
   const uncovered = info.uncovered.map((u) => `UNCOVERED ${u.file}:${u.start}-${u.end} ${u.name} (no test executes this)`);
-  const flakyLines = collapseFlaky ? (flaky.length ? [`Flaky: ${flaky.length} (ignored)`] : []) : flaky.map((f) => `FLAKY ${f.testId} ${f.passed}/${f.runs} (ignored)`);
+  const flakyLines = collapseNoise ? (flaky.length ? [`Flaky: ${flaky.length} (ignored)`] : []) : flaky.map((f) => `FLAKY ${f.testId} ${f.passed}/${f.runs} (ignored)`);
   const notTested = info.notTested.map((n) => `NOT TESTED ${n.platform}: ${n.reason}`);
   const devicePins = (info.devicePins ?? []).map((d) => `Pinned on ${d.platform}: ${d.pins.join(" · ")}`);
   const notRun = info.notRun.map((file) => `NOT RUN ${file}: no unit runner lists it`);
   const skipped = info.skipped.length ? [`SKIPPED ${info.skipped.length} e2e (depend on failing code)`] : [];
-  return [header, controlsLine(controls, e2e), ...devicePins, ...(info.note ? [info.note] : []), baselineLine(baseline), ...blocks, ...skipped, ...notTested, ...notRun, ...uncovered, ...flakyLines, `Failed: ${failures.length}`].join("\n");
+  return [header, controlsLine(controls, e2e), ...devicePins, ...(info.note ? [info.note] : []), baselineLine(baseline), ...blocks, ...runtimeLines, ...skipped, ...notTested, ...notRun, ...uncovered, ...flakyLines, `Failed: ${failures.length}`].join("\n");
 }
 
 // The text, shortened step by step until it fits `tokenBudget` (a missing, zero, negative or non-finite budget does nothing).
 function fitText(input: TextInput, tokenBudget?: number): string {
   const full = textOf(input);
   if (!tokenBudget || !Number.isFinite(tokenBudget) || tokenBudget <= 0 || tokensOf(full) <= tokenBudget) return full;
-  const short = { shortLowLinks: true, collapseFlaky: true };
+  const short = { shortLowLinks: true, collapseNoise: true };
   const attempts: TextOptions[] = [{ shortLowLinks: true }, short, ...valueCaps.map((valueCap) => ({ ...short, valueCap })), { ...short, failLinesOnly: true }];
   let text = full;
   for (const attempt of attempts) {
@@ -171,7 +204,8 @@ export function buildSummary(
 ): Summary {
   const { baseline = { base: "main", commit: null }, baselineFailureIds, flakyStats } = options;
   // Tags only when a baseline run was found; matched by failure id, so a new assertion on an old test reads [new].
-  const tagged = failuresOf(results, scrub).map(({ summary }) =>
+  const failed = failuresOf(results, scrub);
+  const tagged = failed.map(({ summary }) =>
     baseline.commit && baselineFailureIds ? { ...summary, baseline: baselineFailureIds.has(summary.id) ? ("pre-existing" as const) : ("new" as const) } : summary,
   );
   // A flaky failure leaves the failures (and the failed count) but stays in the text as a FLAKY line.
@@ -198,6 +232,7 @@ export function buildSummary(
     notRun: full.notRun,
     controls,
     flaky,
+    runtimeWarnings: warningsOf(results, failed, scrub),
     baseline,
     text: "",
   };
@@ -213,6 +248,7 @@ export function buildSummary(
     platformOnly: scrubbed.platformOnly ?? [],
     notClaimed: scrubbed.notClaimed ?? [],
     flaky: scrubbed.flaky,
+    warnings: scrubbed.runtimeWarnings ?? [],
     baseline: scrubbed.baseline,
     info: { ...full, uncovered: scrubbed.uncovered, notTested: scrubbed.notTested, devicePins: scrubbed.devicePins ?? [], notRun: scrubbed.notRun },
   };

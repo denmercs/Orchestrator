@@ -9,6 +9,7 @@ export const defaultControls: Controls = {
   browser: "chromium",
   viewport: { width: 1280, height: 720 },
   allowHosts: ["localhost", "127.0.0.1", "[::1]"],
+  runtimeErrors: "warn",
 };
 
 const fail = (message: string): never => {
@@ -18,7 +19,7 @@ const fail = (message: string): never => {
 // Defaults merged with the request's partial controls; a bad value throws before any runner starts.
 export function resolveControls(partial: Partial<Controls> = {}): Controls {
   const controls: Controls = { ...defaultControls, ...partial };
-  const { seed, clock, timeZone, locale, viewport, allowHosts } = controls;
+  const { seed, clock, timeZone, locale, viewport, allowHosts, runtimeErrors } = controls;
   if (!Number.isInteger(seed) || seed < 0 || seed > 2 ** 32 - 1) fail(`seed must be an integer from 0 to ${2 ** 32 - 1}: ${seed}`);
   const instant = new Date(clock);
   if (typeof clock !== "string" || Number.isNaN(instant.getTime()) || instant.toISOString() !== clock) {
@@ -39,6 +40,7 @@ export function resolveControls(partial: Partial<Controls> = {}): Controls {
   if (!Array.isArray(allowHosts) || !allowHosts.length || allowHosts.some((h) => typeof h !== "string" || !h.trim())) {
     fail(`allowHosts must list at least one host: ${JSON.stringify(allowHosts)}`);
   }
+  if (runtimeErrors !== "warn" && runtimeErrors !== "fail") fail(`runtimeErrors must be "warn" or "fail": ${JSON.stringify(runtimeErrors)}`);
   return controls;
 }
 
