@@ -230,6 +230,35 @@ test("round_cap: a mission that caps rounds no longer holds on the raw attempt c
   cleanup(legacy);
 });
 
+test("infra retries: attempt 8 with 3 infra retries is under a cap of 6; attempt 7 with none is capped", () => {
+  const infra = world();
+  slice(infra, "busy", { kind: "ship", phase: "build", run: "on", attempt: 8, infra_retries: 3 }, 1);
+  const r = run(infra);
+  assert.doesNotMatch(r.out, /would apply attempt-cap/, r.out);
+  note("attempt cap (negative)", "attempt 8, infra_retries 3, cap 6", /would apply attempt-cap/.test(r.out), false);
+  cleanup(infra);
+  const plain = world();
+  slice(plain, "busy", { kind: "ship", phase: "build", run: "on", attempt: 7, infra_retries: 0 }, 1);
+  const r2 = run(plain);
+  assert.match(r2.out, /would apply attempt-cap \(attempt-cap\)/, r2.out);
+  note("attempt cap", "attempt 7, infra_retries 0, cap 6", /would apply attempt-cap/.test(r2.out), true);
+  cleanup(plain);
+});
+
+test("infra hold: a provider outage gets no stall alert, no manager nudge and no supervisor escalation", () => {
+  const w = world({ supervisor: { name: "Grok bot", id: "bot-app-1", webhook: "https://example.invalid/hook" } });
+  const since = new Date(Date.now() - 20 * MIN).toISOString();
+  slice(w, "s", { kind: "ship", phase: "build", run: "on", attempt: 9, hold: "infra", infra_retries: 5, infra_hold_at: since, phase_since: since }, 20);
+  const r = run(w);
+  assert.ok(!kinds(r).includes("stall"), r.out);
+  assert.ok(!kinds(r).includes("stuck"), r.out);
+  assert.doesNotMatch(r.out, /would nudge manager \(continue\)/);
+  assert.doesNotMatch(r.out, /SIMULATED supervisor send/);
+  assert.doesNotMatch(r.out, /would apply attempt-cap/);
+  note("no-seat stall (negative)", "hold: infra (provider outage), no seat 20 min", kinds(r).includes("stall"), false);
+  cleanup(w);
+});
+
 // A Paseo-session supervisor (paseoAgent); the webhook-app supervisor is covered further down.
 const grok = { paseoAgent: "grok-1", name: "Grok bot" };
 const withGrok = (w) => setAgents(w, [{ id: "mgr-1", name: "Factory manager m1", status: "idle" }, { id: "grok-1", name: "Grok bot", status: "idle" }]);

@@ -3333,3 +3333,98 @@ describe("worktree evidence before a build seat is replaced (evidence_check: on)
     assert.equal(plain.runs.length, 0);
   });
 });
+
+describe("follow-up acceptance checked at the base head before any seat (followup_check: on)", () => {
+  const ACCEPT = "npm test -- widget";
+  const optIn = (root: string, on = true) =>
+    put(join(root, ".harness", "factory", "missions", "m1", "mission.md"), `---\n${on ? "followup_check: on\n" : ""}---\nOutcome: one slice lands.\n`);
+  const spec = (root: string, accept = true) =>
+    put(join(sliceDir(root, "m1", "s1"), "spec.md"), `${accept ? `---\naccept_cmd: ${ACCEPT}\n---\n` : ""}Finish the widget.\n`);
+  // The slice repo (the factory root) with a base commit at origin/main.
+  const baseRepo = (root: string) => {
+    const repo = gitWorktree(root);
+    const head = repo.commit("parent merged");
+    execFileSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: root });
+    return head;
+  };
+  const followUp = (accept = true, on = true) => {
+    const ctx = setup("follow_up_of: s0", "on", "spec");
+    optIn(ctx.root, on);
+    spec(ctx.root, accept);
+    return { ...ctx, head: baseRepo(ctx.root) };
+  };
+  // The background run, done at once with `ok`; `jobs` holds what it was given.
+  const tick = async (root: string, ok: boolean) => {
+    const made = fakePaseo();
+    const jobs: { command: string; repo: string; head: string }[] = [];
+    const lines: string[] = [];
+    made.paseo.steer = async (line) => {
+      lines.push(line);
+    };
+    made.paseo.followupCheck = {
+      run: (job) => {
+        jobs.push(job);
+        mkdirSync(join(job.result, ".."), { recursive: true });
+        writeFileSync(job.result, JSON.stringify({ head: job.head, command: job.command, status: "done", ok, tail: ok ? "1 passed" : "1 failed" }));
+        return 4242;
+      },
+      alive: () => false,
+    };
+    return { ...made, jobs, lines, result: await runFactoryTick(root, made.paseo) };
+  };
+
+  test("a follow-up whose acceptance passes at main is closed already-met with no seat and no workspace", async () => {
+    const ctx = followUp();
+    const first = await tick(ctx.root, true);
+    assert.equal(first.result.kind, "waiting");
+    assert.match(String((first.result as { why: string }).why), /checking its acceptance/);
+    assert.equal(first.jobs.length, 1);
+    assert.equal(first.jobs[0].command, ACCEPT);
+    assert.equal(first.jobs[0].head, ctx.head);
+    assert.equal(realpathSync(first.jobs[0].repo), realpathSync(ctx.root));
+    assert.equal(field(ctx.stateFile, "phase"), "spec");
+
+    const second = await tick(ctx.root, true);
+    assert.deepEqual(second.result, { kind: "advanced", slice: "s1", phase: "done" });
+    assert.equal(second.jobs.length, 0);
+    assert.equal(second.created.length, 0);
+    assert.equal(second.worktrees.length, 0);
+    assert.equal(field(ctx.stateFile, "phase"), "done");
+    assert.equal(field(ctx.stateFile, "verdict"), "already-met");
+    assert.equal(field(ctx.stateFile, "proven_head"), ctx.head);
+    assert.equal(field(ctx.stateFile, "run"), "off");
+    assert.equal(field(ctx.stateFile, "ready"), "ci");
+    assert.equal(second.lines.length, 1);
+    assert.match(second.lines[0], /s1 closed already-met/);
+
+    const third = await tick(ctx.root, true);
+    assert.equal(third.created.length, 0);
+    assert.equal(third.jobs.length, 0);
+  });
+
+  test("a failing check starts the follow-up as today", async () => {
+    const ctx = followUp();
+    await tick(ctx.root, false);
+    const second = await tick(ctx.root, false);
+    assert.deepEqual(second.result, { kind: "advanced", slice: "s1", phase: "build" });
+    assert.equal(second.jobs.length, 0);
+    assert.equal(field(ctx.stateFile, "phase"), "build");
+    assert.notEqual(field(ctx.stateFile, "verdict"), "already-met");
+  });
+
+  test("a follow-up with no accept_cmd starts as today and notes it was not checkable", async () => {
+    const ctx = followUp(false);
+    const first = await tick(ctx.root, true);
+    assert.deepEqual(first.result, { kind: "advanced", slice: "s1", phase: "build" });
+    assert.equal(first.jobs.length, 0);
+    assert.match(String(field(ctx.stateFile, "followup_check")), /not checkable/);
+  });
+
+  test("with the flag off a follow-up starts as today and nothing runs", async () => {
+    const ctx = followUp(true, false);
+    const first = await tick(ctx.root, true);
+    assert.deepEqual(first.result, { kind: "advanced", slice: "s1", phase: "build" });
+    assert.equal(first.jobs.length, 0);
+    assert.equal(field(ctx.stateFile, "followup_check"), undefined);
+  });
+});
