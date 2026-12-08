@@ -21,20 +21,25 @@ test("ownersOf: each file goes to the runner that lists it, the first list wins 
 });
 
 test("routeFilters: splits file and file:line filters by owner and reports unowned files", () => {
+  // Arrange: "a.spec.js:3" has a line, "b.test.js" has none, "x.js:1" has no owner
   const { owner } = ownersOf(lists);
 
-  // "a.spec.js:3" has a line, "b.test.js" has none, "x.js:1" has no owner
+  // Act
   const routed = routeFilters(["a.spec.js:3", "b.test.js", "x.js:1"], owner);
 
+  // Assert: each filter keeps its line and goes to its owner; the unowned file is reported
   assert.deepEqual(routed.byRunner, { vitest: ["a.spec.js:3"], jest: ["b.test.js"] });
   assert.deepEqual(routed.unowned, ["x.js"]);
 });
 
 test("routeFilters: only the last :digits is a line, so a colon inside a path stays in the file", () => {
+  // Arrange: a file whose path holds a colon
   const owner = (file: string) => (file === "dir:odd/a.spec.js" ? "vitest" : undefined);
 
+  // Act
   const routed = routeFilters(["dir:odd/a.spec.js:12"], owner);
 
+  // Assert: the path is looked up whole, the line stays on the filter
   assert.deepEqual(routed.byRunner, { vitest: ["dir:odd/a.spec.js:12"] });
   assert.deepEqual(routed.unowned, []);
 });
