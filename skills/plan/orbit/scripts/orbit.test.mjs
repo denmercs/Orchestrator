@@ -19,14 +19,27 @@ function story(repo, slug, phase, file, meta) {
 }
 
 // Stands in for the plugin: takes the request file and answers it, like server/start-file.ts.
-async function fakePlugin(home, answer) {
+async function fakePlugin(home, answer, deadlineMs = 10_000) {
   const file = join(home, "orbit.json");
-  while (!existsSync(file)) await sleep(20);
+  const giveUp = Date.now() + deadlineMs;
+  while (!existsSync(file)) {
+    if (Date.now() > giveUp) throw new Error(`nobody wrote ${file} within ${deadlineMs} ms`);
+    await sleep(20);
+  }
   const body = JSON.parse(readFileSync(file, "utf8"));
   rmSync(file);
   writeFileSync(join(home, "orbit.result.json"), JSON.stringify({ at: "now", ...answer(body) }));
   return body;
 }
+
+test("the stand-in plugin fails with the file it waited on instead of hanging", async () => {
+  const home = tmp("home");
+  try {
+    await assert.rejects(fakePlugin(home, () => ({}), 100), /nobody wrote .*orbit\.json/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("flags take a value and the rest are positional", () => {
   assert.deepEqual(parseArgs(["plan", "debrief", "Debrief v1", "--title", "Debrief"]), {
@@ -152,9 +165,10 @@ test("a worktree resolves to its main checkout", () => {
 test("the command plans a phase through the plugin, end to end", async () => {
   const home = tmp("home");
   const repo = tmp("repo");
+  let child;
   try {
-    const child = spawn(process.execPath, [SCRIPT, "plan", "debrief", "Debrief v1", "--repo", repo, "--wait", "5"], {
-      env: { ...process.env, HOME: home },
+    child = spawn(process.execPath, [SCRIPT, "plan", "debrief", "Debrief v1", "--repo", repo, "--wait", "5"], {
+      env: { ...process.env, HOME: home, USERPROFILE: home },
     });
     let stdout = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -164,6 +178,7 @@ test("the command plans a phase through the plugin, end to end", async () => {
     assert.deepEqual(body, { action: "plan", repo, initiative: "debrief", phase: "Debrief v1", title: "" });
     assert.match(stdout, /Phase created: phases\/1-debrief-v1/);
   } finally {
+    child?.kill();
     rmSync(home, { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   }
