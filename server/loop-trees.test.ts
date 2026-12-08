@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { defaultTree, type LoopTree } from "../shared/loop-tree";
 import { pipelineSettings } from "../shared/pipeline";
@@ -88,16 +88,16 @@ test("a bad entry for one repo reads as its default with an error and leaves oth
   const { store, file } = setup();
   await store.save("/work/a", tweaked("A plan"));
   const all = JSON.parse(readFileSync(file, "utf8"));
-  all["/work/bad"] = { phases: [{ id: "x" }] };
+  all[resolve("/work/bad")] = { phases: [{ id: "x" }] };
   writeFileSync(file, JSON.stringify(all));
   const bad = await store.get("/work/bad");
   assert.deepEqual(bad.tree, defaultTree(config));
   assert.equal(bad.saved, false);
-  assert.match(bad.error ?? "", /\/work\/bad/);
+  assert.ok((bad.error ?? "").includes(resolve("/work/bad")), bad.error ?? "");
   assert.equal((await store.get("/work/a")).tree.phases[0].label, "A plan");
   // Saving a third repo keeps the bad entry as it was.
   await store.save("/work/c", tweaked("C plan"));
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8"))["/work/bad"], { phases: [{ id: "x" }] });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8"))[resolve("/work/bad")], { phases: [{ id: "x" }] });
 });
 
 test("reset drops the saved tree so the default comes back, and other repos keep theirs", async () => {
@@ -149,7 +149,7 @@ test("repo paths are normalised before keying", async () => {
   const { store, file } = setup();
   await store.save("/work/a/", tweaked("A plan"));
   assert.equal((await store.get("/work/./a")).saved, true);
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, "utf8"))), ["/work/a"]);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, "utf8"))), [resolve("/work/a")]);
   await store.copyTree("/work/a/", "/work/b/");
   assert.equal((await store.get("/work/b")).saved, true);
   await store.reset("/work/a/");

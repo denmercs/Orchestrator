@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { MACHINE_SOURCE, type SkillSource } from "../shared/pipeline";
+import { SKIP_NO_SYMLINKS, withHome as setHome } from "../test-support/platform.mjs";
 import {
   addSource,
   installSkills,
@@ -70,18 +71,13 @@ async function folderSource(name: string, files: Record<string, string>): Promis
 // Runs `fn` with HOME pointed at `home` and PASEO_HOME unset (so the kit source looks under `home` too, not at
 // this machine's installed plugin), restoring both afterwards.
 async function withHome<T>(home: string, fn: () => Promise<T>): Promise<T> {
-  const saved = process.env.HOME;
+  const restoreHome = setHome(home);
   const savedPaseo = process.env.PASEO_HOME;
-  process.env.HOME = home;
   delete process.env.PASEO_HOME;
   try {
     return await fn();
   } finally {
-    if (saved === undefined) {
-      delete process.env.HOME;
-    } else {
-      process.env.HOME = saved;
-    }
+    restoreHome();
     if (savedPaseo !== undefined) process.env.PASEO_HOME = savedPaseo;
   }
 }
@@ -383,7 +379,7 @@ test("a plain frontmatter value drops a trailing # comment", () => {
   assert.equal(readFrontmatter("---\nname: c#-tips\n---\n").name, "c#-tips");
 });
 
-test("readSkill lists only files inside the skill folder, without following links out or in loops", async () => {
+test("readSkill lists only files inside the skill folder, without following links out or in loops", { skip: SKIP_NO_SYMLINKS }, async () => {
   const outside = await folderSource("outside", { "secret.md": "not part of the skill\n" });
   const source = await folderSource("linked", {
     "skills/linked/SKILL.md": "---\nname: linked\n---\nBody\n",

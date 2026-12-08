@@ -1,20 +1,26 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
+import { nodeStub } from "../test-support/platform.mjs";
 import { DEFAULT_PHASES, PIPELINE_LABEL, type PipelineConfig } from "../shared/pipeline";
 
 // gh answers every call with whatever ghPr() last set, so `pr view` reads it and `run view` gets no log.
 const home = mkdtempSync(join(tmpdir(), "pipeline-home-"));
 const ghReply = join(home, "gh-reply.json");
-process.env.GH_BIN = join(home, "gh");
-writeFileSync(process.env.GH_BIN, `#!/bin/sh\n[ -f "${ghReply}" ] && cat "${ghReply}" || exit 1\n`, "utf8");
-chmodSync(process.env.GH_BIN, 0o755);
+process.env.GH_BIN = nodeStub(
+  home,
+  "gh.mjs",
+  `import fs from "node:fs";
+if (!fs.existsSync(${JSON.stringify(ghReply)})) process.exit(1);
+process.stdout.write(fs.readFileSync(${JSON.stringify(ghReply)}));
+`,
+);
 const failedCheck = {
   __typename: "CheckRun",
   name: "test",

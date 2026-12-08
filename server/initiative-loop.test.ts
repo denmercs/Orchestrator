@@ -1,7 +1,7 @@
 import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { mock, test } from "node:test";
@@ -20,17 +20,24 @@ import { worktreeFingerprint } from "./turn-progress";
 import { frontmatter, readStories, writeFrontmatter } from "./harness-layout";
 import { STUCK_CLEAR, nudgePrompt } from "./story-steps";
 import { sourceId } from "./skill-sources";
+import { nodeStub } from "../test-support/platform.mjs";
 
 // A home folder of this run's own: the loop's registry and the fake gh live here.
 const home = mkdtempSync(join(tmpdir(), "loop-home-"));
 process.env.HOME = home;
 // gh answers `pr view` with whatever ghPr() last set, and fails when nothing is set.
 const ghReply = join(home, "gh-reply.json");
-process.env.GH_BIN = join(home, "gh");
 // Every call's arguments are appended to ghCalls, so a test can see that `pr merge` was never run.
 const ghCalls = join(home, "gh-calls.txt");
-writeFileSync(process.env.GH_BIN, `#!/bin/sh\necho "$@" >> "${ghCalls}"\n[ -f "${ghReply}" ] && cat "${ghReply}" || exit 1\n`, "utf8");
-chmodSync(process.env.GH_BIN, 0o755);
+process.env.GH_BIN = nodeStub(
+  home,
+  "gh.mjs",
+  `import fs from "node:fs";
+fs.appendFileSync(${JSON.stringify(ghCalls)}, process.argv.slice(2).join(" ") + "\\n");
+if (!fs.existsSync(${JSON.stringify(ghReply)})) process.exit(1);
+process.stdout.write(fs.readFileSync(${JSON.stringify(ghReply)}));
+`,
+);
 const ghPr = (state: string | null, statusCheckRollup: unknown[] = [], mergedAt?: string, headRefOid = "abc", mergeable = "MERGEABLE") => {
   if (state) writeFileSync(ghReply, JSON.stringify({ number: 45, url: "https://pr/45", state, headRefOid, statusCheckRollup, mergedAt, mergeable }), "utf8");
   else rmSync(ghReply, { force: true });

@@ -29,7 +29,7 @@ function configured(root: string, slice: FactorySlice): { value: string; source:
 function gitToplevel(path: string): string | null {
   try {
     const top = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: path, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    return top || null;
+    return top ? resolve(top) : null;
   } catch {
     return null;
   }

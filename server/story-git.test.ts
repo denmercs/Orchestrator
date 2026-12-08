@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { nodeStub } from "../test-support/platform.mjs";
 
 // A stub gh: `pr view` fails until `pr create` has run (or `open` exists), and each create's args are logged.
 const ghDir = mkdtempSync(join(tmpdir(), "story-git-gh-"));
 const ghOpen = join(ghDir, "open");
 const ghCreates = join(ghDir, "creates.jsonl");
-process.env.GH_BIN = join(ghDir, "gh");
-writeFileSync(
-  process.env.GH_BIN,
-  `#!/usr/bin/env node
-const fs = require("node:fs");
+process.env.GH_BIN = nodeStub(
+  ghDir,
+  "gh.mjs",
+  `import fs from "node:fs";
 const [cmd, sub] = process.argv.slice(2);
 if (cmd === "pr" && sub === "view") {
   if (!fs.existsSync(${JSON.stringify(ghOpen)})) process.exit(1);
@@ -23,9 +23,7 @@ if (cmd === "pr" && sub === "view") {
   fs.writeFileSync(${JSON.stringify(ghOpen)}, "");
 } else process.exit(1);
 `,
-  "utf8",
 );
-chmodSync(process.env.GH_BIN, 0o755);
 const { commitStory, failureText, openStoryPr, uniqueBranch } = await import("./story-git");
 
 function repo() {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
+import { SKIP_NO_SYMLINKS } from "../test-support/platform.mjs";
 
 function tempRoot() {
   return mkdtempSync(join(tmpdir(), "link-kit-"));
@@ -27,7 +28,7 @@ function runLinkKit(home, kit, ...extra) {
   return spawnSync(process.execPath, ["scripts/link-kit.mjs", "--home", home, "--kit", kit, ...extra], { encoding: "utf8" });
 }
 
-test("links every skill folder holding SKILL.md into <home>/.claude/skills, <home>/.agents/skills and <home>/.kiro/skills", () => {
+test("links every skill folder holding SKILL.md into <home>/.claude/skills, <home>/.agents/skills and <home>/.kiro/skills", { skip: SKIP_NO_SYMLINKS }, () => {
   withRoot((root) => {
     const kit = join(root, "kit");
     const home = join(root, "home");
@@ -56,7 +57,7 @@ test("links every skill folder holding SKILL.md into <home>/.claude/skills, <hom
   });
 });
 
-test("a second run changes nothing and reports only unchanged lines", () => {
+test("a second run changes nothing and reports only unchanged lines", { skip: SKIP_NO_SYMLINKS }, () => {
   withRoot((root) => {
     const kit = join(root, "kit");
     const home = join(root, "home");
@@ -80,7 +81,7 @@ test("a second run changes nothing and reports only unchanged lines", () => {
   });
 });
 
-test("prunes stale links, repoints skillsync links, and skips real and foreign things", () => {
+test("prunes stale links, repoints skillsync links, and skips real and foreign things", { skip: SKIP_NO_SYMLINKS }, () => {
   withRoot((root) => {
     const kit = join(root, "kit");
     const home = join(root, "home");
@@ -150,7 +151,7 @@ function rulesKit(root, indexLines = ["- @~/.claude/rules/x.mdc", "- @~/.claude/
   return kit;
 }
 
-test("links rules into .claude/rules and .kiro/steering, and prunes stale rule links", () => {
+test("links rules into .claude/rules and .kiro/steering, and prunes stale rule links", { skip: SKIP_NO_SYMLINKS }, () => {
   withRoot((root) => {
     const kit = rulesKit(root);
     const home = join(root, "home");
@@ -195,7 +196,7 @@ test("links rules into .claude/rules and .kiro/steering, and prunes stale rule l
   });
 });
 
-test("a kit without rules/index.md skips rules with a message and exits 0", () => {
+test("a kit without rules/index.md skips rules with a message and exits 0", { skip: SKIP_NO_SYMLINKS }, () => {
   withRoot((root) => {
     const kit = join(root, "kit");
     const home = join(root, "home");
@@ -236,7 +237,7 @@ function snapshot(dir, base = dir) {
   return entries;
 }
 
-test("--dry-run changes nothing in the home folder and prints the would-be actions", () => {
+test("--dry-run changes nothing in the home folder and prints the would-be actions", { skip: SKIP_NO_SYMLINKS }, () => {
   withRoot((root) => {
     const kit = rulesKit(root);
     const home = join(root, "home");
@@ -274,7 +275,7 @@ test("an unknown flag exits 1 and writes nothing, so a typo never runs against t
   });
 });
 
-test("a target folder that is itself a symlink is skipped and nothing is written through it", () => {
+test("a target folder that is itself a symlink is skipped and nothing is written through it", { skip: SKIP_NO_SYMLINKS }, () => {
   withRoot((root) => {
     const kit = join(root, "kit");
     const home = join(root, "home");
@@ -315,7 +316,7 @@ test("the repo rules/ holds the index and six rules, and every @ line resolves",
   }
 });
 
-test("link-kit links the repo's real rules into a temp home", () => {
+test("link-kit links the repo's real rules into a temp home", { skip: SKIP_NO_SYMLINKS }, () => {
   withRoot((root) => {
     const home = join(root, "home");
     mkdirSync(home);
