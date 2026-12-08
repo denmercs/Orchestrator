@@ -43,7 +43,7 @@ test("a run without coverage returns no coverage", async () => {
 const spawnedArgs = async (flake: Pick<RunRequest, "testNamePattern" | "shuffleSeed"> = {}) => {
   const seen: string[][] = [];
   const adapter = vitestAdapter({ spawnProcess: async (args) => void seen.push(args) });
-  await assert.rejects(adapter.run({ root, tests: ["a.test.ts"], env: {}, controls: defaultControls, ...flake }));
+  await assert.rejects(adapter.run({ root, tests: ["a.test.ts"], env: {}, controls: defaultControls, ...flake }), { message: /vitest produced no usable report/ });
   // The report and config paths sit in a fresh temp dir per run, so leave them out of the comparison.
   return seen[0].filter((arg) => !arg.startsWith("--outputFile=") && !arg.startsWith("--config="));
 };
@@ -79,16 +79,12 @@ test("a plain request adds neither control", async () => {
   assert.ok(args.includes(`--sequence.seed=${defaultControls.seed}`));
 });
 
-test("the spawn passes the flake controls through to the Vitest args", async () => {
-  // Arrange: capture the args instead of starting Vitest; the missing report makes the run fail after the spawn.
-  const seen: string[][] = [];
-  const adapter = vitestAdapter({ spawnProcess: async (args) => void seen.push(args) });
-
+test("a pattern and a shuffle seed together both reach the Vitest args", async () => {
   // Act
-  await assert.rejects(adapter.run({ root, tests: ["cart.spec.js"], env: {}, controls: defaultControls, testNamePattern: "^cart$", shuffleSeed: 3 }));
+  const args = await spawnedArgs({ testNamePattern: "^cart$", shuffleSeed: 3 });
 
   // Assert
-  assert.ok(seen[0].includes("--sequence.shuffle"));
-  assert.ok(seen[0].includes("--sequence.seed=3"));
-  assert.deepEqual(seen[0].slice(-2), ["-t", "^cart$"]);
+  assert.ok(args.includes("--sequence.shuffle"));
+  assert.ok(args.includes("--sequence.seed=3"));
+  assert.deepEqual(args.slice(-2), ["-t", "^cart$"]);
 });
