@@ -168,6 +168,8 @@ test("the command plans a phase through the plugin, end to end", async () => {
   let child;
   try {
     child = spawn(process.execPath, [SCRIPT, "plan", "debrief", "Debrief v1", "--repo", repo, "--wait", "5"], {
+      // os.homedir() reads USERPROFILE on Windows and HOME elsewhere; set both or the child
+      // writes to the real ~/.orchestrator on Windows and this test hangs waiting.
       env: { ...process.env, HOME: home, USERPROFILE: home },
     });
     let stdout = "";
