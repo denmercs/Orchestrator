@@ -309,3 +309,62 @@ test("coverageText prints one line per function with its range, tests and layer,
     ].join("\n"),
   );
 });
+
+const shopTest = (name: string, status: "passed" | "failed", runtime: TestResult["runtime"], line = 7): TestResult => ({
+  file: "e2e/shop.e2e.js",
+  line,
+  name,
+  status,
+  layer: "e2e",
+  durationMs: 1,
+  ...(status === "failed" ? { message: "AssertionError: expected 1 to be 2" } : {}),
+  runtime,
+});
+
+test("a passing test with console entries prints one CONSOLE line with a stable w id; a failing one prints it under its FAIL block; a budget folds them and never drops it", () => {
+  // Arrange: a passing test with a console error, a failing test with two failed requests, a clean passing test.
+  const run = () => [
+    shopTest("shop logs an error", "passed", [{ kind: "CONSOLE", text: "boom\n  at app.js:1" }]),
+    shopTest("shop checkout", "failed", [{ kind: "NETWORK", text: "GET /api 500" }, { kind: "NETWORK", text: "GET /api/cart 404" }], 12),
+    shopTest("shop is clean", "passed", undefined, 20),
+  ];
+
+  // Act
+  const one = buildSummary(run());
+  const two = buildSummary(run());
+  const lines = one.text.split("\n");
+
+  // Assert: one CONSOLE line with a well-formed id that is the same across runs.
+  const consoleLine = lines.filter((l) => l.startsWith("CONSOLE  "));
+  assert.equal(consoleLine.length, 1);
+  assert.match(consoleLine[0], /^CONSOLE  e2e\/shop\.e2e\.js:7 shop logs an error \[w[0-9a-f]{8}\] 1 error: boom$/);
+  assert.deepEqual(one.runtimeWarnings?.map((w) => w.id), two.runtimeWarnings?.map((w) => w.id));
+  // Assert: the failing test's NETWORK line sits right under its FAIL block.
+  const failAt = lines.findIndex((l) => l.startsWith("FAIL  e2e/shop.e2e.js:12 shop checkout"));
+  assert.match(lines[failAt + 2], /^ *NETWORK  e2e\/shop\.e2e\.js:12 shop checkout \[w[0-9a-f]{8}\] 2 requests: GET \/api 500$/);
+  // Assert: the full scrubbed entry list is kept, and warnings change no counts.
+  assert.deepEqual(one.runtimeWarnings?.find((w) => w.kind === "NETWORK")?.entries, ["GET /api 500", "GET /api/cart 404"]);
+  assert.equal(one.passed, 2);
+  assert.equal(one.failed, 1);
+
+  // Act: a budget the full text misses but the folded text meets.
+  const budget = Math.ceil(one.text.length / 4) - 5;
+  const short = buildSummary(run(), undefined, undefined, { tokenBudget: budget });
+  // Assert: both lines fold into one count line, and the FAIL line stays.
+  assert.ok(short.text.split("\n").includes("Runtime: 1 CONSOLE, 1 NETWORK (warnings)"));
+  assert.ok(!short.text.includes("[w"));
+  assert.equal(failLines(short.text).length, 1);
+  // Assert: even a budget too small for anything keeps the folded line.
+  const tiny = buildSummary(run(), undefined, undefined, { tokenBudget: 20 });
+  assert.ok(tiny.text.split("\n").includes("Runtime: 1 CONSOLE, 1 NETWORK (warnings)"));
+});
+
+test("two warnings with the same file, name, kind and first entry get a -2 suffix on the second", () => {
+  // Act
+  const summary = buildSummary([shopTest("shop a", "passed", [{ kind: "CONSOLE", text: "boom" }]), shopTest("shop a", "passed", [{ kind: "CONSOLE", text: "boom" }])]);
+  const [first, second] = summary.runtimeWarnings!.map((w) => w.id);
+
+  // Assert
+  assert.match(first, /^w[0-9a-f]{8}$/);
+  assert.equal(second, `${first}-2`);
+});

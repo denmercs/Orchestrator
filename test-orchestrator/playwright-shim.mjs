@@ -6,6 +6,7 @@ import { test as base } from "@playwright/test";
 import { hitsOf } from "./coverage-map.mjs";
 import { blockOutsideHosts } from "./playwright-block.mjs";
 import { markShimLoaded } from "./playwright-marker.mjs";
+import { annotate, watchPage } from "./playwright-runtime.mjs";
 
 export * from "@playwright/test";
 
@@ -38,9 +39,11 @@ const browserHits = new WeakMap();
 
 export const test = base.extend({
   page: async ({ page, context }, use, testInfo) => {
-    await blockOutsideHosts(context, allowHosts);
+    const blocked = await blockOutsideHosts(context, allowHosts);
+    const runtime = watchPage(page, blocked);
     if (dump) await page.coverage.startJSCoverage({ resetOnNavigation: false });
     await use(page);
+    annotate(testInfo, runtime);
     if (!dump) return;
     const entries = await page.coverage.stopJSCoverage().catch(() => []);
     // A `sourceMappingURL=` reference is fetched from Node (not the page); a failed fetch skips that map.

@@ -27,4 +27,10 @@ test.describe("shop", () => {
     // An abort by the orchestrator, not an offline machine: Chromium reports ERR_FAILED, not a DNS or network error.
     expect(failed).toEqual(["https://example.com/ net::ERR_FAILED"]);
   });
+
+  test("logs a console error while passing", async ({ page }) => {
+    await page.goto("/");
+    await page.evaluate(() => console.error("shop banner failed to load"));
+    await expect(page.getByRole("button", { name: "Show price" })).toBeVisible();
+  });
 });

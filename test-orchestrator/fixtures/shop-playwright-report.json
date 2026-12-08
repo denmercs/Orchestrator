@@ -178,6 +178,50 @@
               "file": "shop.e2e.js",
               "line": 10,
               "column": 3
+            },
+            {
+              "title": "logs a console error while passing",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [
+                    {
+                      "type": "testorch-runtime",
+                      "description": "[{\"kind\":\"CONSOLE\",\"text\":\"shop banner failed to load\"}]"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 187,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-08T05:52:46.931Z",
+                      "annotations": [
+                        {
+                          "type": "testorch-runtime",
+                          "description": "[{\"kind\":\"CONSOLE\",\"text\":\"shop banner failed to load\"}]"
+                        }
+                      ],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "654a6f4e3f3a5c836395-8b1d2c7a40e6f95371aa",
+              "file": "shop.e2e.js",
+              "line": 31,
+              "column": 3
             }
           ]
         }
@@ -188,7 +232,7 @@
   "stats": {
     "startTime": "2026-12-08T05:52:38.746Z",
     "duration": 8674.697,
-    "expected": 1,
+    "expected": 2,
     "skipped": 0,
     "unexpected": 1,
     "flaky": 0

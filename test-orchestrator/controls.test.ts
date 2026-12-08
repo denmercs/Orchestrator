@@ -13,6 +13,7 @@ test("resolveControls with nothing gives the defaults", () => {
     browser: "chromium",
     viewport: { width: 1280, height: 720 },
     allowHosts: ["localhost", "127.0.0.1", "[::1]"],
+    runtimeErrors: "warn",
   });
   assert.deepEqual(resolveControls({}), defaultControls);
 });
@@ -84,4 +85,16 @@ test("controlsLine appends the e2e part only when asked", () => {
   assert.equal(controlsLine(c), unit);
   assert.equal(controlsLine(c, false), unit);
   assert.equal(controlsLine(c, true), `${unit} · browser chromium · viewport 1280x720 · hosts localhost,127.0.0.1,[::1]`);
+});
+
+test("runtimeErrors defaults to warn, accepts fail, rejects anything else", () => {
+  // Arrange: values that are not exactly "warn" or "fail".
+  const bad = ["error", "FAIL", "", true, 1, null];
+  // Assert: the default, the accepted override, and a config error for the rest.
+  assert.equal(resolveControls().runtimeErrors, "warn");
+  assert.equal(resolveControls({ runtimeErrors: "fail" }).runtimeErrors, "fail");
+  assert.equal(resolveControls({ runtimeErrors: "warn" }).runtimeErrors, "warn");
+  for (const runtimeErrors of bad) {
+    assert.throws(() => resolveControls({ runtimeErrors } as never), OrchestratorConfigError, JSON.stringify(runtimeErrors));
+  }
 });

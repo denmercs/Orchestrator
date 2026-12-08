@@ -14,6 +14,8 @@ export type Controls = {
   viewport: { width: number; height: number };
   /** E2e only: hosts a page may reach; requests to any other host are aborted. */
   allowHosts: string[];
+  /** E2e only: what a page console error or failed request does to a passing test: warn (report it) or fail (the test fails). */
+  runtimeErrors: "warn" | "fail";
 };
 
 /** Which layers run: auto (unit then e2e, skipping e2e tests that depend on a failing unit test), unit, e2e (no unit pass), or all (both, no skipping). */
@@ -36,6 +38,9 @@ export type FailureSummary = {
 };
 
 export type FailureDetail = FailureSummary & { message: string; stack: string[]; text: string };
+
+/** One test's console errors or failed requests of one kind (`warn` mode): never a failure. `failure` is the id of the same test's failure when it failed; `entries` are all its scrubbed entries. */
+export type RuntimeWarning = { id: string; kind: RuntimeEntry["kind"]; file: string; line: number; name: string; entries: string[]; failure?: string };
 
 export type Summary = {
   controls: Controls;
@@ -63,6 +68,8 @@ export type Summary = {
   /** Selected unit spec files that no unit runner lists, so they ran nowhere. */
   notRun: string[];
   flaky: FlakyTest[];
+  /** Console errors and failed requests of tests, one per test per kind; they change no counts. */
+  runtimeWarnings?: RuntimeWarning[];
   baseline: Baseline;
   text: string;
 };
@@ -103,6 +110,9 @@ export type HistoryRun = {
   results: HistoryResult[];
 };
 
+/** One console error or failed request an e2e test recorded while it ran. */
+export type RuntimeEntry = { kind: "CONSOLE" | "NETWORK"; text: string };
+
 export type TestResult = {
   file: string;
   line: number;
@@ -119,6 +129,8 @@ export type TestResult = {
   durationMs: number;
   message?: string;
   stack?: string[];
+  /** Console errors and failed requests seen while an e2e test ran; absent when there were none. */
+  runtime?: RuntimeEntry[];
 };
 
 // testNamePattern runs only matching test names; shuffleSeed shuffles the order with that seed (flake checks use both).
@@ -157,7 +169,7 @@ export type RunnerAdapter = {
 
 export type Orchestrator = {
   testChanges(request?: TestChangesRequest): Promise<Summary>;
-  explain(id: string): Promise<FailureDetail | { status: "unknown"; reason: string; text: string }>;
+  explain(id: string): Promise<FailureDetail | (RuntimeWarning & { text: string }) | { status: "unknown"; reason: string; text: string }>;
   flakeCheck(id: string, runs?: number): Promise<FlakeReport>;
   coverageFor(file: string, symbol?: string): Promise<CoverageInfo>;
 };
