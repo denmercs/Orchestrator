@@ -15,7 +15,7 @@ import { scrubber } from "./scrub.ts";
 import { CODE, SPEC, select } from "./select.ts";
 import type { FileChange } from "./select.ts";
 import { playwrightAdapter } from "./playwright.ts";
-import { OrchestratorConfigError } from "./types.ts";
+import { OrchestratorConfigError, PLATFORMS } from "./types.ts";
 import type {
   FailureDetail,
   FailureSummary,
@@ -25,6 +25,7 @@ import type {
   HistoryRun,
   Layer,
   Orchestrator,
+  Platform,
   RunnerAdapter,
   RunRequest,
   Summary,
@@ -159,6 +160,10 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const controls = resolveControls(request.controls);
     const scope = request.scope ?? "auto";
     if (!SCOPES.includes(scope)) throw new OrchestratorConfigError(`unknown scope: ${String(scope)} (expected ${SCOPES.join(", ")})`);
+    const requested = request.platforms;
+    for (const platform of requested ?? []) {
+      if (!(PLATFORMS as readonly string[]).includes(platform)) throw new OrchestratorConfigError(`unknown platform: ${String(platform)} (expected ${PLATFORMS.join(", ")})`);
+    }
     const explicit = request.tests?.length ? request.tests : undefined;
     const loaded = await loadMap(dataDir);
     const map: TestMap | undefined = "map" in loaded ? loaded.map : undefined;
@@ -203,6 +208,9 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     let covered = true;
     let wallMs: number | undefined = 0;
     let detected = false;
+    // The platforms an e2e adapter declared, and the reasons adapters gave for platforms they could not run.
+    const adapterNotTested: { platform: Platform; reason: string }[] = [];
+    const declared = new Set<Platform>();
     let skipped: { id: string; functions: string[] }[] = [];
     // Unit before e2e: a fast failure can save the slow layer. The sort is stable, so adapters keep their listed order within a layer.
     const inScope = (layer: Layer) => scope === "auto" || scope === "all" || scope === layer;
@@ -210,6 +218,13 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     for (const adapter of ordered) {
       if (!(await adapter.detect(root))) continue;
       detected = true;
+      // With platforms requested, an e2e adapter runs only if it declares one of them, and only for those.
+      let adapterPlatforms: Platform[] | undefined;
+      if (requested && adapter.layer === "e2e") {
+        adapterPlatforms = requested.filter((p) => adapter.platforms?.includes(p));
+        for (const p of adapterPlatforms) declared.add(p);
+        if (!adapterPlatforms.length) continue;
+      }
       // Off a full run an adapter with no filters of its own has nothing to run (an empty list would run everything).
       if (skipRun || (!fullRun && !(byLayer ?? tests)[adapter.layer].length)) continue;
       let adapterTests = (byLayer ?? tests)[adapter.layer];
@@ -223,14 +238,23 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         adapterTests = split.kept;
         if (!adapterTests.length) continue;
       }
-      const outcome = await adapter.run({ root, tests: adapterTests, env, controls, coverage: !explicit });
+      const outcome = await adapter.run({ root, tests: adapterTests, env, controls, coverage: !explicit, ...(adapterPlatforms && { platforms: adapterPlatforms }) });
+      for (const n of outcome.notTested ?? []) if (adapterPlatforms?.includes(n.platform)) adapterNotTested.push(n);
       results.push(...outcome.results.map((result) => ({ ...result, layer: adapter.layer })));
       if (outcome.coverage) coverage.push(...outcome.coverage.map((c) => ({ ...c, layer: adapter.layer })));
       else covered = false;
       // One adapter without a wall time makes the total unknown, so the reporter falls back to summing tests.
       wallMs = wallMs === undefined || outcome.durationMs === undefined ? undefined : wallMs + outcome.durationMs;
     }
-    if (!detected) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
+    // NOT TESTED in request order, the first reason wins.
+    const notTested: { platform: Platform; reason: string }[] = [];
+    for (const platform of requested ?? []) {
+      if (notTested.some((n) => n.platform === platform)) continue;
+      const fromAdapter = adapterNotTested.find((n) => n.platform === platform);
+      if (fromAdapter) notTested.push({ platform, reason: fromAdapter.reason });
+      else if (!declared.has(platform)) notTested.push({ platform, reason: scope === "unit" ? "scope unit" : "no runner" });
+    }
+    if (!detected && !notTested.length) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
 
     // Fold the fresh coverage into the map: a full run rebuilds it, a selected run replaces just the tests it ran.
     // Deleted specs leave the map even when nothing ran; a spec that ran whole is re-recorded from scratch,
@@ -289,6 +313,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       ...info,
       rootCauses,
       skipped,
+      notTested,
       mapTotal: current ? Object.keys(current.tests).length : undefined,
       tokenBudget: request.tokenBudget,
       controls,

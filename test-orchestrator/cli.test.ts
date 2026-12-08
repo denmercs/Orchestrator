@@ -36,7 +36,7 @@ test("runCli(['test']) prints summary.text and returns 1; a bad command returns 
 
 test("runCli(['test']) returns 0 when no test fails", async () => {
   // Arrange: an orchestrator whose run has no failing test.
-  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], mapTotal: 2, changedFunctions: 0, uncovered: [], rootCauses: [], skipped: [], flaky: [], baseline: { base: "main", commit: null }, controls: defaultControls, text: "Ran 2/2 tests · 0 changed functions · 0.0s" }) };
+  const passing = { ...orchestrator(), testChanges: async () => ({ total: 2, passed: 2, failed: 0, durationMs: 5, failures: [], mapTotal: 2, changedFunctions: 0, uncovered: [], rootCauses: [], skipped: [], notTested: [], flaky: [], baseline: { base: "main", commit: null }, controls: defaultControls, text: "Ran 2/2 tests · 0 changed functions · 0.0s" }) };
 
   // Act
   const result = await run(["test"], passing);
@@ -100,6 +100,18 @@ test("runCli(['test','--seed','42']) passes the seed to testChanges; a bad --see
     assert.match(result.printed, /usage: testorch test \[--seed <n>\]/);
   }
   assert.equal(requests.length, 2);
+});
+
+test("runCli(['test','--platforms','ios,android']) passes the platforms to testChanges", async () => {
+  // Arrange
+  const requests: unknown[] = [];
+  const spy = { ...orchestrator(), testChanges: async (request?: unknown) => { requests.push(request); return orchestrator().testChanges(); } };
+
+  // Act
+  await run(["test", "--platforms", "ios,android"], spy);
+
+  // Assert
+  assert.deepEqual(requests, [{ platforms: ["ios", "android"] }]);
 });
 
 test("a well-formed but out-of-range --seed exits 2 with the config error and runs nothing", async () => {
