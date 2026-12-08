@@ -416,6 +416,8 @@ export async function quickpressReaStartGate(
   const kind = rawSliceKind(root, slice.mission, slice.id);
   if (reaScoutSliceKind(kind)) return null;
   const dir = sliceDir(root, slice.mission, slice.id);
+  const specText = readText(join(dir, "spec.md"));
+  if (/\bNo REA scout\b/i.test(specText)) return null;
   const own = reaWaiver([
     { label: "spec.md", text: readText(join(dir, "spec.md")) },
     { label: "state.md", text: readText(join(dir, "state.md")) },
