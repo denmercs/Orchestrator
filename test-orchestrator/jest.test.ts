@@ -498,3 +498,62 @@ test("the wrapper config finds jest-config through jest and jest-cli when the re
     rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("the wrapper config turns object and string projects into objects that carry our setup file and have a rootDir", async () => {
+  // Arrange: a stub jest-config that reads `projects.json` from a folder if present, else answers with a config named after the match.
+  const repo = mkdtempSync(join(tmpdir(), "testorch-projects-"));
+  const stub = [
+    `const fs = require("node:fs");`,
+    `const path = require("node:path");`,
+    `exports.readInitialOptions = async (_, { packageRootOrConfig: p }) => {`,
+    `  const isDir = fs.statSync(p).isDirectory();`,
+    `  const list = isDir && path.join(p, "projects.json");`,
+    `  if (list && fs.existsSync(list)) return { config: JSON.parse(fs.readFileSync(list, "utf8")), configPath: path.join(p, "jest.config.js") };`,
+    `  return { config: { displayName: path.basename(isDir ? p : path.dirname(p)) }, configPath: isDir ? path.join(p, "jest.config.js") : p };`,
+    `};`,
+  ].join("\n");
+  const jest = join(repo, "node_modules", "jest");
+  const jestConfig = join(repo, "node_modules", "jest-config");
+  for (const [dir, index] of [[jest, ""], [jestConfig, stub]] as const) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: basename(dir), version: "1.0.0", main: "index.js" }));
+    writeFileSync(join(dir, "index.js"), index);
+  }
+  for (const dir of ["packages/dir", "x", "globbed/one", "globbed/two"]) mkdirSync(join(repo, dir), { recursive: true });
+  writeFileSync(join(repo, "x", "jest.config.js"), "module.exports = {};");
+  writeFileSync(
+    join(repo, "projects.json"),
+    JSON.stringify({ projects: [{ displayName: "obj", setupFilesAfterEnv: ["./own.js"] }, "packages/dir", "<rootDir>/x/jest.config.js", "globbed/*", "typo/*"] }),
+  );
+  let projects: { displayName?: string; rootDir?: string; setupFilesAfterEnv: string[] }[] = [];
+  const spawnProcess = async (args: string[]) => {
+    const file = args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
+    const wrapper = (await import(pathToFileURL(file).href)) as { default: () => Promise<{ projects: typeof projects }> };
+    projects = (await wrapper.default()).projects;
+    return "[]";
+  };
+  try {
+    // Act
+    await assert.rejects(jestAdapter({ spawnProcess }).run({ ...request, root: repo }), { message: /jest produced no usable report/ });
+
+    // Assert: four entries become five objects (the glob has two matches); each ends with ours; string ones are rooted at their folder.
+    const norm = (path: unknown) => String(path).replaceAll("\\", "/");
+    assert.deepEqual(projects.map((p) => p.displayName), ["obj", "dir", "x", "one", "two", undefined]);
+    // A glob matching nothing stays as the string, so Jest reports it.
+    assert.equal(projects.at(-1) as unknown, "typo/*");
+    projects = projects.slice(0, -1);
+    for (const project of projects) assert.equal(typeof project, "object");
+    assert.equal(projects[0].rootDir, undefined);
+    assert.equal(projects[0].setupFilesAfterEnv[0], "./own.js");
+    for (const project of projects) {
+      assert.match(norm(project.setupFilesAfterEnv.at(-1)), /test-orchestrator\/jest-setup\.cjs$/);
+      assert.equal(project.setupFilesAfterEnv.length, project === projects[0] ? 2 : 1);
+    }
+    assert.match(norm(projects[1].rootDir), /\/packages\/dir$/);
+    assert.match(norm(projects[2].rootDir), /\/x$/);
+    assert.match(norm(projects[3].rootDir), /\/globbed\/one$/);
+    assert.match(norm(projects[4].rootDir), /\/globbed\/two$/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
