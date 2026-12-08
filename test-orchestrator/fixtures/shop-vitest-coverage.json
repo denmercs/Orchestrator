@@ -1,5 +1,13 @@
 [
   {
+    "id": "stock.spec.js > stock an item with stock is in stock",
+    "file": "stock.spec.js",
+    "line": 5,
+    "functions": [
+      "stock.js#inStock"
+    ]
+  },
+  {
     "id": "tally.spec.js > tally adds one by default",
     "file": "tally.spec.js",
     "line": 5,
@@ -13,6 +21,14 @@
     "line": 5,
     "functions": [
       "price.js#formatPrice"
+    ]
+  },
+  {
+    "id": "stock.spec.js > stock a sold-out or unknown item is not in stock",
+    "file": "stock.spec.js",
+    "line": 9,
+    "functions": [
+      "stock.js#inStock"
     ]
   },
   {

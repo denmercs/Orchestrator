@@ -139,3 +139,6 @@ export type GitPort = {
 
 // One test's coverage: the named functions (`file#name`) it ran.
 export type TestCoverage = { id: string; file: string; line: number; functions: string[]; layer?: Layer };
+
+/** A coverage dump line: runners may send `file:line` hits in `lines` for the adapter to fold into `functions`. */
+export type CoverageDumpLine = TestCoverage & { lines?: string[] };

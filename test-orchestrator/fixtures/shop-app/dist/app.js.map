@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../price.js", "../app.js"],
+  "sourcesContent": ["// Planted bug: prices are in cents, so this divides by 10 instead of 100.\r\nexport function formatPrice(cents) {\r\n  return `$${(cents / 10).toFixed(2)}`;\r\n}\r\n", "import { formatPrice } from \"./price.js\";\n\n// The page shows a price only after the button is clicked, so tests that never click it do not run formatPrice.\n// The click also asks the server whether the item is in stock (server-only code), without changing the displayed price.\ndocument.querySelector(\"#show-price\").addEventListener(\"click\", async () => {\n  await fetch(\"/api/stock\");\n  document.querySelector(\"#price\").textContent = formatPrice(1999);\n});\n"],
+  "mappings": "AACO,SAASA,EAAYC,EAAO,CACjC,MAAO,KAAKA,EAAQ,IAAI,QAAQ,CAAC,CAAC,EACpC,CCCA,SAAS,cAAc,aAAa,EAAE,iBAAiB,QAAS,SAAY,CAC1E,MAAM,MAAM,YAAY,EACxB,SAAS,cAAc,QAAQ,EAAE,YAAcC,EAAY,IAAI,CACjE,CAAC",
+  "names": ["formatPrice", "cents", "formatPrice"]
+}

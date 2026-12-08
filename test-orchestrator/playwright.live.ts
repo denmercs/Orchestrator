@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
 import { shopRoot } from "./fixtures/replay.ts";
+import { resolveMappedLines } from "./mapped-coverage.ts";
 import { playwrightAdapter } from "./playwright.ts";
 import { parseCoverageDump } from "./vitest.ts";
 
@@ -37,7 +38,7 @@ test("the real Playwright run on the shop app fails the recorded test and passes
 
 test("real per-test browser coverage records the same function sets per test as the recording", { skip }, async () => {
   // Arrange
-  const recorded = parseCoverageDump(recording("shop-playwright-coverage.json"));
+  const recorded = parseCoverageDump(recording("shop-playwright-coverage.json")).map((entry) => resolveMappedLines(entry, shopRoot)); // the recording holds source-mapped `lines`
 
   // Act
   const live = await liveRun();

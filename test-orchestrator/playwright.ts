@@ -1,17 +1,18 @@
 import { spawn as spawnProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { frameLine, frameworkFrame } from "./frames.ts";
 import { quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
+import { resolveMappedLines } from "./mapped-coverage.ts";
 import { parseCoverageDump } from "./vitest.ts";
-import type { Controls, RunOutcome, RunRequest, RunnerAdapter, TestCoverage, TestResult } from "./types.ts";
+import type { Controls, CoverageDumpLine, RunOutcome, RunRequest, RunnerAdapter, TestResult } from "./types.ts";
 
 // `coverage` is set when the request asked for it.
-export type PlaywrightSpawn = (request: RunRequest) => Promise<{ report: string; coverage?: TestCoverage[] }>;
+export type PlaywrightSpawn = (request: RunRequest) => Promise<{ report: string; coverage?: CoverageDumpLine[] }>;
 
 type PlaywrightResult = { status: string; duration?: number; error?: { message?: string; stack?: string } };
 type Spec = { title: string; file: string; line: number; tests: { results: PlaywrightResult[]; status?: string }[] };
@@ -33,20 +34,33 @@ function specsOf(suite: Suite, titles: string[]): { spec: Spec; titles: string[]
 // Loaded with `--import` through NODE_OPTIONS: redirects the repo's `@playwright/test` to the shim.
 const hookUrl = new URL("./playwright-hook.mjs", import.meta.url).href;
 
+// Preloaded into each webServer process under coverage: serves the control endpoint the shim drives per test.
+const serverPreloadUrl = new URL("./server-coverage.mjs", import.meta.url).href;
+type ServerCoverage = { dir: string; root: string; nodeOptions?: string };
+
 const configPattern = /^playwright\.config\.(ts|mts|js|mjs|cts|cjs)$/;
 
 // Wraps the repo's config: one Chromium project, the controls pinned in `use`, and no retries.
 // It sits next to the repo config so every relative path in that config still resolves.
-const wrapperConfig = (repoConfig: string, controls: Controls): string =>
+// Under coverage it also gives each webServer entry the server preload and forces one worker, so one test's server hits are its own.
+const wrapperConfig = (repoConfig: string, controls: Controls, server?: ServerCoverage): string =>
   [
     `import loaded from ${JSON.stringify(pathToFileURL(repoConfig).href)};`,
     `const base = loaded?.default ?? loaded;`,
     `const pinned = { browserName: "chromium", viewport: ${JSON.stringify(controls.viewport)}, timezoneId: ${JSON.stringify(controls.timeZone)}, locale: ${JSON.stringify(controls.locale)} };`,
     `const { projects, ...rest } = base;`,
+    ...(server
+      ? [
+          `const serverEnv = { TEST_ORCHESTRATOR_SERVER_COVERAGE: ${JSON.stringify(posix(server.dir))}, TEST_ORCHESTRATOR_ROOT: ${JSON.stringify(posix(server.root))} };`,
+          `const withPreload = (entry) => ({ ...entry, env: { ...entry.env, ...serverEnv, NODE_OPTIONS: [entry.env?.NODE_OPTIONS ?? ${JSON.stringify(server.nodeOptions ?? "")}, "--import ${serverPreloadUrl}"].filter(Boolean).join(" ") } });`,
+          `const webServer = Array.isArray(rest.webServer) ? rest.webServer.map(withPreload) : rest.webServer ? withPreload(rest.webServer) : undefined;`,
+        ]
+      : []),
     `const chosen = (projects ?? []).find((project) => (project.use?.browserName ?? "chromium") === "chromium");`,
     `export default {`,
     `  ...rest,`,
     `  retries: 0,`,
+    ...(server ? [`  workers: 1,`, `  ...(webServer ? { webServer } : {}),`] : []),
     `  use: { ...rest.use, ...pinned },`,
     `  ...(chosen ? { projects: [{ ...chosen, retries: 0, use: { ...chosen.use, ...pinned } }] } : {}),`,
     `};`,
@@ -55,12 +69,13 @@ const wrapperConfig = (repoConfig: string, controls: Controls): string =>
 export const playwrightArgs = (tests: string[], configFile: string) => ["playwright", "test", "--reporter=json", `--config=${posix(configFile)}`, ...tests];
 
 // The shim reads the controls and the coverage paths; the hook is loaded into every Playwright process, workers included.
-export const playwrightEnv = (env: RunRequest["env"], controls: Controls, root: string, dump?: string): RunRequest["env"] => ({
+export const playwrightEnv = (env: RunRequest["env"], controls: Controls, root: string, dump?: string, serverDir?: string): RunRequest["env"] => ({
   ...env,
   NODE_OPTIONS: [env.NODE_OPTIONS, `--import ${hookUrl}`].filter(Boolean).join(" "),
   TESTORCH_CONTROLS: JSON.stringify(controls),
   TEST_ORCHESTRATOR_ROOT: posix(root),
   ...(dump ? { TEST_ORCHESTRATOR_COVERAGE_DUMP: dump } : {}),
+  ...(serverDir ? { TEST_ORCHESTRATOR_SERVER_COVERAGE: posix(serverDir) } : {}),
 });
 
 // Playwright exits non-zero when tests fail, so only a failure to start is an error.
@@ -82,10 +97,12 @@ const spawnPlaywrightWith = (run: PlaywrightProcess): PlaywrightSpawn => async (
   try {
     const dump = join(dir, "coverage.jsonl");
     if (coverage) writeFileSync(dump, "");
-    writeFileSync(wrapper, wrapperConfig(join(root, repoConfig), controls));
+    const serverDir = join(dir, "server");
+    if (coverage) mkdirSync(serverDir);
+    writeFileSync(wrapper, wrapperConfig(join(root, repoConfig), controls, coverage ? { dir: serverDir, root, nodeOptions: env.NODE_OPTIONS } : undefined));
     const reportFile = join(dir, "report.json");
     // The JSON reporter writes to this file instead of stdout.
-    const childEnv = { ...playwrightEnv(env, controls, root, coverage ? dump : undefined), PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile };
+    const childEnv = { ...playwrightEnv(env, controls, root, coverage ? dump : undefined, coverage ? serverDir : undefined), PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile };
     await run(playwrightArgs(tests, wrapper), { cwd: root, env: childEnv });
     return { report: readFileSync(reportFile, "utf8"), coverage: coverage ? parseCoverageDump(readFileSync(dump, "utf8")) : undefined };
   } finally {
@@ -94,7 +111,7 @@ const spawnPlaywrightWith = (run: PlaywrightProcess): PlaywrightSpawn => async (
   }
 };
 
-function parse(reportText: string, root: string, coverage?: TestCoverage[]): RunOutcome {
+function parse(reportText: string, root: string, coverage?: CoverageDumpLine[]): RunOutcome {
   const report = JSON.parse(reportText) as PlaywrightReport;
   const results = report.suites.flatMap((file) =>
     specsOf(file, []).flatMap(({ spec, titles }) =>
@@ -116,7 +133,7 @@ function parse(reportText: string, root: string, coverage?: TestCoverage[]): Run
       }),
     ),
   );
-  return { results, durationMs: report.stats?.duration, coverage };
+  return { results, durationMs: report.stats?.duration, coverage: coverage?.map((entry) => resolveMappedLines(entry, root)) };
 }
 
 export function playwrightAdapter({ spawnProcess = runProcess, spawn = spawnPlaywrightWith(spawnProcess) }: { spawn?: PlaywrightSpawn; spawnProcess?: PlaywrightProcess } = {}): RunnerAdapter {
