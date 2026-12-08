@@ -73,6 +73,10 @@ All three go through the normal alert path: to the Grok bot when one is configur
 
 When the plugin's setup check fails (`preflight:` URLs in mission.md, such as the preview site or the browser debugging port), it holds the slice with `setup_hold` and starts no seat. The nudger sends `setup-blocked` once per hold (keyed by `setup_since`), so the Grok bot can get the setup fixed. A setup-held slice is not reported as a stall. The hold clears itself in the plugin once the URLs answer.
 
+### Infra retries and infra holds
+
+With `infra_retry: on` in a mission, the plugin retries a seat that died on a provider or network error and counts it in the slice's `infra_retries`. The attempt cap counts `attempt` minus `infra_retries` (never below 0), so infra retries can never trip it. After its own cap the plugin puts the slice on `hold: infra`, a provider outage that it releases after 30 minutes. A slice on `hold: infra` gets no stall alert, no manager nudge, no attempt cap and no supervisor escalation.
+
 Outbound delivery (first existing value, never invent an endpoint):
 
 - `botWebhook` — POST the alert JSON (on the Mac, QuickPress alerts used the Quick Builder webhook)
