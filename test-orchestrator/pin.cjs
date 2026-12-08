@@ -28,7 +28,7 @@ let baseDate;
 const frozenDates = new WeakSet();
 const owns = (date) => date === baseDate || frozenDates.has(date);
 
-// Applies the controls and returns `unpin`. Pinning again first restores the real globals, so wrappers never stack.
+// Applies the controls and returns `unpin`. Pinning again first restores the real globals, except a Date it did not install (a spec's fake timers), so wrappers never stack.
 function pin(controls) {
   restore?.();
   baseDate ??= globalThis.Date;
