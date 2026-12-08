@@ -54,6 +54,8 @@ export type Summary = {
   skipped: { id: string; functions: string[] }[];
   /** Requested platforms that could not run, with why (for example "no device"). */
   notTested: { platform: Platform; reason: string }[];
+  /** What a device adapter pinned on each platform, printed as `Pinned on <platform>: …`. */
+  devicePins?: { platform: Platform; pins: string[] }[];
   flaky: FlakyTest[];
   baseline: Baseline;
   text: string;
@@ -115,16 +117,23 @@ export type RunRequest = {
   shuffleSeed?: number;
   /** For an e2e adapter: which of its platforms to run (the requested ones it declares). */
   platforms?: Platform[];
+  /** For an adapter that selects by flow key, on a selected run: the keys of the selected e2e tests and of every e2e test in the map. */
+  flows?: { selected: string[]; twinned: string[] };
 };
 
 // `durationMs` is the run's wall time when the runner reports it; otherwise the reporter sums the tests.
-export type RunOutcome = { results: TestResult[]; durationMs?: number; coverage?: TestCoverage[]; notTested?: { platform: Platform; reason: string }[] };
+export type RunOutcome = { results: TestResult[]; durationMs?: number; coverage?: TestCoverage[]; notTested?: { platform: Platform; reason: string }[];
+  /** Per platform, every control as `<control> via launch argument` or `<control> not pinned: <reason>`. */
+  pins?: { platform: Platform; pins: string[] }[];
+};
 
 export type RunnerAdapter = {
   name: string;
   layer: Layer;
   /** The platforms an e2e adapter can run. */
   platforms?: Platform[];
+  /** True when the adapter picks its own flows from `RunRequest.flows`, so it is called even when no e2e test was selected. */
+  selectsByFlowKey?: boolean;
   detect(root: string): Promise<boolean>;
   run(request: RunRequest): Promise<RunOutcome>;
   // The spec files the runner would run under `root`, relative to it, without running any.

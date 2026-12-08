@@ -1,0 +1,8 @@
+appId: com.example.shop
+name: settings
+---
+- launchApp
+- tapOn: "Settings"
+- assertVisible: "Notifications"
+- tapOn: "Notifications"
+- assertVisible: "Order updates"

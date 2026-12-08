@@ -1,0 +1,11 @@
+appId: com.example.shop
+name: login
+---
+- launchApp:
+    clearState: true
+- tapOn: "Email"
+- inputText: "shopper@example.com"
+- tapOn: "Password"
+- inputText: "correct-horse"
+- tapOn: "Sign in"
+- assertVisible: "Welcome back"

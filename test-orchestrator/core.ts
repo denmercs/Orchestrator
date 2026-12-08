@@ -14,6 +14,7 @@ import { dependents, failingFunctions } from "./schedule.ts";
 import { scrubber } from "./scrub.ts";
 import { CODE, SPEC, select } from "./select.ts";
 import type { FileChange } from "./select.ts";
+import { maestroAdapter } from "./maestro.ts";
 import { playwrightAdapter } from "./playwright.ts";
 import { OrchestratorConfigError, PLATFORMS } from "./types.ts";
 import type {
@@ -98,9 +99,14 @@ async function changesFromDiff(root: string, diffText: string): Promise<FileChan
 }
 
 // Vitest and Playwright; each one detects its own config, so a repo with only one of them runs only that one.
-export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), playwrightAdapter()];
+export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), playwrightAdapter(), maestroAdapter()];
 
 type TextlessFlake = { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string };
+
+/** The flow keys (`@flow:<key>` tokens) named in test ids, without repeats. */
+function flowKeys(ids: string[]): string[] {
+  return [...new Set(ids.flatMap((id) => [...id.matchAll(/@flow:(\S+)/g)].map((m) => m[1])))];
+}
 
 /** The layer the map holds a spec file in; unit when the map doesn't know the file. */
 function layerOf(tests: TestMap["tests"] | undefined, file: string): Layer {
@@ -175,6 +181,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     let info: RunInfo = {};
     let fullRun = !explicit;
     let skipRun = false;
+    // Flow keys (`@flow:<key>` in a test id) of the selected e2e tests and of every e2e test in the map; set on a selected run.
+    let flows: { selected: string[]; twinned: string[] } | undefined;
     // On a selected run each adapter gets only its layer's filters, and an adapter with none is not called (an empty list means "run all").
     let byLayer: Record<Layer, string[]> | undefined;
     // Spec files whose stored tests are stale: deleted specs always, specs that run whole once they have run.
@@ -196,6 +204,10 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         byLayer = selection.filters;
         wholeSpecs = [...tests.unit, ...tests.e2e].filter((f) => !f.includes(":"));
         skipRun = selection.tests.length === 0;
+        flows = {
+          selected: flowKeys(selection.tests.filter((t) => t.layer === "e2e").map((t) => t.id)),
+          twinned: flowKeys(Object.entries(map.tests).filter(([, t]) => t.layer === "e2e").map(([id]) => id)),
+        };
         info = { changedFunctions: selection.changedFunctions, uncovered: selection.uncovered };
       }
     } else if (!explicit) {
@@ -210,6 +222,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     let detected = false;
     // The platforms an e2e adapter declared, and the reasons adapters gave for platforms they could not run.
     const adapterNotTested: { platform: Platform; reason: string }[] = [];
+    const devicePins: { platform: Platform; pins: string[] }[] = [];
     const declared = new Set<Platform>();
     let skipped: { id: string; functions: string[] }[] = [];
     // Unit before e2e: a fast failure can save the slow layer. The sort is stable, so adapters keep their listed order within a layer.
@@ -226,7 +239,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         if (!adapterPlatforms.length) continue;
       }
       // Off a full run an adapter with no filters of its own has nothing to run (an empty list would run everything).
-      if (skipRun || (!fullRun && !(byLayer ?? tests)[adapter.layer].length)) continue;
+      const byFlow = !!flows && !!adapter.selectsByFlowKey;
+      if (!byFlow && (skipRun || (!fullRun && !(byLayer ?? tests)[adapter.layer].length))) continue;
       let adapterTests = (byLayer ?? tests)[adapter.layer];
       if (byLayer && map && scope === "auto" && adapter.layer === "e2e") {
         // After the unit pass, drop the e2e tests that run a function a failing unit test ran (shared utilities do not count).
@@ -236,10 +250,11 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         const split = dependents(adapterTests, failing, map);
         skipped = split.skipped;
         adapterTests = split.kept;
-        if (!adapterTests.length) continue;
+        if (!adapterTests.length && !byFlow) continue;
       }
-      const outcome = await adapter.run({ root, tests: adapterTests, env, controls, coverage: !explicit, ...(adapterPlatforms && { platforms: adapterPlatforms }) });
-      for (const n of outcome.notTested ?? []) if (adapterPlatforms?.includes(n.platform)) adapterNotTested.push(n);
+      const outcome = await adapter.run({ root, tests: adapterTests, env, controls, coverage: !explicit, ...(byFlow && { flows }), ...(adapterPlatforms && { platforms: adapterPlatforms }) });
+      devicePins.push(...(outcome.pins ?? []));
+      for (const n of outcome.notTested ?? []) if (!adapterPlatforms || adapterPlatforms.includes(n.platform)) adapterNotTested.push(n);
       results.push(...outcome.results.map((result) => ({ ...result, layer: adapter.layer })));
       if (outcome.coverage) coverage.push(...outcome.coverage.map((c) => ({ ...c, layer: adapter.layer })));
       else covered = false;
@@ -248,7 +263,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     }
     // NOT TESTED in request order, the first reason wins.
     const notTested: { platform: Platform; reason: string }[] = [];
-    for (const platform of requested ?? []) {
+    for (const platform of requested ?? [...new Set(adapterNotTested.map((n) => n.platform))]) {
       if (notTested.some((n) => n.platform === platform)) continue;
       const fromAdapter = adapterNotTested.find((n) => n.platform === platform);
       if (fromAdapter) notTested.push({ platform, reason: fromAdapter.reason });
@@ -314,6 +329,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       rootCauses,
       skipped,
       notTested,
+      devicePins,
       mapTotal: current ? Object.keys(current.tests).length : undefined,
       tokenBudget: request.tokenBudget,
       controls,
