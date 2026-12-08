@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createWakeModelLoader, WAKE_MODEL_FILES, type WakeModelPorts } from "./voice-wake-models";
 
 const HOME = "/home/me";
-const CACHE_DIR = `${HOME}/.orchestrator/voice/models/wake`;
+const CACHE_DIR = join(HOME, ".orchestrator", "voice", "models", "wake");
 
 function fake(over: { present?: string[]; failOn?: string } = {}) {
   const present = new Set(over.present ?? []);
@@ -33,7 +34,7 @@ test("first call downloads the release file into the cache dir and returns it as
   const out = await createWakeModelLoader(f.ports)("melspectrogram");
   assert.equal(f.fetched.length, 1);
   assert.ok(f.fetched[0]!.includes(WAKE_MODEL_FILES.melspectrogram));
-  const expectedFile = `${CACHE_DIR}/${WAKE_MODEL_FILES.melspectrogram}`;
+  const expectedFile = join(CACHE_DIR, WAKE_MODEL_FILES.melspectrogram);
   assert.equal(f.written[0]!.path, `${expectedFile}.incomplete`);
   assert.deepEqual(f.renamed[0], { from: `${expectedFile}.incomplete`, to: expectedFile });
   assert.equal(out.bytes, Buffer.from(`bytes-for-${f.fetched[0]}`).toString("base64"));
@@ -47,7 +48,7 @@ test("embedding still downloads when it is not cached", async () => {
 });
 
 test("hey_sulti is read from the cache dir and never fetched", async () => {
-  const expectedFile = `${CACHE_DIR}/hey_sulti.onnx`;
+  const expectedFile = join(CACHE_DIR, "hey_sulti.onnx");
   const f = fake({ present: [expectedFile] });
   const out = await createWakeModelLoader(f.ports)("hey_sulti");
   assert.equal(f.fetched.length, 0);
@@ -63,7 +64,7 @@ test("a missing hey_sulti file rejects naming the training script, without fetch
 });
 
 test("second call reads the cached file and does not fetch again", async () => {
-  const expectedFile = `${CACHE_DIR}/${WAKE_MODEL_FILES.melspectrogram}`;
+  const expectedFile = join(CACHE_DIR, WAKE_MODEL_FILES.melspectrogram);
   const f = fake({ present: [expectedFile] });
   const out = await createWakeModelLoader(f.ports)("melspectrogram");
   assert.equal(f.fetched.length, 0);
@@ -75,6 +76,6 @@ test("a failed download leaves no partial file", async () => {
   await assert.rejects(createWakeModelLoader(f.ports)("embedding"));
   assert.equal(f.written.length, 0);
   assert.equal(f.renamed.length, 0);
-  const expectedFile = `${CACHE_DIR}/${WAKE_MODEL_FILES.embedding}`;
+  const expectedFile = join(CACHE_DIR, WAKE_MODEL_FILES.embedding);
   assert.deepEqual(f.removed, [`${expectedFile}.incomplete`]);
 });

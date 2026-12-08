@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
+import { withHome as setHome } from "../test-support/platform.mjs";
 import { isInsideProject, mainCheckoutPath, readAtlassianMcpEnv, readHostMcpServers } from "./host-mcp";
 
 test("isInsideProject matches the project folder itself and a child folder", () => {
@@ -27,10 +28,10 @@ test("isInsideProject matches when any of the given folders is inside", () => {
 });
 
 test("mainCheckoutPath maps a worktree folder to the same spot in the main checkout", () => {
-  assert.equal(mainCheckoutPath("/wt/story", "/wt/story", "/code/lifeway/.git"), "/code/lifeway");
+  assert.equal(mainCheckoutPath("/wt/story", "/wt/story", "/code/lifeway/.git"), resolve("/code/lifeway"));
   assert.equal(
     mainCheckoutPath("/wt/story/packages/app", "/wt/story", "/code/lifeway/.git"),
-    "/code/lifeway/packages/app",
+    join(resolve("/code/lifeway"), "packages", "app"),
   );
 });
 
@@ -60,10 +61,10 @@ async function writeJson(file: string, value: unknown) {
 // Points HOME and every other config root at the fixture, and the process cwd elsewhere, so this
 // machine's own MCP config stays out of the results.
 async function withFixtureHome<T>(fn: () => Promise<T>, fixtureHome = home): Promise<T> {
-  const keys = ["HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "APPDATA", "PASEO_HOME"] as const;
+  const keys = ["XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "APPDATA", "PASEO_HOME"] as const;
   const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   const savedCwd = process.cwd();
-  process.env.HOME = fixtureHome;
+  const restoreHome = setHome(fixtureHome);
   process.env.XDG_CONFIG_HOME = join(fixtureHome, ".config");
   process.env.PASEO_HOME = join(fixtureHome, ".paseo");
   delete process.env.CLAUDE_CONFIG_DIR;
@@ -73,6 +74,7 @@ async function withFixtureHome<T>(fn: () => Promise<T>, fixtureHome = home): Pro
     return await fn();
   } finally {
     process.chdir(savedCwd);
+    restoreHome();
     for (const key of keys) {
       if (saved[key] === undefined) {
         delete process.env[key];

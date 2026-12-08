@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { renderDebrief } from "./debrief-render";
+import { canSymlink, NO_SYMLINKS } from "../test-support/platform.mjs";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -56,7 +57,7 @@ test("renderDebrief writes debrief.html into a new nested outDir and returns it 
   for (const text of ["Adds b.", "feature", "main", head.slice(0, 7), "b.ts", 'id="gate"']) assert.ok(html.includes(text), text);
 });
 
-test("renderDebrief throws when outDir is the worktree, inside it, or reaches it through a symlink", async () => {
+test("renderDebrief throws when outDir is the worktree, inside it, or reaches it through a symlink", { skip: !canSymlink() && NO_SYMLINKS }, async () => {
   const { worktree, head } = repo();
   const notesFile = notesIn(tmp("n-"));
   const link = join(tmp("link-"), "sneaky");

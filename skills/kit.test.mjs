@@ -6,6 +6,23 @@ import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mkdtempSync as probeMkdtemp, rmSync as probeRm, symlinkSync as probeSymlink } from "node:fs";
+import { tmpdir as probeTmpdir } from "node:os";
+import { join as probeJoin } from "node:path";
+
+// True when this OS lets the process create symlinks (Windows needs admin or Developer Mode).
+function canSymlink() {
+  const dir = probeMkdtemp(probeJoin(probeTmpdir(), "symlink-probe-"));
+  try {
+    probeSymlink(dir, probeJoin(dir, "link"), "dir");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    probeRm(dir, { recursive: true, force: true });
+  }
+}
+const NO_SYMLINKS = "this OS refuses symlinks (Windows without Developer Mode)";
 
 // Forbidden strings are built from pieces so this file never contains them.
 export const NEEDLES = [
@@ -223,7 +240,7 @@ test("a missing script is reported without trailing punctuation", () => {
   });
 });
 
-test("a symlinked file under skills/ is scanned", () => {
+test("a symlinked file under skills/ is scanned", { skip: !canSymlink() && NO_SYMLINKS }, () => {
   withRoot({ "outside.md": `${NEEDLES[0].text}\n`, "skills/demo/SKILL.md": FULL }, (root) => {
     symlinkSync(join(root, "outside.md"), join(root, "skills/demo/linked.md"));
     assert.deepEqual(scanKit(root).map((f) => f.file), ["skills/demo/linked.md"]);
@@ -593,7 +610,7 @@ test("security-assess writes JSON to --out and creates no .harness", () => {
   }
 });
 
-test("security-assess passes the copied rules folder to semgrep", () => {
+test("security-assess passes the copied rules folder to semgrep", { skip: process.platform === "win32" && "Windows cannot run a shell-script stub found on PATH" }, () => {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "security-assess-rules-")));
   try {
     const dest = join(tmp, ".claude", "skills", "security-plan");
@@ -635,7 +652,7 @@ test("security-assess passes the copied rules folder to semgrep", () => {
   }
 });
 
-test("security-audit passes --base to git as one argument", () => {
+test("security-audit passes --base to git as one argument", { skip: process.platform === "win32" && "Windows cannot run a shell-script stub found on PATH" }, () => {
   const tmp = mkdtempSync(join(tmpdir(), "security-audit-base-"));
   try {
     const dest = join(tmp, ".claude", "skills", "security-plan");
@@ -820,7 +837,7 @@ const PR_FIXTURE = JSON.stringify([
   },
 ]);
 
-test("list-prs prints one PR as a line plus its URL", () => {
+test("list-prs prints one PR as a line plus its URL", { skip: process.platform === "win32" && "Windows cannot run a shell-script stub found on PATH" }, () => {
   withStubGh({ json: PR_FIXTURE }, ({ run }) => {
     const r = run();
     assert.equal(r.status, 0, r.stderr);
@@ -828,7 +845,7 @@ test("list-prs prints one PR as a line plus its URL", () => {
   });
 });
 
-test("list-prs --json prints the parsed array", () => {
+test("list-prs --json prints the parsed array", { skip: process.platform === "win32" && "Windows cannot run a shell-script stub found on PATH" }, () => {
   withStubGh({ json: PR_FIXTURE }, ({ run }) => {
     const r = run("--json");
     assert.equal(r.status, 0, r.stderr);
@@ -836,7 +853,7 @@ test("list-prs --json prints the parsed array", () => {
   });
 });
 
-test("list-prs asks gh for search prs and passes --repo through", () => {
+test("list-prs asks gh for search prs and passes --repo through", { skip: process.platform === "win32" && "Windows cannot run a shell-script stub found on PATH" }, () => {
   withStubGh({ json: PR_FIXTURE }, ({ run, argv }) => {
     run("--repo", "acme/web");
     const args = argv();
@@ -846,7 +863,7 @@ test("list-prs asks gh for search prs and passes --repo through", () => {
   });
 });
 
-test("list-prs exits 1 with a message on stderr when gh fails", () => {
+test("list-prs exits 1 with a message on stderr when gh fails", { skip: process.platform === "win32" && "Windows cannot run a shell-script stub found on PATH" }, () => {
   withStubGh({ exitCode: 1 }, ({ run }) => {
     const r = run();
     assert.equal(r.status, 1);

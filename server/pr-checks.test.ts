@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { briefCiLog } from "./pr-checks";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { nodeStub } from "../test-support/platform.mjs";
+import { briefCiLog, gh } from "./pr-checks";
 
 // `gh run view --log-failed` prefixes every line with `<job>\t<step>\t<timestamp> `.
 const prefix = (line: string) => `test\tRun npm test\t2026-10-08T12:00:00.1234567Z ${line}`;
@@ -46,4 +50,21 @@ test("briefCiLog caps unrecognised output at 4000 characters", () => {
   const brief = briefCiLog(log);
   assert.ok(brief.length <= 4000, `got ${brief.length} chars`);
   assert.ok(brief.endsWith("x".repeat(100)));
+});
+
+test("gh runs a script GH_BIN through node, so a stub works on every OS", async () => {
+  // Arrange: a Node stub that echoes its arguments.
+  const dir = mkdtempSync(join(tmpdir(), "gh-stub-"));
+  const before = process.env.GH_BIN;
+  process.env.GH_BIN = nodeStub(dir, "gh.mjs", `process.stdout.write("stub:" + process.argv.slice(2).join(","));`);
+  try {
+    // Act
+    const out = await gh(["x", "y"], dir);
+    // Assert
+    assert.equal(out, "stub:x,y");
+  } finally {
+    if (before === undefined) delete process.env.GH_BIN;
+    else process.env.GH_BIN = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

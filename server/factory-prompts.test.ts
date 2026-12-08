@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { allowOnce, judgePrompt, promptLine, type SeatPrompt } from "./factory-prompts";
 
@@ -40,7 +40,7 @@ test("judgePrompt escalates anything outside the scope or destructive, with the 
     [shell("rm -rf /w/other-wt"), /outside the slice's folders/],
     [shell("cat ../other/secret"), /outside the slice's folders/],
     [shell("cd /etc && ls"), /outside the slice's folders/],
-    [shell("ls", "/tmp"), /runs in \/tmp/],
+    [shell("ls", "/tmp"), new RegExp(`runs in ${resolve("/tmp").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)],
     [shell("git push --force origin HEAD"), /pushes to the remote/],
     [shell("git push"), /pushes to the remote/],
     [shell("git checkout -- server/a.ts"), /uncommitted work/],

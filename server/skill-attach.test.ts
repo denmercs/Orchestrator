@@ -8,6 +8,7 @@ import { PluginAttachmentSearchPayloadSchema } from "@getpaseo/plugin";
 import { MACHINE_SOURCE, type SkillSource } from "../shared/pipeline";
 import { attachmentUrl, attachSkills } from "./skill-attach";
 import { sourceId } from "./skill-sources";
+import { withHome as setHome } from "../test-support/platform.mjs";
 
 const NAME = "vercel-react-best-practices";
 const FOLDER = "react-best-practices";
@@ -31,18 +32,13 @@ async function folderSource(name: string, files: Record<string, string>): Promis
 // Runs `fn` with HOME pointed at `dir` and PASEO_HOME unset (so the kit source looks under `dir` too, not at
 // this machine's installed plugin), restoring both afterwards.
 async function withHome<T>(dir: string, fn: () => Promise<T>): Promise<T> {
-  const saved = process.env.HOME;
+  const restoreHome = setHome(dir);
   const savedPaseo = process.env.PASEO_HOME;
-  process.env.HOME = dir;
   delete process.env.PASEO_HOME;
   try {
     return await fn();
   } finally {
-    if (saved === undefined) {
-      delete process.env.HOME;
-    } else {
-      process.env.HOME = saved;
-    }
+    restoreHome();
     if (savedPaseo !== undefined) process.env.PASEO_HOME = savedPaseo;
   }
 }
@@ -169,7 +165,7 @@ test("a pinned source names its short pin in the header", async () => {
   );
 });
 
-test("a skill that cannot be read is left out and the rest still attach", async () => {
+test("a skill that cannot be read is left out and the rest still attach", { skip: process.platform === "win32" && "chmod 000 does not make a file unreadable on Windows" }, async () => {
   const source = await folderSource("unreadable", {
     "skills/locked/SKILL.md": "---\nname: locked\n---\nSecret\n",
     "skills/open/SKILL.md": "---\nname: open\n---\nBody\n",

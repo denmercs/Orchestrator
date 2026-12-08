@@ -6,9 +6,15 @@ import { pickLines } from "../shared/brief";
 
 const execFileAsync = promisify(execFile);
 
-const GH_BINARIES = [process.env.GH_BIN, "gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"].filter(
-  (value): value is string => Boolean(value),
-);
+// The commands to try for `gh`, in order. A GH_BIN script (.mjs/.cjs/.js, only tests set one) runs through node
+// so it works where a shebang file cannot execute (Windows).
+export function ghCommands(args: string[]): { file: string; args: string[] }[] {
+  const override = process.env.GH_BIN;
+  const first = override
+    ? [/\.(mjs|cjs|js)$/.test(override) ? { file: process.execPath, args: [override, ...args] } : { file: override, args }]
+    : [];
+  return [...first, ...["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"].map((file) => ({ file, args }))];
+}
 
 // Conclusions that mean the PR broke something. CANCELLED is left out: CI concurrency cancels superseded runs.
 const FAILING = new Set(["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"]);
@@ -28,9 +34,9 @@ export type PrStatus = {
 
 export async function gh(args: string[], cwd: string, timeout = 30_000) {
   let lastError: unknown;
-  for (const binary of GH_BINARIES) {
+  for (const command of ghCommands(args)) {
     try {
-      const { stdout } = await execFileAsync(binary, args, { cwd, timeout, maxBuffer: 8 * 1024 * 1024 });
+      const { stdout } = await execFileAsync(command.file, command.args, { cwd, timeout, maxBuffer: 8 * 1024 * 1024 });
       return stdout;
     } catch (error) {
       lastError = error;

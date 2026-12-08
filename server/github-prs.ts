@@ -2,16 +2,11 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { listOrchestrationMergedPrs } from "../shared/orchestration";
+import { ghCommands } from "./pr-checks";
 import { formatDate, splitTicket } from "./standup-note";
 
 const execFileAsync = promisify(execFile);
 
-const GH_BINARIES = [
-  process.env.GH_BIN,
-  "gh",
-  "/opt/homebrew/bin/gh",
-  "/usr/local/bin/gh",
-].filter((value): value is string => Boolean(value));
 
 export type MergedPr = RpcOutput<typeof listOrchestrationMergedPrs>["prs"][number];
 
@@ -38,23 +33,24 @@ export async function listMergedPrs(
 async function searchMergedPrs(now: Date): Promise<unknown[]> {
   const since = formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
   let lastError: unknown;
-  for (const binary of GH_BINARIES) {
+  const args = [
+    "search",
+    "prs",
+    "--author",
+    "@me",
+    "--merged",
+    "--merged-at",
+    `>=${since}`,
+    "--limit",
+    "50",
+    "--json",
+    "title,url,number,repository,closedAt",
+  ];
+  for (const command of ghCommands(args)) {
     try {
       const { stdout } = await execFileAsync(
-        binary,
-        [
-          "search",
-          "prs",
-          "--author",
-          "@me",
-          "--merged",
-          "--merged-at",
-          `>=${since}`,
-          "--limit",
-          "50",
-          "--json",
-          "title,url,number,repository,closedAt",
-        ],
+        command.file,
+        command.args,
         { timeout: 20_000, maxBuffer: 2 * 1024 * 1024 },
       );
       const parsed: unknown = JSON.parse(stdout);

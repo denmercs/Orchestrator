@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG, type AgentProfile } from "../shared/agent-runner";
 import { branchName } from "../shared/naming";
@@ -23,6 +23,7 @@ import type { PrStatus } from "./pr-checks";
 import { RESTART_LINE } from "./story-steps";
 import type { StoryWorkspaceCreate } from "../shared/loop-host";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
+import { canSymlink, NO_SYMLINKS, withHome } from "../test-support/platform.mjs";
 
 // The loops here never read or write ~/.orchestrator's registry of started repos.
 const loopRegistry = () => join(mkdtempSync(join(tmpdir(), "loop-registry-")), "initiative-loops.json");
@@ -218,16 +219,14 @@ test("a slice's own repo overrides its mission's repo", async () => {
 
 test("a ~ repo expands to the home folder", async () => {
   const home = gitRepo();
-  const previous = process.env.HOME;
-  process.env.HOME = home;
+  const restoreHome = withHome(home);
   try {
     const { root } = repoSetup("~", "");
     const { paseo, worktrees } = fakePaseo();
     assert.equal((await runFactoryTick(root, paseo)).kind, "advanced");
     assert.equal(worktrees[0].repoRoot, home);
   } finally {
-    if (previous === undefined) delete process.env.HOME;
-    else process.env.HOME = previous;
+    restoreHome();
   }
 });
 
@@ -515,10 +514,10 @@ test("a loop session whose first read is empty still supervises its story, in se
 
 test("namedStories lists the story files slices name, so the loop skips them", () => {
   const { root } = setup("story: /x/y/story.md");
-  assert.deepEqual([...namedStories(root)], ["/x/y/story.md"]);
+  assert.deepEqual([...namedStories(root)], [resolve("/x/y/story.md")]);
 });
 
-test("namedStories matches relative and symlinked story paths under any root", () => {
+test("namedStories matches relative and symlinked story paths under any root", { skip: !canSymlink() && NO_SYMLINKS }, () => {
   const { root } = setup("story: stories/story.md");
   const real = join(root, "stories", "story.md");
   put(real, "---\nstatus: todo\n---\n");

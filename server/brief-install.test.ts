@@ -23,7 +23,7 @@ test("briefScript runs standalone: exit code, header, full log, pruned to 20", (
       utimesSync(old, 1_000_000 + i, 1_000_000 + i);
     }
 
-    const run = spawnSync(script, [process.execPath, "-e", "console.log('x'); process.exit(3)"], {
+    const run = spawnSync(process.execPath, [script, process.execPath, "-e", "console.log('x'); process.exit(3)"], {
       cwd: dir,
       encoding: "utf8",
     });
@@ -57,7 +57,7 @@ test("briefScript marks its run with <step>-<pid>.running while it goes, and rem
   const { dir, script, logs } = briefDir("implement-c1");
   try {
     const list = "console.log(require('fs').readFileSync(require('path').join('.harness','logs',require('fs').readdirSync('.harness/logs').find((n)=>n.endsWith('.running'))),'utf8'))";
-    const run = spawnSync(script, [process.execPath, "-e", list], { cwd: dir, encoding: "utf8" });
+    const run = spawnSync(process.execPath, [script, process.execPath, "-e", list], { cwd: dir, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     const marker = JSON.parse(/^\{.*\}$/m.exec(run.stdout)?.[0] ?? "{}") as { pid?: number; startedAt?: string };
     assert.equal(typeof marker.pid, "number");
@@ -70,10 +70,10 @@ test("briefScript marks its run with <step>-<pid>.running while it goes, and rem
   }
 });
 
-test("briefScript removes its marker when it is killed with SIGTERM", async () => {
+test("briefScript removes its marker when it is killed with SIGTERM", { skip: process.platform === "win32" && "Windows cannot trap SIGTERM in a child process" }, async () => {
   const { dir, script, logs } = briefDir("implement");
   try {
-    const child = spawn(script, [process.execPath, "-e", "setTimeout(() => {}, 30000)"], { cwd: dir, stdio: "ignore" });
+    const child = spawn(process.execPath, [script, process.execPath, "-e", "setTimeout(() => {}, 30000)"], { cwd: dir, stdio: "ignore" });
     const marker = join(logs, `implement-${child.pid}.running`);
     for (let i = 0; i < 100 && !existsSync(marker); i++) await new Promise((resolve) => setTimeout(resolve, 50));
     assert.ok(existsSync(marker));
@@ -113,7 +113,7 @@ test("briefTag names the step, its cycle and its round", () => {
 
 // Writes `briefScript` into a temp `.harness/bin/brief` and runs it with `args`. `viaNode` starts the
 // script through node, so it also works on Windows (no shebang there).
-function runBrief(args: string[], { viaNode = false } = {}) {
+function runBrief(args: string[], { viaNode = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "brief-run-"));
   try {
     const bin = join(dir, ".harness", "bin");

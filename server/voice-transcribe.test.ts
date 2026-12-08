@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import { cleanTranscript, createTranscriber, MODEL_FILE, type TranscribePorts } from "./voice-transcribe";
 
 const HOME = "/home/me";
-const MODEL = `${HOME}/.orchestrator/voice/models/${MODEL_FILE}`;
+const MODEL = join(HOME, ".orchestrator", "voice", "models", MODEL_FILE);
+const FFMPEG = join("/usr/bin", "ffmpeg");
+const WHISPER = join("/opt/homebrew/bin", "whisper-cli");
 
 function fake(over: { present?: string[]; stdout?: string; failOn?: string } = {}) {
-  const present = new Set(over.present ?? ["/usr/bin/ffmpeg", "/opt/homebrew/bin/whisper-cli", MODEL]);
+  const present = new Set(over.present ?? [FFMPEG, WHISPER, MODEL]);
   const calls: { cmd: string; args: string[] }[] = [];
   const written: { path: string; bytes: Buffer }[] = [];
   const removed: string[] = [];
@@ -32,9 +35,9 @@ test("converts with ffmpeg, runs whisper with the model and hints, returns clean
   assert.deepEqual(out, { text: "hello world" });
   assert.equal(f.written[0]!.bytes.toString(), "abc");
   const [ff, wh] = f.calls;
-  assert.equal(ff!.cmd, "/usr/bin/ffmpeg");
+  assert.equal(ff!.cmd, FFMPEG);
   assert.ok(ff!.args.includes("16000") && ff!.args.includes("1") && ff!.args.includes(f.written[0]!.path));
-  assert.equal(wh!.cmd, "/opt/homebrew/bin/whisper-cli");
+  assert.equal(wh!.cmd, WHISPER);
   assert.deepEqual(wh!.args.slice(0, 2), ["-m", MODEL]);
   assert.equal(wh!.args[wh!.args.indexOf("--prompt") + 1], "merge, Sulti");
   assert.ok(wh!.args.includes("-nt") && wh!.args.includes("-f"));
@@ -56,14 +59,14 @@ test("removes every temp file, also when a step fails", async () => {
 
 test("a missing binary or model names what to install", async () => {
   await assert.rejects(
-    createTranscriber(fake({ present: [MODEL, "/opt/homebrew/bin/whisper-cli"] }).ports)({ audio: "YQ==", hints: [] }),
+    createTranscriber(fake({ present: [MODEL, WHISPER] }).ports)({ audio: "YQ==", hints: [] }),
     /ffmpeg.*brew install ffmpeg whisper-cpp/s,
   );
   await assert.rejects(
-    createTranscriber(fake({ present: ["/usr/bin/ffmpeg", MODEL] }).ports)({ audio: "YQ==", hints: [] }),
+    createTranscriber(fake({ present: [FFMPEG, MODEL] }).ports)({ audio: "YQ==", hints: [] }),
     /whisper-cli.*brew install ffmpeg whisper-cpp/s,
   );
-  const noModel = fake({ present: ["/usr/bin/ffmpeg", "/opt/homebrew/bin/whisper-cli"] });
-  await assert.rejects(createTranscriber(noModel.ports)({ audio: "YQ==", hints: [] }), new RegExp(`ggml-small\\.en\\.bin.*${MODEL.replace(/\./g, "\\.")}`, "s"));
+  const noModel = fake({ present: [FFMPEG, WHISPER] });
+  await assert.rejects(createTranscriber(noModel.ports)({ audio: "YQ==", hints: [] }), new RegExp(`ggml-small\\.en\\.bin.*${MODEL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "s"));
   assert.equal(noModel.calls.length, 0);
 });
