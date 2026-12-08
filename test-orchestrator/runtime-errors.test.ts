@@ -40,16 +40,24 @@ test("under fail a passing test with entries becomes failed with a CONSOLE or NE
 });
 
 test("under warn nothing changes", () => {
-  const results = [result("logs", "passed", [consoleEntry])];
+  // Arrange: a passing and a failing test, both with entries.
+  const results = [result("logs", "passed", [consoleEntry]), result("broken", "failed", [networkEntry], "expected 1 to be 2")];
 
-  assert.deepEqual(applyRuntimeErrors(results, "warn"), results);
+  // Act
+  const applied = applyRuntimeErrors(results, "warn");
+
+  // Assert: statuses and messages are untouched.
+  assert.deepEqual(applied, results);
 });
 
 test("under fail a failed or skipped test keeps its own status and message", () => {
+  // Arrange
   const results = [result("broken", "failed", [consoleEntry], "expected 1 to be 2"), result("later", "skipped", [consoleEntry])];
 
+  // Act
   const applied = applyRuntimeErrors(results, "fail");
 
+  // Assert: only passing tests are turned into failures.
   assert.deepEqual(
     applied.map((r) => [r.status, r.message]),
     [

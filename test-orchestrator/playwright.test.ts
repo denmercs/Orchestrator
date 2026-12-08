@@ -336,7 +336,7 @@ test("host blocking also closes WebSockets to outside hosts when routeWebSocket 
   assert.equal(socketHandler?.(socket("wss://example.com/")), "closed");
 });
 
-test("the shim's page fixture attaches the recorded entries as a testorch-runtime annotation", async () => {
+test("annotate attaches the entries as a testorch-runtime annotation, and nothing when there are none", async () => {
   // Arrange: the shim cannot be imported here (@playwright/test belongs to the repo under test), so its annotate helper stands in.
   const { annotate } = await import("./playwright-runtime.mjs");
   const quiet = { annotations: [] as { type: string; description?: string }[] };

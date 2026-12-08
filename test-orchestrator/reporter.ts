@@ -97,11 +97,11 @@ const clip = (value: string, cap: number) => {
 };
 
 // Shortening steps in the order they apply: first low-confidence links lose their file, line and name (the id stays),
-// then the FLAKY lines collapse to one `Flaky: N (ignored)` line and the CONSOLE/NETWORK warning lines to one `Runtime: N CONSOLE, M NETWORK (warnings)` line. Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays.
+// then (collapseNoise) the FLAKY lines collapse to one `Flaky: N (ignored)` line and the CONSOLE/NETWORK warning lines to one `Runtime: N CONSOLE, M NETWORK (warnings)` line. Then each block's expected/actual shrinks to a cap, and last only the FAIL line stays.
 // No step drops a block, and none drops the header, the Runtime line, the Pinned line, the Baseline line, the no-map note, a NOT TESTED or NOT RUN line or an UNCOVERED line.
 const valueCaps = [80, 40, 20, 10];
 
-type TextOptions = { valueCap?: number; failLinesOnly?: boolean; shortLowLinks?: boolean; collapseFlaky?: boolean };
+type TextOptions = { valueCap?: number; failLinesOnly?: boolean; shortLowLinks?: boolean; collapseNoise?: boolean };
 type TextInput = {
   total: number;
   durationMs: number;
@@ -124,7 +124,7 @@ function baselineLine({ base, commit }: Baseline): string {
 
 function textOf(
   { total, durationMs, failures, rootCauses, platformOnly, notClaimed, controls, e2e, flaky, warnings, baseline, info }: TextInput,
-  { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false, collapseFlaky = false }: TextOptions = {},
+  { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false, collapseNoise = false }: TextOptions = {},
 ): string {
   const header = `Ran ${total}/${info.mapTotal} tests · ${info.changedFunctions} changed functions · ${(durationMs / 1000).toFixed(2)}s`;
   const byId = new Map(failures.map((f) => [f.id, f]));
@@ -134,7 +134,7 @@ function textOf(
   const explained = new Set(rootCauses.flatMap((c) => c.links.map((l) => l.failure)));
   // Warning lines go under their test's FAIL block when it prints one; the rest get their own block after the failure blocks.
   const placed = new Set(failures.filter((f) => !explained.has(f.id)).map((f) => f.id));
-  const warningsUnder = (id: string) => (collapseFlaky ? [] : warnings.filter((w) => w.failure === id).map((w) => `      ${warningLine(w, valueCap)}`));
+  const warningsUnder = (id: string) => (collapseNoise ? [] : warnings.filter((w) => w.failure === id).map((w) => `      ${warningLine(w, valueCap)}`));
   const failBlock = (f: FailureSummary) => {
     const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]${f.baseline ? ` [${f.baseline}]` : ""}`;
     return [failLinesOnly ? head : `${head}\n      expected ${clip(f.expected, valueCap)}, got ${clip(f.actual, valueCap)}`, ...warningsUnder(f.id)].join("\n");
@@ -160,11 +160,11 @@ function textOf(
     return [`ROOT CAUSE  ${title}${allOld ? " [pre-existing]" : ""}`, failBlock(f), ...explains].join("\n");
   });
   const loose = warnings.filter((w) => !w.failure || !placed.has(w.failure));
-  const runtimeLines = collapseFlaky
+  const runtimeLines = collapseNoise
     ? warnings.length ? [`Runtime: ${warnings.filter((w) => w.kind === "CONSOLE").length} CONSOLE, ${warnings.filter((w) => w.kind === "NETWORK").length} NETWORK (warnings)`] : []
     : loose.map((w) => warningLine(w, valueCap));
   const uncovered = info.uncovered.map((u) => `UNCOVERED ${u.file}:${u.start}-${u.end} ${u.name} (no test executes this)`);
-  const flakyLines = collapseFlaky ? (flaky.length ? [`Flaky: ${flaky.length} (ignored)`] : []) : flaky.map((f) => `FLAKY ${f.testId} ${f.passed}/${f.runs} (ignored)`);
+  const flakyLines = collapseNoise ? (flaky.length ? [`Flaky: ${flaky.length} (ignored)`] : []) : flaky.map((f) => `FLAKY ${f.testId} ${f.passed}/${f.runs} (ignored)`);
   const notTested = info.notTested.map((n) => `NOT TESTED ${n.platform}: ${n.reason}`);
   const devicePins = (info.devicePins ?? []).map((d) => `Pinned on ${d.platform}: ${d.pins.join(" · ")}`);
   const notRun = info.notRun.map((file) => `NOT RUN ${file}: no unit runner lists it`);
@@ -176,7 +176,7 @@ function textOf(
 function fitText(input: TextInput, tokenBudget?: number): string {
   const full = textOf(input);
   if (!tokenBudget || !Number.isFinite(tokenBudget) || tokenBudget <= 0 || tokensOf(full) <= tokenBudget) return full;
-  const short = { shortLowLinks: true, collapseFlaky: true };
+  const short = { shortLowLinks: true, collapseNoise: true };
   const attempts: TextOptions[] = [{ shortLowLinks: true }, short, ...valueCaps.map((valueCap) => ({ ...short, valueCap })), { ...short, failLinesOnly: true }];
   let text = full;
   for (const attempt of attempts) {
