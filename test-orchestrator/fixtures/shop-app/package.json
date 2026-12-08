@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "record:unit": "vitest run --reporter=json --outputFile=../shop-vitest-report.json --includeTaskLocation",
+    "record:bundle": "esbuild app.js --bundle --minify --sourcemap --format=esm --outfile=dist/app.js",
     "record:e2e": "playwright test --reporter=json"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
+    "esbuild": "0.28.2",
     "vitest": "3.2.4"
   }
 }

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
+import { resolveMappedLines } from "./mapped-coverage.ts";
 import { playwrightAdapter } from "./playwright.ts";
 import { parseCoverageDump } from "./vitest.ts";
 import { OrchestratorConfigError } from "./types.ts";
@@ -21,7 +22,7 @@ test("the shop recordings plant the same formatPrice failure in both layers", ()
   const vitest = JSON.parse(read("shop-vitest-report.json")) as { testResults: { assertionResults: { fullName: string; status: string }[] }[] };
   const playwright = JSON.parse(read("shop-playwright-report.json")) as { suites: Suite[] };
   const unitCoverage = parseCoverageDump(read("shop-vitest-coverage.json"));
-  const e2eCoverage = parseCoverageDump(read("shop-playwright-coverage.json"));
+  const e2eCoverage = parseCoverageDump(read("shop-playwright-coverage.json")).map((entry) => resolveMappedLines(entry, shopRoot)); // the recording carries source-mapped `lines`
 
   // Act: the failed test in each report, and the test each coverage dump says ran formatPrice.
   const unitFailed = vitest.testResults.flatMap((file) => file.assertionResults).filter((t) => t.status === "failed");
@@ -35,6 +36,32 @@ test("the shop recordings plant the same formatPrice failure in both layers", ()
   // Both dumps name the function, each for exactly the failing test (under the shared-utility line).
   assert.deepEqual(ran(unitCoverage), ["price.spec.js > price formats cents as dollars"]);
   assert.deepEqual(ran(e2eCoverage), ["e2e/shop.e2e.js > shop shows the formatted price"]);
+});
+
+test("the e2e recording carries the original line of the bundled formatPrice, which resolves to price.js#formatPrice", () => {
+  // Arrange: the raw recording entry for the test that clicks "Show price"; the page runs a minified bundle with a source map.
+  const dump = JSON.parse(read("shop-playwright-coverage.json")) as { id: string; functions: string[]; lines?: string[] }[];
+  const entry = dump.find((t) => t.id === "e2e/shop.e2e.js > shop shows the formatted price")!;
+
+  // Act: fold the recorded lines the way the adapter does.
+  const resolved = resolveMappedLines(entry, shopRoot);
+
+  // Assert: the shim recorded a price.js line (not a dist bundle function), and it names formatPrice.
+  assert.ok(entry.lines?.some((l) => /^price\.js:\d+$/.test(l)), "no price.js line recorded");
+  assert.ok(!entry.functions.some((f) => f.startsWith("dist/")), "bundle function leaked into the recording");
+  assert.ok(resolved.functions.includes("price.js#formatPrice"));
+});
+
+test("the e2e recording's price test also ran the server's stock.js#inStock, and the pinned test ran no repo code", () => {
+  // Arrange: the recorded entries, as the adapter returns them.
+  const dump = parseCoverageDump(read("shop-playwright-coverage.json")).map((entry) => resolveMappedLines(entry, shopRoot));
+
+  // Act
+  const functionsOf = (id: string) => dump.find((t) => t.id === id)?.functions;
+
+  // Assert: browser hit (via source map) and server hit (via the preload) sit in the same entry; the test that never clicks has neither.
+  assert.deepEqual([...(functionsOf("e2e/shop.e2e.js > shop shows the formatted price") ?? [])].sort(), ["price.js#formatPrice", "stock.js#inStock"]);
+  assert.deepEqual(functionsOf("e2e/shop.e2e.js > shop pinned browser environment"), []);
 });
 
 test("the recordings are portable: the checkout path is a placeholder, not a personal path", () => {
@@ -194,6 +221,60 @@ test("with no projects the wrapper pins the top-level use", async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+type Server = { command: string; env?: Record<string, string> };
+type Evaluated = { workers?: number; webServer?: Server | Server[] };
+// Runs the adapter over a repo config and returns the evaluated wrapper config and the env the process got.
+const evaluate = async (config: string, request: Partial<RunRequest>) => {
+  const root = tempRoot(config);
+  let evaluated: Evaluated | undefined;
+  let env: RunRequest["env"] = {};
+  const spawnProcess = async (args: string[], options: { cwd: string; env: RunRequest["env"] }) => {
+    env = options.env;
+    evaluated = (await import("file:///" + configOf(args))).default;
+    writeFileSync(options.env.PLAYWRIGHT_JSON_OUTPUT_NAME!, JSON.stringify({ config: { rootDir: root }, suites: [] }));
+    if (options.env.TEST_ORCHESTRATOR_COVERAGE_DUMP) writeFileSync(options.env.TEST_ORCHESTRATOR_COVERAGE_DUMP, "");
+  };
+  await playwrightAdapter({ spawnProcess }).run({ root, tests: [], env: {}, controls: defaultControls, ...request });
+  rmSync(root, { recursive: true, force: true });
+  return { evaluated: evaluated!, env, root };
+};
+
+test("under coverage every webServer entry keeps its env and gains the server preload, and workers is 1", async () => {
+  // Arrange: one config with a webServer object (own NODE_OPTIONS), one with an array (no env on one entry).
+  const object = `export default { workers: 4, webServer: { command: "node a", env: { PORT: "1", NODE_OPTIONS: "--no-deprecation" } } };`;
+  const array = `export default { webServer: [{ command: "node a", env: { PORT: "1" } }, { command: "node b" }] };`;
+
+  // Act
+  const one = await evaluate(object, { coverage: true, env: { NODE_OPTIONS: "--from-caller" } });
+  const many = await evaluate(array, { coverage: true, env: { NODE_OPTIONS: "--from-caller" } });
+
+  // Assert: an object entry appends to its own NODE_OPTIONS; array entries keep their env, and one without NODE_OPTIONS takes the caller's.
+  const entry = one.evaluated.webServer as Server;
+  assert.match(entry.env!.NODE_OPTIONS!, /^--no-deprecation --import file:\/\/\/.*server-coverage\.mjs$/);
+  assert.equal(entry.env!.PORT, "1");
+  assert.equal(entry.env!.TEST_ORCHESTRATOR_ROOT, one.root.replaceAll("\\", "/"));
+  // The server dir is the one the shim is given, so it can read the port files.
+  assert.ok(entry.env!.TEST_ORCHESTRATOR_SERVER_COVERAGE);
+  assert.equal(entry.env!.TEST_ORCHESTRATOR_SERVER_COVERAGE, one.env.TEST_ORCHESTRATOR_SERVER_COVERAGE);
+  assert.equal(one.evaluated.workers, 1);
+  const [first, second] = many.evaluated.webServer as Server[];
+  assert.equal(first.env!.PORT, "1");
+  assert.match(first.env!.NODE_OPTIONS!, /^--from-caller --import file:\/\/\/.*server-coverage\.mjs$/);
+  assert.match(second.env!.NODE_OPTIONS!, /^--from-caller --import file:\/\/\/.*server-coverage\.mjs$/);
+  assert.equal(second.command, "node b");
+  assert.equal(many.evaluated.workers, 1);
+});
+
+test("without coverage the webServer and workers are untouched", async () => {
+  // Arrange + Act
+  const { evaluated, env } = await evaluate(`export default { workers: 4, webServer: [{ command: "node a", env: { PORT: "1" } }] };`, {});
+
+  // Assert
+  assert.deepEqual(evaluated.webServer, [{ command: "node a", env: { PORT: "1" } }]);
+  assert.equal(evaluated.workers, 4);
+  assert.equal(env.TEST_ORCHESTRATOR_SERVER_COVERAGE, undefined);
+});
+
 test("the wrapper is removed even when the process cannot start", async () => {
   // Arrange: a process that fails after the wrapper was written.
   const root = tempRoot("export default {};");
@@ -273,4 +354,19 @@ test("a coverage run whose shim never loaded fails loudly, and a run where it lo
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a spawn that reports mapped lines comes back as the functions holding them, with no lines left", async () => {
+  // Arrange: the shim saw only a source-mapped hit on price.js line 3 (inside formatPrice) and one outside any function.
+  const spawn = async () => ({
+    report: read("shop-playwright-report.json").replaceAll("{{ROOT}}", shopRoot.replaceAll("\\", "/")),
+    coverage: [{ id: "e2e/shop.e2e.js > shop shows the formatted price", file: "e2e/shop.e2e.js", line: 4, functions: [], lines: ["price.js:3", "price.js:1"] }],
+  });
+
+  // Act
+  const outcome = await playwrightAdapter({ spawn }).run({ root: shopRoot, tests: [], env: {}, controls: defaultControls, coverage: true });
+
+  // Assert
+  assert.deepEqual(outcome.coverage?.[0]?.functions, ["price.js#formatPrice"]);
+  assert.equal("lines" in (outcome.coverage?.[0] ?? {}), false);
 });
