@@ -1,7 +1,7 @@
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveControls } from "./controls.ts";
-import { correlate, sharedFunctions, testIdOf } from "./correlate.ts";
+import { correlate, notClaimed, platformOnly, sharedFunctions, testIdOf } from "./correlate.ts";
 import { gitDiff, parseDiff } from "./diff.ts";
 import { changedRanges, functionsIn, MODULE } from "./functions.ts";
 import { gitPort } from "./git.ts";
@@ -371,15 +371,21 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const ran = new Map(coverage.map((c) => [c.id, c.functions]));
     const functionsOf = (result: TestResult) => ran.get(testIdOf(result)) ?? current?.tests[testIdOf(result)]?.functions ?? [];
     // Flaky failures leave the failures, so they are never a root cause nor explained by one.
-    const rootCauses = correlate(
-      failuresOf(results, scrub)
-        .filter(({ result }) => !flakyStats.has(scrub(`${result.file} > ${result.name}`)))
-        .map(({ result, summary }) => ({ id: summary.id, layer: result.layer!, functions: functionsOf(result) })),
-      sharedFunctions(current?.tests ?? {}),
-    );
+    const failing = failuresOf(results, scrub)
+      .filter(({ result }) => !flakyStats.has(scrub(`${result.file} > ${result.name}`)))
+      .map(({ result, summary }) => ({ id: summary.id, layer: result.layer!, functions: functionsOf(result), flow: result.flow ?? flowKeys([result.name])[0], platform: result.platform }));
+    const rootCauses = correlate(failing, sharedFunctions(current?.tests ?? {}));
+    const passes = results.flatMap((r) => {
+      const flow = r.flow ?? flowKeys([r.name])[0];
+      return r.status === "passed" && r.layer === "e2e" && flow && r.platform ? [{ flow, platform: r.platform }] : [];
+    });
+    const platformContext = { passes, notTested: notTested.map((n) => n.platform) };
+    const platformOnlyFlows = platformOnly(failing, rootCauses, platformContext);
     const summary = buildSummary(results, scrub, wallMs, {
       ...info,
       rootCauses,
+      platformOnly: platformOnlyFlows,
+      notClaimed: notClaimed(failing, rootCauses, platformContext),
       skipped,
       notTested,
       devicePins,

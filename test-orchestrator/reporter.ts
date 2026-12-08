@@ -5,7 +5,7 @@ import type { Uncovered } from "./select.ts";
 import type { Baseline, Controls, CoveredFunction, FailureDetail, FailureSummary, FlakyTest, Layer, RootCause, Summary, TestResult } from "./types.ts";
 
 // What the run knew beyond the results: the map size, the diff's reach, and a note on why it ran everything.
-export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; skipped?: Summary["skipped"]; notTested?: Summary["notTested"]; devicePins?: Summary["devicePins"]; notRun?: Summary["notRun"]; note?: string };
+export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?: Uncovered[]; rootCauses?: RootCause[]; platformOnly?: Summary["platformOnly"]; notClaimed?: Summary["notClaimed"]; skipped?: Summary["skipped"]; notTested?: Summary["notTested"]; devicePins?: Summary["devicePins"]; notRun?: Summary["notRun"]; note?: string };
 
 // "expected <actual> to be|equal|deeply equal <expected>", with any trailing "// Object.is equality" note dropped.
 const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*)?$/;
@@ -82,6 +82,8 @@ type TextInput = {
   durationMs: number;
   failures: FailureSummary[];
   rootCauses: RootCause[];
+  platformOnly: NonNullable<Summary["platformOnly"]>;
+  notClaimed: NonNullable<Summary["notClaimed"]>;
   controls: Controls;
   /** True when any result ran in the e2e layer, so the Pinned line adds the e2e values. */
   e2e: boolean;
@@ -95,12 +97,14 @@ function baselineLine({ base, commit }: Baseline): string {
 }
 
 function textOf(
-  { total, durationMs, failures, rootCauses, controls, e2e, flaky, baseline, info }: TextInput,
+  { total, durationMs, failures, rootCauses, platformOnly, notClaimed, controls, e2e, flaky, baseline, info }: TextInput,
   { valueCap = Infinity, failLinesOnly = false, shortLowLinks = false, collapseFlaky = false }: TextOptions = {},
 ): string {
   const header = `Ran ${total}/${info.mapTotal} tests · ${info.changedFunctions} changed functions · ${(durationMs / 1000).toFixed(2)}s`;
   const byId = new Map(failures.map((f) => [f.id, f]));
   const causeOf = new Map(rootCauses.map((c) => [c.failure, c]));
+  const platformOnlyOf = new Map(platformOnly.map((p) => [p.failure, p]));
+  const notClaimedOf = new Map(notClaimed.map((n) => [n.failure, n]));
   const explained = new Set(rootCauses.flatMap((c) => c.links.map((l) => l.failure)));
   const failBlock = (f: FailureSummary) => {
     const head = `FAIL  ${f.file}:${f.line} ${f.name} [${f.id}]${f.baseline ? ` [${f.baseline}]` : ""}`;
@@ -109,13 +113,22 @@ function textOf(
   // A linked failure prints only as an explains line under its root cause, which sits at the unit failure's position.
   const blocks = failures.filter((f) => !explained.has(f.id)).map((f) => {
     const cause = causeOf.get(f.id);
-    if (!cause) return failBlock(f);
+    if (!cause) {
+      const only = platformOnlyOf.get(f.id);
+      if (only) return `PLATFORM ONLY ${only.platform}  flow ${only.flow} (passed on ${only.passed.join(", ")})\n${failBlock(f)}`;
+      const note = notClaimedOf.get(f.id);
+      return note ? `${failBlock(f)}\nflow ${note.flow}: ${note.notTested.join(", ")} not tested, no platform-only claim` : failBlock(f);
+    }
     const explains = cause.links.map((l) => {
       const e = byId.get(l.failure)!;
-      if (shortLowLinks && l.confidence === "low") return `  explains (low) [${e.id}]`;
-      return `  explains (${l.confidence}) ${e.file}:${e.line} ${e.name} [${e.id}]`;
+      const tag = e.baseline ? ` [${e.baseline}]` : "";
+      if (shortLowLinks && l.confidence === "low") return `  explains (low) [${e.id}]${tag}`;
+      return `  explains (${l.confidence}) ${e.file}:${e.line} ${e.name} [${e.id}]${tag}`;
     });
-    return [`ROOT CAUSE  ${cause.functions.join(", ")}`, failBlock(f), ...explains].join("\n");
+    const title = cause.flow ? `flow ${cause.flow} (no code link)` : cause.functions.join(", ");
+    // [pre-existing] only when the anchor and every link were already failing at the base.
+    const allOld = [f.id, ...cause.links.map((l) => l.failure)].every((id) => byId.get(id)?.baseline === "pre-existing");
+    return [`ROOT CAUSE  ${title}${allOld ? " [pre-existing]" : ""}`, failBlock(f), ...explains].join("\n");
   });
   const uncovered = info.uncovered.map((u) => `UNCOVERED ${u.file}:${u.start}-${u.end} ${u.name} (no test executes this)`);
   const flakyLines = collapseFlaky ? (flaky.length ? [`Flaky: ${flaky.length} (ignored)`] : []) : flaky.map((f) => `FLAKY ${f.testId} ${f.passed}/${f.runs} (ignored)`);
@@ -166,7 +179,7 @@ export function buildSummary(
   const failures = tagged.filter((f) => !flakyStats?.has(`${f.file} > ${f.name}`));
   const controls = options.controls ?? defaultControls;
   const durationMs = wallMs ?? results.reduce((sum, result) => sum + result.durationMs, 0);
-  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], rootCauses: options.rootCauses ?? [], skipped: options.skipped ?? [], notTested: options.notTested ?? [], devicePins: options.devicePins ?? [], notRun: options.notRun ?? [], note: options.note };
+  const full = { mapTotal: options.mapTotal ?? results.length, changedFunctions: options.changedFunctions ?? 0, uncovered: options.uncovered ?? [], rootCauses: options.rootCauses ?? [], platformOnly: options.platformOnly ?? [], notClaimed: options.notClaimed ?? [], skipped: options.skipped ?? [], notTested: options.notTested ?? [], devicePins: options.devicePins ?? [], notRun: options.notRun ?? [], note: options.note };
   const summary: Summary = {
     total: results.length,
     passed: results.filter((result) => result.status === "passed").length,
@@ -177,6 +190,8 @@ export function buildSummary(
     changedFunctions: full.changedFunctions,
     uncovered: full.uncovered,
     rootCauses: full.rootCauses,
+    platformOnly: full.platformOnly,
+    notClaimed: full.notClaimed,
     skipped: full.skipped,
     notTested: full.notTested,
     devicePins: full.devicePins,
@@ -195,6 +210,8 @@ export function buildSummary(
     controls,
     e2e: results.some((r) => r.layer === "e2e"),
     rootCauses: scrubbed.rootCauses,
+    platformOnly: scrubbed.platformOnly ?? [],
+    notClaimed: scrubbed.notClaimed ?? [],
     flaky: scrubbed.flaky,
     baseline: scrubbed.baseline,
     info: { ...full, uncovered: scrubbed.uncovered, notTested: scrubbed.notTested, devicePins: scrubbed.devicePins ?? [], notRun: scrubbed.notRun },
