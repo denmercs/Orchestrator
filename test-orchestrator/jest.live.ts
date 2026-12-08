@@ -48,3 +48,11 @@ test("fake-timers.spec.js passes: a spec's own fake clock is not overridden by t
   // Assert: both tests ran and passed, so the spec read 2030 and advanced its own clock.
   assert.deepEqual(run.results.map((r) => r.status), ["passed", "passed"]);
 });
+
+test("global-fake-timers.spec.js passes: a config-level fake clock is not overridden by the pin", { skip }, async () => {
+  // Act: the subfolder's config fakes timers before the setup file runs; the spec then sets 2030-06-15.
+  const run = await jestAdapter().run({ root: join(root, "global-fake-timers"), tests: ["global-fake-timers.spec.js"], env, controls: defaultControls });
+
+  // Assert: both tests ran and passed, so setSystemTime won and the clock advanced.
+  assert.deepEqual(run.results.map((r) => r.status), ["passed", "passed"]);
+});
