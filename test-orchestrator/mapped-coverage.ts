@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { functionsIn } from "./functions.ts";
+import { functionsIn, innermost } from "./functions.ts";
 
 type Folded = { functions: string[]; lines?: string[] };
 
@@ -20,12 +20,8 @@ export function resolveMappedLines<T extends Folded>(coverage: T, root: string):
         sources.set(file, undefined);
       }
     }
-    let best: { name: string; start: number; end: number } | undefined;
-    for (const f of sources.get(file) ?? []) {
-      if (line < f.start || line > f.end) continue;
-      if (!best || f.end - f.start < best.end - best.start) best = f;
-    }
+    const best = innermost(line, sources.get(file) ?? []);
     if (best) found.add(`${file}#${best.name}`);
   }
-  return { ...rest, functions: [...found] } as Omit<T, "lines">;
+  return { ...rest, functions: [...found].sort() } as Omit<T, "lines">;
 }

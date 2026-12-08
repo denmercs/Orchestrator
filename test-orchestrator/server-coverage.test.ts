@@ -63,3 +63,15 @@ test("take returns the repo functions the server ran since reset, and nothing on
   assert.ok(first.functions.includes("stock.js#inStock"), `hits: ${JSON.stringify(first.functions)}`);
   assert.deepEqual(second.functions, []);
 });
+
+test("reset discards hits from requests made before it", async () => {
+  // Arrange: a request that reaches the stock module, so there is something to discard.
+  await fetch(`http://127.0.0.1:${appPort}/api/stock`);
+
+  // Act: reset, then take with no request in between.
+  await control("/reset");
+  const taken = await control("/take");
+
+  // Assert
+  assert.deepEqual(taken.functions, []);
+});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedFunctions, functionsIn, MODULE } from "./functions.ts";
+import { changedFunctions, functionsIn, innermost, MODULE } from "./functions.ts";
 
 const source = [
   "import { x } from 'y';", // 1
@@ -44,4 +44,17 @@ test("several lines in one function give that name once, mixed with <module> whe
   const fns = functionsIn("cart.ts", source);
 
   assert.deepEqual(changedFunctions([5, 6, 7, 14], fns).sort(), [MODULE, "shippingFee"].sort());
+});
+
+test("innermost picks the smallest range holding the line, and nothing outside every range", () => {
+  // Arrange: an outer function with an inner one on lines 3-4.
+  const fns = [
+    { name: "outer", start: 1, end: 6 },
+    { name: "inner", start: 3, end: 4 },
+  ];
+
+  // Act / Assert
+  assert.equal(innermost(3, fns)?.name, "inner");
+  assert.equal(innermost(5, fns)?.name, "outer");
+  assert.equal(innermost(9, fns), undefined);
 });

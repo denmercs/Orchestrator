@@ -47,8 +47,9 @@ if (dir) {
         response.writeHead(404).end();
         return;
       }
-      const hits = await take();
-      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(request.url === "/take" ? hits : { functions: [], lines: [] }));
+      // A reset only discards the counts; a take also maps them to repo functions.
+      const hits = request.url === "/take" ? await take() : (await call("Profiler.takePreciseCoverage"), { functions: [], lines: [] });
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(hits));
     } catch (error) {
       response.writeHead(500).end(String(error));
     }

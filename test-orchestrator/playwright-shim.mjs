@@ -29,13 +29,13 @@ async function controlServers(action) {
   return results;
 }
 
+// What the page fixture saw per test; the auto fixture below merges it with the server's hits and writes the entry.
+const browserHits = new WeakMap();
+
 export const test = base.extend({
   page: async ({ page, context }, use, testInfo) => {
     await blockOutsideHosts(context, allowHosts);
-    if (dump) {
-      await controlServers("reset");
-      await page.coverage.startJSCoverage({ resetOnNavigation: false });
-    }
+    if (dump) await page.coverage.startJSCoverage({ resetOnNavigation: false });
     await use(page);
     if (!dump) return;
     const entries = await page.coverage.stopJSCoverage().catch(() => []);
@@ -49,14 +49,24 @@ export const test = base.extend({
         if (response.ok) maps.set(script.url, await response.text());
       } catch {}
     }
-    const browser = hitsOf(entries, { root, sourceMapOf: (script) => maps.get(script.url) });
-    const servers = await controlServers("take");
-    const functions = [...new Set([...browser.functions, ...servers.flatMap((s) => s.functions ?? [])])];
-    const lines = [...new Set([...browser.lines, ...servers.flatMap((s) => s.lines ?? [])])];
-    const file = relative(root, testInfo.file).replaceAll("\\", "/");
-    // titlePath is [file under testDir, ...describe titles, test title]; the id swaps the file for its repo-relative path.
-    const names = testInfo.titlePath.slice(1);
-    const entry = { id: `${file} > ${names.join(" ")}`, file, line: testInfo.line, functions, lines };
-    appendFileSync(dump, `${JSON.stringify(entry)}\n`);
+    browserHits.set(testInfo, hitsOf(entries, { root, sourceMapOf: (script) => maps.get(script.url) }));
   },
+  // Wraps every test, with or without a page, so a test that only uses `request` still records its server hits.
+  _coverage: [
+    async ({}, use, testInfo) => {
+      if (!dump) return use();
+      await controlServers("reset");
+      await use();
+      const servers = await controlServers("take");
+      const browser = browserHits.get(testInfo) ?? { functions: [], lines: [] };
+      const merge = (key) => [...new Set([...browser[key], ...servers.flatMap((s) => s[key] ?? [])])].sort();
+      const file = relative(root, testInfo.file).replaceAll("\\", "/");
+      // titlePath is [file under testDir, ...describe titles, test title]; the id swaps the file for its repo-relative path.
+      const names = testInfo.titlePath.slice(1);
+      const entry = { id: `${file} > ${names.join(" ")}`, file, line: testInfo.line, functions: merge("functions"), lines: merge("lines") };
+      appendFileSync(dump, `${JSON.stringify(entry)}
+`);
+    },
+    { auto: true },
+  ],
 });

@@ -25,3 +25,14 @@ test("a line outside any function and an unreadable file are dropped, and existi
   // Assert
   assert.deepEqual(resolved.functions, ["app.js#render", "price.js#formatPrice"]);
 });
+
+test("the folded functions come back sorted, whatever order they arrived in", () => {
+  // Arrange: an existing function that sorts after the mapped one.
+  const coverage = { functions: ["stock.js#inStock"], lines: ["price.js:3"] };
+
+  // Act
+  const resolved = resolveMappedLines(coverage, shopRoot);
+
+  // Assert
+  assert.deepEqual(resolved.functions, ["price.js#formatPrice", "stock.js#inStock"]);
+});
