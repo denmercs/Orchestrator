@@ -69,18 +69,29 @@ test("gh runs a script GH_BIN through node, so a stub works on every OS", async 
   }
 });
 
-test("ghCommands runs a script GH_BIN through node, a plain GH_BIN as-is, and falls back to gh when unset", () => {
+test("gh fails with ENOENT when GH_BIN points at a missing stub, and tries nothing else", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-stub-"));
+  const before = process.env.GH_BIN;
+  process.env.GH_BIN = join(dir, "missing-gh");
+  try {
+    await assert.rejects(gh(["--version"], dir), { code: "ENOENT" });
+  } finally {
+    if (before === undefined) delete process.env.GH_BIN;
+    else process.env.GH_BIN = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ghCommands runs only a set GH_BIN (a script through node), and falls back to gh when unset", () => {
   const before = process.env.GH_BIN;
   try {
-    // A script override goes first, started by node.
+    // A script override is the only command, started by node.
     process.env.GH_BIN = "/tmp/stub/gh.mjs";
-    const script = ghCommands(["x"]);
-    assert.deepEqual(script[0], { file: process.execPath, args: ["/tmp/stub/gh.mjs", "x"] });
-    assert.equal(script[1].file, "gh");
+    assert.deepEqual(ghCommands(["x"]), [{ file: process.execPath, args: ["/tmp/stub/gh.mjs", "x"] }]);
 
-    // A plain path is run as itself.
+    // A plain path is the only command, run as itself.
     process.env.GH_BIN = "/opt/custom/gh";
-    assert.deepEqual(ghCommands(["x"])[0], { file: "/opt/custom/gh", args: ["x"] });
+    assert.deepEqual(ghCommands(["x"]), [{ file: "/opt/custom/gh", args: ["x"] }]);
 
     // No override: only the real-gh fallbacks, in order.
     delete process.env.GH_BIN;

@@ -39,7 +39,12 @@ const args = [
 ];
 for (const r of repos) args.push("--repo", r);
 
-const result = spawnSync("gh", args, { encoding: "utf8" });
+// A GH_BIN override (tests only) is the only gh used; a script runs through node so it works on Windows.
+const ghBin = process.env.GH_BIN;
+const [file, fileArgs] = !ghBin
+  ? ["gh", args]
+  : /\.(mjs|cjs|js)$/.test(ghBin) ? [process.execPath, [ghBin, ...args]] : [ghBin, args];
+const result = spawnSync(file, fileArgs, { encoding: "utf8" });
 if (result.error || result.status !== 0) {
   const why = result.error ? `could not run gh (${result.error.message})` : result.stderr.trim() || `exit ${result.status}`;
   console.error(`list-prs: gh failed: ${why}`);
