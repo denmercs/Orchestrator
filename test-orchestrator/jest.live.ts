@@ -90,3 +90,12 @@ test("a long list narrows a projects config to the named spec, like the short li
   assert.deepEqual(ran(long), ran(short));
   assert.ok(!long.results.some((r) => r.name.includes("b project") && r.status !== "skipped"));
 });
+
+test("the orchestrator setup file runs in every Jest project, inline or string entry", { skip: skipProjects }, async () => {
+  // Arrange: project a is an inline entry and project b a string entry; each has a spec that asserts the pinned clock.
+  // Act: run both clock specs through the adapter, which adds our setup files to every project.
+  const run = await jestAdapter().run({ root: projectsRoot, tests: ["a/clock.jest.js", "b/clock.jest.js"], env: { ...process.env }, controls: defaultControls });
+
+  // Assert: both ran and passed; they fail when the setup file did not reach their project.
+  assert.deepEqual(run.results.map((r) => `${r.name}:${r.status}`).sort(), ["a project jest clock is pinned:passed", "b project jest clock is pinned:passed"]);
+});

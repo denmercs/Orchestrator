@@ -32,17 +32,56 @@ const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles:
   [
     `import { createRequire } from "node:module";`,
     `import { pathToFileURL } from "node:url";`,
+    `import fs from "node:fs";`,
+    `import path from "node:path";`,
     `const rootRequire = createRequire(${JSON.stringify(posix(root) + "/")});`,
     `const { mergeConfig } = rootRequire("vitest/config");`,
+    `const vite = await import(pathToFileURL(createRequire(rootRequire.resolve("vitest/package.json")).resolve("vite")).href);`,
+    `const { loadConfigFromFile, runnerImport } = vite.loadConfigFromFile ? vite : vite.default;`,
     ...(repoConfig
       ? [
-          `const vite = await import(pathToFileURL(createRequire(rootRequire.resolve("vitest/package.json")).resolve("vite")).href);`,
-          `const { loadConfigFromFile } = vite.loadConfigFromFile ? vite : vite.default;`,
           `const loaded = await loadConfigFromFile({ command: "serve", mode: "test" }, ${JSON.stringify(posix(repoConfig))}, ${JSON.stringify(posix(root))});`,
           `const base = loaded?.config ?? {};`,
         ]
       : ["const base = {};"]),
-    `export default mergeConfig({ root: ${JSON.stringify(posix(root))} }, mergeConfig(base, { test: { setupFiles: ${JSON.stringify(setupFiles)} } }));`,
+    `const ours = ${JSON.stringify(setupFiles)};`,
+    // Every project entry goes through mapProject, so each kind of entry (inline now; string, glob and workspace later) is handled in one place.
+    // An inline project gets its own setup files, then ours; an `extends: true` one already inherits the root's, so it is left alone.
+    `const configNames = ${JSON.stringify(configNames)};`,
+    `const rootDir = ${JSON.stringify(posix(root))};`,
+    // A string entry is a config file, a folder or a glob; each match becomes an inline project (a string cannot carry setupFiles).
+    `const stringProjects = (entry) => {`,
+    `  const hasGlob = /[*?{}\\[\\]!]/.test(entry);`,
+    `  if (hasGlob && typeof fs.globSync !== "function") return [entry];`,
+    `  const matches = hasGlob ? fs.globSync(entry, { cwd: rootDir }).sort() : [entry];`,
+    `  return matches.map((match) => {`,
+    `    const abs = path.resolve(rootDir, match);`,
+    `    if (!fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) return { extends: abs, root: path.dirname(abs), test: { setupFiles: ours } };`,
+    `    const found = configNames.find((name) => fs.existsSync(path.join(abs, name)));`,
+    `    return { ...(found ? { extends: path.join(abs, found) } : {}), root: abs, test: { setupFiles: ours } };`,
+    `  });`,
+    `};`,
+    `const mapProject = (entry) => {`,
+    `  if (typeof entry === "string") return stringProjects(entry);`,
+    `  if (entry && typeof entry === "object" && !entry.extends) return { ...entry, test: { ...entry.test, setupFiles: [...[entry.test?.setupFiles ?? []].flat(), ...ours] } };`,
+    `  return entry;`,
+    `};`,
+    // The mapped list replaces the repo's (mergeConfig would concatenate arrays, loading each project twice).
+    // The list comes from test.projects, else test.workspace (an array, or a path to a workspace file), else a root workspace file.
+    // A workspace file's default export is the list; Vite's runnerImport loads TS ones when the repo's Vite has it, else plain import().
+    `const loadList = async (file) => {`,
+    `  if (file.endsWith(".json")) return JSON.parse(fs.readFileSync(file, "utf8"));`,
+    `  const mod = runnerImport ? (await runnerImport(pathToFileURL(file).href)).module : await import(pathToFileURL(file).href);`,
+    `  return mod.default;`,
+    `};`,
+    `const workspace = base.test?.workspace;`,
+    `const rootFile = ["ts", "mts", "js", "mjs", "json"].map((ext) => path.join(rootDir, "vitest.workspace." + ext)).find((file) => fs.existsSync(file));`,
+    `const list = Array.isArray(base.test?.projects) ? base.test.projects : Array.isArray(workspace) ? workspace : typeof workspace === "string" ? await loadList(path.resolve(rootDir, workspace)) : rootFile ? await loadList(rootFile) : undefined;`,
+    `if (Array.isArray(list)) {`,
+    `  base.test = { ...base.test, projects: list.flatMap(mapProject) };`,
+    `  delete base.test.workspace;`,
+    `}`,
+    `export default mergeConfig({ root: ${JSON.stringify(posix(root))} }, mergeConfig(base, { test: { setupFiles: ours } }));`,
   ].join("\n");
 
 // A flake check's controls: `-t` filters to one test (the pattern stays one argv element, quoteForShell handles it on

@@ -23,6 +23,8 @@ const coverageSetupFile = posix(fileURLToPath(new URL("./jest-coverage-setup.cjs
 const wrapperConfig = (root: string, setupFiles: string[]): string =>
   [
     `const { createRequire } = require("node:module");`,
+    `const fs = require("node:fs");`,
+    `const path = require("node:path");`,
     `const rootRequire = createRequire(${JSON.stringify(posix(root) + "/")});`,
     `const jestConfig = (() => {`,
     `  try {`,
@@ -35,7 +37,23 @@ const wrapperConfig = (root: string, setupFiles: string[]): string =>
     `const { readInitialOptions } = jestConfig;`,
     `module.exports = async () => {`,
     `  const { config } = await readInitialOptions(undefined, { packageRootOrConfig: ${JSON.stringify(posix(root))} });`,
-    `  return { ...config, rootDir: config.rootDir ?? ${JSON.stringify(posix(root))}, setupFilesAfterEnv: [...(config.setupFilesAfterEnv ?? []), ...${JSON.stringify(setupFiles)}] };`,
+    `  const ours = ${JSON.stringify(setupFiles)};`,
+    `  const withOurs = (project) => ({ ...project, setupFilesAfterEnv: [...(project.setupFilesAfterEnv ?? []), ...ours] });`,
+    // A string project is a folder, a config file or a glob (with <rootDir> allowed); each match is loaded the way Jest loads it, then gets ours.
+    `  const loadProject = async (match) => {`,
+    `    const { config: project, configPath } = await readInitialOptions(undefined, { packageRootOrConfig: match });`,
+    `    const folder = configPath ? path.dirname(configPath) : fs.statSync(match, { throwIfNoEntry: false })?.isDirectory() ? match : path.dirname(match);`,
+    `    return withOurs({ ...project, rootDir: project.rootDir ?? folder });`,
+    `  };`,
+    `  const stringProjects = async (entry) => {`,
+    `    const pattern = entry.replaceAll("<rootDir>", ${JSON.stringify(posix(root))});`,
+    `    const hasGlob = /[*?{}\\[\\]!]/.test(pattern);`,
+    `    if (hasGlob && typeof fs.globSync !== "function") return [entry];`,
+    `    const matches = hasGlob ? fs.globSync(pattern, { cwd: ${JSON.stringify(posix(root))} }).sort() : [pattern];`,
+    `    return Promise.all(matches.map((match) => loadProject(path.resolve(${JSON.stringify(posix(root))}, match))));`,
+    `  };`,
+    `  const projects = config.projects && (await Promise.all(config.projects.map(async (entry) => typeof entry === "string" ? stringProjects(entry) : [typeof entry === "object" ? withOurs(entry) : entry]))).flat();`,
+    `  return { ...config, ...(projects ? { projects } : {}), rootDir: config.rootDir ?? ${JSON.stringify(posix(root))}, setupFilesAfterEnv: [...(config.setupFilesAfterEnv ?? []), ...ours] };`,
     `};`,
   ].join("\n");
 
