@@ -89,3 +89,19 @@ test("the real Vitest lists the fixture app's spec files", { skip }, async () =>
   // Assert: the spec files on disk, relative to the root.
   assert.deepEqual([...specs].sort(), ["cart.spec.js"]);
 });
+
+// Long enough to pass the command-line budget, so the filters travel in the wrapper config. A path that matches no file is harmless.
+const padding = Array.from({ length: 200 }, (_, i) => `no-such-package-with-a-long-name-${i}/src/features/some-deeply-nested-feature-folder/missing-spec-${i}.test.js`);
+
+test("a long list runs the same results as the short list", { skip }, async () => {
+  // Arrange: the short-list run is the expected answer.
+  const short = await vitestAdapter().run({ root, tests: ["cart.spec.js"], env: { ...process.env, ...env }, controls: defaultControls });
+
+  // Act: the padded list cannot fit on the command line, so the include paths ride in the wrapper config.
+  const long = await vitestAdapter().run({ root, tests: [...padding, "cart.spec.js"], env: { ...process.env, ...env }, controls: defaultControls });
+
+  // Assert: the same tests with the same outcomes.
+  const outcomes = (run: typeof short) => run.results.map((r) => `${r.name}:${r.status}`).sort();
+  assert.ok(short.results.length > 0);
+  assert.deepEqual(outcomes(long), outcomes(short));
+});

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, parseCoverageDump, posix } from "./json-report.ts";
-import { quoteForShell } from "./shell-args.ts";
+import { globEscape, lineFilters } from "./filters.ts";
+import { fitsCommandLine, quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { Controls, RunRequest, RunnerAdapter, TestCoverage } from "./types.ts";
 
@@ -23,7 +24,12 @@ export { parseCoverageDump } from "./json-report.ts";
 const configNames = ["vitest.config", "vite.config"].flatMap((base) => ["ts", "mts", "js", "mjs", "cts", "cjs"].map((ext) => `${base}.${ext}`));
 
 // The repo config is loaded the way Vitest loads it (Vite bundles TS, extensionless imports and aliases), not with plain Node import().
-const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles: string[] = [setupFile]): string =>
+//
+// A long filter list would overflow the command line, so it can ride here instead: `include` holds the exact relative paths
+// (it replaces the repo's include, since mergeConfig would concatenate) and `testNamePattern` carries the titles.
+type ConfigFilters = { include: string[]; testNamePattern?: string };
+
+const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles: string[] = [setupFile], filters?: ConfigFilters): string =>
   [
     `import { createRequire } from "node:module";`,
     `import { pathToFileURL } from "node:url";`,
@@ -37,7 +43,9 @@ const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles:
           `const base = loaded?.config ?? {};`,
         ]
       : ["const base = {};"]),
-    `export default mergeConfig({ root: ${JSON.stringify(posix(root))} }, mergeConfig(base, { test: { setupFiles: ${JSON.stringify(setupFiles)} } }));`,
+    ...(filters ? [`const filters = ${JSON.stringify(filters)};`] : []),
+    `const merged = mergeConfig({ root: ${JSON.stringify(posix(root))} }, mergeConfig(base, { test: { setupFiles: ${JSON.stringify(setupFiles)} } }));`,
+    `export default ${filters ? "{ ...merged, test: { ...merged.test, ...filters } }" : "merged"};`,
   ].join("\n");
 
 // A flake check's controls: `-t` filters to one test (the pattern stays one argv element, quoteForShell handles it on
@@ -77,10 +85,10 @@ const runProcess: VitestProcess = (args, { cwd, env }) =>
   });
 
 // Writes the wrapper config (the repo's own config plus the setup files) into `dir` and returns its path.
-const writeWrapper = (dir: string, root: string, setupFiles: string[]): string => {
+const writeWrapper = (dir: string, root: string, setupFiles: string[], filters?: ConfigFilters): string => {
   const repoConfig = configNames.map((name) => join(root, name)).find((file) => existsSync(file));
   const configFile = join(dir, "vitest.testorch.config.mjs");
-  writeFileSync(configFile, wrapperConfig(root, repoConfig, setupFiles));
+  writeFileSync(configFile, wrapperConfig(root, repoConfig, setupFiles, filters));
   return configFile;
 };
 
@@ -105,8 +113,13 @@ const spawnVitestWith = (run: VitestProcess): VitestSpawn => async ({ root, test
     const outputFile = join(dir, "report.json");
     const dump = join(dir, "coverage.jsonl");
     if (coverage) writeFileSync(dump, "");
-    const configFile = writeWrapper(dir, root, coverage ? [setupFile, coverageSetupFile] : [setupFile]);
-    await run(vitestArgs(outputFile, tests, controls, configFile, { testNamePattern, shuffleSeed }), { cwd: root, env: vitestEnv(env, controls, coverage ? { dump, root } : undefined) });
+    const setupFiles = coverage ? [setupFile, coverageSetupFile] : [setupFile];
+    // Today's argv (file:line positional) when it fits; otherwise the paths and a name pattern move into the wrapper config.
+    const inline = vitestArgs(outputFile, tests, controls, join(dir, "vitest.testorch.config.mjs"), { testNamePattern, shuffleSeed });
+    const fits = fitsCommandLine(inline);
+    const filtered = fits ? undefined : lineFilters(root, tests);
+    const configFile = writeWrapper(dir, root, setupFiles, filtered && { include: filtered.paths.map((path) => globEscape(posix(path))), testNamePattern: testNamePattern ?? filtered.titles });
+    await run(fits ? inline : vitestArgs(outputFile, [], controls, configFile, { shuffleSeed }), { cwd: root, env: vitestEnv(env, controls, coverage ? { dump, root } : undefined) });
     return { report: readFileSync(outputFile, "utf8"), coverage: coverage ? parseCoverageDump(readFileSync(dump, "utf8")) : undefined };
   } finally {
     rmSync(dir, { recursive: true, force: true });
