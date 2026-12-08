@@ -72,8 +72,9 @@ export type RootCauseLink = { failure: string; confidence: "high" | "low"; via: 
 /** `failure` is the anchoring unit failure's id; `functions` are those its links share with it, non-shared first. A flow root cause (no unit link) sets `flow` and anchors on an e2e failure. */
 export type RootCause = { failure: string; functions: string[]; links: RootCauseLink[]; flow?: string };
 
-/** A flow failing on one platform only, in no root cause, that passed on `passed`. `notTested` are the platforms that could not run. */
+/** A flow failing on one platform only, in no root cause, that no platform passed while some were not tested (`notTested`): no platform-only claim. */
 export type NotClaimed = { failure: string; flow: string; platform: Platform; notTested: Platform[] };
+/** A flow failing on one platform only, in no root cause, that passed on `passed`. `notTested` are the platforms that could not run. */
 export type PlatformOnly = { failure: string; flow: string; platform: Platform; passed: Platform[]; notTested: Platform[] };
 
 // A test that both passed and failed at the same code hash. passed / runs counts the last 20 runs there, this run included.

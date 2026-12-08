@@ -42,15 +42,17 @@ export function correlate(failures: Failing[], shared: ReadonlySet<string>): Roo
     }
     if (best) links.set(best.anchor, [...(links.get(best.anchor) ?? []), best.link]);
   }
-  // Failures with the same flow key as a high-linked one join its root cause, with the same via. A low link leaves the group unlinked.
+  // Failures with the same flow key as a linked one join its root cause, with the same via and confidence (high links first).
   const joined = new Set([...links.values()].flat().map((l) => l.failure));
-  for (const [anchor, mine] of [...links]) {
-    for (const link of mine.filter((l) => l.confidence === "high")) {
-      const flow = e2es.find((f) => f.id === link.failure)?.flow;
-      if (!flow) continue;
-      const twins = e2es.filter((f) => f.flow === flow && !joined.has(f.id));
-      for (const t of twins) joined.add(t.id);
-      links.set(anchor, [...links.get(anchor)!, ...twins.map((t) => ({ failure: t.id, confidence: "high" as const, via: link.via, flow }))]);
+  for (const confidence of ["high", "low"] as const) {
+    for (const [anchor, mine] of [...links]) {
+      for (const link of mine.filter((l) => l.confidence === confidence)) {
+        const flow = e2es.find((f) => f.id === link.failure)?.flow;
+        if (!flow) continue;
+        const twins = e2es.filter((f) => f.flow === flow && !joined.has(f.id));
+        for (const t of twins) joined.add(t.id);
+        links.set(anchor, [...links.get(anchor)!, ...twins.map((t) => ({ failure: t.id, confidence, via: link.via, flow }))]);
+      }
     }
   }
   // A flow key failing on 2+ platforms with no failure in a unit root cause is its own low root cause, anchored on its first failure.

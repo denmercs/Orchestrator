@@ -73,7 +73,7 @@ test("a unit failure, the web checkout failure running it and checkout failures 
   const [cause] = summary.rootCauses;
   assert.equal(cause.failure, summary.failures.find((f) => f.file === "units.spec.js")?.id);
   assert.deepEqual(cause.links.map((l) => l.confidence), ["high", "high", "high"]);
-  assert.deepEqual(cause.links.filter((l) => l.flow === "checkout").length, 2);
+  assert.equal(cause.links.filter((l) => l.flow === "checkout").length, 2);
   assert.ok(cause.links.every((l) => l.via.join() === "cart.js#applyDiscount"));
   // Assert: the text has one ROOT CAUSE block with three explains lines and no separate FAIL line for the e2e failures.
   const lines = summary.text.split("\n");
@@ -132,13 +132,13 @@ test("checkout failing only on android, passing on ios and web, prints a PLATFOR
 
 test("checkout failing on android while ios could not run it makes no platform-only claim and says so under the FAIL block", async () => {
   // Arrange: ios reports notTested (no device), web is not requested, so no platform passed the flow.
-  const ios: RunnerAdapter = { ...mobileAdapter(["android"]), run: async (request) => ({
+  const androidOnly: RunnerAdapter = { ...mobileAdapter(["android"]), run: async (request) => ({
     results: [{ file: ".maestro/checkout.yaml", line: 1, name: "checkout [android]", flow: "checkout", platform: "android", status: "failed", durationMs: 1, message: "expected done, got stuck" } satisfies TestResult],
     coverage: request.coverage ? [] : undefined,
     notTested: [{ platform: "ios", reason: "no device" }],
     durationMs: 1,
   }) };
-  const adapters = [unitAdapter([...filler, { name: "discount applies", fn: "cart.js#applyDiscount", failed: false }]), ios];
+  const adapters = [unitAdapter([...filler, { name: "discount applies", fn: "cart.js#applyDiscount", failed: false }]), androidOnly];
 
   // Act
   const summary = await createOrchestrator({ root, dataDir: tempDir(), adapters, env }).testChanges({ platforms: ["ios", "android"] });
@@ -153,6 +153,48 @@ test("checkout failing on android while ios could not run it makes no platform-o
   assert.equal(lines[at + 1].trim().startsWith("expected"), true);
   assert.equal(lines[at + 2], "flow checkout: ios not tested, no platform-only claim");
   assert.ok(lines.includes("NOT TESTED ios: no device"));
+});
+
+test("checkout failing only on web, passing on ios and android, prints PLATFORM ONLY web through the @flow: name token", async () => {
+  // Arrange: the web failure runs a function no unit test fails on, and both phones pass the flow.
+  const adapters = [
+    unitAdapter([...filler, { name: "discount applies", fn: "cart.js#applyDiscount", failed: false }]),
+    webAdapter({ fn: "cart.js#applyDiscount", failed: true }),
+    mobileAdapter([]),
+  ];
+
+  // Act
+  const summary = await createOrchestrator({ root, dataDir: tempDir(), adapters, env }).testChanges({ platforms: ["web", "ios", "android"] });
+
+  // Assert: the web failure is platform-only, and the line sits right above its FAIL block.
+  assert.equal(summary.failed, 1);
+  assert.deepEqual(summary.platformOnly, [{ failure: summary.failures[0].id, flow: "checkout", platform: "web", passed: ["ios", "android"], notTested: [] }]);
+  const lines = summary.text.split("\n");
+  const at = lines.indexOf("PLATFORM ONLY web  flow checkout (passed on ios, android)");
+  assert.ok(at >= 0);
+  assert.ok(lines[at + 1].startsWith("FAIL  "));
+});
+
+test("checkout failing on web, ios and android where web only links to the unit failure through a shared utility is one low root cause", async () => {
+  // Arrange: util.js#shared is run by most mapped tests, so the web link is low; the phones fail the same flow.
+  const sharedRuns = Array.from({ length: 4 }, (_, i) => ({ name: `shared ${i} passes`, fn: "util.js#shared", failed: false }));
+  const adapters = [
+    unitAdapter([...filler, ...sharedRuns, { name: "util fails", fn: "util.js#shared", failed: true }]),
+    webAdapter({ fn: "util.js#shared", failed: true }),
+    mobileAdapter(["ios", "android"]),
+  ];
+
+  // Act
+  const summary = await createOrchestrator({ root, dataDir: tempDir(), adapters, env }).testChanges({ platforms: ["web", "ios", "android"] });
+
+  // Assert: one root cause on the unit failure with three low links, so the flow does not split into two root causes.
+  assert.equal(summary.failed, 4);
+  assert.equal(summary.rootCauses.length, 1);
+  const [cause] = summary.rootCauses;
+  assert.equal(cause.failure, summary.failures.find((f) => f.file === "units.spec.js")?.id);
+  assert.deepEqual(cause.links.map((l) => l.confidence), ["low", "low", "low"]);
+  assert.equal(cause.links.filter((l) => l.flow === "checkout").length, 2);
+  assert.equal(summary.text.split("\n").filter((l) => l.startsWith("ROOT CAUSE")).length, 1);
 });
 
 // The cycle-2 scenario again: a shared-code failure on unit, web and both phones.
