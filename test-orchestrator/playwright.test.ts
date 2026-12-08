@@ -359,3 +359,15 @@ test("listSpecs rejects when Playwright cannot start", async () => {
   };
   await assert.rejects(() => playwrightAdapter({ spawnProcess }).listSpecs!(shopRoot, {}), /spawn npx ENOENT/);
 });
+
+test("listSpecs rejects with Playwright's own error when a spec file fails to load", async () => {
+  // Arrange: a list report whose top-level errors say a new spec has a syntax error, so it is missing from the suites.
+  const spawnProcess = async (_args: string[], { env }: { cwd: string; env: RunRequest["env"] }) => {
+    const report = JSON.parse(read("shop-playwright-list.json").replaceAll("{{ROOT}}", shopRoot.replaceAll("\\", "/")));
+    report.errors = [{ message: "SyntaxError: Unexpected token in e2e/checkout.e2e.js" }];
+    writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_NAME!, JSON.stringify(report));
+  };
+
+  // Act and assert: the error text reaches the caller instead of a listing that silently lacks the file.
+  await assert.rejects(() => playwrightAdapter({ spawnProcess }).listSpecs!(shopRoot, {}), /SyntaxError: Unexpected token in e2e\/checkout\.e2e\.js/);
+});

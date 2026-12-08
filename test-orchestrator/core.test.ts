@@ -852,7 +852,7 @@ test("a runner whose list probe throws gives a full run that names the runner", 
   const summary = await second.run.testChanges();
 
   // Assert
-  assert.match(summary.text, /Ran all tests: could not list playwright test files/);
+  assert.match(summary.text, /Ran all tests: could not list playwright test files: config is broken/);
   assert.deepEqual(second.playwrightRequests.map((r) => r.tests), [[]]);
 });
 

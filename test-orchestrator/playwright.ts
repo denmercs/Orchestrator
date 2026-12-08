@@ -17,7 +17,7 @@ export type PlaywrightSpawn = (request: RunRequest) => Promise<{ report: string;
 type PlaywrightResult = { status: string; duration?: number; error?: { message?: string; stack?: string } };
 type Spec = { title: string; file: string; line: number; tests: { results: PlaywrightResult[]; status?: string }[] };
 type Suite = { title: string; file?: string; specs?: Spec[]; suites?: Suite[] };
-type PlaywrightReport = { config: { rootDir: string }; suites: Suite[]; stats?: { duration?: number } };
+type PlaywrightReport = { config: { rootDir: string }; suites: Suite[]; errors?: { message?: string }[]; stats?: { duration?: number } };
 
 const posix = (path: string) => path.replaceAll("\\", "/");
 // Terminal colour codes Playwright puts in its messages.
@@ -120,6 +120,8 @@ const listSpecsWith = (run: PlaywrightProcess) => async (root: string, env: RunR
     const reportFile = join(dir, "list.json");
     await run(["playwright", "test", "--list", "--reporter=json", `--config=${posix(join(root, repoConfig))}`], { cwd: root, env: { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile } });
     const report = JSON.parse(readFileSync(reportFile, "utf8")) as PlaywrightReport;
+    // A spec that fails to load is missing from the suites; surface why instead of returning a listing that lacks it.
+    if (report.errors?.length) throw new Error(report.errors.map((e) => (e.message ?? "unknown error").replace(ansi, "").split("\n")[0]).join("; "));
     return [...new Set(report.suites.map((file) => posix(relative(root, join(report.config.rootDir, file.file ?? file.title)))))];
   } finally {
     rmSync(dir, { recursive: true, force: true });

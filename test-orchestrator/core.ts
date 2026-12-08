@@ -133,15 +133,15 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     return { failures: saved ?? lastFailures, saved: saved !== undefined };
   }
   // Ask each detected runner which files it collects, but only when a changed JS/TS file is one the map has never seen, so it might be a new spec the name pattern misses.
-  async function probeSpecs(changes: FileChange[], mapped: Set<string>, known: Set<string>): Promise<{ specs: Set<string> } | { failed: string }> {
+  async function probeSpecs(changes: FileChange[], mapped: Set<string>, known: Set<string>): Promise<{ specs: Set<string> } | { failed: string; reason: string }> {
     const specs = new Set<string>();
     if (!changes.some((c) => !c.removed && CODE.test(c.file) && !mapped.has(c.file) && !known.has(c.file) && !SPEC.test(c.file))) return { specs };
     for (const adapter of adapters) {
       if (!adapter.listSpecs || !(await adapter.detect(root))) continue;
       try {
         for (const file of await adapter.listSpecs(root, env)) specs.add(file);
-      } catch {
-        return { failed: adapter.name };
+      } catch (error) {
+        return { failed: adapter.name, reason: error instanceof Error ? error.message : String(error) };
       }
     }
     return { specs };
@@ -177,7 +177,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       const probed = await probeSpecs(changes, mapped, new Set(Object.values(map.tests).flatMap((t) => t.functions.map((f) => f.split("#")[0]))));
       const selection = "failed" in probed ? probed : select(map, changes, probed.specs);
       if ("failed" in selection) {
-        info = { note: `Ran all tests: could not list ${selection.failed} test files.` };
+        info = { note: `Ran all tests: could not list ${selection.failed} test files: ${selection.reason}.` };
       } else if ("fullRun" in selection) {
         info = { note: `Ran all tests: ${selection.fullRun}.` };
       } else {
