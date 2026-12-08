@@ -57,6 +57,7 @@ import {
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { setupGate } from "./factory-preflight";
 import { e2eBusyFor, nightlySuite } from "./factory-e2e";
+import { followupCheckGate } from "./factory-followup-check";
 import { expandHome } from "./factory-repo";
 import { toHuman } from "./factory-report";
 import { infraHoldGate, infraRetry } from "./factory-infra";
@@ -132,6 +133,8 @@ export type TickPaseo = {
   packGuard?: import("./factory-pack-guard").PackGuardPorts;
   // Runs a mission's `evidence_cmd` in the background for the worktree evidence check; defaults to a detached process.
   evidence?: import("./factory-evidence").EvidencePorts;
+  // Runs a follow-up slice's `accept_cmd` at the base head in the background (missions with `followup_check: on`); defaults to a detached process.
+  followupCheck?: import("./factory-followup-check").FollowupCheckPorts;
   // The local full browser suite runner (start, status posting, ready); defaults to a detached process and `gh`.
   e2e?: import("./factory-e2e").E2ePorts;
   // Records the factory's manager agents for telemetry (the plugin passes `noteFactoryAgents`); nothing when absent.
@@ -390,6 +393,9 @@ function adoptStory(root: string, slice: FactorySlice): TickResult | null {
 async function leaveSpec(root: string, slice: FactorySlice, ports: TickPaseo): Promise<TickResult> {
   const { id, mission, state } = slice;
   if (!slice.spec) return { kind: "waiting", slice: id, why: "its spec is empty" };
+  // A follow-up or split slice whose acceptance already holds at the base head closes here, before a workspace or seat (`followup_check: on`).
+  const met = await followupCheckGate(root, slice, ports);
+  if (met) return met;
   const names = buildContext(slice);
   const workspaceTitle = (names.title === names.id ? `${MARK} ${names.id}` : `${MARK} ${names.id} — ${names.title}`).slice(0, 60);
   const ensured = await ensureSliceWorkspace(root, slice, ports.host, workspaceTitle);
