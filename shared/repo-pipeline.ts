@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
 import { PHASE_IDS, REVIEW_MODES, THEN_CHOICES, THEN_VALUES, type Phase, type PipelineConfig, type ReviewMode } from "./pipeline";
 
 // A repo's own Story pipeline: `.orchestrator/pipeline.json` at the repo root, committed with the code.
@@ -46,6 +47,11 @@ export const repoPipelineFile = z.object({
   // quickpress-rea factory only: when true, also apply the REA evidence pack gate in this repo.
   // The gate already applies to the quickpress-rea mission by id; this flag is optional.
   factoryReaGate: z.boolean().optional(),
+  // Which changed paths make a story a UI story (shared/runtime-evidence.ts). A non-empty glob list replaces the
+  // default list, false turns the runtime-evidence check off, true or absent keeps the default.
+  uiGlobs: z.union([z.boolean(), z.array(z.string().min(1)).min(1)]).optional(),
+  // Where an already-running app can be reached; counts as a way to start the app for run-the-app.
+  appUrl: z.string().trim().min(1).optional(),
 });
 export type RepoPipeline = z.infer<typeof repoPipelineFile>;
 
@@ -62,6 +68,13 @@ export function rulesOf(override: RepoPipeline | null): string[] {
 // A repo-only setting: the host never merges for you, so a repo that sets none waits for your merge.
 export function autoMergeOf(override: RepoPipeline | null): boolean {
   return override?.autoMerge ?? false;
+}
+
+// A repo-only setting: the UI globs, or false when the repo turned the check off.
+export function uiGlobsOf(override: RepoPipeline | null): string[] | false {
+  const value = override?.uiGlobs;
+  if (value === false) return false;
+  return Array.isArray(value) ? value : DEFAULT_UI_GLOBS;
 }
 
 // Parsed file text, or the reason it can't be used. Empty text is no override.

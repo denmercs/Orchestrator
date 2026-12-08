@@ -56,6 +56,7 @@ The script writes `.harness/evidence/run-<slug>.json` and `run-<slug>.png`, and 
 | `blocked` | Requests the script aborted itself (host not allowed). Listed apart. Not a failure |
 | `environment` | Time zone, locale, viewport, browser version. Recorded, not pinned |
 | `sha`, `screenshot`, `startedAt` | Head commit, image path, start time |
+| `tree` | Git tree hash of the worktree outside `.harness/`. Equals `HEAD^{tree}` once the work is committed, so it still matches after the commit that `sha` predates |
 
 ## When it fails
 

@@ -29,6 +29,7 @@ import { withMcpScope } from "./mcp-scope";
 import { missingPaths, planPaths } from "./plan-paths";
 import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
 import { installSkills, skillPaths } from "./skill-sources";
+import { prepareStepRuntime } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
 
 // Marks loop workspaces and sessions, like 📐 marks architecture sessions.
@@ -167,6 +168,12 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     warnings.push(testing.warning);
     console.warn("orchestrator: skills", ctx.id, testing.warning);
   }
+  // UI stories only: Implement is told to run the app, Review gets the runtime evidence verdict.
+  const runtime = await prepareStepRuntime(worktree, step, { base: ctx.base, state, cycle: input.cycle }).catch((error) => {
+    warnings.push(`runtime evidence: ${reason(error)}`);
+    console.warn("orchestrator: runtime evidence", ctx.id, reason(error));
+    return {};
+  });
   // The kit rules the repo lists in `.orchestrator/pipeline.json`, copied in for every step of the story.
   const rules = await prepareRules(worktree).catch((error) => ({ written: [], warnings: [`rules: ${reason(error)}`] }));
   for (const warning of rules.warnings) {
@@ -182,6 +189,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     missing: planMissing(step, state, worktree),
     skills,
     testingSkill: testing.path,
+    ...runtime,
     ...(reviewMode === "light" ? { light: true } : {}),
   });
   // Story steps work from the story file and the worktree; none of them needs an MCP server.

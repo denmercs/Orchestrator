@@ -63,6 +63,7 @@ import {
 import { carryStuck, turnItems } from "./stuck-carry";
 import { MARK, RESTART_LINE, STUCK_CLEAR, launchStep, nudgePrompt, planMissing, repoPhases } from "./story-steps";
 import { skillPaths } from "./skill-sources";
+import { prepareStepRuntime } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
 import { commitStory, failureText, openStoryPr, pushStoryFix, uniqueBranch } from "./story-git";
 import { activeBriefRuns, briefRuns, worktreeFingerprint } from "./turn-progress";
@@ -1173,10 +1174,15 @@ export function createInitiativeLoop(
         labels["loop-cycles"] === "subagents" ? readCycles(state).filter((item) => !item.done) : undefined;
       const round = Number(labels["loop-round"]) || 1;
       const light = step === "review" && repoReviewMode(found.story.meta.worktree || null) === "light";
+      const worktree = found.story.meta.worktree;
+      const runtime = worktree
+        ? await prepareStepRuntime(worktree, step, { base: ctx.base, state, cycle }).catch(() => ({}))
+        : {};
       const prompt = stepPrompt(step, ctx, {
         round,
         cycle,
         cycles,
+        ...runtime,
         plan: readSection(state, "Plan"),
         missing: found.story.meta.worktree ? planMissing(step, state, found.story.meta.worktree) : [],
         skills: await resumeSkills(step, found.story.meta, round),

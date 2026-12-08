@@ -2,6 +2,7 @@ import { defineRpc, defineSettings, PluginAttachmentSearchPayloadSchema } from "
 import { z } from "zod";
 import type { LoopStep } from "./initiative-loop";
 import { readMarker, stepPrompt, type Cycle, type StoryContext } from "./story-method";
+import type { EvidenceVerdict } from "./runtime-evidence";
 
 // Story pipeline: a Jira story run through the same steps as the initiative loop (shared/story-method.ts).
 // Plan, each Implement cycle and Review run in fresh agents. A step ends by writing a marker under
@@ -351,6 +352,9 @@ export type PhasePromptOptions = {
   testingSkill?: string;
   // Review: the repo's review mode. Absent is "full".
   reviewMode?: ReviewMode;
+  // Implement: tell the agent to run the app (UI story). Review: the runtime evidence verdict. Both come from the plugin.
+  runApp?: boolean;
+  evidence?: EvidenceVerdict;
 };
 
 export const DONE_DESCRIPTION =
@@ -375,6 +379,8 @@ export function phasePrompt(phase: Phase, ticket: Ticket, options: PhasePromptOp
       plan: options.plan,
       skills: light ? reviewRoundSkills(skillNames(phase), "light", round) : skillNames(phase),
       testingSkill: options.testingSkill,
+      runApp: options.runApp,
+      evidence: options.evidence,
       ...(light ? { light: true } : {}),
     }),
   ];

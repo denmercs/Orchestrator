@@ -178,3 +178,71 @@ test("launchStep copies the repo's kit rules into the worktree before the agent 
   // Assert: both copies were on disk when the agent was created.
   assert.deepEqual(seen, [true, true]);
 });
+
+// Runs launchStep for a step on a worktree and returns the prompt the agent was created with.
+async function promptFor(step: "implement" | "review", worktree: string, storyFile: string, ctx: StoryContext) {
+  const prompts: string[] = [];
+  await launchStep({
+    api: { config: { get: async () => ({}) } },
+    storyFile,
+    worktree,
+    ctx,
+    step,
+    round: 1,
+    labels: { ...labels, "loop-step": step },
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    create: async (spec) => {
+      prompts.push(spec.prompt);
+      return { id: "agent-9" };
+    },
+  });
+  return prompts[0];
+}
+
+// A committed git worktree with a start script and one changed file, so the story is (or is not) a UI story.
+function committed(file: string) {
+  const made = bare();
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: made.worktree, stdio: "ignore" });
+  git("init", "-q");
+  writeFileSync(join(made.worktree, "package.json"), JSON.stringify({ scripts: { start: "node ." } }));
+  writeFileSync(join(made.worktree, ".gitignore"), ".harness/\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "init");
+  writeFileSync(join(made.worktree, file), "x");
+  return made;
+}
+
+test("launchStep for review on a UI story with no runtime evidence tells the reviewer to write a blocking line", async () => {
+  // Arrange: a UI story (a changed .tsx file) and no .harness/evidence files.
+  const { worktree, storyFile, ctx } = committed("App.tsx");
+  // Act
+  const prompt = await promptFor("review", worktree, storyFile, ctx);
+  // Assert: the missing evidence is a blocking instruction.
+  assert.match(prompt, /add one `blocking:` line naming this reason: runtime evidence is missing/);
+});
+
+test("launchStep for implement on a non-UI story has no run-the-app line, and a UI story has one", async () => {
+  // Arrange: one worktree changes only a .md file, the other a .tsx file.
+  const plain = committed("notes.md");
+  const ui = committed("App.tsx");
+  // The kit is read from the plugin folder Paseo names, so point it at this repo.
+  const home = mkdtempSync(join(tmpdir(), "story-steps-home-"));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ plugins: { orchestrator: { path: process.cwd() } } }));
+  const saved = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  let plainPrompt: string;
+  let uiPrompt: string;
+  try {
+    // Act
+    plainPrompt = await promptFor("implement", plain.worktree, plain.storyFile, plain.ctx);
+    uiPrompt = await promptFor("implement", ui.worktree, ui.storyFile, ui.ctx);
+  } finally {
+    if (saved === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = saved;
+    rmSync(home, { recursive: true, force: true });
+  }
+  // Assert: only the UI story is told to run the app.
+  assert.doesNotMatch(plainPrompt, /run-the-app/);
+  assert.match(uiPrompt, /run-the-app/);
+});

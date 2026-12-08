@@ -12,6 +12,7 @@
 import { LOOP_STEPS, STEP_LABELS, type LoopStep } from "./initiative-loop";
 import { cleanSubject, prTitle } from "./naming";
 import { testingLine } from "./testing-skill";
+import { evidenceLine, runAppLine, type EvidenceVerdict } from "./runtime-evidence";
 
 export { LOOP_STEPS, STEP_LABELS, type LoopStep };
 
@@ -73,6 +74,11 @@ export type StepExtra = {
   // Implement and Review: the worktree path of the testing-guidelines skill (shared/testing-skill.ts).
   // Ignored by every other step, so Plan, the PR step and Fix CI never name it.
   testingSkill?: string;
+  // Implement: the story is a UI story, so the prompt tells the agent to run the app (shared/runtime-evidence.ts).
+  // The caller sets it for a cycle agent only on the last unticked cycle.
+  runApp?: boolean;
+  // Review: the plugin's runtime evidence verdict. Ignored by a findings-only review.
+  evidence?: EvidenceVerdict;
 };
 
 export type StepSkill = { name: string; path?: string };
@@ -194,7 +200,9 @@ export function stepPrompt(step: LoopStep, story: StoryContext, extra: StepExtra
   // The testing pointer is the same for every story in a repo, so it sits with the shared step text. The
   // subagent parent carries it inside its cycle brief instead, so each subagent gets it.
   const testing = isParent(step, extra) ? "" : testingLine(step, extra.testingSkill);
-  return [FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, "", head, skills, "", data, "", context(story, extra.missing)]
+  const runApp = step === "implement" && extra.runApp && !isParent(step, extra) ? runAppLine() : "";
+  const evidence = step === "review" && !extra.findingsOnly ? evidenceLine(extra.evidence) : "";
+  return [FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, "", head, skills, "", data, "", context(story, extra.missing)]
     .filter((line, i, all) => line !== "" || all[i - 1] !== "")
     .join("\n");
 }
@@ -214,7 +222,7 @@ Work only this cycle; a fresh agent takes the next one. Then set \`## Status\` t
 If you cannot go on (a missing decision, broken tooling, a dependency that isn't there), set it to
 \`${MARKERS.implementBlocked}\` and put the reason on the next line.`;
 
-const implementParent = (testingSkill: string | undefined) => `## This step: run the cycles in subagents
+const implementParent = (testingSkill: string | undefined, runApp: boolean | undefined) => `## This step: run the cycles in subagents
 The cycles to run are under \`## Cycles to run\` below the story head, in order, with the plan pasted there.
 1. Work the cycles one at a time, in order, never in parallel. For each, start a subagent and give it the
    \`## Cycle brief\` below plus that cycle's line. Run it in the foreground (\`run_in_background: false\`) and
@@ -234,7 +242,8 @@ from an earlier agent; check what is already there before you start.
 3. Revert the production change, confirm the test fails again, restore it, confirm it passes.
 4. Add one line to \`## Evidence\`: the command and the fail → pass result.
 Do not touch \`## Status\` or tick \`## Cycles\`; the parent does both. Report fail → pass, or why you
-cannot go on.${testingSkill ? `\n${testingLine("implement", testingSkill)}` : ""}`;
+cannot go on.${runApp ? `
+On the last cycle only: ${runAppLine()}` : ""}${testingSkill ? `\n${testingLine("implement", testingSkill)}` : ""}`;
 
 // What to look at. The live Review also runs the full suite; a findings-only one does not.
 const REVIEW_LOOK = `Review the diff with the \`peer-review\` skill in its Own branch mode. If the repo has
@@ -402,12 +411,12 @@ The bug's Jira ticket is under \`## Bug\` below the story head.
 If you cannot reproduce the bug or find its cause, set it to \`${MARKERS.diagnoseBlocked}\` and put the reason on
 the next line.`,
 
-  implement: ({ round, cycle, cycles, testingSkill }) => {
+  implement: ({ round, cycle, cycles, testingSkill, runApp }) => {
     if (cycle) {
       return IMPLEMENT_CYCLE;
     }
     if (cycles?.length && round === 1) {
-      return implementParent(testingSkill);
+      return implementParent(testingSkill, runApp);
     }
     if (round > 1) {
       return `## This step: fix the review findings
