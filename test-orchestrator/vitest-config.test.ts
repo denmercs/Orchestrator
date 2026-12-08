@@ -80,13 +80,14 @@ test("inline projects get our setup file after their own, and an extends: true p
       { test: { name: "a", setupFiles: "./a-setup.ts" } },
       { test: { name: "b", setupFiles: ["./b1.ts", "./b2.ts"] } },
       { extends: true, test: { name: "c" } },
+      { extends: "./vitest.shared.ts", test: { name: "d" } },
     ] } };`,
   });
 
   // Assert: each project's own setup files run first, ours after; the extends project is untouched (the root list reaches it once).
   const ours = /test-orchestrator\/vitest-setup\.ts$/;
-  assert.equal(config.test.projects?.length, 3);
-  const [a, b, c] = config.test.projects ?? [];
+  assert.equal(config.test.projects?.length, 4);
+  const [a, b, c, d] = config.test.projects ?? [];
   const aFiles = a.test.setupFiles as string[];
   assert.equal(aFiles.length, 2);
   assert.equal(aFiles[0], "./a-setup.ts");
@@ -97,6 +98,9 @@ test("inline projects get our setup file after their own, and an extends: true p
   assert.match(bFiles[2], ours);
   assert.equal(c.extends, true);
   assert.equal(c.test.setupFiles, undefined);
+  // A string extends does not inherit the root config, so it needs ours (Vitest merges its setupFiles after the extended file's).
+  assert.equal(d.extends, "./vitest.shared.ts");
+  assert.match((d.test.setupFiles as string[]).at(-1) ?? "", ours);
   // The root list still carries ours, as for a repo with no projects.
   assert.equal(config.test.setupFiles.length, 1);
   assert.match(config.test.setupFiles[0], ours);
@@ -105,7 +109,9 @@ test("inline projects get our setup file after their own, and an extends: true p
 test("string and glob project entries become inline projects that extend their config, set their root and carry our setup file", { skip }, async () => {
   // Arrange: a glob that matches one folder with a config and one without, plus a direct config file path.
   const config = await loadWrapper({
-    "vitest.config.mjs": `export default { test: { projects: ["packages/*", "tools/vitest.config.ts"] } };`,
+    "vitest.config.mjs": `export default { test: { projects: ["packages/*", "!packages/legacy", "*/*/vitest.config.mjs", "tools/vitest.config.ts"] } };`,
+    "packages/legacy/vitest.config.mjs": `export default { test: { name: "legacy" } };`,
+    "node_modules/dep/vitest.config.mjs": `export default { test: { name: "dep" } };`,
     "packages/with-config/vitest.config.mjs": `export default { test: { name: "with-config" } };`,
     "packages/bare/index.ts": "export {};",
     "tools/vitest.config.ts": `export default { test: { name: "tools" } };`,
@@ -115,8 +121,10 @@ test("string and glob project entries become inline projects that extend their c
   const ours = /test-orchestrator\/vitest-setup\.ts$/;
   const norm = (path: unknown) => String(path).replaceAll("\\", "/");
   const projects = config.test.projects ?? [];
-  assert.equal(projects.length, 3);
-  const [bare, withConfig, tools] = projects;
+  // "!packages/legacy" and node_modules are excluded, so legacy and dep never appear (the */*/ pattern would find their configs).
+  assert.ok(projects.every((project) => !/legacy|node_modules/.test(String(project.root))));
+  const [bare, withConfig] = projects;
+  const tools = projects.at(-1)!;
   assert.match(norm(bare.root), /\/packages\/bare$/);
   assert.equal(bare.extends, undefined);
   assert.equal((bare.test.setupFiles as string[]).length, 1);
@@ -148,4 +156,18 @@ test("a test.workspace array and a root workspace file both become test.projects
     assert.match(String(lib.root).replaceAll("\\", "/"), /\/packages\/lib$/);
     assert.match((lib.test.setupFiles as string[])[0], /test-orchestrator\/vitest-setup\.ts$/);
   }
+});
+
+test("inline entries from a workspace file in a subfolder keep resolving their root and extends against that folder", { skip }, async () => {
+  // Arrange: the workspace file lives in ws/, so "./lib" there means ws/lib.
+  const config = await loadWrapper({
+    "vitest.config.mjs": `export default { test: { workspace: "./ws/list.mjs" } };`,
+    "ws/list.mjs": `export default [{ root: "./lib", test: { name: "a" } }, { extends: "./shared.mjs", test: { name: "b" } }];`,
+  });
+
+  // Assert: both are anchored at ws/, not at the repo root.
+  const norm = (path: unknown) => String(path).replaceAll("\\", "/");
+  const [a, b] = config.test.projects ?? [];
+  assert.match(norm(a.root), /\/ws\/lib$/);
+  assert.match(norm(b.extends), /\/ws\/shared\.mjs$/);
 });

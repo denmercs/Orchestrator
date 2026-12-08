@@ -50,7 +50,9 @@ const wrapperConfig = (root: string, setupFiles: string[]): string =>
     `    const hasGlob = /[*?{}\\[\\]!]/.test(pattern);`,
     `    if (hasGlob && typeof fs.globSync !== "function") return [entry];`,
     `    const matches = hasGlob ? fs.globSync(pattern, { cwd: ${JSON.stringify(posix(root))} }).sort() : [pattern];`,
-    `    return Promise.all(matches.map((match) => loadProject(path.resolve(${JSON.stringify(posix(root))}, match))));`,
+        // A glob that matches nothing stays as written, so Jest reports it instead of quietly running fewer projects.
+    `    if (hasGlob && matches.length === 0) return [entry];`,
+`    return Promise.all(matches.map((match) => loadProject(path.resolve(${JSON.stringify(posix(root))}, match))));`,
     `  };`,
     `  const projects = config.projects && (await Promise.all(config.projects.map(async (entry) => typeof entry === "string" ? stringProjects(entry) : [typeof entry === "object" ? withOurs(entry) : entry]))).flat();`,
     `  return { ...config, ...(projects ? { projects } : {}), rootDir: config.rootDir ?? ${JSON.stringify(posix(root))}, setupFilesAfterEnv: [...(config.setupFilesAfterEnv ?? []), ...ours] };`,

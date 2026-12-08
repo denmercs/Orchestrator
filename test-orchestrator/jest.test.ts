@@ -523,9 +523,9 @@ test("the wrapper config turns object and string projects into objects that carr
   writeFileSync(join(repo, "x", "jest.config.js"), "module.exports = {};");
   writeFileSync(
     join(repo, "projects.json"),
-    JSON.stringify({ projects: [{ displayName: "obj", setupFilesAfterEnv: ["./own.js"] }, "packages/dir", "<rootDir>/x/jest.config.js", "globbed/*"] }),
+    JSON.stringify({ projects: [{ displayName: "obj", setupFilesAfterEnv: ["./own.js"] }, "packages/dir", "<rootDir>/x/jest.config.js", "globbed/*", "typo/*"] }),
   );
-  let projects: { displayName: string; rootDir?: string; setupFilesAfterEnv: string[] }[] = [];
+  let projects: { displayName?: string; rootDir?: string; setupFilesAfterEnv: string[] }[] = [];
   const spawnProcess = async (args: string[]) => {
     const file = args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
     const wrapper = (await import(pathToFileURL(file).href)) as { default: () => Promise<{ projects: typeof projects }> };
@@ -538,7 +538,10 @@ test("the wrapper config turns object and string projects into objects that carr
 
     // Assert: four entries become five objects (the glob has two matches); each ends with ours; string ones are rooted at their folder.
     const norm = (path: unknown) => String(path).replaceAll("\\", "/");
-    assert.deepEqual(projects.map((p) => p.displayName), ["obj", "dir", "x", "one", "two"]);
+    assert.deepEqual(projects.map((p) => p.displayName), ["obj", "dir", "x", "one", "two", undefined]);
+    // A glob matching nothing stays as the string, so Jest reports it.
+    assert.equal(projects.at(-1) as unknown, "typo/*");
+    projects = projects.slice(0, -1);
     for (const project of projects) assert.equal(typeof project, "object");
     assert.equal(projects[0].rootDir, undefined);
     assert.equal(projects[0].setupFilesAfterEnv[0], "./own.js");

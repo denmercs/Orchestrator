@@ -45,17 +45,23 @@ const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles:
         ]
       : ["const base = {};"]),
     `const ours = ${JSON.stringify(setupFiles)};`,
-    // Every project entry goes through mapProject, so each kind of entry (inline now; string, glob and workspace later) is handled in one place.
+    // Every project entry goes through mapProject, so each kind of entry is handled in one place.
     // An inline project gets its own setup files, then ours; an `extends: true` one already inherits the root's, so it is left alone.
     `const configNames = ${JSON.stringify(configNames)};`,
     `const rootDir = ${JSON.stringify(posix(root))};`,
     // A string entry is a config file, a folder or a glob; each match becomes an inline project (a string cannot carry setupFiles).
+    `const norm = (file) => file.replaceAll("\\\\", "/");`,
+    // Like Vitest, a "!pattern" entry excludes what the other patterns matched, and node_modules is never searched.
+    `const negated = new Set();`,
+    `const skipped = (match) => [...negated].some((out) => norm(match) === out || norm(match).startsWith(out + "/")) || norm(match).split("/").includes("node_modules");`,
     `const stringProjects = (entry) => {`,
+    `  if (entry.startsWith("!")) return [];`,
     `  const hasGlob = /[*?{}\\[\\]!]/.test(entry);`,
     `  if (hasGlob && typeof fs.globSync !== "function") return [entry];`,
-    `  const matches = hasGlob ? fs.globSync(entry, { cwd: rootDir }).sort() : [entry];`,
+    `  const matches = hasGlob ? fs.globSync(entry, { cwd: rootDir }).filter((match) => !skipped(match)).sort() : [entry];`,
     `  return matches.map((match) => {`,
     `    const abs = path.resolve(rootDir, match);`,
+    // A matched plain file is passed on as a config file, as Vitest does; Vite then reports it if it is not one.
     `    if (!fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) return { extends: abs, root: path.dirname(abs), test: { setupFiles: ours } };`,
     `    const found = configNames.find((name) => fs.existsSync(path.join(abs, name)));`,
     `    return { ...(found ? { extends: path.join(abs, found) } : {}), root: abs, test: { setupFiles: ours } };`,
@@ -63,7 +69,7 @@ const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles:
     `};`,
     `const mapProject = (entry) => {`,
     `  if (typeof entry === "string") return stringProjects(entry);`,
-    `  if (entry && typeof entry === "object" && !entry.extends) return { ...entry, test: { ...entry.test, setupFiles: [...[entry.test?.setupFiles ?? []].flat(), ...ours] } };`,
+    `  if (entry && typeof entry === "object" && entry.extends !== true) return { ...entry, test: { ...entry.test, setupFiles: [...[entry.test?.setupFiles ?? []].flat(), ...ours] } };`,
     `  return entry;`,
     `};`,
     // The mapped list replaces the repo's (mergeConfig would concatenate arrays, loading each project twice).
@@ -76,9 +82,18 @@ const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles:
     `};`,
     `const workspace = base.test?.workspace;`,
     `const rootFile = ["ts", "mts", "js", "mjs", "json"].map((ext) => path.join(rootDir, "vitest.workspace." + ext)).find((file) => fs.existsSync(file));`,
-    `const list = Array.isArray(base.test?.projects) ? base.test.projects : Array.isArray(workspace) ? workspace : typeof workspace === "string" ? await loadList(path.resolve(rootDir, workspace)) : rootFile ? await loadList(rootFile) : undefined;`,
+    `const workspaceFile = typeof workspace === "string" ? path.resolve(rootDir, workspace) : rootFile;`,
+    `const list = Array.isArray(base.test?.projects) ? base.test.projects : Array.isArray(workspace) ? workspace : workspaceFile ? await loadList(workspaceFile) : undefined;`,
+    // Vitest resolves an inline entry's relative root and extends against the workspace file's folder, but test.projects resolves them against the root.
+    `const fromFile = list === undefined || list === base.test?.projects || Array.isArray(workspace) ? undefined : path.dirname(workspaceFile);`,
+    `const anchor = (entry) => {`,
+    `  if (!fromFile || !entry || typeof entry !== "object") return entry;`,
+    `  const abs = (value) => typeof value === "string" && !path.isAbsolute(value) ? path.resolve(fromFile, value) : value;`,
+    `  return { ...entry, ...(entry.root === undefined ? {} : { root: abs(entry.root) }), ...(typeof entry.extends === "string" ? { extends: abs(entry.extends) } : {}) };`,
+    `};`,
     `if (Array.isArray(list)) {`,
-    `  base.test = { ...base.test, projects: list.flatMap(mapProject) };`,
+    `  for (const entry of list) if (typeof entry === "string" && entry.startsWith("!")) for (const match of fs.globSync?.(entry.slice(1), { cwd: rootDir }) ?? []) negated.add(norm(match));`,
+    `  base.test = { ...base.test, projects: list.map(anchor).flatMap(mapProject) };`,
     `  delete base.test.workspace;`,
     `}`,
     `export default mergeConfig({ root: ${JSON.stringify(posix(root))} }, mergeConfig(base, { test: { setupFiles: ours } }));`,
