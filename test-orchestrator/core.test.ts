@@ -1166,3 +1166,83 @@ test("a run that fails after saving the failures still leaves the data folder ig
   assert.ok(existsSync(join(dataDir, "last-failures.json")));
   assert.equal(readFileSync(join(dataDir, ".gitignore"), "utf8"), "*\n");
 });
+
+const e2eId = "e2e/shop.e2e.js > shop shows the formatted price";
+
+test("flakeCheck of an e2e test goes to Playwright only, every run in file order narrowed to the test's line", async () => {
+  // Arrange: build the shop map, so the test's layer and line are known.
+  const dataDir = tempDir();
+  const shop = shopOrchestrator({ dataDir });
+  await shop.run.testChanges();
+  shop.vitestRequests.length = 0;
+  shop.playwrightRequests.length = 0;
+
+  // Act
+  const report = await shop.run.flakeCheck(e2eId, 4);
+
+  // Assert: 4 Playwright requests, none to Vitest, each narrowed by file:line with no seed or name pattern.
+  assert.equal(shop.vitestRequests.length, 0);
+  assert.equal(shop.playwrightRequests.length, 4);
+  for (const r of shop.playwrightRequests) {
+    assert.deepEqual(r.tests, ["e2e/shop.e2e.js:4"]);
+    assert.equal(r.shuffleSeed, undefined);
+    assert.equal(r.testNamePattern, undefined);
+  }
+  assert.equal(report.status, "ok");
+  assert.ok(report.status === "ok" && report.runs === 4 && report.shuffled === 0);
+});
+
+test("flakeCheck's text for an e2e test says it ran in file order only", async () => {
+  // Arrange
+  const shop = shopOrchestrator({ dataDir: tempDir() });
+  await shop.run.testChanges();
+
+  // Act
+  const report = await shop.run.flakeCheck(e2eId, 4);
+
+  // Assert: the wording says why no run was shuffled.
+  assert.equal(report.text, `${e2eId} passed 0/4 (in file order only: Playwright has no seeded shuffle)`);
+});
+
+test("flakeCheck without a map goes to the unit adapter even when an e2e adapter is detected too", async () => {
+  // Arrange
+  const unit = scripted(flakyScript);
+  const e2e = scripted(flakyScript);
+  const run = createOrchestrator({ root, adapters: [{ ...e2e.adapter, layer: "e2e" }, unit.adapter], env, dataDir: tempDataDir(), git: fakeGit() });
+
+  // Act
+  const report = await run.flakeCheck(targetId, 2);
+
+  // Assert: the unit adapter ran both times, the e2e one never.
+  assert.equal(report.status, "ok");
+  assert.equal(unit.requests.length, 2);
+  assert.equal(e2e.requests.length, 0);
+});
+
+test("flakeCheck rejects, naming the layer, when the map puts the file in e2e and no e2e adapter is detected", async () => {
+  // Arrange: a map from the shop recordings, then an orchestrator over the same folder with only a unit adapter.
+  const dataDir = tempDir();
+  await shopOrchestrator({ dataDir }).run.testChanges();
+  const unit = scripted(flakyScript);
+  const run = createOrchestrator({ root: shopRoot, adapters: [unit.adapter], env, dataDir, git: fakeGit() });
+
+  // Act + Assert
+  await assert.rejects(run.flakeCheck(e2eId, 2), (error) => error instanceof OrchestratorConfigError && /no e2e test runner detected/.test(error.message));
+  assert.equal(unit.requests.length, 0);
+});
+
+test("flakeCheck of an e2e test the map does not hold runs the whole file and reports it unknown when the file lacks it", async () => {
+  // Arrange: the map knows the e2e file, not this test name.
+  const dataDir = tempDir();
+  await shopOrchestrator({ dataDir }).run.testChanges();
+  const e2e = scripted(() => []);
+  const run = createOrchestrator({ root: shopRoot, adapters: [{ ...e2e.adapter, layer: "e2e" }], env, dataDir, git: fakeGit() });
+
+  // Act
+  const report = await run.flakeCheck("e2e/shop.e2e.js > no such test", 2);
+
+  // Assert: one run of the whole file (no line), and the unknown reason names the test.
+  assert.deepEqual(e2e.requests.map((r) => r.tests), [["e2e/shop.e2e.js"]]);
+  assert.equal(report.status, "unknown");
+  assert.match(report.text, /no such test in e2e\/shop\.e2e\.js: no such test/);
+});
