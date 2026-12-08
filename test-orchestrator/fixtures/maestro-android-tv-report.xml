@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Recording: hand-written in the shape of `maestro test --format junit` output for an Android TV emulator. Not a live capture. -->
+<testsuites>
+  <testsuite name="Test Suite" device="Android TV (emulator-5556)" tests="1" failures="1" time="22.4">
+    <testcase id="browse" name="browse" classname="browse" time="22.4" status="FAILED">
+      <failure>Assertion is false: &quot;Featured&quot; is visible</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

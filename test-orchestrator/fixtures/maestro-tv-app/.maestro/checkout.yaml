@@ -1,0 +1,7 @@
+appId: com.example.tvshop
+name: checkout
+---
+- launchApp
+- tapOn: "Add to cart"
+- tapOn: "Place order"
+- assertVisible: "Thank you"

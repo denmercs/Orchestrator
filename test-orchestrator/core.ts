@@ -17,6 +17,7 @@ import { CODE, SPEC, select } from "./select.ts";
 import type { FileChange } from "./select.ts";
 import { maestroAdapter } from "./maestro.ts";
 import { playwrightAdapter } from "./playwright.ts";
+import { hasTvosTarget } from "./targets.ts";
 import { OrchestratorConfigError, PLATFORMS } from "./types.ts";
 import type {
   FailureDetail,
@@ -316,11 +317,14 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     }
     // NOT TESTED in request order, the first reason wins.
     const notTested: { platform: Platform; reason: string }[] = [];
-    for (const platform of requested ?? [...new Set(adapterNotTested.map((n) => n.platform))]) {
+    const toReport: Platform[] = requested ?? [...new Set(adapterNotTested.map((n) => n.platform))];
+    // tvOS has no runner: a repo with a tvOS target reports it unless the request left it out.
+    if (!toReport.includes("tvos") && !requested && hasTvosTarget(root)) toReport.push("tvos");
+    for (const platform of toReport) {
       if (notTested.some((n) => n.platform === platform)) continue;
       const fromAdapter = adapterNotTested.find((n) => n.platform === platform);
       if (fromAdapter) notTested.push({ platform, reason: fromAdapter.reason });
-      else if (!declared.has(platform)) notTested.push({ platform, reason: scope === "unit" ? "scope unit" : "no runner" });
+      else if (!declared.has(platform)) notTested.push({ platform, reason: scope === "unit" ? "scope unit" : platform === "tvos" ? "no supported runner" : "no runner" });
     }
     if (!detected && !notTested.length) throw new OrchestratorConfigError(`no test runner detected in ${root}`);
 
