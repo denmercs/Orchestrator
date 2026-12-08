@@ -12,7 +12,7 @@ import { buildDetails, buildSummary, coverageText, failuresOf, flakeText, scrubS
 import type { RunInfo } from "./reporter.ts";
 import { dependents, failingFunctions } from "./schedule.ts";
 import { scrubber } from "./scrub.ts";
-import { select } from "./select.ts";
+import { CODE, SPEC, select } from "./select.ts";
 import type { FileChange } from "./select.ts";
 import { playwrightAdapter } from "./playwright.ts";
 import { OrchestratorConfigError } from "./types.ts";
@@ -132,6 +132,20 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const saved = hasRun ? undefined : savedFailures();
     return { failures: saved ?? lastFailures, saved: saved !== undefined };
   }
+  // Ask each detected runner which files it collects, but only when a changed JS/TS file is one the map has never seen, so it might be a new spec the name pattern misses.
+  async function probeSpecs(changes: FileChange[], mapped: Set<string>, known: Set<string>): Promise<{ specs: Set<string> } | { failed: string }> {
+    const specs = new Set<string>();
+    if (!changes.some((c) => !c.removed && CODE.test(c.file) && !mapped.has(c.file) && !known.has(c.file) && !SPEC.test(c.file))) return { specs };
+    for (const adapter of adapters) {
+      if (!adapter.listSpecs || !(await adapter.detect(root))) continue;
+      try {
+        for (const file of await adapter.listSpecs(root, env)) specs.add(file);
+      } catch {
+        return { failed: adapter.name };
+      }
+    }
+    return { specs };
+  }
   async function run(request: TestChangesRequest): Promise<Summary> {
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
       throw new OrchestratorConfigError(`root does not exist: ${root}`);
@@ -160,8 +174,11 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       const changes = await changesFromDiff(root, await diff(root, request.base));
       const mapped = new Set(Object.keys(map.tests).map((id) => id.split(" > ")[0]));
       removedSpecs = changes.filter((c) => c.removed && mapped.has(c.file)).map((c) => c.file);
-      const selection = select(map, changes);
-      if ("fullRun" in selection) {
+      const probed = await probeSpecs(changes, mapped, new Set(Object.values(map.tests).flatMap((t) => t.functions.map((f) => f.split("#")[0]))));
+      const selection = "failed" in probed ? probed : select(map, changes, probed.specs);
+      if ("failed" in selection) {
+        info = { note: `Ran all tests: could not list ${selection.failed} test files.` };
+      } else if ("fullRun" in selection) {
         info = { note: `Ran all tests: ${selection.fullRun}.` };
       } else {
         fullRun = false;

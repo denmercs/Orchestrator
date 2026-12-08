@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
 import { replay, root } from "./fixtures/replay.ts";
@@ -87,4 +88,32 @@ test("a pattern and a shuffle seed together both reach the Vitest args", async (
   assert.ok(args.includes("--sequence.shuffle"));
   assert.ok(args.includes("--sequence.seed=3"));
   assert.deepEqual(args.slice(-2), ["-t", "^cart$"]);
+});
+
+test("listSpecs asks Vitest to list the spec files and returns each relative to the root", async () => {
+  // Arrange: a fake process that records the command and writes the list the way `vitest list --json` would.
+  const posixRoot = root.replaceAll("\\", "/");
+  const seen: { args: string[]; cwd: string; config: string }[] = [];
+  const spawnProcess = async (args: string[], { cwd }: { cwd: string }) => {
+    const configArg = args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
+    seen.push({ args, cwd, config: readFileSync(configArg, "utf8") });
+    const jsonPath = args.find((arg) => arg.startsWith("--json="))!.slice("--json=".length);
+    writeFileSync(jsonPath, JSON.stringify([{ file: `${posixRoot}/cart.spec.js` }, { file: `${posixRoot}/cart.spec.js`, name: "second test" }, { file: `${posixRoot}/price.spec.js` }]));
+  };
+
+  // Act
+  const specs = await vitestAdapter({ spawnProcess }).listSpecs!(root, {});
+
+  // Assert: the files-only list command with the wrapper config (which loads the repo's config), and one relative path per file.
+  assert.deepEqual(seen[0].args.map((arg) => arg.replace(/=.*/, "=")), ["vitest", "list", "--filesOnly", "--json=", "--config="]);
+  assert.match(seen[0].config, /vitest\.config\.js/);
+  assert.equal(seen[0].cwd, root);
+  assert.deepEqual(specs, ["cart.spec.js", "price.spec.js"]);
+});
+
+test("listSpecs rejects when Vitest cannot start", async () => {
+  const spawnProcess = async () => {
+    throw new Error("spawn npx ENOENT");
+  };
+  await assert.rejects(() => vitestAdapter({ spawnProcess }).listSpecs!(root, {}), /spawn npx ENOENT/);
 });

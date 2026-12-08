@@ -115,6 +115,8 @@ export type RunnerAdapter = {
   layer: Layer;
   detect(root: string): Promise<boolean>;
   run(request: RunRequest): Promise<RunOutcome>;
+  // The spec files the runner would run under `root`, relative to it, without running any.
+  listSpecs?(root: string, env: RunRequest["env"]): Promise<string[]>;
 };
 
 export type Orchestrator = {

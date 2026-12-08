@@ -73,14 +73,23 @@ function shopPlaywrightReplay(requests: RunRequest[]) {
 }
 
 // An orchestrator over both shop recordings, with the requests each adapter was handed. Pass one dataDir to share the map between runs.
-export function shopOrchestrator({ dataDir = tempDir(), diff }: { dataDir?: string; diff?: (root: string, base?: string) => Promise<string> } = {}) {
+// `listSpecs` fakes each runner's list mode (the real one would start Vitest or Playwright); by default both list nothing.
+type Listing = (root: string) => Promise<string[]>;
+export function shopOrchestrator({
+  dataDir = tempDir(),
+  diff,
+  listSpecs = {},
+}: { dataDir?: string; diff?: (root: string, base?: string) => Promise<string>; listSpecs?: { vitest?: Listing; playwright?: Listing } } = {}) {
   const vitestRequests: RunRequest[] = [];
   const playwrightRequests: RunRequest[] = [];
   const run = createOrchestrator({
     root: shopRoot,
     dataDir,
     diff,
-    adapters: [vitestAdapter({ spawn: shopVitestReplay(vitestRequests) }), playwrightAdapter({ spawn: shopPlaywrightReplay(playwrightRequests) })],
+    adapters: [
+      { ...vitestAdapter({ spawn: shopVitestReplay(vitestRequests) }), listSpecs: listSpecs.vitest ?? (async () => []) },
+      { ...playwrightAdapter({ spawn: shopPlaywrightReplay(playwrightRequests) }), listSpecs: listSpecs.playwright ?? (async () => []) },
+    ],
     env,
   });
   return { run, vitestRequests, playwrightRequests };

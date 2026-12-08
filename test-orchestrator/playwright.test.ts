@@ -335,3 +335,27 @@ test("a spawn that reports mapped lines comes back as the functions holding them
   assert.deepEqual(outcome.coverage?.[0]?.functions, ["price.js#formatPrice"]);
   assert.equal("lines" in (outcome.coverage?.[0] ?? {}), false);
 });
+
+test("listSpecs asks Playwright to list the specs and returns each file relative to the root", async () => {
+  // Arrange: a fake process that checks the list command and writes a list report the way Playwright would.
+  const seen: { args: string[]; cwd: string }[] = [];
+  const spawnProcess = async (args: string[], { cwd, env }: { cwd: string; env: RunRequest["env"] }) => {
+    seen.push({ args, cwd });
+    writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_NAME!, read("shop-playwright-list.json").replaceAll("{{ROOT}}", shopRoot.replaceAll("\\", "/")));
+  };
+
+  // Act
+  const specs = await playwrightAdapter({ spawnProcess }).listSpecs!(shopRoot, {});
+
+  // Assert: the repo's own config, no wrapper, and the spec file the report names.
+  assert.deepEqual(seen[0].args, ["playwright", "test", "--list", "--reporter=json", `--config=${shopRoot.replaceAll("\\", "/")}/playwright.config.js`]);
+  assert.equal(seen[0].cwd, shopRoot);
+  assert.deepEqual(specs, ["e2e/shop.e2e.js"]);
+});
+
+test("listSpecs rejects when Playwright cannot start", async () => {
+  const spawnProcess = async () => {
+    throw new Error("spawn npx ENOENT");
+  };
+  await assert.rejects(() => playwrightAdapter({ spawnProcess }).listSpecs!(shopRoot, {}), /spawn npx ENOENT/);
+});

@@ -76,3 +76,11 @@ test("a test that only uses the request fixture still records the server functio
     rmSync(copy, { recursive: true, force: true });
   }
 });
+
+test("the real Playwright lists the shop app's spec files", { skip }, async () => {
+  // Act
+  const specs = await playwrightAdapter().listSpecs!(shopRoot, { ...process.env } as Record<string, string>);
+
+  // Assert
+  assert.deepEqual(specs, ["e2e/shop.e2e.js"]);
+});

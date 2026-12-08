@@ -15,8 +15,8 @@ export type Selection =
   | { fullRun: string }
   | { tests: SelectedTest[]; filters: LayerFilters; uncovered: Uncovered[]; changedFunctions: number };
 
-const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-const SPEC = /\.(?:spec|test)\.[^.]+$/;
+export const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+export const SPEC = /\.(?:spec|test)\.[^.]+$/;
 const fileOf = (id: string) => id.split(" > ")[0];
 
 /**
@@ -24,7 +24,7 @@ const fileOf = (id: string) => id.split(" > ")[0];
  * that will run; `filters` are what to hand the runner: `file:line` for a test picked by function, and the
  * bare file for a changed spec, because an edit moves the stored lines and may add tests the map lacks.
  */
-export function select(map: TestMap | undefined, changes: FileChange[]): Selection {
+export function select(map: TestMap | undefined, changes: FileChange[], specFiles?: ReadonlySet<string>): Selection {
   if (!map) return { fullRun: "no test map yet" };
   const allIds = Object.keys(map.tests);
   const testFiles = new Set(allIds.map(fileOf));
@@ -32,7 +32,7 @@ export function select(map: TestMap | undefined, changes: FileChange[]): Selecti
   // because a line filter on a missing file makes Vitest throw.
   const removedSpecs = new Set(changes.filter((c) => c.removed && testFiles.has(c.file)).map((c) => c.file));
   const ids = allIds.filter((id) => !removedSpecs.has(fileOf(id)));
-  const isSpec = (file: string) => testFiles.has(file) || SPEC.test(file);
+  const isSpec = (file: string) => testFiles.has(file) || !!specFiles?.has(file) || SPEC.test(file);
 
   for (const c of changes) {
     if (!CODE.test(c.file)) return { fullRun: `${c.file} is not JS or TS, so any test may depend on it` };
