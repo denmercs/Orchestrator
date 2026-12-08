@@ -172,7 +172,7 @@ const spawnedWith = async (dir: string, extra: Partial<RunRequest>) => {
   await assert.rejects(vitestAdapter({ spawnProcess }).run({ root: dir, env: {}, controls: defaultControls, tests: [], ...extra }), { message: /vitest produced no usable report/ });
   const { args, config } = seen[0]!;
   const filters = /^const filters = (.*);$/m.exec(config);
-  return { args, config, filters: filters ? (JSON.parse(filters[1]!) as { include?: string[]; testNamePattern?: string }) : undefined };
+  return { args, config, filters: filters ? (JSON.parse(filters[1]!) as { dir?: string; include?: string[]; testNamePattern?: string }) : undefined };
 };
 
 test("a long file:line list leaves argv and goes into the wrapper config as include paths and the line titles", async () => {
@@ -187,6 +187,8 @@ test("a long file:line list leaves argv and goes into the wrapper config as incl
     assert.ok(args.every((arg) => !arg.includes(".test.js")));
     assert.ok(!args.includes("-t"));
     // Assert: the wrapper lists every relative, glob-escaped path and carries the titles read from the lines.
+    // Assert: `dir` pins the include root so a repo config's test.dir cannot move it.
+    assert.equal(filters!.dir, dir.replaceAll("\\", "/"));
     assert.deepEqual(filters!.include, files.map((file) => globEscape(file)));
     assert.ok(filters!.include!.includes("packages/a-rather-long-package-name-7/src/features/some-deeply-nested-feature-folder/spec-7\\[x\\].test.js"));
     assert.equal(filters!.testNamePattern, lineFilters(dir, files.map((file) => `${file}:1`)).titles);

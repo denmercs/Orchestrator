@@ -222,18 +222,25 @@ const longListRepo = (count: number) => {
   return { dir, files };
 };
 
+// Runs the adapter on a request with a fake process that reads the wrapper before the adapter deletes it.
+const spawnedWith = async (dir: string, extra: Partial<RunRequest>) => {
+  const seen: { args: string[]; config: string }[] = [];
+  const spawnProcess = async (args: string[]) => {
+    const configArg = args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
+    seen.push({ args, config: readFileSync(configArg, "utf8") });
+  };
+  await assert.rejects(jestAdapter({ spawnProcess }).run({ ...request, root: dir, ...extra }), { message: /jest produced no usable report/ });
+  const { args } = seen[0]!;
+  const filters = JSON.parse(/^const filters = (.*);$/m.exec(seen[0]!.config)![1]!) as { testMatch: string[]; testRegex: string[]; testNamePattern: string };
+  return { args, filters };
+};
+
 test("a long file:line list leaves argv and goes into the wrapper config, which holds every path and the titles", async () => {
   // Arrange: ~500 long filters would overflow cmd.exe's command line if they rode in argv.
   const { dir, files } = longListRepo(500);
   try {
     // Act
-    const seen: { args: string[]; config: string }[] = [];
-    const spawnProcess = async (args: string[]) => {
-      const configArg = args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
-      seen.push({ args, config: readFileSync(configArg, "utf8") });
-    };
-    await assert.rejects(jestAdapter({ spawnProcess }).run({ ...request, root: dir, tests: files.map((file) => `${file}:1`) }), { message: /jest produced no usable report/ });
-    const { args, config } = seen[0]!;
+    const { args, filters } = await spawnedWith(dir, { tests: files.map((file) => `${file}:1`) });
 
     // Assert: argv fits, and holds no spec path, no --runTestsByPath and no -t.
     assert.ok(fitsCommandLine(args));
@@ -241,7 +248,6 @@ test("a long file:line list leaves argv and goes into the wrapper config, which 
     assert.ok(!args.includes("--runTestsByPath"));
     assert.ok(!args.includes("-t"));
     // Assert: the wrapper lists every absolute path (testMatch), clears testRegex (Jest rejects both) and carries the titles.
-    const filters = JSON.parse(/^const filters = (.*);$/m.exec(config)![1]!) as { testMatch: string[]; testRegex: string[]; testNamePattern: string };
     assert.deepEqual(filters.testMatch, files.map((file) => globEscape(`${dir.replaceAll("\\", "/")}/${file}`)));
     assert.deepEqual(filters.testRegex, []);
     assert.equal(filters.testNamePattern, lineFilters(dir, files.map((file) => `${file}:1`)).titles);
@@ -256,17 +262,11 @@ test("a long list with a flake check's test name puts that name in the wrapper, 
   const { dir, files } = longListRepo(500);
   try {
     // Act
-    const seen: { args: string[]; config: string }[] = [];
-    const spawnProcess = async (args: string[]) => {
-      const configArg = args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
-      seen.push({ args, config: readFileSync(configArg, "utf8") });
-    };
-    await assert.rejects(jestAdapter({ spawnProcess }).run({ ...request, root: dir, tests: files.map((file) => `${file}:1`), testNamePattern: "flake name" }), { message: /jest produced no usable report/ });
+    const { args, filters } = await spawnedWith(dir, { tests: files.map((file) => `${file}:1`), testNamePattern: "flake name" });
 
     // Assert: the flake check's pattern wins, and -t stays out of argv.
-    const filters = JSON.parse(/^const filters = (.*);$/m.exec(seen[0]!.config)![1]!) as { testNamePattern: string };
     assert.equal(filters.testNamePattern, "flake name");
-    assert.ok(!seen[0]!.args.includes("-t"));
+    assert.ok(!args.includes("-t"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
