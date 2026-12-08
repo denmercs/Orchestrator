@@ -114,9 +114,38 @@ async function blockOutsideHosts(context, allowHosts, evidence, blockedRequests)
 	}
 }
 
+/** Screenshot and environment, written into evidence. Throws on failure; callers decide what that means. */
+async function snapshot(page, browser, root, slug, evidence) {
+	const shot = join(root, '.harness', 'evidence', `run-${slug}.png`);
+	mkdirSync(join(root, '.harness', 'evidence'), { recursive: true });
+	await page.screenshot({ path: shot });
+	evidence.screenshot = relative(root, shot).replaceAll('\\', '/');
+	const seen = await page.evaluate(() => ({
+		timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+		locale: navigator.language,
+		viewport: { width: window.innerWidth, height: window.innerHeight },
+	}));
+	evidence.environment = { ...seen, browser: browser.version() };
+}
+
+/** Run the journey module, failing when it does not finish within the time limit. */
+async function runJourney(page, opts, root) {
+	const journey = await import(pathToFileURL(resolve(root, opts.journey)).href);
+	let timer;
+	const limit = new Promise((_, reject) => {
+		timer = setTimeout(() => reject(new Error(`journey did not finish within ${opts.timeout} ms`)), opts.timeout);
+	});
+	try {
+		await Promise.race([journey.default(page, { url: opts.url }), limit]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /** Open the page in headless Chromium and fill evidence from what the page does. */
 async function capture(chromium, opts, root, evidence) {
 	let browser;
+	let page;
 	try {
 		evidence.step = 'launch';
 		browser = await chromium.launch();
@@ -124,7 +153,7 @@ async function capture(chromium, opts, root, evidence) {
 		const allowHosts = new Set(['localhost', '127.0.0.1', '[::1]', new URL(opts.url).hostname, ...opts.allowHosts]);
 		const blockedRequests = new Set();
 		await blockOutsideHosts(context, allowHosts, evidence, blockedRequests);
-		const page = await context.newPage();
+		page = await context.newPage();
 		page.setDefaultTimeout(opts.timeout);
 		page.on('console', (message) => {
 			if (message.type() !== 'error') return;
@@ -149,24 +178,16 @@ async function capture(chromium, opts, root, evidence) {
 		}
 		if (opts.journey) {
 			evidence.step = 'journey';
-			const journey = await import(pathToFileURL(resolve(root, opts.journey)).href);
-			await journey.default(page, { url: opts.url });
+			await runJourney(page, opts, root);
 		}
 		evidence.step = 'screenshot';
-		const shot = join(root, '.harness', 'evidence', `run-${opts.slug}.png`);
-		mkdirSync(join(root, '.harness', 'evidence'), { recursive: true });
-		await page.screenshot({ path: shot });
-		evidence.screenshot = relative(root, shot).replaceAll('\\', '/');
-		const seen = await page.evaluate(() => ({
-			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-			locale: navigator.language,
-			viewport: { width: window.innerWidth, height: window.innerHeight },
-		}));
-		evidence.environment = { ...seen, browser: browser.version() };
+		await snapshot(page, browser, root, opts.slug, evidence);
 		evidence.step = null;
 	} catch (error) {
 		const first = error instanceof Error ? error.message.split('\n')[0] : String(error);
 		evidence.reason = evidence.step === 'wait' ? `wait: ${first} (selector ${opts.waitFor})` : `${evidence.step}: ${first}`;
+		// A failure is evidence too: keep what the page looked like, best effort.
+		if (page && !evidence.screenshot) await snapshot(page, browser, root, opts.slug, evidence).catch(() => {});
 	} finally {
 		await browser?.close();
 	}
@@ -180,6 +201,18 @@ export async function main(argv) {
 	}
 	if (!opts.url || !opts.slug) {
 		console.error(USAGE);
+		return 2;
+	}
+	if (!/^[a-z0-9-]+$/.test(opts.slug)) {
+		console.error(`run-the-app: --slug must match [a-z0-9-]+, got ${opts.slug}`);
+		return 2;
+	}
+	if (!/^https?:\/\/[^/]/i.test(opts.url) || !URL.canParse(opts.url)) {
+		console.error(`run-the-app: --url must be an http(s) URL, got ${opts.url}`);
+		return 2;
+	}
+	if (!opts.waitFor && !opts.journey) {
+		console.error('run-the-app: give --wait-for <css> or --journey <file>: evidence is collected only after a named condition');
 		return 2;
 	}
 	const root = resolve(opts.root);

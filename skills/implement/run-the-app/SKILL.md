@@ -20,7 +20,7 @@ Use it for any change a user can see in a browser. Skip it for backend-only chan
 
 Do it the way `feature-video-evidence` does.
 
-1. Playwright must already be in the app repo as `playwright` or `playwright-core`. The script loads it from there, never from the kit.
+1. Playwright must already be in the app repo as `playwright`, `@playwright/test` or `playwright-core`. The script loads it from there, never from the kit.
 2. App URL: `baseURL` in `playwright.config.*`, then the scripts and notes in `AGENTS.md`, then env. Never guess a production URL.
 3. Starting the app is your job, using the repo docs. Check the URL answers before you run the script.
 

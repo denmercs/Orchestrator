@@ -45,7 +45,7 @@ test('tooling failure without Playwright: exit 1 and the evidence file names ste
 	const root = mkdtempSync(join(tmpdir(), 'run-the-app-'));
 	try {
 		// Act
-		const run = spawnSync(process.execPath, [SCRIPT, '--url', 'http://localhost:1/', '--slug', 't', '--root', root], { encoding: 'utf8' });
+		const run = spawnSync(process.execPath, [SCRIPT, '--url', 'http://localhost:1/', '--slug', 't', '--wait-for', '#ready', '--root', root], { encoding: 'utf8' });
 		// Assert: failure is reported, and the JSON is still written with the full shape
 		assert.equal(run.status, 1);
 		const file = join(root, '.harness', 'evidence', 'run-t.json');
@@ -77,6 +77,7 @@ const browserTest = (name, fn) => test(name, { skip: browserProblem ?? false }, 
 const PAGES = {
 	'/clean': '<!doctype html><title>clean</title><div id=ready>ready</div>',
 	'/delayed': '<!doctype html><title>delayed</title><script>setTimeout(() => { document.body.insertAdjacentHTML("beforeend", "<div id=ready>ready</div>"); }, 500)</script>',
+	'/late': '<!doctype html><title>late</title><script>setTimeout(() => { document.body.insertAdjacentHTML("beforeend", "<div id=ready>ready</div>"); fetch("/late-missing"); }, 500)</script>',
 	'/never': '<!doctype html><title>never</title><p>no ready marker here</p>',
 	'/blocked': '<!doctype html><title>blocked</title><div id=ready>ready</div><script>fetch("http://blocked.invalid/x").catch(() => {})</script>',
 	'/journey': '<!doctype html><title>journey</title><button id=go onclick="document.body.insertAdjacentHTML(\'beforeend\', \'<div id=revealed>revealed</div>\')">go</button>',
@@ -100,8 +101,14 @@ async function runApp(path, extraArgs = [], files = {}) {
 	spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--allow-empty', '-q', '-m', 'init'], { cwd: root });
 	const child = spawn(process.execPath, [SCRIPT, '--url', path.startsWith('http') ? path : BASE + path, '--slug', 't', '--root', root, '--timeout', '5000', ...extraArgs], { cwd: root });
 	const status = await new Promise((done) => child.on('close', done));
-	const evidence = JSON.parse(readFileSync(join(root, '.harness', 'evidence', 'run-t.json'), 'utf8'));
-	return { root, status, evidence };
+	try {
+		const evidence = JSON.parse(readFileSync(join(root, '.harness', 'evidence', 'run-t.json'), 'utf8'));
+		return { root, status, evidence };
+	} catch (error) {
+		// The script crashed before writing its JSON: do not leave the temp root behind
+		rmSync(root, { recursive: true, force: true });
+		throw error;
+	}
 }
 
 browserTest('clean page: ok, with a screenshot, sha and the environment recorded', async () => {
@@ -154,6 +161,17 @@ browserTest('delayed element: waits for #ready to appear and is ok, with step nu
 	}
 });
 
+browserTest('delayed element: the wait is real, so what the page does right after it appears is captured', async () => {
+	// Arrange + Act: #ready and a fetch of a missing file happen together after 500 ms
+	const { root, evidence } = await runApp('/late', ['--wait-for', '#ready']);
+	try {
+		// Assert: the 404 is only seen when the script really waited for #ready and kept the page open to collect
+		assert.ok(evidence.failedRequests.some((req) => req.url.endsWith('/late-missing') && req.status === 404), JSON.stringify(evidence.failedRequests));
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 browserTest('element never appears: fails at step wait and the reason names the selector', async () => {
 	// Arrange + Act
 	const { root, status, evidence } = await runApp('/never', ['--timeout', '1500', '--wait-for', '#ready']);
@@ -164,6 +182,10 @@ browserTest('element never appears: fails at step wait and the reason names the 
 		assert.equal(evidence.step, 'wait');
 		assert.match(evidence.reason, /^wait:/);
 		assert.ok(evidence.reason.includes('#ready'), `reason should mention the selector: ${evidence.reason}`);
+		// The failure keeps the evidence that explains it: a screenshot and the environment
+		assert.equal(evidence.screenshot, '.harness/evidence/run-t.png');
+		assert.equal(existsSync(join(root, evidence.screenshot)), true);
+		assert.ok(evidence.environment.browser);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -176,7 +198,7 @@ browserTest('unreachable url: fails at step open with an open: reason', async ()
 	const { port } = closed.address();
 	await new Promise((done) => closed.close(done));
 	// Act
-	const { root, status, evidence } = await runApp(`http://127.0.0.1:${port}/`);
+	const { root, status, evidence } = await runApp(`http://127.0.0.1:${port}/`, ['--wait-for', '#ready']);
 	try {
 		// Assert
 		assert.equal(status, 1);
@@ -235,4 +257,57 @@ browserTest('journey that throws: fails at step journey with a journey: reason',
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+browserTest('journey that never finishes: fails at step journey with a time-limit reason', async () => {
+	// Arrange: a journey awaiting something that never happens
+	const journey = 'export default () => new Promise(() => {});';
+	// Act
+	const { root, status, evidence } = await runApp('/journey', ['--timeout', '1000', '--journey', 'journey.mjs'], { 'journey.mjs': journey });
+	try {
+		// Assert
+		assert.equal(status, 1);
+		assert.equal(evidence.step, 'journey');
+		assert.match(evidence.reason, /^journey: .*did not finish within 1000 ms/);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+/** Run the script with only argument problems in play: it exits before launching, so no browser is needed. */
+function usageRun(args) {
+	const root = mkdtempSync(join(tmpdir(), 'run-the-app-'));
+	try {
+		const run = spawnSync(process.execPath, [SCRIPT, '--root', root, ...args], { encoding: 'utf8' });
+		return { run, wroteEvidence: existsSync(join(root, '.harness')) };
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+}
+
+test('usage: neither --wait-for nor --journey is a usage error, not a blank-page pass', () => {
+	// Act
+	const { run, wroteEvidence } = usageRun(['--url', 'http://localhost:1/', '--slug', 't']);
+	// Assert: exit 2, says what to give, and no evidence is written
+	assert.equal(run.status, 2);
+	assert.match(run.stderr, /--wait-for/);
+	assert.equal(wroteEvidence, false);
+});
+
+test('usage: an invalid --url is a usage error, not a launch failure', () => {
+	// Act
+	const { run, wroteEvidence } = usageRun(['--url', 'not a url', '--slug', 't', '--wait-for', '#ready']);
+	// Assert
+	assert.equal(run.status, 2);
+	assert.match(run.stderr, /--url/);
+	assert.equal(wroteEvidence, false);
+});
+
+test('usage: a --slug that could leave .harness/evidence is refused', () => {
+	// Act
+	const { run, wroteEvidence } = usageRun(['--url', 'http://localhost:1/', '--slug', '../../x', '--wait-for', '#ready']);
+	// Assert
+	assert.equal(run.status, 2);
+	assert.match(run.stderr, /--slug/);
+	assert.equal(wroteEvidence, false);
 });
