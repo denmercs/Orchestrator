@@ -92,6 +92,33 @@ test('tree: the evidence carries the tree a commit of the same worktree gets, an
 	}
 });
 
+test('tree: a tracked file that .gitignore matches stays in the recorded tree, as in the commit', () => {
+	// Arrange: a force-added file under an ignored folder, then uncommitted work
+	const root = mkdtempSync(join(tmpdir(), 'run-the-app-'));
+	const git = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root, encoding: 'utf8' });
+	try {
+		git('init', '-q');
+		writeFileSync(join(root, '.gitignore'), 'dist/\n');
+		mkdirSync(join(root, 'dist'));
+		writeFileSync(join(root, 'dist', 'a.js'), 'one\n');
+		git('add', '-A');
+		git('add', '-f', 'dist/a.js');
+		git('commit', '-q', '-m', 'init');
+		mkdirSync(join(root, '.git', 'info'), { recursive: true });
+		writeFileSync(join(root, '.git', 'info', 'exclude'), '.harness/\n');
+		writeFileSync(join(root, 'b.txt'), 'new\n');
+		// Act
+		spawnSync(process.execPath, [SCRIPT, '--url', 'http://localhost:1/', '--slug', 't', '--wait-for', '#ready', '--root', root], { encoding: 'utf8' });
+		const evidence = JSON.parse(readFileSync(join(root, '.harness', 'evidence', 'run-t.json'), 'utf8'));
+		git('add', '-A');
+		git('commit', '-q', '-m', 'work');
+		// Assert: the tree still matches what the commit made, so the evidence is not stale
+		assert.equal(evidence.tree, git('rev-parse', 'HEAD^{tree}').stdout.trim());
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 // Browser tests need a real Chromium. CI installs one (so they really run there); locally they skip when none launches.
 const browserProblem = await (async () => {
 	try {

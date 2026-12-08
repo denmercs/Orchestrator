@@ -89,3 +89,23 @@ test("checkEvidence: no files and no way to start the app is not-run with the re
   assert.equal(result.status, "not-run");
   assert.equal(result.reason, "no start script");
 });
+
+test("checkEvidence: an ok:false file with no reason names the file and the error counts", () => {
+  // Arrange: run-the-app leaves reason null when the app ran but logged errors
+  const files = [{ file: "run-home.json", sha: "head-sha", ok: false, reason: null, consoleErrors: ["a", "b"], pageErrors: [], failedRequests: [{}] }];
+  // Act
+  const result = checkEvidence(files, head);
+  // Assert
+  assert.equal(result.status, "fail");
+  assert.match(result.reason ?? "", /run-home\.json is not ok: 2 console errors, 1 failed requests/);
+});
+
+test("checkEvidence: a file that is not valid JSON fails outright, even next to a good file at head", () => {
+  // Arrange
+  const files = [{ file: "run-bad.json", invalid: true }, { file: "run-ok.json", sha: "head-sha", ok: true }];
+  // Act
+  const result = checkEvidence(files, head);
+  // Assert
+  assert.equal(result.status, "fail");
+  assert.match(result.reason ?? "", /run-bad\.json is not valid JSON/);
+});

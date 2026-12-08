@@ -232,7 +232,7 @@ The cycles to run are under \`## Cycles to run\` below the story head, in order,
 3. If a subagent cannot go on, stop: set \`## Status\` to \`${MARKERS.implementBlocked}\` and put its reason on the
    next line.
 If you can't start subagents, work the cycles yourself, one at a time, in the same order, following the brief.
-When every cycle is ticked, set \`## Status\` to ${DONE}.
+When every cycle is ticked, ${runApp ? `${runAppLine()} Then ` : ""}set \`## Status\` to ${DONE}.
 
 ## Cycle brief
 Work the one cycle you were given, from \`## Plan\` in ${STATE}. The worktree may hold a half-finished cycle
@@ -242,8 +242,7 @@ from an earlier agent; check what is already there before you start.
 3. Revert the production change, confirm the test fails again, restore it, confirm it passes.
 4. Add one line to \`## Evidence\`: the command and the fail → pass result.
 Do not touch \`## Status\` or tick \`## Cycles\`; the parent does both. Report fail → pass, or why you
-cannot go on.${runApp ? `
-On the last cycle only: ${runAppLine()}` : ""}${testingSkill ? `\n${testingLine("implement", testingSkill)}` : ""}`;
+cannot go on.${testingSkill ? `\n${testingLine("implement", testingSkill)}` : ""}`;
 
 // What to look at. The live Review also runs the full suite; a findings-only one does not.
 const REVIEW_LOOK = `Review the diff with the \`peer-review\` skill in its Own branch mode. If the repo has

@@ -63,7 +63,7 @@ import {
 import { carryStuck, turnItems } from "./stuck-carry";
 import { MARK, RESTART_LINE, STUCK_CLEAR, launchStep, nudgePrompt, planMissing, repoPhases } from "./story-steps";
 import { skillPaths } from "./skill-sources";
-import { prepareStepRuntime } from "./runtime-evidence";
+import { prepareStepRuntime, runtimeFailure } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
 import { commitStory, failureText, openStoryPr, pushStoryFix, uniqueBranch } from "./story-git";
 import { activeBriefRuns, briefRuns, worktreeFingerprint } from "./turn-progress";
@@ -1176,7 +1176,7 @@ export function createInitiativeLoop(
       const light = step === "review" && repoReviewMode(found.story.meta.worktree || null) === "light";
       const worktree = found.story.meta.worktree;
       const runtime = worktree
-        ? await prepareStepRuntime(worktree, step, { base: ctx.base, state, cycle }).catch(() => ({}))
+        ? await prepareStepRuntime(worktree, step, { base: ctx.base, state, cycle }).catch((error) => runtimeFailure(step, error))
         : {};
       const prompt = stepPrompt(step, ctx, {
         round,

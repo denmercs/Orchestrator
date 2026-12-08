@@ -42,7 +42,7 @@ import { isOrchestratorRepo, orchestratorStepConfig, sliceRepoRoot, usesProductP
 import type { LoopStep } from "../shared/story-method";
 import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
 import { installSkills } from "./skill-sources";
-import { prepareStepRuntime } from "./runtime-evidence";
+import { prepareStepRuntime, runtimeFailure } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
 import { commitStory, currentBranch, failureText, openStoryPr, pushStoryFix } from "./story-git";
 import { createAgentInFolder } from "../shared/folder-agent";
@@ -360,7 +360,7 @@ async function startPhase(
     // UI stories only (never Fix CI): Implement is told to run the app, Review gets the runtime evidence verdict.
     const runtime =
       cwd && !fix
-        ? await prepareStepRuntime(cwd, id, { base: BASE, state: readState(cwd), cycle: step.cycle }).catch(() => ({}))
+        ? await prepareStepRuntime(cwd, id, { base: BASE, state: readState(cwd), cycle: step.cycle }).catch((error) => runtimeFailure(id, error))
         : {};
     // Every phase, Fix CI included: the kit rules the repo lists in `.orchestrator/pipeline.json`.
     if (cwd) {

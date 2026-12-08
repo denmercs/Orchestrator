@@ -4,7 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { canStartApp, prepareRuntime, storyPaths } from "./runtime-evidence";
+import { readCycles } from "../shared/story-method";
+import { canStartApp, prepareRuntime, prepareStepRuntime, readEvidence, runtimeFailure, storyPaths } from "./runtime-evidence";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -87,27 +88,64 @@ test("storyPaths with no changes and no plan is empty", () => {
   }
 });
 
-test("canStartApp accepts a start, dev or preview script, a playwright config or an appUrl, and says why not otherwise", () => {
+const NO_START = "no start/dev/preview script, no playwright.config.*, and no appUrl in .orchestrator/pipeline.json";
+
+test("canStartApp says why not when the repo has no way to start the app", () => {
   const dir = repo();
   try {
-    assert.deepEqual(canStartApp(dir), { canStart: false, reason: "no start/dev/preview script, no playwright.config.*, and no appUrl in .orchestrator/pipeline.json" });
-
+    // Arrange: a package.json with no start-like script
     put(dir, "package.json", JSON.stringify({ scripts: { test: "x" } }));
-    assert.equal(canStartApp(dir).canStart, false);
+    // Act / Assert
+    assert.deepEqual(canStartApp(dir), { canStart: false, reason: NO_START });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
+test("canStartApp accepts a start, dev or preview script", () => {
+  const dir = repo();
+  try {
     for (const script of ["start", "dev", "preview"]) {
+      // Arrange
       put(dir, "package.json", JSON.stringify({ scripts: { [script]: "node ." } }));
+      // Act / Assert
       assert.equal(canStartApp(dir).canStart, true, script);
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
+test("canStartApp counts an unreadable package.json as no start script", () => {
+  const dir = repo();
+  try {
+    // Arrange
     put(dir, "package.json", "{ not json");
+    // Act / Assert
     assert.equal(canStartApp(dir).canStart, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
+test("canStartApp accepts a playwright config", () => {
+  const dir = repo();
+  try {
+    // Arrange
     put(dir, "playwright.config.ts", "export default {}");
+    // Act / Assert
     assert.equal(canStartApp(dir).canStart, true);
-    rmSync(join(dir, "playwright.config.ts"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
+test("canStartApp accepts an appUrl in pipeline.json", () => {
+  const dir = repo();
+  try {
+    // Arrange
     put(dir, ".orchestrator/pipeline.json", JSON.stringify({ appUrl: "http://localhost:3000" }));
+    // Act / Assert
     assert.equal(canStartApp(dir).canStart, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -162,21 +200,34 @@ test("steps other than implement and review get nothing", async () => {
   }
 });
 
-test("review on a UI story with no evidence fails when the app can start, and is not-run when it cannot", async () => {
+test("review on a UI story with no evidence and no way to start the app is not-run with the reason", async () => {
   const dir = repo();
   try {
+    // Arrange: a UI file, no start script
     put(dir, "src/App.tsx", "x");
     commitAll(dir);
+    // Act
+    const result = await prepareRuntime(dir, "review", { base: "main" });
+    // Assert
+    assert.equal(result.evidence?.status, "not-run");
+    assert.match(result.evidence?.reason ?? "", /no start\/dev\/preview script/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
-    const cannot = await prepareRuntime(dir, "review", { base: "main" });
-    assert.equal(cannot.evidence?.status, "not-run");
-    assert.match(cannot.evidence?.reason ?? "", /no start\/dev\/preview script/);
-
+test("review on a UI story with no evidence fails as missing when the app can start", async () => {
+  const dir = repo();
+  try {
+    // Arrange
+    put(dir, "src/App.tsx", "x");
     put(dir, "package.json", JSON.stringify({ scripts: { dev: "vite" } }));
     commitAll(dir);
-    const can = await prepareRuntime(dir, "review", { base: "main" });
-    assert.equal(can.evidence?.status, "fail");
-    assert.match(can.evidence?.reason ?? "", /missing/);
+    // Act
+    const result = await prepareRuntime(dir, "review", { base: "main" });
+    // Assert
+    assert.equal(result.evidence?.status, "fail");
+    assert.match(result.evidence?.reason ?? "", /missing/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -194,25 +245,113 @@ test("review on a non-UI story has no verdict even with no evidence", async () =
   }
 });
 
-test("review passes evidence taken at HEAD's sha, and fails stale or not-ok evidence", async () => {
+// A committed UI story that can start the app, and its head sha.
+function uiRepo() {
   const dir = repo();
+  put(dir, "src/App.tsx", "x");
+  put(dir, "package.json", JSON.stringify({ scripts: { dev: "vite" } }));
+  commitAll(dir);
+  return { dir, sha: git(dir, "rev-parse", "HEAD") };
+}
+
+test("review fails evidence taken at another commit as stale", async () => {
+  const { dir } = uiRepo();
   try {
-    put(dir, "src/App.tsx", "x");
-    put(dir, "package.json", JSON.stringify({ scripts: { dev: "vite" } }));
-    commitAll(dir);
-    const sha = git(dir, "rev-parse", "HEAD");
-
+    // Arrange
     evidence(dir, "run-1.json", { sha: "0".repeat(40), tree: "1".repeat(40), ok: true });
-    assert.match((await prepareRuntime(dir, "review", { base: "main" })).evidence?.reason ?? "", /stale/);
-
-    evidence(dir, "run-2.json", { sha, ok: false, reason: "console error: boom" });
-    assert.deepEqual((await prepareRuntime(dir, "review", { base: "main" })).evidence, { status: "fail", reason: "console error: boom" });
-
-    evidence(dir, "run-2.json", { sha, ok: true });
-    assert.deepEqual((await prepareRuntime(dir, "review", { base: "main" })).evidence, { status: "pass" });
+    // Act
+    const result = await prepareRuntime(dir, "review", { base: "main" });
+    // Assert
+    assert.match(result.evidence?.reason ?? "", /stale/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("review fails evidence at head that is not ok, with its reason", async () => {
+  const { dir, sha } = uiRepo();
+  try {
+    // Arrange
+    evidence(dir, "run-2.json", { sha, ok: false, reason: "console error: boom" });
+    // Act
+    const result = await prepareRuntime(dir, "review", { base: "main" });
+    // Assert
+    assert.deepEqual(result.evidence, { status: "fail", reason: "console error: boom" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("review passes ok evidence taken at head's sha", async () => {
+  const { dir, sha } = uiRepo();
+  try {
+    // Arrange
+    evidence(dir, "run-2.json", { sha, ok: true });
+    // Act
+    const result = await prepareRuntime(dir, "review", { base: "main" });
+    // Assert
+    assert.deepEqual(result.evidence, { status: "pass" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readEvidence tags each file with its name and marks a file that is not valid JSON", () => {
+  const dir = repo();
+  try {
+    // Arrange
+    evidence(dir, "run-a.json", { ok: true });
+    put(dir, ".harness/evidence/run-b.json", "{ nope");
+    // Act
+    const files = readEvidence(dir);
+    // Assert
+    assert.deepEqual(files.map((f) => [f.file, f.invalid ?? false]), [["run-a.json", false], ["run-b.json", true]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("review fails on an unparseable evidence file even next to a good one at head", async () => {
+  const { dir, sha } = uiRepo();
+  try {
+    // Arrange
+    evidence(dir, "run-1.json", { sha, ok: true });
+    put(dir, ".harness/evidence/run-2.json", "{ nope");
+    // Act
+    const result = await prepareRuntime(dir, "review", { base: "main" });
+    // Assert
+    assert.equal(result.evidence?.status, "fail");
+    assert.match(result.evidence?.reason ?? "", /run-2\.json is not valid JSON/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a cycle agent runs the app only on the last unticked cycle", async () => {
+  const { dir } = uiRepo();
+  try {
+    // Arrange: cycle 1 is ticked, 2 and 3 are not
+    const state = "## Cycles\n- [x] Cycle 1 — a: t → c\n- [ ] Cycle 2 — b: t → c\n- [ ] Cycle 3 — c: t → c\n";
+    const [, second, third] = readCycles(state);
+    // Act
+    const earlier = await withKit(() => prepareStepRuntime(dir, "implement", { base: "main", state, cycle: second }));
+    const last = await withKit(() => prepareStepRuntime(dir, "implement", { base: "main", state, cycle: third }));
+    // Assert
+    assert.deepEqual(earlier, {});
+    assert.deepEqual(last, { runApp: true });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runtimeFailure gives Review a failing verdict naming the error, and other steps nothing", () => {
+  // Arrange / Act
+  const review = runtimeFailure("review", new Error("git exploded"));
+  const implement = runtimeFailure("implement", new Error("git exploded"));
+  // Assert
+  assert.equal(review.evidence?.status, "fail");
+  assert.match(review.evidence?.reason ?? "", /git exploded/);
+  assert.deepEqual(implement, {});
 });
 
 test("evidence written with the worktree's tree passes after the commit, and goes stale once files change", async () => {

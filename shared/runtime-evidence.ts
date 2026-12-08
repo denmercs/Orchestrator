@@ -41,9 +41,29 @@ export function isUiStory(paths: string[], globs: string[] | false): boolean {
   return paths.some((p) => globs.some((g) => globMatch(g, p)));
 }
 
-export type EvidenceFile = { sha?: string; tree?: string; ok?: boolean; reason?: string };
+export type EvidenceFile = {
+  file?: string;
+  invalid?: boolean;
+  sha?: string;
+  tree?: string;
+  ok?: boolean;
+  reason?: string | null;
+  consoleErrors?: unknown[];
+  pageErrors?: unknown[];
+  failedRequests?: unknown[];
+};
 export type EvidenceHead = { headSha: string; headTree: string; canStart: boolean; startReason: string };
 export type EvidenceVerdict = { status: "pass" | "fail" | "not-run"; reason?: string };
+
+// run-the-app leaves reason empty when the app ran but logged errors: name the file and what it counted.
+function notOkReason(file: EvidenceFile): string {
+  const counts = [
+    ["console errors", file.consoleErrors],
+    ["page errors", file.pageErrors],
+    ["failed requests", file.failedRequests],
+  ].flatMap(([label, list]) => (Array.isArray(list) && list.length ? [`${list.length} ${label}`] : []));
+  return `${file.file ?? "a runtime evidence file"} is not ok${counts.length ? `: ${counts.join(", ")}` : ""}`;
+}
 
 export function checkEvidence(files: EvidenceFile[], head: EvidenceHead): EvidenceVerdict {
   if (files.length === 0) {
@@ -51,12 +71,14 @@ export function checkEvidence(files: EvidenceFile[], head: EvidenceHead): Eviden
       ? { status: "fail", reason: "runtime evidence is missing: run-the-app was not run" }
       : { status: "not-run", reason: head.startReason };
   }
+  const broken = files.find((f) => f.invalid);
+  if (broken) return { status: "fail", reason: broken.reason || `${broken.file ?? "an evidence file"} is not valid JSON` };
   const atHead = files.filter((f) => f.tree === head.headTree || f.sha === head.headSha);
   if (atHead.length === 0) {
     return { status: "fail", reason: "runtime evidence is stale: it was not taken at the current head" };
   }
   const bad = atHead.find((f) => f.ok !== true);
-  if (bad) return { status: "fail", reason: bad.reason || "runtime evidence is not ok" };
+  if (bad) return { status: "fail", reason: bad.reason || notOkReason(bad) };
   return { status: "pass" };
 }
 

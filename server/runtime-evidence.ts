@@ -52,7 +52,8 @@ export function canStartApp(worktree: string): { canStart: boolean; reason: stri
   return { canStart: false, reason: "no start/dev/preview script, no playwright.config.*, and no appUrl in .orchestrator/pipeline.json" };
 }
 
-// Every readable `.harness/evidence/run-*.json`; a broken file counts as evidence that is not ok.
+// Every `.harness/evidence/run-*.json`, each with its file name; a file that is not valid JSON is marked invalid,
+// and checkEvidence fails on it outright.
 export function readEvidence(worktree: string): EvidenceFile[] {
   const dir = join(worktree, ".harness", "evidence");
   if (!existsSync(dir)) return [];
@@ -61,9 +62,9 @@ export function readEvidence(worktree: string): EvidenceFile[] {
     .sort()
     .map((name) => {
       try {
-        return JSON.parse(readFileSync(join(dir, name), "utf8")) as EvidenceFile;
+        return { ...(JSON.parse(readFileSync(join(dir, name), "utf8")) as EvidenceFile), file: name };
       } catch {
-        return { ok: false, reason: `${name} is not valid JSON` };
+        return { file: name, invalid: true, reason: `${name} is not valid JSON` };
       }
     });
 }
@@ -78,6 +79,13 @@ export async function prepareStepRuntime(
   const { cycle } = options;
   if (step === "implement" && cycle && readCycles(options.state).filter((item) => !item.done).at(-1)?.number !== cycle.number) return {};
   return prepareRuntime(worktree, step, { base: options.base });
+}
+
+// A failed prepareStepRuntime must not pass silently: Review gets a failing verdict naming the error, any other step none.
+export function runtimeFailure(step: string, error: unknown): Runtime {
+  const message = error instanceof Error ? error.message : String(error);
+  console.warn("orchestrator: runtime evidence", message);
+  return step === "review" ? { evidence: { status: "fail", reason: `runtime evidence could not be checked: ${message}` } } : {};
 }
 
 export type Runtime = { runApp?: boolean; evidence?: EvidenceVerdict };

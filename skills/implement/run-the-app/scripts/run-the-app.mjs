@@ -96,6 +96,9 @@ function worktreeTree(root) {
 	try {
 		const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') };
 		const git = (...args) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
+		// Seed from HEAD so tracked files that .gitignore matches (force-added dist/, vendored code) stay, as in commitStory.
+		// With no commit yet there is no HEAD to seed from; add -A alone then matches a first commit.
+		git('read-tree', 'HEAD');
 		if (git('add', '-A', '--', '.', ':(exclude).harness').status !== 0) return null;
 		const tree = git('write-tree');
 		return tree.status === 0 ? tree.stdout.trim() : null;

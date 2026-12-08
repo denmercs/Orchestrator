@@ -698,6 +698,17 @@ test("implement with runApp set tells the agent to run the app on the story's jo
   }
 });
 
+test("the subagent parent gets the run-the-app line before the cycle brief, and the brief itself has none", () => {
+  // Arrange
+  const cycles = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser\n- [ ] Cycle 2 — Rank: test order → sort"));
+  // Act
+  const prompt = stepPrompt("implement", story, { round: 1, cycles, runApp: true });
+  const [parent, brief] = prompt.split("\n## Cycle brief\n");
+  // Assert: the parent runs the app once every cycle is ticked; subagents never do
+  assert.match(parent, /When every cycle is ticked[^\n]*run-the-app\.mjs/);
+  assert.doesNotMatch(brief, /run-the-app/);
+});
+
 test("review names the runtime evidence verdict: fail is blocking with the reason, not-run is one non-blocking line, pass and absent add nothing", () => {
   const base = stepPrompt("review", story, { round: 1 });
   const fail = stepPrompt("review", story, { round: 1, evidence: { status: "fail", reason: "runtime evidence is stale: it was not taken at the current head" } });
