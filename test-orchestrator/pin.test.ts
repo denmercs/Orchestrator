@@ -194,6 +194,8 @@ test("the pinned clock comes back once the earlier frozen Date is put back, and 
 });
 
 // A pin.cjs with no history, as in a Jest sandbox where config-level fake timers already swapped Date before the setup file ran.
+// This is the one place `createRequire`/`require` is used despite the testing guidelines: an ESM `import` cannot reload
+// pin.cjs with empty module state, and empty state is exactly what these tests need.
 const freshPin = (): typeof pin => {
   const require = createRequire(import.meta.url);
   const path = require.resolve("./pin.cjs");
@@ -218,25 +220,23 @@ test("a fake-timers Date present at the first pin is left alone through pin, re-
   const instant = Date.parse("2030-06-15T12:00:00.000Z");
   const FakeDate = fakeTimersDate(instant);
   try {
+    // Arrange: the random value a seed of 7 produces, read through a separate fresh pin, then the fake Date installed.
+    const unseed = freshPin()(resolveControls({ seed: 7 }));
+    const expectedRandom = Math.random();
+    unseed();
     globalThis.Date = FakeDate;
     const freshPinFn = freshPin();
 
     // Act: pin, re-pin, read, unpin.
     freshPinFn(resolveControls({ seed: 7 }));
     const second = freshPinFn(resolveControls({ seed: 7 }));
-    const during = { sameDate: Date === FakeDate, now: Date.now(), iso: new Date(instant).toISOString(), random: Math.random() };
+    const during = { sameDate: Date === FakeDate, now: Date.now(), random: Math.random() };
     second();
 
     // Assert: the fake Date was never wrapped and still tells its own time; random was seeded.
     assert.equal(during.sameDate, true);
     assert.equal(during.now, instant);
-    assert.notEqual(during.now, Date.parse("2026-01-01T00:00:00.000Z"));
-    assert.equal(during.random, (() => {
-      const seeded = freshPin()(resolveControls({ seed: 7 }));
-      const first = Math.random();
-      seeded();
-      return first;
-    })());
+    assert.equal(during.random, expectedRandom);
     assert.equal(Date, FakeDate);
   } finally {
     globalThis.Date = trueDate;
@@ -247,6 +247,7 @@ test("the true Date put back after a fake first pin is pinned, and one unpin res
   const trueDate = Date;
   const FakeDate = fakeTimersDate(Date.parse("2030-06-15T12:00:00.000Z"));
   try {
+    // Arrange: a fresh pin whose first pin meets the fake Date.
     globalThis.Date = FakeDate;
     const freshPinFn = freshPin();
     freshPinFn(resolveControls());
