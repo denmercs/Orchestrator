@@ -7,6 +7,7 @@ import { defaultControls } from "./controls.ts";
 import { resolveMappedLines } from "./mapped-coverage.ts";
 import { playwrightAdapter } from "./playwright.ts";
 import { parseCoverageDump } from "./vitest.ts";
+import { OrchestratorConfigError } from "./types.ts";
 import type { RunRequest, TestCoverage } from "./types.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
@@ -141,6 +142,7 @@ test("the spawn runs Playwright through a wrapper config that pins the environme
     seen.push({ args, env, wrapper: readFileSync(configOf(args), "utf8"), wrapperFiles: wrappersIn(root) });
     writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_NAME!, read("shop-playwright-report.json").replaceAll("{{ROOT}}", root.replaceAll("\\", "/")));
     writeFileSync(env.TEST_ORCHESTRATOR_COVERAGE_DUMP!, read("shop-playwright-coverage.json"));
+    writeFileSync(env.TEST_ORCHESTRATOR_SHIM_MARKER!, "loaded\n");
   };
   const controls = { ...defaultControls, timeZone: "Asia/Tokyo", locale: "fr-FR", viewport: { width: 800, height: 600 } };
 
@@ -166,6 +168,7 @@ test("the spawn runs Playwright through a wrapper config that pins the environme
   assert.deepEqual(JSON.parse(run.env.TESTORCH_CONTROLS!).allowHosts, defaultControls.allowHosts);
   assert.equal(run.env.TEST_ORCHESTRATOR_ROOT, root.replaceAll("\\", "/"));
   assert.ok(run.env.TEST_ORCHESTRATOR_COVERAGE_DUMP);
+  assert.ok(run.env.TEST_ORCHESTRATOR_SHIM_MARKER);
   // The report and the coverage dump the process wrote come back parsed, and the wrapper is gone.
   assert.equal(outcome.results.length, 2);
   assert.equal(outcome.coverage?.length, 2);
@@ -319,6 +322,38 @@ test("host blocking also closes WebSockets to outside hosts when routeWebSocket 
   // Assert
   assert.equal(socketHandler?.(socket("ws://localhost:4173/")), "connected");
   assert.equal(socketHandler?.(socket("wss://example.com/")), "closed");
+});
+
+test("a coverage run whose shim never loaded fails loudly, and a run where it loaded returns coverage", async () => {
+  // Arrange: a fake process that runs tests but never loads the shim (no marker), and one that does.
+  const root = tempRoot("export default {};");
+  const fake = (loadShim: boolean, statuses = false) => async (_args: string[], { env }: { cwd: string; env: RunRequest["env"] }) => {
+    const report = read("shop-playwright-report.json").replaceAll("{{ROOT}}", root.replaceAll("\\", "/"));
+    // statuses=true turns every result into a skipped one.
+    writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_NAME!, statuses ? report.replaceAll('"status": "passed"', '"status": "skipped"').replaceAll('"status": "failed"', '"status": "skipped"') : report);
+    if (env.TEST_ORCHESTRATOR_COVERAGE_DUMP) writeFileSync(env.TEST_ORCHESTRATOR_COVERAGE_DUMP, read("shop-playwright-coverage.json"));
+    if (loadShim && env.TEST_ORCHESTRATOR_SHIM_MARKER) writeFileSync(env.TEST_ORCHESTRATOR_SHIM_MARKER, "loaded\n");
+  };
+  const request = { root, tests: [], env: {}, controls: defaultControls, coverage: true };
+  try {
+    // Act + Assert: without the marker the run is rejected with a message naming the shim.
+    await assert.rejects(playwrightAdapter({ spawnProcess: fake(false) }).run(request), (error: Error) => {
+      assert.ok(error instanceof OrchestratorConfigError);
+      assert.match(error.message, /shim never loaded/);
+      return true;
+    });
+    // With the marker the same run returns its coverage.
+    const outcome = await playwrightAdapter({ spawnProcess: fake(true) }).run(request);
+    assert.equal(outcome.coverage?.length, 2);
+    // No error when coverage was not asked for, or when every test was skipped, even with no marker.
+    const noCoverage = await playwrightAdapter({ spawnProcess: fake(false) }).run({ ...request, coverage: false });
+    assert.equal(noCoverage.coverage, undefined);
+    assert.ok(noCoverage.results.length > 0);
+    const allSkipped = await playwrightAdapter({ spawnProcess: fake(false, true) }).run(request);
+    assert.ok(allSkipped.results.every((t) => t.status === "skipped"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a spawn that reports mapped lines comes back as the functions holding them, with no lines left", async () => {

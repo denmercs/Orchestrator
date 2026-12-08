@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { test as base } from "@playwright/test";
 import { hitsOf } from "./coverage-map.mjs";
 import { blockOutsideHosts } from "./playwright-block.mjs";
+import { markShimLoaded } from "./playwright-marker.mjs";
 
 export * from "@playwright/test";
 
@@ -12,6 +13,9 @@ const controls = JSON.parse(process.env.TESTORCH_CONTROLS ?? "{}");
 const allowHosts = new Set(controls.allowHosts ?? []);
 const dump = process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP;
 const root = (process.env.TEST_ORCHESTRATOR_ROOT ?? process.cwd()).replaceAll("\\", "/");
+
+// The adapter checks the marker file after the run (see spawnPlaywrightWith).
+markShimLoaded(process.env);
 
 const serverDir = process.env.TEST_ORCHESTRATOR_SERVER_COVERAGE;
 

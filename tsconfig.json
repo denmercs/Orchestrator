@@ -18,5 +18,10 @@
     "server/**/*.ts",
     "shared/**/*.ts",
     "test-orchestrator/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "**/node_modules",
+    "test-orchestrator/fixtures/*-app*/**"
   ]
 }
