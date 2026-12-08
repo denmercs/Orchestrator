@@ -667,12 +667,13 @@ test("a failure whose message starts with a frame line keeps that first line, so
 });
 
 // A fake adapter for one layer: it records each request and, like a runner, runs everything or only what the filters name.
-function fakeLayer(layer: "unit" | "e2e", spec: { file: string; line: number; name: string; fn: string }) {
+function fakeLayer(layer: "unit" | "e2e", spec: { file: string; line: number; name: string; fn: string }, options: { name?: string; listSpecs?: string[] } = {}) {
   const requests: RunRequest[] = [];
   const adapter: RunnerAdapter = {
-    name: `fake-${layer}`,
+    name: options.name ?? `fake-${layer}`,
     layer,
     detect: async () => true,
+    ...(options.listSpecs && { listSpecs: async () => options.listSpecs! }),
     run: async (request) => {
       requests.push(request);
       const results = [{ file: spec.file, line: spec.line, name: spec.name, status: "passed" as const, durationMs: 1 }];
@@ -682,6 +683,20 @@ function fakeLayer(layer: "unit" | "e2e", spec: { file: string; line: number; na
   };
   return { requests, adapter };
 }
+
+test("a full run records the adapter's name as the runner of each map test", async () => {
+  // Arrange: one fake unit adapter named fake-unit.
+  const dataDir = tempDir();
+  const unit = fakeLayer("unit", { file: "cart.spec.js", line: 13, name: "cart applies a discount", fn: "cart.js#applyDiscount" });
+
+  // Act: a full run builds the map.
+  await createOrchestrator({ root, dataDir, adapters: [unit.adapter], env }).testChanges();
+  const map = JSON.parse(readFileSync(join(dataDir, "test-map.json"), "utf8"));
+
+  // Assert: the map test names the runner that ran it, next to its layer.
+  assert.equal(map.tests["cart.spec.js > cart applies a discount"].runner, "fake-unit");
+  assert.equal(map.tests["cart.spec.js > cart applies a discount"].layer, "unit");
+});
 
 test("with a unit and an e2e adapter, each gets only its own layer's filters, and an adapter with none does not run", async () => {
   // Arrange: unit test runs applyDiscount, e2e test runs shippingFee; build the map with a full run first.
@@ -732,14 +747,274 @@ test("with a unit and an e2e adapter, each gets only its own layer's filters, an
   assert.equal(mappedE2e.unit.requests.length, 0);
 });
 
-test("the default adapters are Vitest, Playwright then Maestro, and the first two detect a root with both configs", async () => {
+test("in a mixed unit repo, a selected run sends each unit adapter only the specs it owns, from the map's runner or, for an old map, from listSpecs", async () => {
+  // Arrange: two unit adapters detect the root; vitest owns a.spec.js, jest owns b.test.js, and both tests run applyDiscount.
+  const dataDir = tempDir();
+  const build = () => {
+    const vitest = fakeLayer("unit", { file: "a.spec.js", line: 3, name: "a adds", fn: "cart.js#applyDiscount" }, { name: "vitest", listSpecs: ["a.spec.js"] });
+    const jest = fakeLayer("unit", { file: "b.test.js", line: 7, name: "b adds", fn: "cart.js#applyDiscount" }, { name: "jest", listSpecs: ["b.test.js"] });
+    return { vitest, jest, with: (diff?: (root: string, base?: string) => Promise<string>) => createOrchestrator({ root, dataDir, diff, adapters: [vitest.adapter, jest.adapter], env }) };
+  };
+  await build().with().testChanges();
+  const mapFile = join(dataDir, "test-map.json");
+  const map = JSON.parse(readFileSync(mapFile, "utf8"));
+  assert.equal(map.tests["a.spec.js > a adds"].runner, "vitest");
+  assert.equal(map.tests["b.test.js > b adds"].runner, "jest");
+
+  // Act: a diff inside applyDiscount, with the map recording each runner.
+  const recorded = build();
+  await recorded.with(inApplyDiscount).testChanges();
+
+  // Assert: each adapter got only its own file:line.
+  assert.deepEqual(recorded.vitest.requests.map((r) => r.tests), [["a.spec.js:3"]]);
+  assert.deepEqual(recorded.jest.requests.map((r) => r.tests), [["b.test.js:7"]]);
+
+  // Arrange: an old map, written before runners were recorded.
+  for (const t of Object.values<{ runner?: string }>(map.tests)) delete t.runner;
+  writeFileSync(mapFile, JSON.stringify(map));
+
+  // Act: the same diff.
+  const old = build();
+  await old.with(inApplyDiscount).testChanges();
+
+  // Assert: the same split, from the adapters' listSpecs.
+  assert.deepEqual(old.vitest.requests.map((r) => r.tests), [["a.spec.js:3"]]);
+  assert.deepEqual(old.jest.requests.map((r) => r.tests), [["b.test.js:7"]]);
+});
+
+test("in a mixed unit repo, a selected spec no unit runner lists runs nowhere and lands in summary.notRun", async () => {
+  // Arrange: an old map (no runner recorded) holds a.spec.js and b.test.js; later only vitest lists a.spec.js and no runner lists b.test.js.
+  const dataDir = tempDir();
+  const build = (listed: boolean) => {
+    const vitest = fakeLayer("unit", { file: "a.spec.js", line: 3, name: "a adds", fn: "cart.js#applyDiscount" }, { name: "vitest", listSpecs: ["a.spec.js"] });
+    const jest = fakeLayer("unit", { file: "b.test.js", line: 7, name: "b adds", fn: "cart.js#applyDiscount" }, { name: "jest", listSpecs: listed ? ["b.test.js"] : [] });
+    return { vitest, jest, with: (diff?: (root: string, base?: string) => Promise<string>) => createOrchestrator({ root, dataDir, diff, adapters: [vitest.adapter, jest.adapter], env }) };
+  };
+  await build(true).with().testChanges();
+  const mapFile = join(dataDir, "test-map.json");
+  const map = JSON.parse(readFileSync(mapFile, "utf8"));
+  for (const t of Object.values<{ runner?: string }>(map.tests)) delete t.runner;
+  writeFileSync(mapFile, JSON.stringify(map));
+
+  // Act: a diff both tests cover.
+  const run = build(false);
+  const summary = await run.with(inApplyDiscount).testChanges();
+
+  // Assert: the listed spec ran on its owner, the unlisted one ran nowhere.
+  assert.deepEqual(run.vitest.requests.map((r) => r.tests), [["a.spec.js:3"]]);
+  assert.equal(run.jest.requests.length, 0);
+  // Assert: it is reported, printed, and counted neither as passed nor as failed.
+  assert.deepEqual(summary.notRun, ["b.test.js"]);
+  assert.ok(summary.text.split("\n").includes("NOT RUN b.test.js: no unit runner lists it"));
+  assert.equal(summary.total, 1);
+  assert.equal(summary.failed, 0);
+});
+
+test("in a mixed unit repo, a full run hands each unit adapter exactly its own spec files, gives a file both list to the first adapter with a note, and a failing listing rejects", async () => {
+  // Arrange: no map yet; vitest lists a.spec.js and shared.spec.js, jest lists b.test.js and shared.spec.js.
+  const build = (jestLists: () => Promise<string[]>) => {
+    const vitest = fakeLayer("unit", { file: "a.spec.js", line: 3, name: "a adds", fn: "cart.js#applyDiscount" }, { name: "vitest", listSpecs: ["a.spec.js", "shared.spec.js"] });
+    const jest = fakeLayer("unit", { file: "b.test.js", line: 7, name: "b adds", fn: "cart.js#applyDiscount" }, { name: "jest", listSpecs: ["b.test.js"] });
+    jest.adapter.listSpecs = jestLists;
+    return { vitest, jest, run: createOrchestrator({ root, dataDir: tempDir(), adapters: [vitest.adapter, jest.adapter], env }) };
+  };
+
+  // Act
+  const mixed = build(async () => ["b.test.js", "shared.spec.js"]);
+  const summary = await mixed.run.testChanges();
+
+  // Assert: each runner is asked for exactly its files (never an empty list, which runs everything); the shared file went to vitest only.
+  assert.deepEqual(mixed.vitest.requests.map((r) => r.tests), [["a.spec.js", "shared.spec.js"]]);
+  assert.deepEqual(mixed.jest.requests.map((r) => r.tests), [["b.test.js"]]);
+  assert.ok(summary.text.includes("shared.spec.js"), "a note names the file both runners list");
+
+  // Act: jest cannot list its specs.
+  const broken = build(async () => {
+    throw new Error("jest --listTests failed");
+  });
+
+  // Assert: no guessed routing, and nothing ran.
+  await assert.rejects(broken.run.testChanges(), OrchestratorConfigError);
+  assert.equal(broken.vitest.requests.length, 0);
+  assert.equal(broken.jest.requests.length, 0);
+});
+
+test("in a mixed unit repo, an explicit test and a flake check go to the runner that owns the file, and a file no runner lists is NOT RUN", async () => {
+  // Arrange: a map built by a full run; vitest owns a.spec.js, jest owns b.test.js.
+  const dataDir = tempDir();
+  const build = () => {
+    const vitest = fakeLayer("unit", { file: "a.spec.js", line: 3, name: "a adds", fn: "cart.js#applyDiscount" }, { name: "vitest", listSpecs: ["a.spec.js"] });
+    const jest = fakeLayer("unit", { file: "b.test.js", line: 7, name: "b adds", fn: "cart.js#applyDiscount" }, { name: "jest", listSpecs: ["b.test.js"] });
+    return { vitest, jest, run: createOrchestrator({ root, dataDir, adapters: [vitest.adapter, jest.adapter], env }) };
+  };
+  await build().run.testChanges();
+
+  // Act: an explicit test in jest's file.
+  const explicit = build();
+  await explicit.run.testChanges({ tests: ["b.test.js:4"] });
+
+  // Assert: only jest was asked, with that filter.
+  assert.deepEqual(explicit.jest.requests.map((r) => r.tests), [["b.test.js:4"]]);
+  assert.equal(explicit.vitest.requests.length, 0);
+
+  // Act: an explicit test in a file no runner lists.
+  const unlisted = build();
+  const summary = await unlisted.run.testChanges({ tests: ["c.test.js:2"] });
+
+  // Assert: it ran nowhere and is reported.
+  assert.equal(unlisted.vitest.requests.length + unlisted.jest.requests.length, 0);
+  assert.deepEqual(summary.notRun, ["c.test.js"]);
+  assert.ok(summary.text.split("\n").includes("NOT RUN c.test.js: no unit runner lists it"));
+
+  // Act: a flake check of a jest test.
+  const flake = build();
+  const report = await flake.run.flakeCheck("b.test.js > b adds", 2);
+
+  // Assert: only jest ran it.
+  assert.equal(report.status, "ok");
+  assert.equal(flake.jest.requests.length, 2);
+  assert.equal(flake.vitest.requests.length, 0);
+
+  // Act: a flake check of a test in an unlisted file.
+  const none = build();
+  const unknown = await none.run.flakeCheck("c.test.js > c adds", 2);
+
+  // Assert: unknown with the NOT RUN reason, and nothing ran.
+  assert.equal(unknown.status, "unknown");
+  assert.equal("reason" in unknown && unknown.reason, "NOT RUN c.test.js: no unit runner lists it");
+  assert.equal(none.vitest.requests.length + none.jest.requests.length, 0);
+});
+
+test("in a mixed unit repo, a failing listing on a full, selected or flake-check run is a scrubbed OrchestratorConfigError that names the runner", async () => {
+  // Arrange: a map built with working listings; then jest's listing throws a message holding a secret.
+  const dataDir = tempDir();
+  const build = (broken: boolean, diff?: (root: string, base?: string) => Promise<string>, dir = dataDir) => {
+    const vitest = fakeLayer("unit", { file: "a.spec.js", line: 3, name: "a adds", fn: "cart.js#applyDiscount" }, { name: "vitest", listSpecs: ["a.spec.js"] });
+    const jest = fakeLayer("unit", { file: "b.test.js", line: 7, name: "b adds", fn: "cart.js#applyDiscount" }, { name: "jest", listSpecs: ["b.test.js"] });
+    if (broken) {
+      jest.adapter.listSpecs = async () => {
+        throw new Error(`jest --listTests failed near ${secret}`);
+      };
+    }
+    return { vitest, jest, run: createOrchestrator({ root, dataDir: dir, diff, adapters: [vitest.adapter, jest.adapter], env }) };
+  };
+  await build(false).run.testChanges();
+  const mapFile = join(dataDir, "test-map.json");
+  const map = JSON.parse(readFileSync(mapFile, "utf8"));
+  for (const t of Object.values<{ runner?: string }>(map.tests)) delete t.runner;
+  writeFileSync(mapFile, JSON.stringify(map));
+  const isScrubbedConfigError = (error: unknown) =>
+    error instanceof OrchestratorConfigError && error.message.includes("could not list jest test files") && error.message.includes("[redacted]") && !error.message.includes(secret);
+
+  // Act and assert: a full run (no map), a selected run and an explicit run on the old map, and a flake check.
+  await assert.rejects(build(true, undefined, tempDir()).run.testChanges(), isScrubbedConfigError);
+  await assert.rejects(build(true, inApplyDiscount).run.testChanges(), isScrubbedConfigError);
+  await assert.rejects(build(true).run.testChanges({ tests: ["b.test.js:4"] }), isScrubbedConfigError);
+  await assert.rejects(build(true).run.flakeCheck("b.test.js > b adds", 2), isScrubbedConfigError);
+  // Nothing ran on the selected run.
+  const selected = build(true, inApplyDiscount);
+  await selected.run.testChanges().catch(() => undefined);
+  assert.equal(selected.vitest.requests.length + selected.jest.requests.length, 0);
+});
+
+test("in a mixed unit repo, a recorded runner that no detected adapter has falls back to the listings instead of dropping the filter", async () => {
+  // Arrange: a map whose tests name a runner that is gone ("mocha"); vitest and jest still list their files.
+  const dataDir = tempDir();
+  const build = () => {
+    const vitest = fakeLayer("unit", { file: "a.spec.js", line: 3, name: "a adds", fn: "cart.js#applyDiscount" }, { name: "vitest", listSpecs: ["a.spec.js"] });
+    const jest = fakeLayer("unit", { file: "b.test.js", line: 7, name: "b adds", fn: "cart.js#applyDiscount" }, { name: "jest", listSpecs: ["b.test.js"] });
+    return { vitest, jest, run: createOrchestrator({ root, dataDir, diff: inApplyDiscount, adapters: [vitest.adapter, jest.adapter], env }) };
+  };
+  await build().run.testChanges();
+  const mapFile = join(dataDir, "test-map.json");
+  const map = JSON.parse(readFileSync(mapFile, "utf8"));
+  for (const t of Object.values<{ runner?: string }>(map.tests)) t.runner = "mocha";
+  writeFileSync(mapFile, JSON.stringify(map));
+
+  // Act
+  const run = build();
+  const summary = await run.run.testChanges();
+
+  // Assert: each filter reached its listing's owner, and nothing was dropped.
+  assert.deepEqual(run.vitest.requests.map((r) => r.tests), [["a.spec.js:3"]]);
+  assert.deepEqual(run.jest.requests.map((r) => r.tests), [["b.test.js:7"]]);
+  assert.equal(summary.total, 2);
+});
+
+test("in a mixed unit repo, a run that already probed the listings does not ask each runner to list again", async () => {
+  // Arrange: a map; then a diff in a changed non-spec file the map has never seen, so the probe lists specs, and an old map so routing needs listings too.
+  const dataDir = tempDir();
+  let calls = 0;
+  const build = (diff?: (root: string, base?: string) => Promise<string>) => {
+    const vitest = fakeLayer("unit", { file: "a.spec.js", line: 3, name: "a adds", fn: "cart.js#applyDiscount" }, { name: "vitest", listSpecs: ["a.spec.js"] });
+    const jest = fakeLayer("unit", { file: "b.test.js", line: 7, name: "b adds", fn: "cart.js#applyDiscount" }, { name: "jest", listSpecs: ["b.test.js"] });
+    for (const a of [vitest.adapter, jest.adapter]) {
+      const list = a.listSpecs!;
+      a.listSpecs = async (r, e) => {
+        calls++;
+        return list(r, e);
+      };
+    }
+    return createOrchestrator({ root, dataDir, diff, adapters: [vitest.adapter, jest.adapter], env });
+  };
+  await build().testChanges();
+  const mapFile = join(dataDir, "test-map.json");
+  const map = JSON.parse(readFileSync(mapFile, "utf8"));
+  for (const t of Object.values<{ runner?: string }>(map.tests)) delete t.runner;
+  writeFileSync(mapFile, JSON.stringify(map));
+  const newFileAndCart = async () => [await inApplyDiscount(), "diff --git a/helper.js b/helper.js", "--- a/helper.js", "+++ b/helper.js", "@@ -1 +1 @@", ""].join(String.fromCharCode(10));
+  calls = 0;
+
+  // Act
+  await build(newFileAndCart).testChanges();
+
+  // Assert: two adapters, each listed once for the whole run.
+  assert.equal(calls, 2);
+});
+
+test("in a mixed unit repo, a changed spec that is NOT RUN keeps its tests in the map", async () => {
+  // Arrange: a map with a.spec.js and b.test.js (old map, no runner); then both specs change and no runner lists b.test.js, so a.spec.js runs and the map is merged.
+  const dataDir = tempDir();
+  const build = (listed: boolean) => {
+    const vitest = fakeLayer("unit", { file: "a.spec.js", line: 3, name: "a adds", fn: "cart.js#applyDiscount" }, { name: "vitest", listSpecs: ["a.spec.js"] });
+    const jest = fakeLayer("unit", { file: "b.test.js", line: 7, name: "b adds", fn: "cart.js#applyDiscount" }, { name: "jest", listSpecs: listed ? ["b.test.js"] : [] });
+    const touch = (f: string) => [`diff --git a/${f} b/${f}`, `--- a/${f}`, `+++ b/${f}`, "@@ -1 +1 @@"];
+    const diff = async () => [...touch("a.spec.js"), ...touch("b.test.js"), ""].join(String.fromCharCode(10));
+    return createOrchestrator({ root, dataDir, diff, adapters: [vitest.adapter, jest.adapter], env });
+  };
+  await build(true).testChanges();
+  const mapFile = join(dataDir, "test-map.json");
+  const map = JSON.parse(readFileSync(mapFile, "utf8"));
+  for (const t of Object.values<{ runner?: string }>(map.tests)) delete t.runner;
+  writeFileSync(mapFile, JSON.stringify(map));
+
+  // Act: the changed spec b.test.js is no longer listed by any runner.
+  const summary = await build(false).testChanges();
+
+  // Assert: it did not run, and its stored test is still in the map.
+  assert.deepEqual(summary.notRun, ["b.test.js"]);
+  assert.ok(JSON.parse(readFileSync(mapFile, "utf8")).tests["b.test.js > b adds"]);
+});
+
+test("the default adapters are Vitest, Jest, Playwright then Maestro, and the Vitest and Playwright ones detect a root with both configs", async () => {
   // Act
   const adapters = defaultAdapters();
 
   // Assert: the shop app has a Vitest config and a Playwright config; the Vitest-only app is not an e2e root.
-  assert.deepEqual(adapters.map((a) => [a.name, a.layer]), [["vitest", "unit"], ["playwright", "e2e"], ["maestro", "e2e"]]);
-  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(shopRoot))), [true, true, false]);
-  assert.equal(await adapters[1].detect(root), false);
+  assert.deepEqual(adapters.map((a) => [a.name, a.layer]), [["vitest", "unit"], ["jest", "unit"], ["playwright", "e2e"], ["maestro", "e2e"]]);
+  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(shopRoot))), [true, false, true, false]);
+  assert.equal(await adapters[2].detect(root), false);
+});
+
+test("on the mixed-app fixture the default adapters detect Vitest and Jest but not Playwright or Maestro", async () => {
+  // Arrange: a repo with a Vitest config and a Jest config side by side (a mixed unit repo).
+  const mixedRoot = join(import.meta.dirname, "fixtures", "mixed-app");
+
+  // Act
+  const adapters = defaultAdapters();
+
+  // Assert: both unit runners detect it, so routing applies; there is no e2e config.
+  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(mixedRoot))), [true, true, false, false]);
 });
 
 // price.js: formatPrice is lines 2-4 of the shop fixture; a -U0 diff against line 3.

@@ -11,6 +11,7 @@ import type { FunctionEntry, TestMap } from "./map.ts";
 import { buildDetails, buildSummary, coverageText, failuresOf, flakeText, scrubStrings } from "./reporter.ts";
 import type { RunInfo } from "./reporter.ts";
 import { dependents, failingFunctions } from "./schedule.ts";
+import { ownersOf, routeFilters } from "./route.ts";
 import { scrubber } from "./scrub.ts";
 import { CODE, SPEC, select } from "./select.ts";
 import type { FileChange } from "./select.ts";
@@ -37,6 +38,7 @@ import type {
   TestResult,
 } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
+import { jestAdapter } from "./jest.ts";
 
 const SCOPES: string[] = ["auto", "unit", "e2e", "all"];
 
@@ -98,8 +100,8 @@ async function changesFromDiff(root: string, diffText: string): Promise<FileChan
   });
 }
 
-// Vitest and Playwright; each one detects its own config, so a repo with only one of them runs only that one.
-export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), playwrightAdapter(), maestroAdapter()];
+// Vitest, Jest, Playwright and Maestro; each one detects its own config, so a repo with only one of them runs only that one.
+export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), jestAdapter(), playwrightAdapter(), maestroAdapter()];
 
 type TextlessFlake = { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string };
 
@@ -146,18 +148,38 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     return { failures: saved ?? lastFailures, saved: saved !== undefined };
   }
   // Ask each detected runner which files it collects, but only when a changed JS/TS file is one the map has never seen, so it might be a new spec the name pattern misses.
-  async function probeSpecs(changes: FileChange[], mapped: Set<string>, known: Set<string>): Promise<{ specs: Set<string> } | { failed: string; reason: string }> {
+  // `listed` holds each adapter's listing for this run, so a runner is asked at most once however many steps need it.
+  async function probeSpecs(changes: FileChange[], mapped: Set<string>, known: Set<string>, listed: Map<string, string[]>): Promise<{ specs: Set<string> } | { failed: string; reason: string }> {
     const specs = new Set<string>();
     if (!changes.some((c) => !c.removed && CODE.test(c.file) && !mapped.has(c.file) && !known.has(c.file) && !SPEC.test(c.file))) return { specs };
     for (const adapter of adapters) {
       if (!adapter.listSpecs || !(await adapter.detect(root))) continue;
       try {
-        for (const file of await adapter.listSpecs(root, env)) specs.add(file);
+        const files = listed.get(adapter.name) ?? (await adapter.listSpecs(root, env));
+        listed.set(adapter.name, files);
+        for (const file of files) specs.add(file);
       } catch (error) {
         return { failed: adapter.name, reason: error instanceof Error ? error.message : String(error) };
       }
     }
     return { specs };
+  }
+  // Each unit adapter's spec files for routing. A failing listing rejects (no guessed routing), with the message scrubbed like any config error.
+  async function listUnitSpecs(units: RunnerAdapter[], listed: Map<string, string[]>): Promise<{ name: string; files: string[] }[]> {
+    const lists: { name: string; files: string[] }[] = [];
+    for (const u of units) {
+      try {
+        let files = listed.get(u.name);
+        if (!files) {
+          files = u.listSpecs ? await u.listSpecs(root, env) : [];
+          listed.set(u.name, files);
+        }
+        lists.push({ name: u.name, files });
+      } catch (error) {
+        throw new OrchestratorConfigError(scrubber(env)(`could not list ${u.name} test files: ${error instanceof Error ? error.message : String(error)}`));
+      }
+    }
+    return lists;
   }
   async function run(request: TestChangesRequest): Promise<Summary> {
     if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
@@ -179,6 +201,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     let tests: Record<Layer, string[]> = { unit: [], e2e: [] };
     for (const test of explicit ?? []) tests[layerOf(map?.tests, test.split(":")[0])].push(test);
     let info: RunInfo = {};
+    // Each adapter's spec listing this run, shared by the probe and by routing.
+    const listed = new Map<string, string[]>();
     let fullRun = !explicit;
     let skipRun = false;
     // Flow keys (`@flow:<key>` in a test id) of the selected e2e tests and of every e2e test in the map; set on a selected run.
@@ -192,7 +216,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       const changes = await changesFromDiff(root, await diff(root, request.base));
       const mapped = new Set(Object.keys(map.tests).map((id) => id.split(" > ")[0]));
       removedSpecs = changes.filter((c) => c.removed && mapped.has(c.file)).map((c) => c.file);
-      const probed = await probeSpecs(changes, mapped, new Set(Object.values(map.tests).flatMap((t) => t.functions.map((f) => f.split("#")[0]))));
+      const probed = await probeSpecs(changes, mapped, new Set(Object.values(map.tests).flatMap((t) => t.functions.map((f) => f.split("#")[0]))), listed);
       const selection = "failed" in probed ? probed : select(map, changes, probed.specs);
       if ("failed" in selection) {
         info = { note: `Ran all tests: could not list ${selection.failed} test files: ${selection.reason}.` };
@@ -228,6 +252,35 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     // Unit before e2e: a fast failure can save the slow layer. The sort is stable, so adapters keep their listed order within a layer.
     const inScope = (layer: Layer) => scope === "auto" || scope === "all" || scope === layer;
     const ordered = adapters.filter((a) => inScope(a.layer)).sort((a, b) => Number(a.layer === "e2e") - Number(b.layer === "e2e"));
+    // Mixed unit repo (two or more unit adapters detect): split the selected unit filters by owner, so each runner gets only its own specs.
+    let routed: Record<string, string[]> | undefined;
+    let notRun: string[] = [];
+    // Unit filters to split by owner: a selected run's, or an explicit run's.
+    const splitUnit = byLayer && map ? byLayer.unit : explicit ? tests.unit : undefined;
+    if (splitUnit || fullRun) {
+      const units: RunnerAdapter[] = [];
+      for (const a of ordered) if (a.layer === "unit" && (await a.detect(root))) units.push(a);
+      if (units.length >= 2 && fullRun) {
+        // Full run: each runner is handed its own spec files (an empty list would run everything, so Vitest would also run Jest's specs).
+        const lists = await listUnitSpecs(units, listed);
+        const { owner, overlap } = ownersOf(lists);
+        routed = {};
+        for (const l of lists) routed[l.name] = l.files.filter((f) => owner(f) === l.name);
+        if (overlap.length) info = { ...info, note: [info.note, `${overlap.join(", ")} listed by more than one unit runner: ran with ${lists[0].name}.`].filter(Boolean).join(" ") };
+      } else if (units.length >= 2 && splitUnit) {
+        // The map's recorded runner owns a file; only a file without one needs the adapters' listings (asked once each).
+        const recorded = new Map<string, string>();
+        // A recorded runner counts only while it is still a detected unit adapter (its config may have gone, or the adapter been renamed).
+        const detectedNames = new Set(units.map((u) => u.name));
+        for (const [id, t] of Object.entries(map?.tests ?? {})) if (t.runner && detectedNames.has(t.runner)) recorded.set(id.split(" > ")[0], t.runner);
+        const files = splitUnit.map((f) => f.replace(/:\d+$/, ""));
+        let lookup: ReturnType<typeof ownersOf> | undefined;
+        if (files.some((f) => !recorded.has(f))) lookup = ownersOf(await listUnitSpecs(units, listed));
+        const split = routeFilters(splitUnit, (file) => recorded.get(file) ?? lookup?.owner(file));
+        routed = split.byRunner;
+        notRun = split.unowned;
+      }
+    }
     for (const adapter of ordered) {
       if (!(await adapter.detect(root))) continue;
       detected = true;
@@ -240,8 +293,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       }
       // Off a full run an adapter with no filters of its own has nothing to run (an empty list would run everything).
       const byFlow = !!flows && !!adapter.selectsByFlowKey;
-      if (!byFlow && (skipRun || (!fullRun && !(byLayer ?? tests)[adapter.layer].length))) continue;
-      let adapterTests = (byLayer ?? tests)[adapter.layer];
+      let adapterTests = routed && adapter.layer === "unit" ? (routed[adapter.name] ?? []) : (byLayer ?? tests)[adapter.layer];
+      if (!byFlow && (skipRun || ((!fullRun || (routed && adapter.layer === "unit")) && !adapterTests.length))) continue;
       if (byLayer && map && scope === "auto" && adapter.layer === "e2e") {
         // After the unit pass, drop the e2e tests that run a function a failing unit test ran (shared utilities do not count).
         const ran = new Map(coverage.map((c) => [c.id, c.functions]));
@@ -255,8 +308,8 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       const outcome = await adapter.run({ root, tests: adapterTests, env, controls, coverage: !explicit, ...(byFlow && { flows }), ...(adapterPlatforms && { platforms: adapterPlatforms }) });
       devicePins.push(...(outcome.pins ?? []));
       for (const n of outcome.notTested ?? []) if (!adapterPlatforms || adapterPlatforms.includes(n.platform)) adapterNotTested.push(n);
-      results.push(...outcome.results.map((result) => ({ ...result, layer: adapter.layer })));
-      if (outcome.coverage) coverage.push(...outcome.coverage.map((c) => ({ ...c, layer: adapter.layer })));
+      results.push(...outcome.results.map((result) => ({ ...result, layer: adapter.layer, runner: adapter.name })));
+      if (outcome.coverage) coverage.push(...outcome.coverage.map((c) => ({ ...c, layer: adapter.layer, runner: adapter.name })));
       else covered = false;
       // One adapter without a wall time makes the total unknown, so the reporter falls back to summing tests.
       wallMs = wallMs === undefined || outcome.durationMs === undefined ? undefined : wallMs + outcome.durationMs;
@@ -287,7 +340,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         const kept = Object.entries(current.tests).filter(([, t]) => (t.layer ?? "unit") !== scope);
         current = { ...current, tests: Object.fromEntries(kept) };
       }
-      current = (fullRun && !oneLayer) || !current ? buildMap(coverage, ranges) : mergeMap(dropSpecs(current, wholeSpecs), coverage, ranges);
+      current = (fullRun && !oneLayer) || !current ? buildMap(coverage, ranges) : mergeMap(dropSpecs(current, wholeSpecs.filter((f) => !notRun.includes(f))), coverage, ranges);
       await saveMap(dataDir, current);
     }
     const scrub = scrubber(env);
@@ -330,6 +383,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       skipped,
       notTested,
       devicePins,
+      notRun,
       mapTotal: current ? Object.keys(current.tests).length : undefined,
       tokenBudget: request.tokenBudget,
       controls,
@@ -364,14 +418,17 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     const loaded = await loadMap(dataDir);
     const mapped = "map" in loaded ? loaded.map.tests : {};
     const layer = layerOf(mapped, file);
-    let adapter: RunnerAdapter | undefined;
-    for (const candidate of adapters) {
-      if (candidate.layer === layer && (await candidate.detect(root))) {
-        adapter = candidate;
-        break;
-      }
-    }
+    const detected: RunnerAdapter[] = [];
+    for (const candidate of adapters) if (candidate.layer === layer && (await candidate.detect(root))) detected.push(candidate);
+    let adapter: RunnerAdapter | undefined = detected[0];
     if (!adapter) throw new OrchestratorConfigError(`no ${layer} test runner detected in ${root}`);
+    // In a mixed unit repo the test goes to the runner that owns its file: the map's recorded one, else the one that lists it.
+    if (layer === "unit" && detected.length >= 2) {
+      let owner = mapped[testId]?.runner;
+      if (!owner || !detected.some((u) => u.name === owner)) owner = ownersOf(await listUnitSpecs(detected, new Map())).owner(file);
+      adapter = detected.find((u) => u.name === owner);
+      if (!adapter) return { status: "unknown", reason: `NOT RUN ${scrub(file)}: no unit runner lists it`, testId };
+    }
     // Playwright has no seeded shuffle: an e2e check runs every time in file order, narrowed to the test's line when the map holds it.
     const line = mapped[testId]?.line;
     const e2eTests = layer === "e2e" ? [line === undefined ? file : `${file}:${line}`] : undefined;
