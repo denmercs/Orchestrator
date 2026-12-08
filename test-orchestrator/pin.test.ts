@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { afterEach, test } from "node:test";
 import { resolveControls } from "./controls.ts";
 import { pin } from "./pin.ts";
@@ -188,6 +189,79 @@ test("the pinned clock comes back once the earlier frozen Date is put back, and 
     globalThis.Date = trueDate;
     unpin?.();
     unpin = undefined;
+    globalThis.Date = trueDate;
+  }
+});
+
+// A pin.cjs with no history, as in a Jest sandbox where config-level fake timers already swapped Date before the setup file ran.
+const freshPin = (): typeof pin => {
+  const require = createRequire(import.meta.url);
+  const path = require.resolve("./pin.cjs");
+  delete require.cache[path];
+  return require("./pin.cjs").pin;
+};
+
+// A stand-in for the Date that @sinonjs/fake-timers installs: a Date subclass carrying a `clock` object.
+const fakeTimersDate = (instant: number) => {
+  const Base = Date;
+  class FakeDate extends Base {
+    static clock = { now: instant };
+    static now() {
+      return instant;
+    }
+  }
+  return FakeDate as unknown as DateConstructor;
+};
+
+test("a fake-timers Date present at the first pin is left alone through pin, re-pin and unpin, while random is seeded", () => {
+  const trueDate = Date;
+  const instant = Date.parse("2030-06-15T12:00:00.000Z");
+  const FakeDate = fakeTimersDate(instant);
+  try {
+    globalThis.Date = FakeDate;
+    const freshPinFn = freshPin();
+
+    // Act: pin, re-pin, read, unpin.
+    freshPinFn(resolveControls({ seed: 7 }));
+    const second = freshPinFn(resolveControls({ seed: 7 }));
+    const during = { sameDate: Date === FakeDate, now: Date.now(), iso: new Date(instant).toISOString(), random: Math.random() };
+    second();
+
+    // Assert: the fake Date was never wrapped and still tells its own time; random was seeded.
+    assert.equal(during.sameDate, true);
+    assert.equal(during.now, instant);
+    assert.notEqual(during.now, Date.parse("2026-01-01T00:00:00.000Z"));
+    assert.equal(during.random, (() => {
+      const seeded = freshPin()(resolveControls({ seed: 7 }));
+      const first = Math.random();
+      seeded();
+      return first;
+    })());
+    assert.equal(Date, FakeDate);
+  } finally {
+    globalThis.Date = trueDate;
+  }
+});
+
+test("the true Date put back after a fake first pin is pinned, and one unpin restores it", () => {
+  const trueDate = Date;
+  const FakeDate = fakeTimersDate(Date.parse("2030-06-15T12:00:00.000Z"));
+  try {
+    globalThis.Date = FakeDate;
+    const freshPinFn = freshPin();
+    freshPinFn(resolveControls());
+
+    // Act: `useRealTimers` puts the true Date back, then the next pin runs.
+    globalThis.Date = trueDate;
+    const unpinAgain = freshPinFn(resolveControls());
+    const during = { iso: new Date().toISOString(), wrapped: Date !== trueDate };
+    unpinAgain();
+
+    // Assert: the clock was frozen at the pinned instant, and the true Date is back after one unpin.
+    assert.equal(during.iso, "2026-01-01T00:00:00.000Z");
+    assert.equal(during.wrapped, true);
+    assert.equal(Date, trueDate);
+  } finally {
     globalThis.Date = trueDate;
   }
 });

@@ -27,23 +27,25 @@ let restore;
 let baseDate;
 const frozenDates = new WeakSet();
 const owns = (date) => date === baseDate || frozenDates.has(date);
+// Fake timers (@sinonjs/fake-timers, under Jest and Vitest) mark their Date with a `clock` object. One met before any real Date was seen is the spec runner's, not ours.
+const isFakeDate = (date) => typeof date?.clock === "object" && date.clock !== null;
 
 // Applies the controls and returns `unpin`. Pinning again first restores the real globals, except a Date it did not install (a spec's fake timers), so wrappers never stack.
 function pin(controls) {
   restore?.();
-  baseDate ??= globalThis.Date;
+  baseDate ??= isFakeDate(globalThis.Date) ? undefined : globalThis.Date;
   const ownsDate = owns(globalThis.Date);
   const realRandom = Math.random;
   const realTz = process.env.TZ;
   const realIntl = {};
   const realMethods = methods.map(([target, name]) => target[name]);
-  const instant = baseDate.parse(controls.clock);
+  const instant = (baseDate ?? globalThis.Date).parse(controls.clock);
   const { locale } = controls;
 
   process.env.TZ = controls.timeZone;
   Math.random = mulberry32(controls.seed);
 
-  if (ownsDate) {
+  if (baseDate && ownsDate) {
     const FrozenDate = new Proxy(baseDate, {
       construct: (target, args, newTarget) => Reflect.construct(target, args.length === 0 ? [instant] : args, newTarget),
       apply: () => new baseDate(instant).toString(),
