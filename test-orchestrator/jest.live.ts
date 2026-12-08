@@ -56,3 +56,20 @@ test("global-fake-timers.spec.js passes: a config-level fake clock is not overri
   // Assert: both tests ran and passed, so setSystemTime won and the clock advanced.
   assert.deepEqual(run.results.map((r) => r.status), ["passed", "passed"]);
 });
+
+// Long enough to pass the command-line budget, so the filters travel in the wrapper config. A path that matches no file is harmless.
+const padding = Array.from({ length: 200 }, (_, i) => `no-such-package-with-a-long-name-${i}/src/features/some-deeply-nested-feature-folder/missing-spec-${i}.spec.js`);
+
+test("a long list runs the same results as the short list", { skip }, async () => {
+  // Arrange: the short-list run is the expected answer.
+  const short = await jestAdapter().run({ root, tests: ["cart.spec.js"], env, controls: defaultControls });
+
+  // Act: the padded list cannot fit on the command line, so the paths ride in the wrapper's testMatch.
+  const long = await jestAdapter().run({ root, tests: [...padding, "cart.spec.js"], env, controls: defaultControls });
+
+  // Assert: the same tests with the same outcomes, and the planted failure is still found.
+  const outcomes = (run: typeof short) => run.results.map((r) => `${r.name}:${r.status}`).sort();
+  assert.ok(short.results.length > 0);
+  assert.deepEqual(outcomes(long), outcomes(short));
+  assert.deepEqual(long.results.filter((r) => r.status === "failed").map((r) => r.name), ["cart a one item cart totals that item"]);
+});

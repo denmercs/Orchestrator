@@ -8,7 +8,9 @@ import { defaultControls } from "./controls.ts";
 import { createOrchestrator } from "./core.ts";
 import { fakeGit, tempDir } from "./fixtures/replay.ts";
 import { jestRoot, jestReplay } from "./fixtures/jest-replay.ts";
+import { globEscape, lineFilters } from "./filters.ts";
 import { jestAdapter } from "./jest.ts";
+import { fitsCommandLine } from "./shell-args.ts";
 import type { RunRequest } from "./types.ts";
 
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
@@ -205,6 +207,69 @@ test("a flake check's test name wins over the titles read from line filters", as
   assert.deepEqual(pathsOf(args), ["cart.spec.js"]);
   assert.deepEqual(args.slice(-2), ["-t", "cart totals line items"]);
   assert.equal(args.filter((arg) => arg === "-t").length, 1);
+});
+
+// A repo of `count` specs under long directory names, each holding one test on line 1.
+const longListRepo = (count: number) => {
+  const dir = mkdtempSync(join(tmpdir(), "testorch-long-"));
+  const files: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const file = `packages/a-rather-long-package-name-${i}/src/features/some-deeply-nested-feature-folder/spec-${i}.spec.js`;
+    mkdirSync(join(dir, file, ".."), { recursive: true });
+    writeFileSync(join(dir, file), `test("title number ${i}", () => {});\n`);
+    files.push(file);
+  }
+  return { dir, files };
+};
+
+// Runs the adapter on a request with a fake process that reads the wrapper before the adapter deletes it.
+const spawnedWith = async (dir: string, extra: Partial<RunRequest>) => {
+  const seen: { args: string[]; config: string }[] = [];
+  const spawnProcess = async (args: string[]) => {
+    const configArg = args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
+    seen.push({ args, config: readFileSync(configArg, "utf8") });
+  };
+  await assert.rejects(jestAdapter({ spawnProcess }).run({ ...request, root: dir, ...extra }), { message: /jest produced no usable report/ });
+  const { args } = seen[0]!;
+  const filters = JSON.parse(/^const filters = (.*);$/m.exec(seen[0]!.config)![1]!) as { testMatch: string[]; testRegex: string[]; testNamePattern: string };
+  return { args, filters };
+};
+
+test("a long file:line list leaves argv and goes into the wrapper config, which holds every path and the titles", async () => {
+  // Arrange: ~500 long filters would overflow cmd.exe's command line if they rode in argv.
+  const { dir, files } = longListRepo(500);
+  try {
+    // Act
+    const { args, filters } = await spawnedWith(dir, { tests: files.map((file) => `${file}:1`) });
+
+    // Assert: argv fits, and holds no spec path, no --runTestsByPath and no -t.
+    assert.ok(fitsCommandLine(args));
+    assert.ok(args.every((arg) => !arg.includes(".spec.js")));
+    assert.ok(!args.includes("--runTestsByPath"));
+    assert.ok(!args.includes("-t"));
+    // Assert: the wrapper lists every absolute path (testMatch), clears testRegex (Jest rejects both) and carries the titles.
+    assert.deepEqual(filters.testMatch, files.map((file) => globEscape(`${dir.replaceAll("\\", "/")}/${file}`)));
+    assert.deepEqual(filters.testRegex, []);
+    assert.equal(filters.testNamePattern, lineFilters(dir, files.map((file) => `${file}:1`)).titles);
+    assert.ok(filters.testNamePattern.includes("title number 499"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a long list with a flake check's test name puts that name in the wrapper, not the line titles", async () => {
+  // Arrange
+  const { dir, files } = longListRepo(500);
+  try {
+    // Act
+    const { args, filters } = await spawnedWith(dir, { tests: files.map((file) => `${file}:1`), testNamePattern: "flake name" });
+
+    // Assert: the flake check's pattern wins, and -t stays out of argv.
+    assert.equal(filters.testNamePattern, "flake name");
+    assert.ok(!args.includes("-t"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // --- Per-test coverage: the setup file's dump becomes the test map's input ---
