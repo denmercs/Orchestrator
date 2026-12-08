@@ -732,14 +732,14 @@ test("with a unit and an e2e adapter, each gets only its own layer's filters, an
   assert.equal(mappedE2e.unit.requests.length, 0);
 });
 
-test("the default adapters are Vitest then Playwright, and both detect a root with both configs", async () => {
+test("the default adapters are Vitest, Jest then Playwright, and the Vitest and Playwright ones detect a root with both configs", async () => {
   // Act
   const adapters = defaultAdapters();
 
   // Assert: the shop app has a Vitest config and a Playwright config; the Vitest-only app is not an e2e root.
-  assert.deepEqual(adapters.map((a) => [a.name, a.layer]), [["vitest", "unit"], ["playwright", "e2e"]]);
-  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(shopRoot))), [true, true]);
-  assert.equal(await adapters[1].detect(root), false);
+  assert.deepEqual(adapters.map((a) => [a.name, a.layer]), [["vitest", "unit"], ["jest", "unit"], ["playwright", "e2e"]]);
+  assert.deepEqual(await Promise.all(adapters.map((a) => a.detect(shopRoot))), [true, false, true]);
+  assert.equal(await adapters[2].detect(root), false);
 });
 
 // price.js: formatPrice is lines 2-4 of the shop fixture; a -U0 diff against line 3.

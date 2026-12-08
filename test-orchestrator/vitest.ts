@@ -3,35 +3,20 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { frameLine, frameworkFrame } from "./frames.ts";
+import { parse, parseCoverageDump, posix } from "./json-report.ts";
 import { quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
-import type { Controls, RunOutcome, RunRequest, RunnerAdapter, TestCoverage, TestResult } from "./types.ts";
+import type { Controls, RunRequest, RunnerAdapter, TestCoverage } from "./types.ts";
 
 // `coverage` is set when the request asked for it.
 export type VitestSpawn = (request: RunRequest) => Promise<{ report: string; coverage?: TestCoverage[] }>;
-
-type AssertionResult = {
-  fullName: string;
-  status: string;
-  duration?: number;
-  failureMessages: string[];
-  location?: { line: number };
-};
-type VitestReport = { startTime?: number; testResults: { name: string; endTime?: number; assertionResults: AssertionResult[] }[] };
-
-const posix = (path: string) => path.replaceAll("\\", "/");
 
 const setupFile = posix(fileURLToPath(new URL("./vitest-setup.ts", import.meta.url)));
 // Added only when the request asks for coverage: records, per test, the named repo functions it ran.
 const coverageSetupFile = posix(fileURLToPath(new URL("./vitest-coverage-setup.mjs", import.meta.url)));
 
-// The setup file's dump: JSON lines (one entry per test), or a JSON array as in the recording.
-export function parseCoverageDump(text: string): TestCoverage[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  return trimmed.startsWith("[") ? (JSON.parse(trimmed) as TestCoverage[]) : trimmed.split("\n").map((line) => JSON.parse(line) as TestCoverage);
-}
+// Shared with the other adapters, which read the same dump format.
+export { parseCoverageDump } from "./json-report.ts";
 
 
 // Vitest 3 has no --setupFiles flag, so the setup file rides in a wrapper config that merges the repo's own config.
@@ -127,40 +112,6 @@ const spawnVitestWith = (run: VitestProcess): VitestSpawn => async ({ root, test
     rmSync(dir, { recursive: true, force: true });
   }
 };
-
-function parse(reportText: string, root: string, coverage?: TestCoverage[]): RunOutcome {
-  const report = JSON.parse(reportText) as VitestReport;
-  // Wall time from the report's own clock: run start to the last file's end (covers collection and parallel files).
-  const ends = report.testResults.map((file) => file.endTime).filter((end): end is number => typeof end === "number");
-  const durationMs = report.startTime !== undefined && ends.length ? Math.max(0, Math.max(...ends) - report.startTime) : undefined;
-  const results = report.testResults.flatMap((file) =>
-    file.assertionResults.map((test): TestResult => {
-      const raw = test.failureMessages[0];
-      const lines = raw?.split("\n");
-      const frames = lines?.slice(1).map((line) => line.trim()) ?? [];
-      // The message is what the assertion said: everything before the first "at ..." frame line, but always its first line.
-      const cut = lines?.findIndex((line) => frameLine.test(line)) ?? -1;
-      const message = lines && (cut < 0 ? raw : lines.slice(0, Math.max(cut, 1)).join("\n"));
-      const ownLine = frames.map((frame) => lineIn(posix(frame), posix(file.name))).find(Boolean);
-      return {
-        file: posix(relative(root, file.name)),
-        line: ownLine ?? test.location?.line ?? 0,
-        name: test.fullName,
-        status: test.status === "passed" ? "passed" : test.status === "failed" ? "failed" : "skipped",
-        durationMs: test.duration ?? 0,
-        message,
-        stack: frames.filter((frame) => !frameworkFrame.test(frame)),
-      };
-    }),
-  );
-  return { results, durationMs, coverage };
-}
-
-// "at <path>:<line>:<col>" -> line, when the frame is in `path`.
-function lineIn(frame: string, path: string): number | undefined {
-  const at = frame.indexOf(`${path}:`);
-  return at < 0 ? undefined : Number(frame.slice(at + path.length + 1).split(":")[0]) || undefined;
-}
 
 export function vitestAdapter({ spawnProcess = runProcess, spawn = spawnVitestWith(spawnProcess) }: { spawn?: VitestSpawn; spawnProcess?: VitestProcess } = {}): RunnerAdapter {
   return {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
 import { replay, root } from "./fixtures/replay.ts";
@@ -116,4 +117,29 @@ test("listSpecs rejects when Vitest cannot start", async () => {
     throw new Error("spawn npx ENOENT");
   };
   await assert.rejects(() => vitestAdapter({ spawnProcess }).listSpecs!(root, {}), /spawn npx ENOENT/);
+});
+
+// A report with one file that has no tests, as Vitest writes for a file that failed to load or was filtered out.
+const reportOfEmptyFile = (file: Record<string, unknown>) => JSON.stringify({ testResults: [{ name: join(root, "broken.test.js"), assertionResults: [], ...file }] });
+
+test("a file that fails to load, with the loader's message, is one failed result", async () => {
+  // Arrange
+  const report = reportOfEmptyFile({ status: "failed", message: "SyntaxError: Unexpected token" });
+
+  // Act
+  const outcome = await vitestAdapter({ spawn: async () => ({ report }) }).run({ root, tests: [], env: {}, controls: defaultControls });
+
+  // Assert: never reads as a pass; named by its file.
+  assert.deepEqual(outcome.results.map((result) => [result.file, result.status, result.message]), [["broken.test.js", "failed", "SyntaxError: Unexpected token"]]);
+});
+
+test("a failed file with no message and no tests (a filtered-out file) stays empty", async () => {
+  // Arrange
+  const report = reportOfEmptyFile({ status: "failed", message: "" });
+
+  // Act
+  const outcome = await vitestAdapter({ spawn: async () => ({ report }) }).run({ root, tests: [], env: {}, controls: defaultControls });
+
+  // Assert
+  assert.deepEqual(outcome.results, []);
 });
