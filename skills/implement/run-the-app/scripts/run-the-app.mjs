@@ -1,0 +1,216 @@
+#!/usr/bin/env node
+/**
+ * Open the running app and capture runtime evidence.
+ *
+ * Usage:
+ *   node .claude/skills/run-the-app/scripts/run-the-app.mjs --url <url> --slug <kebab> [--root .]
+ *     [--wait-for <css>] [--journey <file>] [--timeout <ms>] [--allow-host <host>]...
+ *   node .claude/skills/run-the-app/scripts/run-the-app.mjs --help
+ * (fallback: ~/.claude/skills/run-the-app/scripts/run-the-app.mjs)
+ */
+
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export const USAGE = `Usage: run-the-app.mjs --url <url> --slug <kebab> [--root .] [--wait-for <css>]
+  [--journey <file>] [--timeout <ms, default 30000>] [--allow-host <host>]...`;
+
+/**
+ * @param {string[]} argv
+ * @returns {{ help: boolean, url?: string, slug?: string, root: string, waitFor?: string,
+ *   journey?: string, timeout: number, allowHosts: string[] }}
+ */
+export function parseArgs(argv) {
+	const opts = { help: false, root: '.', timeout: 30000, allowHosts: [] };
+	for (let i = 0; i < argv.length; i++) {
+		let arg = argv[i];
+		let value;
+		const eq = arg.indexOf('=');
+		if (arg.startsWith('--') && eq !== -1) {
+			value = arg.slice(eq + 1);
+			arg = arg.slice(0, eq);
+		}
+		const take = () => {
+			if (value !== undefined) return value;
+			const next = argv[i + 1];
+			if (next === undefined || next.startsWith('--')) return undefined;
+			i++;
+			return next;
+		};
+		switch (arg) {
+			case '--help': case '-h': opts.help = true; break;
+			case '--url': opts.url = take(); break;
+			case '--slug': opts.slug = take(); break;
+			case '--root': opts.root = take() ?? '.'; break;
+			case '--wait-for': opts.waitFor = take(); break;
+			case '--journey': opts.journey = take(); break;
+			case '--timeout': opts.timeout = Number(take()) || 30000; break;
+			case '--allow-host': { const host = take(); if (host) opts.allowHosts.push(host); break; }
+			default: break;
+		}
+	}
+	return opts;
+}
+
+/**
+ * True only when no tooling step failed and no product error was seen.
+ * Entries in blocked (requests the script aborted itself) never count.
+ * @param {{ consoleErrors: unknown[], pageErrors: unknown[], failedRequests: unknown[], blocked?: unknown[], reason?: string | null }} evidence
+ */
+export function verdict(evidence) {
+	if (typeof evidence.reason === 'string' && evidence.reason !== '') return false;
+	return evidence.consoleErrors.length === 0 && evidence.pageErrors.length === 0 && evidence.failedRequests.length === 0;
+}
+
+const PLAYWRIGHT_PACKAGES = ['playwright', 'playwright-core', '@playwright/test'];
+
+/** Load chromium from the app repo's own node_modules, never from the kit. */
+function loadChromium(root) {
+	const require = createRequire(join(root, 'package.json'));
+	for (const name of PLAYWRIGHT_PACKAGES) {
+		try {
+			const chromium = require(name).chromium;
+			if (chromium) return chromium;
+		} catch {
+			// try the next package
+		}
+	}
+	return null;
+}
+
+function headSha(root) {
+	const run = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+	return run.status === 0 ? run.stdout.trim() : null;
+}
+
+/** Write the evidence file (always), setting ok from the verdict. Returns the evidence. */
+function writeEvidence(root, slug, evidence) {
+	evidence.ok = verdict(evidence);
+	const dir = join(root, '.harness', 'evidence');
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `run-${slug}.json`), JSON.stringify(evidence, null, 2) + '\n');
+	return evidence;
+}
+
+/**
+ * Abort every request and WebSocket to a host outside allowHosts, recording each aborted request in
+ * evidence.blocked. Same rule as the repo's playwright-block helper (copied, not imported).
+ */
+async function blockOutsideHosts(context, allowHosts, evidence, blockedRequests) {
+	await context.route('**/*', (route) => {
+		const request = route.request();
+		const { hostname } = new URL(request.url());
+		if (allowHosts.has(hostname)) return route.fallback();
+		blockedRequests.add(request);
+		evidence.blocked.push({ url: request.url() });
+		return route.abort();
+	});
+	// context.route does not see WebSockets. routeWebSocket exists from Playwright 1.48.
+	if (typeof context.routeWebSocket === 'function') {
+		await context.routeWebSocket('**/*', (ws) => (allowHosts.has(new URL(ws.url()).hostname) ? ws.connectToServer() : ws.close()));
+	}
+}
+
+/** Open the page in headless Chromium and fill evidence from what the page does. */
+async function capture(chromium, opts, root, evidence) {
+	let browser;
+	try {
+		evidence.step = 'launch';
+		browser = await chromium.launch();
+		const context = await browser.newContext();
+		const allowHosts = new Set(['localhost', '127.0.0.1', '[::1]', new URL(opts.url).hostname, ...opts.allowHosts]);
+		const blockedRequests = new Set();
+		await blockOutsideHosts(context, allowHosts, evidence, blockedRequests);
+		const page = await context.newPage();
+		page.setDefaultTimeout(opts.timeout);
+		page.on('console', (message) => {
+			if (message.type() !== 'error') return;
+			// Chromium logs "Failed to load resource" for a request we aborted ourselves; that is blocked, not a product error.
+			const failedUrl = message.location().url;
+			if (failedUrl && evidence.blocked.some((entry) => entry.url === failedUrl)) return;
+			evidence.consoleErrors.push(message.text());
+		});
+		page.on('pageerror', (error) => evidence.pageErrors.push(error.message));
+		page.on('response', (response) => {
+			if (response.status() >= 400) evidence.failedRequests.push({ url: response.url(), status: response.status() });
+		});
+		page.on('requestfailed', (request) => {
+			if (blockedRequests.has(request)) return;
+			evidence.failedRequests.push({ url: request.url(), error: request.failure()?.errorText ?? 'failed' });
+		});
+		evidence.step = 'open';
+		await page.goto(opts.url);
+		if (opts.waitFor) {
+			evidence.step = 'wait';
+			await page.waitForSelector(opts.waitFor);
+		}
+		if (opts.journey) {
+			evidence.step = 'journey';
+			const journey = await import(pathToFileURL(resolve(root, opts.journey)).href);
+			await journey.default(page, { url: opts.url });
+		}
+		evidence.step = 'screenshot';
+		const shot = join(root, '.harness', 'evidence', `run-${opts.slug}.png`);
+		mkdirSync(join(root, '.harness', 'evidence'), { recursive: true });
+		await page.screenshot({ path: shot });
+		evidence.screenshot = relative(root, shot).replaceAll('\\', '/');
+		const seen = await page.evaluate(() => ({
+			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+			locale: navigator.language,
+			viewport: { width: window.innerWidth, height: window.innerHeight },
+		}));
+		evidence.environment = { ...seen, browser: browser.version() };
+		evidence.step = null;
+	} catch (error) {
+		const first = error instanceof Error ? error.message.split('\n')[0] : String(error);
+		evidence.reason = evidence.step === 'wait' ? `wait: ${first} (selector ${opts.waitFor})` : `${evidence.step}: ${first}`;
+	} finally {
+		await browser?.close();
+	}
+}
+
+export async function main(argv) {
+	const opts = parseArgs(argv);
+	if (opts.help) {
+		console.log(USAGE);
+		return 0;
+	}
+	if (!opts.url || !opts.slug) {
+		console.error(USAGE);
+		return 2;
+	}
+	const root = resolve(opts.root);
+	const evidence = {
+		ok: false,
+		reason: null,
+		step: null,
+		url: opts.url,
+		journey: opts.journey ?? null,
+		waitFor: opts.waitFor ?? null,
+		consoleErrors: [],
+		pageErrors: [],
+		failedRequests: [],
+		blocked: [],
+		screenshot: null,
+		sha: headSha(root),
+		environment: null,
+		startedAt: new Date().toISOString(),
+	};
+	const chromium = loadChromium(root);
+	if (!chromium) {
+		evidence.step = 'launch';
+		evidence.reason = `launch: Playwright not found in ${root} (install playwright or playwright-core in the app repo)`;
+	} else {
+		await capture(chromium, opts, root, evidence);
+	}
+	writeEvidence(root, opts.slug, evidence);
+	if (evidence.reason) console.error(`run-the-app: ${evidence.reason}`);
+	return evidence.ok ? 0 : 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+	process.exitCode = await main(process.argv.slice(2));
+}

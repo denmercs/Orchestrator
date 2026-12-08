@@ -29,5 +29,6 @@ jobs:
           git config --global user.email "ci@example.invalid"
           git config --global init.defaultBranch main
       - run: npm ci
+      - run: npx playwright-core install --with-deps chromium-headless-shell
       - run: npm run typecheck
       - run: npm test

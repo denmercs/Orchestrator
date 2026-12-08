@@ -27,6 +27,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
+    "playwright-core": "1.63.0",
     "react": "^19.0.0",
     "react-native": "^0.81.5",
     "typescript": "^5.8.0",

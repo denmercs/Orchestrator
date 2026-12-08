@@ -57,5 +57,6 @@ Use when the change has a user-visible surface and a human needs a clip. Skip wh
 |-------|--------------|
 | `code-handoff` | Code walkthrough — complementary; this is the running UI |
 | `release-distribution` | Ship / marketing clips (`@release`) — not story assessment |
+| `run-the-app` | Machine check of the same journey (console, page and request errors); this skill is the human video |
 
 Video does not replace code review.

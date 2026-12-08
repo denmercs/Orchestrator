@@ -374,6 +374,7 @@ test("done skills do not depend on harness files", () => {
 export const SCRIPT_HELP = [
   ["implement", "bugfix", "bugfix-debug-log.cjs"],
   ["implement", "feature-video-evidence", "collect-video.cjs"],
+  ["implement", "run-the-app", "run-the-app.mjs"],
   ["review", "peer-review", "list-prs.cjs"],
   ["review", "review-patterns", "mine-review-patterns.cjs"],
   ["review", "security-plan", "security-audit.cjs"],
