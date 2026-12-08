@@ -910,7 +910,13 @@ function enforceAttemptCap(agents) {
         continue;
       }
       const attempt = Number.parseInt(fields.attempt, 10) || 0;
+      // Infra retries (a seat lost to a provider or network error) are not the slice's fault: they never count
+      // toward the cap, even if a plugin version bumps `attempt` for them.
+      const infraRetries = Number.parseInt(fields.infra_retries, 10) || 0;
+      const countedAttempts = Math.max(0, attempt - infraRetries);
       const runOn = fields.run === "on";
+      // The plugin's infra hold is a provider outage, not a stuck slice: it releases itself after 30 minutes.
+      if (fields.hold === "infra") continue;
       // The plugin's stuck hold: keep it off and stop its seats if the manager turns it back on. Den releases it
       // with `resolve: retry` in state.md, which the plugin clears on its next pass.
       if (fields.hold === "stuck") {
@@ -934,13 +940,13 @@ function enforceAttemptCap(agents) {
       const held = fields.hold === "attempt-cap";
       const reviewFails = countConsecutiveReviewFails(join(slicesDir, sliceId, "proof.md"));
       const cap = sliceAttemptCap(sliceId, caps.attemptCap);
-      const overAttempts = !caps.roundCap && attempt >= cap;
+      const overAttempts = !caps.roundCap && countedAttempts >= cap;
       const overReviews = reviewFails > caps.reviewFailCap;
       // Only act on slices that are currently run: on. Finished/archived slices keep their history.
       if (!runOn) continue;
       const reason = held ? "reapply" : overAttempts ? "attempt-cap" : overReviews ? "review-fail-cap" : "none";
       if (reason === "none") continue;
-      const extra = { mission: missionId, slice: sliceId, attempt, reviewFails, head: fields.head || "", phase: fields.phase || "", reason, cap, reviewFailCap: caps.reviewFailCap };
+      const extra = { mission: missionId, slice: sliceId, attempt, infraRetries, countedAttempts, reviewFails, head: fields.head || "", phase: fields.phase || "", reason, cap, reviewFailCap: caps.reviewFailCap };
       if (dryRun) {
         log("INFO", "would apply attempt-cap (" + reason + ")", extra);
         if (runOn) stopSliceSeats(agents, sliceId, fields.agent);
@@ -953,7 +959,7 @@ function enforceAttemptCap(agents) {
         if (shouldAlertCap(sliceId, reason)) {
           alertBot(
             "attempt-cap",
-            missionId + "/" + sliceId + " held: " + reason + " (attempt " + attempt + ", consecutive review fails " + reviewFails + ")",
+            missionId + "/" + sliceId + " held: " + reason + " (attempt " + attempt + (infraRetries ? ", " + infraRetries + " infra retries not counted" : "") + ", consecutive review fails " + reviewFails + ")",
             { ...extra, stopped: stopped.map((id) => id.slice(0, 8)) },
           );
         }
@@ -1073,8 +1079,9 @@ function enforceStalls(agents) {
       const f = sl.fields;
       const key = missionId + "/" + sl.id;
       if (f.run !== "on") { delete seen[key]; delete seen[key + "|nudged"]; continue; }
-      // A setup hold has its own alert (setup-blocked); it is not a stalled seat.
-      if (f.hold === "attempt-cap" || f.hold === "stuck" || f.setup_hold) continue;
+      // A setup hold has its own alert (setup-blocked); it is not a stalled seat. An infra hold is a provider outage the
+      // plugin releases itself: no stall alert, no manager nudge, no supervisor escalation.
+      if (f.hold === "attempt-cap" || f.hold === "stuck" || f.hold === "infra" || f.setup_hold) continue;
       if (f.e2e_state === "running" && f.e2e_pid && processAlive(Number(f.e2e_pid))) { seen[key] = now; continue; }
       if (sliceHasLiveSeat(agents, sl.id, f.agent)) { seen[key] = now; continue; }
       // Last sign of life: latest of last live seat seen, phase_since, and the state file's own mtime.
