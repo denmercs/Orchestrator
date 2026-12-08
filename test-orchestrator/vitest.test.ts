@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
 import { replay, root } from "./fixtures/replay.ts";
 import type { RunRequest } from "./types.ts";
-import { vitestAdapter, vitestArgs } from "./vitest.ts";
+import { vitestAdapter } from "./vitest.ts";
 
 const cartTest = "cart.spec.js > cart applies a ten percent discount";
 
@@ -39,33 +39,41 @@ test("a run without coverage returns no coverage", async () => {
   assert.equal(outcome.coverage, undefined);
 });
 
-const plainArgs = () => vitestArgs("report.json", ["a.test.ts"], defaultControls, "wrapper.config.mjs");
+// Captures the args the adapter hands to the spawn, instead of starting Vitest; the missing report makes the run fail after the spawn.
+const spawnedArgs = async (flake: Pick<RunRequest, "testNamePattern" | "shuffleSeed"> = {}) => {
+  const seen: string[][] = [];
+  const adapter = vitestAdapter({ spawnProcess: async (args) => void seen.push(args) });
+  await assert.rejects(adapter.run({ root, tests: ["a.test.ts"], env: {}, controls: defaultControls, ...flake }));
+  // The report and config paths sit in a fresh temp dir per run, so leave them out of the comparison.
+  return seen[0].filter((arg) => !arg.startsWith("--outputFile=") && !arg.startsWith("--config="));
+};
 
-test("a test name pattern is passed as one -t argument", () => {
+test("a test name pattern is passed as one -t argument", async () => {
   // Arrange: a pattern with spaces and regex characters, which must stay one argv element.
   const testNamePattern = "adds (two) numbers";
 
   // Act
-  const args = vitestArgs("report.json", ["a.test.ts"], defaultControls, "wrapper.config.mjs", { testNamePattern });
+  const args = await spawnedArgs({ testNamePattern });
 
-  // Assert: the plain args, then -t and the untouched pattern.
-  assert.deepEqual(args, [...plainArgs(), "-t", "adds (two) numbers"]);
+  // Assert: -t and the untouched pattern come last, after the plain args.
+  assert.deepEqual(args, [...(await spawnedArgs()), "-t", "adds (two) numbers"]);
 });
 
-test("a shuffle seed turns on seeded shuffling in place of the pinned seed", () => {
+test("a shuffle seed turns on seeded shuffling in place of the pinned seed", async () => {
   // Act
-  const args = vitestArgs("report.json", ["a.test.ts"], defaultControls, "wrapper.config.mjs", { shuffleSeed: 42 });
+  const args = await spawnedArgs({ shuffleSeed: 42 });
 
   // Assert: shuffling on with that seed, so a flake check can repeat an order.
-  const expected = plainArgs().flatMap((arg) => (arg.startsWith("--sequence.seed=") ? ["--sequence.shuffle", "--sequence.seed=42"] : [arg]));
+  const expected = (await spawnedArgs()).flatMap((arg) => (arg.startsWith("--sequence.seed=") ? ["--sequence.shuffle", "--sequence.seed=42"] : [arg]));
   assert.deepEqual(args, expected);
 });
 
-test("a plain request adds neither control", () => {
-  // Arrange + Act
-  const args = plainArgs();
+test("a plain request adds neither control", async () => {
+  // Act
+  const args = await spawnedArgs();
 
   // Assert: ordinary runs keep file order, run every test and use the pinned seed.
+  assert.ok(args.includes("a.test.ts"));
   assert.ok(!args.includes("-t"));
   assert.ok(!args.includes("--sequence.shuffle"));
   assert.ok(args.includes(`--sequence.seed=${defaultControls.seed}`));

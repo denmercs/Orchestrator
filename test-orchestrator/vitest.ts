@@ -57,9 +57,9 @@ export const wrapperConfig = (root: string, repoConfig: string | undefined, setu
 
 // A flake check's controls: `-t` filters to one test (the pattern stays one argv element, quoteForShell handles it on
 // Windows), and a shuffle seed turns on seeded shuffling in place of the pinned seed, so an order can be repeated.
-export type FlakeArgs = Pick<RunRequest, "testNamePattern" | "shuffleSeed">;
+type FlakeArgs = Pick<RunRequest, "testNamePattern" | "shuffleSeed">;
 
-export const vitestArgs = (outputFile: string, tests: string[], controls: Controls, configFile: string, { testNamePattern, shuffleSeed }: FlakeArgs = {}) => [
+const vitestArgs = (outputFile: string, tests: string[], controls: Controls, configFile: string, { testNamePattern, shuffleSeed }: FlakeArgs = {}) => [
   "vitest",
   "run",
   "--reporter=json",
