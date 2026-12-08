@@ -65,6 +65,19 @@ test("test_changes returns the CLI's text, and explain, flake_check and coverage
   assert.ok(textOf(covered).includes("cart.js#applyDiscount"));
 });
 
+test("test_changes passes valid platforms to the orchestrator", async () => {
+  // Arrange
+  const requests: unknown[] = [];
+  const spy: Orchestrator = { ...orchestrator(), testChanges: async (request?: unknown) => { requests.push(request); return orchestrator().testChanges(); } };
+  const client = await connect(spy);
+
+  // Act
+  await call(client, "test_changes", { platforms: ["ios"] });
+
+  // Assert
+  assert.deepEqual((requests[0] as { platforms?: string[] }).platforms, ["ios"]);
+});
+
 test("a bad input or a config error is an error result and a later call still works", async () => {
   // Arrange: an orchestrator whose test_changes throws a config error
   const broken: Orchestrator = { ...orchestrator(), testChanges: async () => { throw new OrchestratorConfigError("bad config"); } };
@@ -74,6 +87,7 @@ test("a bad input or a config error is an error result and a later call still wo
   const wrongType = await call(client, "flake_check", { test_id: "x", runs: "many" });
   const missing = await call(client, "explain", {});
   const scope = await call(client, "test_changes", { scope: "nope" });
+  const platform = await call(client, "test_changes", { platforms: ["mac"] });
   const config = await call(client, "test_changes", {});
   const later = await call(client, "coverage_for", { file: "cart.js" });
 
@@ -84,6 +98,9 @@ test("a bad input or a config error is an error result and a later call still wo
   assert.match(textOf(missing), /failure_id/);
   assert.equal(scope.isError, true);
   assert.match(textOf(scope), /scope/);
+  assert.equal(platform.isError, true);
+  assert.match(textOf(platform), /platforms/);
+  assert.match(textOf(platform), /expected one of web, ios, android, android-tv, tvos/);
   assert.equal(config.isError, true);
   assert.match(textOf(config), /bad config/);
   assert.notEqual(later.isError, true);

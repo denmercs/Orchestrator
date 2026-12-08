@@ -254,6 +254,24 @@ test("the summary lists the pinned values", async () => {
   assert.equal(summary.text.split("\n")[1], "Pinned: seed 1 · clock 2026-01-01T00:00:00.000Z · TZ UTC · locale en-US");
 });
 
+test("Jest is a unit adapter: it declares no platform, tags no result, and still runs when platforms are requested", async () => {
+  // Arrange
+  const { requests, run } = recorded(tempDir());
+
+  // Act
+  const outcome = await jestAdapter({ spawn: jestReplay }).run(request);
+  const summary = await run.testChanges({ platforms: ["ios"] });
+
+  // Assert: unit evidence is platform-independent, so no result is tagged and the request reaches Jest without platforms.
+  assert.equal(jestAdapter().platforms, undefined);
+  assert.equal(outcome.results.length, 5);
+  assert.ok(outcome.results.every((result) => result.platform === undefined));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.platforms, undefined);
+  assert.equal(summary.total, 5);
+  assert.deepEqual(summary.notTested, [{ platform: "ios", reason: "no runner" }]);
+});
+
 // A fake Jest process: writes the recorded report, and a dump the way the setup file would (no lines, it can't see them).
 const dumpingProcess = async (args: string[], { env }: { env: Record<string, string | undefined> }) => {
   const outputFile = args.find((arg) => arg.startsWith("--outputFile="))!.slice("--outputFile=".length);

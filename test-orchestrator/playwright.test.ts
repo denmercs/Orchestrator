@@ -106,6 +106,17 @@ test("a replayed Playwright run parses into e2e results that line up with the co
   );
 });
 
+test("a replayed Playwright run tags every result as web, and the adapter declares the web platform", async () => {
+  // Act
+  const adapter = playwrightAdapter({ spawn: replayShop });
+  const outcome = await adapter.run({ root: shopRoot, tests: [], env: {}, controls: defaultControls });
+
+  // Assert: both recorded tests (one failed, one passed) carry the platform, so it does not depend on status.
+  assert.equal(outcome.results.length, 2);
+  assert.deepEqual(outcome.results.map((result) => result.platform), ["web", "web"]);
+  assert.deepEqual(adapter.platforms, ["web"]);
+});
+
 test("detect is true for a root with a Playwright config and false for a Vitest-only app", async () => {
   // Arrange
   const adapter = playwrightAdapter({ spawn: replayShop });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OrchestratorConfigError } from "./types.ts";
+import { OrchestratorConfigError, PLATFORMS } from "./types.ts";
 import type { Orchestrator, TestChangesRequest } from "./types.ts";
 
 // What every command call returns: the core's text, whether it is an error for an MCP client, and the CLI exit code.
@@ -29,7 +29,7 @@ const answer = (text: string, exitCode = 0): CommandResult => ({ text, isError: 
 const testChangesSchema = z.object({
   base: z.string().min(1).optional(),
   scope: z.enum(["auto", "unit", "e2e", "all"]).optional(),
-  platforms: z.array(z.enum(["web"], { error: "only web in Phase 1" })).optional(),
+  platforms: z.array(z.enum(PLATFORMS, { error: `expected one of ${PLATFORMS.join(", ")}` })).optional(),
   token_budget: z.number().int().positive().optional(),
   seed: z.number().int().min(0).optional(),
 });
@@ -42,15 +42,16 @@ export const commands = {
     name: "test_changes",
     cli: "test",
     description: "Run the tests that cover your changes and report the failures.",
-    usage: "usage: testorch test [--seed <n>] [--base <ref>] [--scope auto|unit|e2e|all] [--platforms web] [--token-budget <n>]",
+    usage: "usage: testorch test [--seed <n>] [--base <ref>] [--scope auto|unit|e2e|all] [--platforms web,ios,android,android-tv,tvos] [--token-budget <n>]",
     schema: testChangesSchema,
     positional: [],
     fields: { base: "string", scope: "string", platforms: "list", token_budget: "number", seed: "number" },
     async call(orchestrator, input) {
-      const { base, scope, token_budget, seed } = testChangesSchema.parse(input);
+      const { base, scope, platforms, token_budget, seed } = testChangesSchema.parse(input);
       const request: TestChangesRequest = {};
       if (base !== undefined) request.base = base;
       if (scope !== undefined) request.scope = scope;
+      if (platforms !== undefined) request.platforms = platforms;
       if (token_budget !== undefined) request.tokenBudget = token_budget;
       if (seed !== undefined) request.controls = { seed };
       const summary = await orchestrator.testChanges(request);

@@ -46,12 +46,20 @@ test("parseArgs turns positionals and --kebab flags into each command's input, i
   assert.deepEqual(input("coverage_for", ["cart.js", "applyDiscount"]), { file: "cart.js", symbol: "applyDiscount" });
 });
 
+test("--platforms accepts all five platform values and passes the chosen ones into the input", () => {
+  // Act + Assert: every value parses, and a comma list reaches the input in order.
+  for (const platform of ["web", "ios", "android", "android-tv", "tvos"]) {
+    assert.deepEqual(input("test_changes", ["--platforms", platform]), { platforms: [platform] });
+  }
+  assert.deepEqual(input("test_changes", ["--platforms", "ios,android"]), { platforms: ["ios", "android"] });
+});
+
 test("parseArgs rejects bad input with a message naming the problem", () => {
   // Act + Assert: each bad input fails, and the message points at the field.
   assert.match(rejected("explain", []), /failure_id/);
   assert.match(rejected("flake_check", ["t", "--runs", "x"]), /runs/);
   assert.match(rejected("test_changes", ["--scope", "bogus"]), /scope/);
-  assert.match(rejected("test_changes", ["--platforms", "ios"]), /platforms.*only web in Phase 1/);
+  assert.match(rejected("test_changes", ["--platforms", "mac"]), /platforms.*expected one of web, ios, android, android-tv, tvos/);
   assert.match(rejected("test_changes", ["--seed", "x"]), /seed/);
   assert.match(rejected("test_changes", ["--seed"]), /seed/);
   assert.match(rejected("test_changes", ["--nope"]), /--nope/);
@@ -61,7 +69,7 @@ test("parseArgs rejects bad input with a message naming the problem", () => {
 test("the input schema rejects wrong types the way an MCP client would send them", () => {
   // Assert: strings where numbers belong fail; the right types pass.
   assert.ok(!commands.flake_check.schema.safeParse({ test_id: "t", runs: "2" }).success);
-  assert.ok(!commands.test_changes.schema.safeParse({ platforms: ["android"] }).success);
+  assert.ok(!commands.test_changes.schema.safeParse({ platforms: ["mac"] }).success);
   assert.ok(commands.flake_check.schema.safeParse({ test_id: "t", runs: 2 }).success);
 });
 

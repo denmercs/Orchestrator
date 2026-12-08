@@ -232,6 +232,35 @@ test("skipped e2e tests print one SKIPPED line after the failure blocks and befo
   assert.ok(!none.text.includes("SKIPPED"));
 });
 
+test("NOT TESTED lines print after SKIPPED and before UNCOVERED, are scrubbed in the fields, and survive any budget", () => {
+  // Arrange: a skipped e2e test, an uncovered function and two platforms that could not run (one reason holds a secret).
+  const info = {
+    mapTotal: 9,
+    changedFunctions: 2,
+    uncovered: [{ file: "cart.js", name: "shippingFee", start: 17, end: 19 }],
+    skipped: [{ id: "e2e/checkout.spec.ts > pays", functions: ["total"] }],
+    notTested: [{ platform: "ios" as const, reason: "no device" }, { platform: "tvos" as const, reason: "no runner hunter2" }],
+  };
+  const scrub = (text: string) => text.replaceAll("hunter2", "[secret]");
+  const kinds = (text: string) => text.split("\n").filter((line) => !line.startsWith("      ")).map((line) => line.split(/[ :]/)[0]);
+
+  // Act
+  const plain = buildSummary(wide(), scrub, 1000, info);
+  const tiny = buildSummary(wide(), scrub, 1000, { ...info, tokenBudget: 1 });
+  const none = buildSummary(wide(), scrub, 1000, { ...info, notTested: [] });
+
+  // Assert: one line per entry, between SKIPPED and UNCOVERED.
+  assert.ok(plain.text.split("\n").includes("NOT TESTED ios: no device"));
+  assert.ok(plain.text.split("\n").includes("NOT TESTED tvos: no runner [secret]"));
+  assert.deepEqual(kinds(plain.text), ["Ran", "Pinned", "Baseline", "FAIL", "FAIL", "FAIL", "SKIPPED", "NOT", "NOT", "UNCOVERED", "Failed"]);
+  // Assert: the field is scrubbed like every other.
+  assert.deepEqual(plain.notTested, [{ platform: "ios", reason: "no device" }, { platform: "tvos", reason: "no runner [secret]" }]);
+  // Assert: a budget too small for anything keeps every NOT TESTED line.
+  assert.equal(tiny.text.split("\n").filter((line) => line.startsWith("NOT TESTED ")).length, 2);
+  // Assert: an empty list prints nothing.
+  assert.ok(!none.text.includes("NOT TESTED"));
+});
+
 test("coverageText prints one line per function with its range, tests and layer, and UNCOVERED for a function no test runs", () => {
   // Act
   const text = coverageText("cart.js", [
