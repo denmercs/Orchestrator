@@ -150,7 +150,7 @@ test("a failed file with no message and no tests (a filtered-out file) stays emp
 
 const runnerPath = fileURLToPath(new URL("./argv-runner.mjs", import.meta.url));
 
-// `count` specs under long directory names, one with a glob character.
+// `count` specs under long directory names, one with brackets (a positional filter is not a glob, so it must pass through as given).
 const longListFiles = (count: number) =>
   Array.from({ length: count }, (_, i) => `packages/a-rather-long-package-name-${i}/src/features/some-deeply-nested-feature-folder/spec-${i}${i === 7 ? "[x]" : ""}.test.js`);
 
@@ -180,6 +180,7 @@ test("a long file:line list spawns the argv runner with an argv file holding eve
   // Assert: the file holds the argv a short list uses (after the bin name), every file:line included.
   assert.equal(argvFile![0], "run");
   assert.deepEqual(argvFile!.filter((arg) => arg.endsWith(":1")), tests);
+  assert.ok(argvFile!.includes("packages/a-rather-long-package-name-7/src/features/some-deeply-nested-feature-folder/spec-7[x].test.js:1"));
   assert.ok(!argvFile!.includes("-t"));
   // Assert: the wrapper carries only the setup files.
   assert.ok(!/^const filters/m.test(config));

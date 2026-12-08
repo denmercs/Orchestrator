@@ -234,8 +234,7 @@ test("a long file:line list spawns the argv runner with an argv file holding eve
   try {
     for (const [i, file] of files.entries()) {
       mkdirSync(join(dir, file, ".."), { recursive: true });
-      writeFileSync(join(dir, file), `test("title number ${i}", () => {});
-`);
+      writeFileSync(join(dir, file), `test("title number ${i}", () => {});\n`);
     }
 
     // Act

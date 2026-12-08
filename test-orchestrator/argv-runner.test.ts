@@ -59,3 +59,31 @@ test("a package that is not installed exits non-zero and names the package", () 
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /nopkg/);
 });
+
+test("a package whose exports hide package.json still runs its bin", () => {
+  // Arrange: `exports` without ./package.json makes require.resolve fail, so the runner must walk node_modules.
+  const root = fakeRoot({ bin: "bin.mjs", exports: { ".": "./bin.mjs" } });
+  const argvFile = join(root, "argv.json");
+  writeFileSync(argvFile, JSON.stringify(args));
+
+  // Act
+  const run = spawnSync(process.execPath, [runner, "fakebin", argvFile], { cwd: root, encoding: "utf8" });
+
+  // Assert
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "seen.json"), "utf8")).argv, args);
+});
+
+test("a package that declares no bin exits non-zero and names the package", () => {
+  // Arrange
+  const root = fakeRoot({});
+  const argvFile = join(root, "argv.json");
+  writeFileSync(argvFile, "[]");
+
+  // Act
+  const run = spawnSync(process.execPath, [runner, "fakebin", argvFile], { cwd: root, encoding: "utf8" });
+
+  // Assert
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /fakebin.*no bin/);
+});
