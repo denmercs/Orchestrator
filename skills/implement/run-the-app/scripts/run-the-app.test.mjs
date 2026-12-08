@@ -73,6 +73,9 @@ test('tree: the evidence carries the tree a commit of the same worktree gets, an
 		git('commit', '-q', '-m', 'init');
 		mkdirSync(join(root, '.git', 'info'), { recursive: true });
 		writeFileSync(join(root, '.git', 'info', 'exclude'), '.harness/\n');
+		// the plugin's story folder already exists (and is ignored) when run-the-app takes the tree
+		mkdirSync(join(root, '.harness'), { recursive: true });
+		writeFileSync(join(root, '.harness', 'state.md'), '# story\n');
 		writeFileSync(join(root, 'a.txt'), 'two\n');
 		writeFileSync(join(root, 'b.txt'), 'new\n');
 		const statusBefore = git('status', '--porcelain').stdout;
@@ -106,6 +109,8 @@ test('tree: a tracked file that .gitignore matches stays in the recorded tree, a
 		git('commit', '-q', '-m', 'init');
 		mkdirSync(join(root, '.git', 'info'), { recursive: true });
 		writeFileSync(join(root, '.git', 'info', 'exclude'), '.harness/\n');
+		mkdirSync(join(root, '.harness'), { recursive: true });
+		writeFileSync(join(root, '.harness', 'state.md'), '# story\n');
 		writeFileSync(join(root, 'b.txt'), 'new\n');
 		// Act
 		spawnSync(process.execPath, [SCRIPT, '--url', 'http://localhost:1/', '--slug', 't', '--wait-for', '#ready', '--root', root], { encoding: 'utf8' });

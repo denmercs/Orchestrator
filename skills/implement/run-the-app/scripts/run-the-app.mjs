@@ -99,7 +99,9 @@ function worktreeTree(root) {
 		// Seed from HEAD so tracked files that .gitignore matches (force-added dist/, vendored code) stay, as in commitStory.
 		// With no commit yet there is no HEAD to seed from; add -A alone then matches a first commit.
 		git('read-tree', 'HEAD');
-		if (git('add', '-A', '--', '.', ':(exclude).harness').status !== 0) return null;
+		// Like commitStory: stage all, then unstage .harness. An exclude pathspec makes add exit 1 when .harness is ignored.
+		if (git('add', '-A').status !== 0) return null;
+		git('reset', '-q', '--', '.harness');
 		const tree = git('write-tree');
 		return tree.status === 0 ? tree.stdout.trim() : null;
 	} finally {
