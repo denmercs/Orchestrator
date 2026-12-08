@@ -196,8 +196,10 @@ export function maestroAdapter({ spawn, spawnProcess, devices = probeDevices }: 
         pins.push({ platform, pins: pinsFor() });
         for (const testcase of parseJunit(report)) {
           seconds += testcase.seconds;
+          const file = flowFileFor(request.root, allFlows, testcase);
           results.push({
-            file: flowFileFor(request.root, allFlows, testcase),
+            file,
+            flow: keyOf(file.slice(".maestro/".length)),
             line: 1,
             name: `${testcase.name} [${platform}]`,
             status: testcase.status,

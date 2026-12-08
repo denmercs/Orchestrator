@@ -50,6 +50,10 @@ export type Summary = {
   uncovered: Uncovered[];
   /** Failures grouped by the unit failure that explains them; failures with no link are not listed here. */
   rootCauses: RootCause[];
+  /** Flows failing on one platform only, with no code link, that passed elsewhere. */
+  platformOnly?: PlatformOnly[];
+  /** Flows failing on one platform with no passing platform and some platforms not tested: no platform-only claim. */
+  notClaimed?: NotClaimed[];
   /** E2e tests not run because they run code a failing unit test ran: the test map id and those failing functions. */
   skipped: { id: string; functions: string[] }[];
   /** Requested platforms that could not run, with why (for example "no device"). */
@@ -64,9 +68,14 @@ export type Summary = {
 };
 
 export type Layer = "unit" | "e2e";
-export type RootCauseLink = { failure: string; confidence: "high" | "low"; via: string[] };
-/** `failure` is the anchoring unit failure's id; `functions` are those its links share with it, non-shared first. */
-export type RootCause = { failure: string; functions: string[]; links: RootCauseLink[] };
+export type RootCauseLink = { failure: string; confidence: "high" | "low"; via: string[]; flow?: string };
+/** `failure` is the anchoring unit failure's id; `functions` are those its links share with it, non-shared first. A flow root cause (no unit link) sets `flow` and anchors on an e2e failure. */
+export type RootCause = { failure: string; functions: string[]; links: RootCauseLink[]; flow?: string };
+
+/** A flow failing on one platform only, in no root cause, that no platform passed while some were not tested (`notTested`): no platform-only claim. */
+export type NotClaimed = { failure: string; flow: string; platform: Platform; notTested: Platform[] };
+/** A flow failing on one platform only, in no root cause, that passed on `passed`. `notTested` are the platforms that could not run. */
+export type PlatformOnly = { failure: string; flow: string; platform: Platform; passed: Platform[]; notTested: Platform[] };
 
 // A test that both passed and failed at the same code hash. passed / runs counts the last 20 runs there, this run included.
 export type FlakyTest = { testId: string; passed: number; runs: number };
@@ -105,6 +114,8 @@ export type TestResult = {
   runner?: string;
   /** Set by the adapter that ran the test (e2e adapters only). */
   platform?: Platform;
+  /** Flow key (the flow file base name), set by e2e adapters. */
+  flow?: string;
   durationMs: number;
   message?: string;
   stack?: string[];

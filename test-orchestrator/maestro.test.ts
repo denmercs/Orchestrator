@@ -57,14 +57,14 @@ test("run gives one result per flow per platform from the recorded reports, with
     { platform: "ios", device: "ios-device-1" },
     { platform: "android", device: "android-device-1" },
   ]);
-  const summary = outcome.results.map(({ platform, file, line, name, status, message }) => ({ platform, file, line, name, status, message }));
+  const summary = outcome.results.map(({ platform, file, flow, line, name, status, message }) => ({ platform, file, flow, line, name, status, message }));
   assert.deepEqual(summary, [
-    { platform: "ios", file: ".maestro/checkout.yaml", line: 1, name: "checkout [ios]", status: "passed", message: undefined },
-    { platform: "ios", file: ".maestro/login.yaml", line: 1, name: "login [ios]", status: "failed", message: 'Assertion is false: "Welcome back" is visible' },
-    { platform: "ios", file: ".maestro/settings.yaml", line: 1, name: "settings [ios]", status: "passed", message: undefined },
-    { platform: "android", file: ".maestro/checkout.yaml", line: 1, name: "checkout [android]", status: "failed", message: "Element not found: Text matching regex: Place order & pay" },
-    { platform: "android", file: ".maestro/login.yaml", line: 1, name: "login [android]", status: "passed", message: undefined },
-    { platform: "android", file: ".maestro/settings.yaml", line: 1, name: "settings [android]", status: "failed", message: 'Assertion is false: "Order updates" is visible' },
+    { platform: "ios", file: ".maestro/checkout.yaml", flow: "checkout", line: 1, name: "checkout [ios]", status: "passed", message: undefined },
+    { platform: "ios", file: ".maestro/login.yaml", flow: "login", line: 1, name: "login [ios]", status: "failed", message: 'Assertion is false: "Welcome back" is visible' },
+    { platform: "ios", file: ".maestro/settings.yaml", flow: "settings", line: 1, name: "settings [ios]", status: "passed", message: undefined },
+    { platform: "android", file: ".maestro/checkout.yaml", flow: "checkout", line: 1, name: "checkout [android]", status: "failed", message: "Element not found: Text matching regex: Place order & pay" },
+    { platform: "android", file: ".maestro/login.yaml", flow: "login", line: 1, name: "login [android]", status: "passed", message: undefined },
+    { platform: "android", file: ".maestro/settings.yaml", flow: "settings", line: 1, name: "settings [android]", status: "failed", message: 'Assertion is false: "Order updates" is visible' },
   ]);
   assert.deepEqual(outcome.coverage, []);
   // The duration is the sum of the testcase times of both recordings, in ms.
