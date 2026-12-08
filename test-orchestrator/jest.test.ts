@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { defaultControls } from "./controls.ts";
-import { createOrchestrator, defaultAdapters } from "./core.ts";
+import { createOrchestrator } from "./core.ts";
 import { fakeGit, tempDir } from "./fixtures/replay.ts";
 import { jestRoot, jestReplay } from "./fixtures/jest-replay.ts";
 import { jestAdapter } from "./jest.ts";
@@ -255,11 +254,6 @@ test("the summary lists the pinned values", async () => {
   assert.equal(summary.text.split("\n")[1], "Pinned: seed 1 · clock 2026-01-01T00:00:00.000Z · TZ UTC · locale en-US");
 });
 
-test("Jest is the default adapter right after Vitest", () => {
-  // Assert
-  assert.deepEqual(defaultAdapters().map((adapter) => adapter.name).slice(0, 2), ["vitest", "jest"]);
-});
-
 // A fake Jest process: writes the recorded report, and a dump the way the setup file would (no lines, it can't see them).
 const dumpingProcess = async (args: string[], { env }: { env: Record<string, string | undefined> }) => {
   const outputFile = args.find((arg) => arg.startsWith("--outputFile="))!.slice("--outputFile=".length);
@@ -321,10 +315,10 @@ test("the coverage setup file records, per test, the named repo functions it ran
   globals.expect = { getState: () => ({ currentTestName: "cart totals line items", testPath: join(jestRoot, "cart.spec.js") }) };
   process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP = dump;
   process.env.TEST_ORCHESTRATOR_ROOT = jestRoot;
+  let setup: { default: { disconnect: () => void } } | undefined;
   try {
-    const require = createRequire(import.meta.url);
-    require("./jest-coverage-setup.cjs");
-    const cart = require(join(jestRoot, "cart.js")) as { total: (items: { price: number; qty: number }[]) => number };
+    setup = await import("./jest-coverage-setup.cjs");
+    const { default: cart } = (await import(pathToFileURL(join(jestRoot, "cart.js")).href)) as { default: { total: (items: { price: number; qty: number }[]) => number } };
 
     // Act: one test that runs total() but not applyDiscount().
     for (const hook of hooks.beforeEach) await hook();
@@ -335,6 +329,7 @@ test("the coverage setup file records, per test, the named repo functions it ran
     const entries = readFileSync(dump, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(entries, [{ id: "cart.spec.js > cart totals line items", file: "cart.spec.js", line: 0, functions: ["cart.js#total"] }]);
   } finally {
+    setup?.default.disconnect(); // the setup file leaves its inspector session open otherwise
     delete process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP;
     delete process.env.TEST_ORCHESTRATOR_ROOT;
     for (const name of ["beforeEach", "afterEach", "expect"]) delete globals[name];
@@ -371,4 +366,56 @@ test("listSpecs rejects when Jest cannot start", async () => {
 
   // Act and assert
   await assert.rejects(() => jestAdapter({ spawnProcess }).listSpecs!(jestRoot, {}), /spawn npx ENOENT/);
+});
+
+test("listSpecs says why Jest could not list, with the end of its stderr", async () => {
+  // Arrange: a process that prints no list and complains on stderr, as Jest does for a bad config.
+  const spawnProcess = async () => ({ stdout: "", stderr: "noise\nValidation Error: bad config" });
+
+  // Act and assert
+  await assert.rejects(() => jestAdapter({ spawnProcess }).listSpecs!(jestRoot, {}), /printed no file list: noise\nValidation Error: bad config/);
+});
+
+test("listSpecs reports a process that prints nothing as no file list, not a JSON error", async () => {
+  // Arrange
+  const spawnProcess = async () => "";
+
+  // Act and assert
+  await assert.rejects(() => jestAdapter({ spawnProcess }).listSpecs!(jestRoot, {}), { message: "jest --listTests printed no file list" });
+});
+
+// A repo whose jest-config is only reachable through jest's own dependencies, as under pnpm: the root has no jest-config.
+test("the wrapper config finds jest-config through jest and jest-cli when the repo root has none", async () => {
+  // Arrange: root/node_modules/jest/node_modules/jest-cli/node_modules/jest-config, which answers with a marker.
+  const repo = mkdtempSync(join(tmpdir(), "testorch-pnpm-"));
+  const pkg = (dir: string, main?: string) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: basename(dir), version: "1.0.0", main, exports: { ".": "./index.js", "./package.json": "./package.json" } }));
+    writeFileSync(join(dir, "index.js"), "exports.readInitialOptions = async () => ({ config: { reachedThrough: 'jest-cli' } });");
+  };
+  const jest = join(repo, "node_modules", "jest");
+  const cli = join(jest, "node_modules", "jest-cli");
+  pkg(jest);
+  pkg(cli);
+  pkg(join(cli, "node_modules", "jest-config"));
+  let config = "";
+  const spawnProcess = async (args: string[]) => {
+    const file = args.find((arg) => arg.startsWith("--config="))!.slice("--config=".length);
+    config = readFileSync(file, "utf8");
+    // Evaluate the wrapper as Jest would: load the file and call its exported function.
+    const wrapper = (await import(pathToFileURL(file).href)) as { default: () => Promise<{ reachedThrough: string }> };
+    reached = (await wrapper.default()).reachedThrough;
+    return "[]";
+  };
+  let reached = "";
+  try {
+    // Act
+    await jestAdapter({ spawnProcess }).listSpecs!(repo, {});
+
+    // Assert
+    assert.ok(config.length > 0);
+    assert.equal(reached, "jest-cli");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });

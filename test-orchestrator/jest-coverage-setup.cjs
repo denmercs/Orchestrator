@@ -5,12 +5,16 @@ const { Session } = require("node:inspector");
 const { relative } = require("node:path");
 const { fileURLToPath } = require("node:url");
 
+// Closes the inspector session below, for a caller that loads this file outside Jest.
+module.exports = { disconnect() {} };
+
 const dump = process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP;
 const root = process.env.TEST_ORCHESTRATOR_ROOT || process.cwd();
 
 if (dump) {
   const session = new Session();
   session.connect();
+  module.exports.disconnect = () => session.disconnect();
   const call = (method, params) =>
     new Promise((resolve, reject) => session.post(method, params, (error, result) => (error ? reject(error) : resolve(result))));
 

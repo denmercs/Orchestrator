@@ -3,8 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse, posix } from "./json-report.ts";
-import { parseCoverageDump } from "./vitest.ts";
+import { parse, parseCoverageDump, posix } from "./json-report.ts";
 import { quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { Controls, RunRequest, RunnerAdapter, TestCoverage } from "./types.ts";
@@ -17,12 +16,21 @@ const setupFile = posix(fileURLToPath(new URL("./jest-setup.cjs", import.meta.ur
 const coverageSetupFile = posix(fileURLToPath(new URL("./jest-coverage-setup.cjs", import.meta.url)));
 
 // Jest has no flag that adds setup files to the repo's config, so a wrapper config loads the repo's own (through the
-// repo's jest-config, the way Jest does) and appends ours.
+// repo's jest-config, the way Jest does) and appends ours. jest-config is a dependency of jest-cli, not of jest, so under
+// pnpm or PnP it is only reachable through Jest's own chain (jest -> jest-cli -> jest-config); the repo root is the fallback.
 const wrapperConfig = (root: string, setupFiles: string[]): string =>
   [
     `const { createRequire } = require("node:module");`,
     `const rootRequire = createRequire(${JSON.stringify(posix(root) + "/")});`,
-    `const { readInitialOptions } = rootRequire("jest-config");`,
+    `const jestConfig = (() => {`,
+    `  try {`,
+    `    const fromJest = createRequire(rootRequire.resolve("jest/package.json"));`,
+    `    return createRequire(fromJest.resolve("jest-cli/package.json"))("jest-config");`,
+    `  } catch {`,
+    `    return rootRequire("jest-config");`,
+    `  }`,
+    `})();`,
+    `const { readInitialOptions } = jestConfig;`,
     `module.exports = async () => {`,
     `  const { config } = await readInitialOptions(undefined, { packageRootOrConfig: ${JSON.stringify(posix(root))} });`,
     `  return { ...config, rootDir: config.rootDir ?? ${JSON.stringify(posix(root))}, setupFilesAfterEnv: [...(config.setupFilesAfterEnv ?? []), ...${JSON.stringify(setupFiles)}] };`,
@@ -118,16 +126,18 @@ export function jestAdapter({ spawnProcess = runProcess, spawn = spawnJestWith(s
   };
 }
 
-// Starts the child process and resolves with what it printed. Jest exits non-zero when tests fail, so only a failure to start is an error.
-export type JestProcess = (args: string[], options: { cwd: string; env: RunRequest["env"] }) => Promise<string | void>;
+// Starts the child process and resolves with what it printed (stdout, or both streams). Jest exits non-zero when tests fail, so only a failure to start is an error.
+export type JestProcess = (args: string[], options: { cwd: string; env: RunRequest["env"] }) => Promise<string | { stdout: string; stderr: string } | void>;
 
 const runProcess: JestProcess = (args, { cwd, env }) =>
   new Promise((resolve, reject) => {
-    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd, env, shell: process.platform === "win32", stdio: ["ignore", "pipe", "ignore"] });
-    let output = "";
-    child.stdout!.on("data", (chunk: Buffer) => (output += chunk));
+    const child = spawnProcess("npx", quoteForShell(args, process.platform), { cwd, env, shell: process.platform === "win32", stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout!.on("data", (chunk: Buffer) => (stdout += chunk));
+    child.stderr!.on("data", (chunk: Buffer) => (stderr += chunk));
     child.on("error", reject);
-    child.on("close", () => resolve(output));
+    child.on("close", () => resolve({ stdout, stderr }));
   });
 
 // Asks Jest to list its test files with the same wrapper config `run` uses; it prints absolute paths, returned relative to the root.
@@ -137,7 +147,15 @@ const listSpecsWith = (run: JestProcess) => async (root: string, env: RunRequest
     const configFile = join(dir, "jest.testorch.config.cjs");
     writeFileSync(configFile, wrapperConfig(root, []));
     const output = await run(["jest", "--listTests", "--json", `--config=${posix(configFile)}`], { cwd: root, env: { ...env, FORCE_COLOR: "0" } });
-    const files = JSON.parse(output ?? "") as string[];
+    const stdout = typeof output === "string" ? output : output?.stdout ?? "";
+    let files: string[];
+    try {
+      files = JSON.parse(stdout) as string[];
+    } catch {
+      // A failing `--listTests` (bad config, jest missing) prints no list; say why instead of a JSON parse error.
+      const stderr = typeof output === "object" ? output.stderr.trim().split("\n").slice(-10).join("\n") : "";
+      throw new Error(`jest --listTests printed no file list${stderr ? `: ${stderr}` : ""}`);
+    }
     return [...new Set(files.map((file) => posix(relative(root, file))))];
   } finally {
     rmSync(dir, { recursive: true, force: true });

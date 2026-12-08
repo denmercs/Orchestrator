@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse, posix } from "./json-report.ts";
+import { parse, parseCoverageDump, posix } from "./json-report.ts";
 import { quoteForShell } from "./shell-args.ts";
 import { OrchestratorConfigError } from "./types.ts";
 import type { Controls, RunRequest, RunnerAdapter, TestCoverage } from "./types.ts";
@@ -15,12 +15,8 @@ const setupFile = posix(fileURLToPath(new URL("./vitest-setup.ts", import.meta.u
 // Added only when the request asks for coverage: records, per test, the named repo functions it ran.
 const coverageSetupFile = posix(fileURLToPath(new URL("./vitest-coverage-setup.mjs", import.meta.url)));
 
-// The setup file's dump: JSON lines (one entry per test), or a JSON array as in the recording.
-export function parseCoverageDump(text: string): TestCoverage[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  return trimmed.startsWith("[") ? (JSON.parse(trimmed) as TestCoverage[]) : trimmed.split("\n").map((line) => JSON.parse(line) as TestCoverage);
-}
+// Shared with the other adapters, which read the same dump format.
+export { parseCoverageDump } from "./json-report.ts";
 
 
 // Vitest 3 has no --setupFiles flag, so the setup file rides in a wrapper config that merges the repo's own config.

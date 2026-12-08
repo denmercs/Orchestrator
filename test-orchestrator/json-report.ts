@@ -51,3 +51,10 @@ export function lineIn(frame: string, path: string): number | undefined {
   const at = frame.indexOf(`${path}:`);
   return at < 0 ? undefined : Number(frame.slice(at + path.length + 1).split(":")[0]) || undefined;
 }
+
+// The setup file's dump: JSON lines (one entry per test), or a JSON array as in the recording.
+export function parseCoverageDump(text: string): TestCoverage[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  return trimmed.startsWith("[") ? (JSON.parse(trimmed) as TestCoverage[]) : trimmed.split("\n").map((line) => JSON.parse(line) as TestCoverage);
+}

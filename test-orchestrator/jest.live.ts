@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { defaultControls } from "./controls.ts";
 import { jestRoot as root } from "./fixtures/jest-replay.ts";
 import { jestAdapter } from "./jest.ts";
-import { parseCoverageDump } from "./vitest.ts";
+import { parseCoverageDump } from "./json-report.ts";
 
 // Live check of the Jest spawn. Run with `npm run test:live`; never part of `npm test` or CI.
 const skip = existsSync(join(root, "node_modules", "jest")) ? false : "fixture app has no node_modules/jest; run `npm install` in test-orchestrator/fixtures/jest-app";
