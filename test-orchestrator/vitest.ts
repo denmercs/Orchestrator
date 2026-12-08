@@ -54,6 +54,8 @@ const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles:
     // Like Vitest, a "!pattern" entry excludes what the other patterns matched, and node_modules is never searched.
     `const negated = new Set();`,
     `const skipped = (match) => [...negated].some((out) => norm(match) === out || norm(match).startsWith(out + "/")) || norm(match).split("/").includes("node_modules");`,
+    // Overlapping entries ("packages/*" and "*/*/vitest.config.mjs") can reach one project; Vitest collects config files in a Set, so each is kept once.
+    `const seen = new Set();`,
     `const stringProjects = (entry) => {`,
     `  if (entry.startsWith("!")) return [];`,
     `  const hasGlob = /[*?{}\\[\\]!]/.test(entry);`,
@@ -65,7 +67,7 @@ const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles:
     `    if (!fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) return { extends: abs, root: path.dirname(abs), test: { setupFiles: ours } };`,
     `    const found = configNames.find((name) => fs.existsSync(path.join(abs, name)));`,
     `    return { ...(found ? { extends: path.join(abs, found) } : {}), root: abs, test: { setupFiles: ours } };`,
-    `  });`,
+    `  }).filter((project) => { const key = norm(project.extends ?? project.root); return !seen.has(key) && seen.add(key); });`,
     `};`,
     `const mapProject = (entry) => {`,
     `  if (typeof entry === "string") return stringProjects(entry);`,

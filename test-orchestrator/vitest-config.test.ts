@@ -109,9 +109,9 @@ test("inline projects get our setup file after their own, and an extends: true p
 test("string and glob project entries become inline projects that extend their config, set their root and carry our setup file", { skip }, async () => {
   // Arrange: a glob that matches one folder with a config and one without, plus a direct config file path.
   const config = await loadWrapper({
-    "vitest.config.mjs": `export default { test: { projects: ["packages/*", "!packages/legacy", "*/*/vitest.config.mjs", "tools/vitest.config.ts"] } };`,
+    "vitest.config.mjs": `export default { test: { projects: ["packages/*", "!packages/legacy", "*/*/vitest.config.mjs", "vendor/*/*/vitest.config.mjs", "tools/vitest.config.ts"] } };`,
     "packages/legacy/vitest.config.mjs": `export default { test: { name: "legacy" } };`,
-    "node_modules/dep/vitest.config.mjs": `export default { test: { name: "dep" } };`,
+    "vendor/node_modules/dep/vitest.config.mjs": `export default { test: { name: "dep" } };`,
     "packages/with-config/vitest.config.mjs": `export default { test: { name: "with-config" } };`,
     "packages/bare/index.ts": "export {};",
     "tools/vitest.config.ts": `export default { test: { name: "tools" } };`,
@@ -122,6 +122,8 @@ test("string and glob project entries become inline projects that extend their c
   const norm = (path: unknown) => String(path).replaceAll("\\", "/");
   const projects = config.test.projects ?? [];
   // "!packages/legacy" and node_modules are excluded, so legacy and dep never appear (the */*/ pattern would find their configs).
+  // Overlapping entries ("packages/*" and "*/*/vitest.config.mjs" both reach with-config) give each project once: bare, with-config, tools.
+  assert.equal(projects.length, 3);
   assert.ok(projects.every((project) => !/legacy|node_modules/.test(String(project.root))));
   const [bare, withConfig] = projects;
   const tools = projects.at(-1)!;
