@@ -18,7 +18,7 @@
     "typecheck": "tsc --noEmit",
     "testorch": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test-orchestrator/cli.ts",
     "testorch:mcp": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test-orchestrator/mcp.ts",
-    "test:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test test-orchestrator/vitest.live.ts test-orchestrator/playwright.live.ts",
+    "test:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test test-orchestrator/vitest.live.ts test-orchestrator/jest.live.ts test-orchestrator/playwright.live.ts",
     "harness:push": "node scripts/harness-sync.mjs push",
     "harness:pull": "node scripts/harness-sync.mjs pull"
   },

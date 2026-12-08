@@ -1,0 +1,10 @@
+{
+  "name": "jest-fixture-app",
+  "private": true,
+  "scripts": {
+    "record": "jest cart.spec.js --json --testLocationInResults --outputFile=../jest-report.json"
+  },
+  "devDependencies": {
+    "jest": "30.5.2"
+  }
+}

@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { defaultControls } from "./controls.ts";
+import { jestRoot as root } from "./fixtures/jest-replay.ts";
+import { jestAdapter } from "./jest.ts";
+import { parseCoverageDump } from "./vitest.ts";
+
+// Live check of the Jest spawn. Run with `npm run test:live`; never part of `npm test` or CI.
+const skip = existsSync(join(root, "node_modules", "jest")) ? false : "fixture app has no node_modules/jest; run `npm install` in test-orchestrator/fixtures/jest-app";
+const env = { ...process.env };
+const names = (coverage: { id: string; functions: string[] }[]) => Object.fromEntries(coverage.map((c) => [c.id, [...c.functions].sort()]));
+
+test("real Jest with coverage gives the recording's failing names and function sets", { skip }, async () => {
+  // Arrange: the recorded run is the expected answer.
+  const recorded = parseCoverageDump(readFileSync(join(import.meta.dirname, "fixtures", "jest-coverage.json"), "utf8"));
+
+  // Act: a full run of the cart spec with coverage.
+  const live = await jestAdapter().run({ root, tests: ["cart.spec.js"], env, controls: defaultControls, coverage: true });
+
+  // Assert: the planted failure and the same function sets, so a broken wrapper or setup file cannot pass.
+  assert.deepEqual(live.results.filter((r) => r.status === "failed").map((r) => r.name), ["cart a one item cart totals that item"]);
+  assert.ok(recorded.length > 0);
+  assert.deepEqual(names(live.coverage ?? []), names(recorded));
+});
+
+test("controls.spec.js passes on two real runs: clock, seed, random, zone and locale are pinned", { skip }, async () => {
+  // Act
+  const runs = [await jestAdapter().run({ root, tests: ["controls.spec.js"], env, controls: defaultControls }), await jestAdapter().run({ root, tests: ["controls.spec.js"], env, controls: defaultControls })];
+
+  // Assert: all four tests pass both times.
+  for (const run of runs) assert.deepEqual(run.results.map((r) => r.status), ["passed", "passed", "passed", "passed"]);
+});
+
+test("the real Jest lists the fixture app's spec files", { skip }, async () => {
+  // Act
+  const specs = await jestAdapter().listSpecs!(root, env);
+
+  // Assert: the spec files on disk, relative to the root.
+  assert.deepEqual([...specs].sort(), ["cart.spec.js", "controls.spec.js"]);
+});

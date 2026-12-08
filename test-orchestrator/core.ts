@@ -35,6 +35,7 @@ import type {
   TestResult,
 } from "./types.ts";
 import { vitestAdapter } from "./vitest.ts";
+import { jestAdapter } from "./jest.ts";
 
 const SCOPES: string[] = ["auto", "unit", "e2e", "all"];
 
@@ -96,8 +97,8 @@ async function changesFromDiff(root: string, diffText: string): Promise<FileChan
   });
 }
 
-// Vitest and Playwright; each one detects its own config, so a repo with only one of them runs only that one.
-export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), playwrightAdapter()];
+// Vitest, Jest and Playwright; each one detects its own config, so a repo with only one of them runs only that one.
+export const defaultAdapters = (): RunnerAdapter[] => [vitestAdapter(), jestAdapter(), playwrightAdapter()];
 
 type TextlessFlake = { status: "ok"; passed: number; runs: number; shuffled: number } | { status: "unknown"; reason: string };
 
