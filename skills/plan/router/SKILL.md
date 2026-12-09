@@ -46,6 +46,7 @@ the user which skill or playbook you will follow. Then follow it yourself, one s
 - review-pr: `peer-review`
 - review-own: `peer-review` → `code-handoff`
 - security: `security-plan`
+- setup: `setup-orchestrator`
 - ship: `submit-github-pr` → `jira-close-story`
 - prototype: `prototype`
 - design-parity: `visual-parity-check`
@@ -77,6 +78,7 @@ Each kit skill appears once, so every one is reachable from here.
 | `review-patterns` | Mining past PR reviews into reusable review principles. |
 | `run-the-app` | Opening the running web app to confirm a change works. |
 | `security-plan` | Planning or auditing security posture. |
+| `setup-orchestrator` | Getting a new repo ready: kit links, MCP entry, model profiles, starter pipeline. |
 | `stacked-prs` | Sizing and ordering PRs so each is one idea. |
 | `story-impl` | Implementing a story inside the loop's Implement step. |
 | `story-plan` | Planning a story inside the loop's Plan step. |
