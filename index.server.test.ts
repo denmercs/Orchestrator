@@ -328,6 +328,7 @@ test("the poll timer runs the factory tick on the harness repo once Paseo is kno
       ref: (id: string) => ({
         refresh: async () => (id === "b1" && factoryCreated.length > 0 ? { agent: { id, status: "running" } } : null),
       }),
+      list: noSessions, // the merged-PR poll lists agents when `gh` reports a fresh merge; without it that tick throws after the test ends
       create: async () => {
         factoryCreated.push("create");
         return { id: "b1" };
