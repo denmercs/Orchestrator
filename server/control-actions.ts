@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { controlActInput, type ActResult, type ActionName, type StoryState } from "../shared/control-room";
 import { boardKey } from "../shared/gates";
+import { roundLimitBlock } from "../shared/story-method";
 import { createGateActions, type GatePort } from "./gate-actions";
 import { createResumeActions } from "./resume-actions";
 
@@ -21,9 +22,12 @@ export type ControlContext = {
   now?: () => Date;
   // Whether the loop's hold window is on right now; Resume now confirms before overriding it.
   holdWindow?: boolean;
+  // Which kinds of confirm the person turned off; absent, none is.
+  autoConfirm?: { cap: boolean; round: boolean; parallel: boolean };
+  setAutoConfirm?: (kind: "cap" | "round", on: boolean) => Promise<void>;
 };
 
-type StoryInput = { repo: string; initiative: string; storyId: string; confirmed?: boolean };
+type StoryInput = { repo: string; initiative: string; storyId: string; confirmed?: boolean; capUsd?: number; custom?: boolean };
 type Handler = (input: StoryInput, ctx: ControlContext) => Promise<ActResult>;
 
 const done = (error: string | null, state: StoryState | null, agentId: string | null = null): ActResult => ({
@@ -70,9 +74,57 @@ const resumePaused: Handler = async (input, ctx) => {
   return done(result.error ?? (result.ok ? null : "refused"), state, result.agentId);
 };
 
+// Raise cap: the cap goes to `capUsd` (default: the current cap plus the base cap) after a confirm, then wakes per the
+// continue rules. Needs Paseo only when an agent has to be woken.
+const raiseCap: Handler = async (input, ctx) => {
+  const ref = { board: boardKey(input), storyId: input.storyId };
+  const story = await ctx.port.story(ref);
+  const costCap = story?.status === "blocked" && (story.blockKind === "cost-cap" || story.blockKind === "cost-cap-left");
+  const info = costCap ? await ctx.port.capInfo(ref) : null;
+  if (!story || !info) return done(`${input.storyId} is not blocked on a cost cap.`, await stateOf(input, ctx));
+  if (await ctx.port.adopted?.(ref)) return done(`${input.storyId} belongs to a factory slice; ask the manager.`, await stateOf(input, ctx));
+  const toUsd = input.capUsd ?? info.capUsd + info.baseUsd;
+  const wakes = story.agent !== null && (await ctx.port.stepRunning(ref));
+  if (wakes && !(await ctx.connected())) return done(NOT_CONNECTED, await stateOf(input, ctx));
+  // A custom cap is typed in the confirm, so auto-confirm never skips it.
+  if (input.confirmed !== true && (input.custom === true || !ctx.autoConfirm?.cap)) {
+    const confirm = { kind: "cap", story: { storyId: input.storyId, title: story.title || input.storyId }, fromUsd: info.capUsd, toUsd } as const;
+    return { ...done("confirm", await stateOf(input, ctx)), confirm };
+  }
+  const result = await createGateActions(ctx.port).continueCapped(ref, story, toUsd);
+  return done(result.error ?? (result.ok ? null : "refused"), await stateOf(input, ctx), result.agentId);
+};
+
+// Grant one more round: only a story blocked at the review round limit, and it starts an agent, so it needs Paseo.
+// The confirm shows the findings and the round numbers, never money.
+const grantRound: Handler = async (input, ctx) => {
+  const ref = { board: boardKey(input), storyId: input.storyId };
+  const story = await ctx.port.story(ref);
+  const atLimit = story?.status === "blocked" && story.blockKind === "step" && roundLimitBlock(story.blockedReason ?? "") !== null;
+  const info = atLimit ? await ctx.port.roundInfo(ref) : null;
+  if (!story || !info) return done(`${input.storyId} is not at the review round limit.`, await stateOf(input, ctx));
+  if (await ctx.port.adopted?.(ref)) return done(`${input.storyId} belongs to a factory slice; ask the manager.`, await stateOf(input, ctx));
+  if (!(await ctx.connected())) return done(NOT_CONNECTED, await stateOf(input, ctx));
+  if (input.confirmed !== true && !ctx.autoConfirm?.round) {
+    const confirm = { kind: "round", story: { storyId: input.storyId, title: story.title || input.storyId }, ...info } as const;
+    return { ...done("confirm", await stateOf(input, ctx)), confirm };
+  }
+  const result = await ctx.port.grantRound(ref);
+  return done(result.error, await stateOf(input, ctx));
+};
+
+// Set auto-confirm: a setting for the whole board, so it names no story.
+async function setAutoConfirm(input: { kind: "cap" | "round"; on: boolean }, ctx: ControlContext): Promise<ActResult> {
+  if (!ctx.setAutoConfirm) return done("Auto-confirm can't be saved here.", null);
+  await ctx.setAutoConfirm(input.kind, input.on);
+  return done(null, null);
+}
+
 export const HANDLERS: Record<ActionName, Handler> = {
+  "grant-round": grantRound,
   "resume-stuck": resumeStuck,
   "resume-paused": resumePaused,
+  "raise-cap": raiseCap,
   approve: gateHandler("approve", true),
   nudge: gateHandler("nudge", true),
   restart: gateHandler("restart", true),
@@ -106,7 +158,7 @@ export async function dispatch(input: unknown, ctx: ControlContext): Promise<Act
     result = done(`Bad input: ${parsed.error.issues.map((i) => i.message).join("; ")}`, null);
   } else {
     try {
-      result = await HANDLERS[parsed.data.action](parsed.data, ctx);
+      result = parsed.data.action === "set-auto-confirm" ? await setAutoConfirm(parsed.data, ctx) : await HANDLERS[parsed.data.action](parsed.data, ctx);
     } catch (cause) {
       result = done(cause instanceof Error ? cause.message : String(cause), null);
     }

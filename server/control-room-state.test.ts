@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { loadControlRoomState, savePort } from "./control-room-state";
+import { loadControlRoomState, saveAutoConfirm, savePort } from "./control-room-state";
 
 function tempFile() {
   const dir = mkdtempSync(join(tmpdir(), "control-room-state-"));
@@ -31,6 +31,29 @@ test("savePort keeps the token and stores the new port", () => {
     const first = loadControlRoomState(file);
     savePort(file, 51000);
     assert.deepEqual(loadControlRoomState(file), { ...first, port: 51000 });
+  } finally {
+    done();
+  }
+});
+
+test("saveAutoConfirm flips one kind, keeps token, port and the other flags, and stays allow-listed", () => {
+  const { file, done } = tempFile();
+  try {
+    // Arrange: a state with a moved port and a stray key an earlier version might have left behind
+    const first = loadControlRoomState(file);
+    savePort(file, 50500);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), secret: "x" }), "utf8");
+    // Act
+    saveAutoConfirm(file, "cap", true);
+    saveAutoConfirm(file, "round", true);
+    saveAutoConfirm(file, "cap", false);
+    // Assert: only round is on, token and port survive, and no unknown key was written
+    const loaded = loadControlRoomState(file);
+    assert.equal(loaded.autoConfirm.cap, false);
+    assert.equal(loaded.autoConfirm.round, true);
+    assert.equal(loaded.token, first.token);
+    assert.equal(loaded.port, 50500);
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, "utf8"))).sort(), ["autoConfirm", "parallel", "port", "token", "version"]);
   } finally {
     done();
   }

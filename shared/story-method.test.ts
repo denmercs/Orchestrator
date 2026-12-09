@@ -15,6 +15,8 @@ import {
   readFindings,
   readMarker,
   readSection,
+  reviewLimit,
+  roundLimitBlock,
   stepPrompt,
   writeMarker,
   type Cycle,
@@ -765,4 +767,41 @@ test("review adds one blocking line with the feature map reasons on fail; pass a
   assert.equal(stepPrompt("review", story, { round: 1, featureCheck: { status: "pass", reasons: [] } }), base);
   // Implement never shows the review line
   assert.doesNotMatch(stepPrompt("implement", story, { round: 1, featureCheck: { status: "fail", reasons: ["r"] } }), /`blocking:`[^\n]*feature map/);
+});
+
+test("roundLimitBlock reads the blocking count and rounds back out of afterReview's own reason", () => {
+  // Arrange: the real reasons afterReview writes, singular and plural, so the parser cannot drift from the wording.
+  const one = afterReview(findings("- [ ] blocking: a — b — c"), "review-done", 3, 3);
+  const two = afterReview(findings("- [ ] blocking: a — b — c\n- [ ] blocking: d — e — f"), "review-done", 4, 4);
+  const legacy = afterReview(findings(""), "review-failed", 3, 3);
+
+  // Assert
+  assert.equal(one.kind, "blocked");
+  assert.deepEqual(roundLimitBlock(one.kind === "blocked" ? one.reason : ""), { blocking: 1, rounds: 3 });
+  assert.deepEqual(roundLimitBlock(two.kind === "blocked" ? two.reason : ""), { blocking: 2, rounds: 4 });
+  // Other block reasons are not round-limit blocks.
+  assert.equal(roundLimitBlock(legacy.kind === "blocked" ? legacy.reason : ""), null);
+  assert.equal(roundLimitBlock("Implement is blocked; open its session."), null);
+});
+
+test("roundLimitBlock round-trips afterReview's reason for any blocking count and round", () => {
+  for (let blocking = 1; blocking <= 50; blocking++) {
+    // Arrange: `blocking` open blocking findings at the limit.
+    const state = findings(Array.from({ length: blocking }, (_, i) => `- [ ] blocking: a${i} — b — c`).join("\n"));
+    for (let rounds = 1; rounds <= 50; rounds++) {
+      // Act
+      const result = afterReview(state, "review-done", rounds, rounds);
+      // Assert
+      assert.equal(result.kind, "blocked");
+      assert.deepEqual(roundLimitBlock(result.kind === "blocked" ? result.reason : ""), { blocking, rounds });
+    }
+  }
+});
+
+test("reviewLimit adds the granted extra rounds to the base, ignoring junk", () => {
+  assert.equal(reviewLimit(3, 0), 3);
+  assert.equal(reviewLimit(3, 2), 5);
+  assert.equal(reviewLimit(3, undefined), 3);
+  assert.equal(reviewLimit(3, -1), 3);
+  assert.equal(reviewLimit(3, Number.NaN), 3);
 });

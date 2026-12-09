@@ -35,6 +35,8 @@ function fakePort(
   const reopened: string[] = [];
   const fresh: string[] = [];
   const retried: string[] = [];
+  const raised: number[] = [];
+  const retryOptions: unknown[] = [];
   const port: GatePort = {
     story: async ({ storyId }) => stories[storyId] ?? null,
     session: async (agentId) => (live.includes(agentId) ? "open" : ended.includes(agentId) ? "ended" : null),
@@ -51,9 +53,10 @@ function fakePort(
       calls.push("reopen");
       reopened.push(storyId);
     },
-    retryStep: async ({ storyId }) => {
+    retryStep: async ({ storyId }, options) => {
       calls.push("retryStep");
       retried.push(storyId);
+      retryOptions.push(options);
       return retryResult;
     },
     resumeStuck: async () => ({ error: null, signal: null }),
@@ -62,16 +65,21 @@ function fakePort(
       calls.push("closedPr");
       return closed;
     },
-    raiseCap: async () => {
+    raiseCapTo: async (_ref, usd) => {
       calls.push("raiseCap");
+      raised.push(usd);
+      return { error: null };
     },
+    capInfo: async () => ({ capUsd: 10, baseUsd: 5 }),
+    roundInfo: async () => ({ round: 3, limit: 3, findings: [] }),
+    grantRound: async () => ({ error: null }),
     leaveStopped: async () => {
       calls.push("leaveStopped");
     },
     stepRunning: async () => running,
     adopted: async ({ storyId }) => adopted.includes(storyId),
   };
-  return { port, sent, reopened, fresh, retried, calls };
+  return { port, sent, reopened, fresh, retried, calls, raised, retryOptions };
 }
 
 test("approve: an awaiting-approval story with a live agent is sent the approve message", async () => {
@@ -388,8 +396,21 @@ function realPort(agents: Record<string, { status: string; archivedAt?: string }
       looked.push(ref);
       return 45;
     },
-    raiseCap: async (ref: { repo: string; initiative: string; storyId: string }) => {
+    raiseCapTo: async (ref: { repo: string; initiative: string; storyId: string }) => {
       looked.push(ref);
+      return { error: null };
+    },
+    capInfo: async (ref: { repo: string; initiative: string; storyId: string }) => {
+      looked.push(ref);
+      return { capUsd: 10, baseUsd: 5 };
+    },
+    roundInfo: async (ref: { repo: string; initiative: string; storyId: string }) => {
+      looked.push(ref);
+      return { round: 3, limit: 3, findings: [] };
+    },
+    grantRound: async (_host: unknown, ref: { repo: string; initiative: string; storyId: string }) => {
+      looked.push(ref);
+      return { error: null };
     },
     leaveStopped: async (ref: { repo: string; initiative: string; storyId: string }) => {
       looked.push(ref);
@@ -511,6 +532,45 @@ test("continue: a step marker that is already done only raises the cap", async (
   const result = await createGateActions(port).act({ board: BOARD, storyId: "S12", action: "continue" });
   assert.deepEqual(result, { ok: true, error: null, agentId: null });
   assert.deepEqual(calls.filter((call) => call !== "stepRunning"), ["raiseCap"]);
+});
+
+test("continue: raises the cap by the base cap, read through capInfo", async () => {
+  const { port, raised } = fakePort(capStory(), ["a1"]);
+  await createGateActions(port).act({ board: BOARD, storyId: "S12", action: "continue" });
+  assert.deepEqual(raised, [15]);
+});
+
+const S12 = { board: BOARD, storyId: "S12" };
+
+test("continueCapped: an open session gets the chosen cap written, then the continue message", async () => {
+  const { port, raised, sent } = fakePort(capStory(), ["a1"]);
+  const result = await createGateActions(port).continueCapped(S12, capStory().S12, 22);
+  assert.deepEqual(result, { ok: true, error: null, agentId: "a1" });
+  assert.deepEqual(raised, [22]);
+  assert.deepEqual(sent, [["a1", CONTINUE_MESSAGE]]);
+});
+
+test("continueCapped: an ended session starts the step again with the chosen cap, and the cap is not raised separately", async () => {
+  const { port, raised, retryOptions } = fakePort(capStory(), [], undefined, ["a1"]);
+  const result = await createGateActions(port).continueCapped(S12, capStory().S12, 22);
+  assert.deepEqual(result, { ok: true, error: null, agentId: "r1" });
+  assert.deepEqual(raised, []);
+  assert.deepEqual(retryOptions, [{ capUsd: 22 }]);
+});
+
+test("continueCapped: a step marker that is already done only writes the cap", async () => {
+  const { port, raised, sent, retried } = fakePort(capStory(), ["a1"], undefined, [], undefined, null, false);
+  const result = await createGateActions(port).continueCapped(S12, capStory().S12, 22);
+  assert.deepEqual(result, { ok: true, error: null, agentId: null });
+  assert.deepEqual([raised, sent, retried], [[22], [], []]);
+});
+
+test("continueCapped: a cap the port refuses comes back as the error, and nobody is messaged", async () => {
+  const { port, sent } = fakePort(capStory(), ["a1"]);
+  const refusing = { ...port, raiseCapTo: async () => ({ error: "S12's cap must be above its spend of 12.00." }) };
+  const result = await createGateActions(refusing).continueCapped(S12, capStory().S12, 11);
+  assert.deepEqual(result, { ok: false, error: "S12's cap must be above its spend of 12.00.", agentId: null });
+  assert.deepEqual(sent, []);
 });
 
 test("leave: leaves a cost-cap block stopped and wakes nothing", async () => {

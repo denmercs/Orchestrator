@@ -4,7 +4,7 @@ import { z } from "zod";
 // The Control Room contract: the shapes the page, the Paseo badge and the action registry share. No Node imports.
 
 // The control actions (see CONTEXT.md, "Control action"). Each takes a story reference.
-export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused"] as const;
+export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "raise-cap", "grant-round"] as const;
 export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
 export type ConfirmKind = "cap" | "round" | "parallel" | "merge" | "conflict" | "update" | "release" | "hold";
@@ -13,7 +13,8 @@ export type StoryRef = { repo: string; initiative: string; storyId: string };
 export type StepName = "plan" | "implement" | "review" | "pr" | "merge";
 
 export type ButtonView = {
-  action: ActionName | "open-pr" | "open-story" | "view-log" | "pause-story";
+  // read-findings and leave-blocked are client-side: the page toggles or dismisses without posting.
+  action: ActionName | "open-pr" | "open-story" | "view-log" | "pause-story" | "read-findings" | "leave-blocked";
   label: string;
   primary: boolean;
   confirm: ConfirmKind | null;
@@ -50,6 +51,8 @@ export type CardView = {
   sentence: string;
   // Only for kind "cap"; no other card shows money.
   cap: CapInfo | null;
+  // Only for kind "round-limit": the open blocking findings, for the inline Read findings.
+  round: { findings: string[] } | null;
   // Exactly one primary.
   buttons: ButtonView[];
   ownedByFactory: boolean;
@@ -118,20 +121,32 @@ export type ActResult = {
   agentId: string | null;
   undo: { token: string; expiresAt: string } | null;
   // With `error: "confirm"`: what the person must confirm before the action runs; otherwise null.
-  confirm: { kind: "hold"; message: string } | null;
+  confirm: ConfirmView | null;
 };
+
+// What a confirm asks the person: the hold override, a cap raise (dollars), or one more review round.
+export type ConfirmStory = { storyId: string; title: string };
+export type ConfirmView =
+  | { kind: "hold"; message: string }
+  | { kind: "cap"; story: ConfirmStory; fromUsd: number; toUsd: number }
+  | { kind: "round"; story: ConfirmStory; findings: string[]; round: number; limit: number };
 
 const storyRef = { repo: z.string(), initiative: z.string(), storyId: z.string() };
 // `confirmed` answers a confirm: the same action posted again with it set goes ahead.
-const actFields = { ...storyRef, confirmed: z.boolean().optional() };
+// `capUsd` and `custom` belong to raise-cap: the chosen cap, and whether the person is typing their own.
+const actFields = { ...storyRef, confirmed: z.boolean().optional(), capUsd: z.number().optional(), custom: z.boolean().optional() };
 
-export const controlActInput = z.discriminatedUnion(
-  "action",
-  CONTROL_ACTIONS.map((action) => z.object({ action: z.literal(action), ...actFields })) as unknown as [
-    z.ZodObject<{ action: z.ZodLiteral<ActionName> } & typeof actFields>,
-    ...z.ZodObject<{ action: z.ZodLiteral<ActionName> } & typeof actFields>[],
-  ],
-);
+const storyActions = CONTROL_ACTIONS.map((action) => z.object({ action: z.literal(action), ...actFields })) as unknown as [
+  z.ZodObject<{ action: z.ZodLiteral<ActionName> } & typeof actFields>,
+  ...z.ZodObject<{ action: z.ZodLiteral<ActionName> } & typeof actFields>[],
+];
+
+// `set-auto-confirm` is a setting, not a story action: it takes no story reference.
+const setAutoConfirmInput = z.object({ action: z.literal("set-auto-confirm"), kind: z.enum(["cap", "round"]), on: z.boolean() });
+
+export const controlActInput = z.discriminatedUnion("action", [...storyActions, setAutoConfirmInput]);
+
+const confirmStory = z.object({ storyId: z.string(), title: z.string() });
 
 const actResult = z.object({
   ok: z.boolean(),
@@ -139,7 +154,13 @@ const actResult = z.object({
   state: z.object({ storyId: z.string(), status: z.string(), blockKind: z.string() }).nullable(),
   agentId: z.string().nullable(),
   undo: z.object({ token: z.string(), expiresAt: z.string() }).nullable(),
-  confirm: z.object({ kind: z.literal("hold"), message: z.string() }).nullable(),
+  confirm: z
+    .union([
+      z.object({ kind: z.literal("hold"), message: z.string() }),
+      z.object({ kind: z.literal("cap"), story: confirmStory, fromUsd: z.number(), toUsd: z.number() }),
+      z.object({ kind: z.literal("round"), story: confirmStory, findings: z.array(z.string()), round: z.number(), limit: z.number() }),
+    ])
+    .nullable(),
 });
 
 // One control action on a story, from Paseo or the Control Room page: the same dispatcher answers both.

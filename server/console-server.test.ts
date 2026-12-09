@@ -10,6 +10,8 @@ import { startConsoleServer } from "./console-server";
 import { MAX_BODY_BYTES } from "./console-security";
 import { loadControlRoomState } from "./control-room-state";
 import { dispatch } from "./control-actions";
+import { withBoardSettings, withControlRoomSettings } from "./control-room-wiring";
+import { writeFrontmatter } from "./harness-layout";
 import type { GatePort } from "./gate-actions";
 
 const temp: string[] = [];
@@ -330,4 +332,55 @@ test("resume-paused through POST api/act answers the hold-window confirm, then r
   assert.deepEqual(JSON.parse(asked.body).confirm, { kind: "hold", message: "This overrides the hold window for this story only." });
   assert.equal(JSON.parse(confirmed.body).ok, true);
   assert.deepEqual(calls, ["clearPause"]);
+});
+
+test("raise-cap through POST api/act asks to confirm, the confirmed repost writes the cap, and auto-confirm comes from the state file", async () => {
+  // Arrange: a cost-capped story on disk behind a fake port, wired through the same settings helper the plugin uses.
+  const capped = join(dir, "V2.md");
+  writeFileSync(capped, "---\nstatus: blocked\ncost_cap_usd: 5\n---\n");
+  const port = {
+    story: async () => ({ status: "blocked", blockKind: "cost-cap", agent: null, title: "Capped" }),
+    capInfo: async () => ({ capUsd: 5, baseUsd: 5 }),
+    adopted: async () => false,
+    stepRunning: async () => false,
+    raiseCapTo: async (_ref: unknown, usd: number) => (writeFrontmatter(capped, { cost_cap_usd: usd }), { error: null }),
+  } as unknown as GatePort;
+  const base = { port, connected: async () => true, activityFile: join(dir, "activity.jsonl") };
+  const server = await startConsoleServer({
+    port: 0,
+    stateFile,
+    webDir,
+    board: async () => withBoardSettings(board, stateFile),
+    act: (input) => dispatch(input, withControlRoomSettings(base, stateFile)),
+  });
+  stoppers.push(() => server.stop());
+  const token = tokenOf();
+  const post = (name: string, body: object) =>
+    send(server, `/${token}/api/act/${name}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: `http://127.0.0.1:${server.port}` },
+      body: JSON.stringify(body),
+    });
+  const served = async () => JSON.parse((await send(server, `/${token}/api/board`)).body) as BoardView;
+  const ref = { repo: dir, initiative: "i", storyId: "V2" };
+  // Act
+  const asked = JSON.parse((await post("raise-cap", ref)).body);
+  const capAfterAsk = readFileSync(capped, "utf8");
+  const boardBefore = await served();
+  const turnedOn = JSON.parse((await post("set-auto-confirm", { kind: "cap", on: true })).body);
+  const boardAfter = await served();
+  const confirmed = JSON.parse((await post("raise-cap", { ...ref, confirmed: true })).body);
+  // Assert
+  assert.equal(asked.error, "confirm");
+  assert.deepEqual(asked.confirm, { kind: "cap", story: { storyId: "V2", title: "Capped" }, fromUsd: 5, toUsd: 10 });
+  assert.match(capAfterAsk, /cost_cap_usd: 5\b/);
+  assert.deepEqual(boardBefore.autoConfirm, { cap: false, round: false, parallel: false });
+  assert.equal(turnedOn.ok, true);
+  assert.equal(loadControlRoomState(stateFile).autoConfirm.cap, true);
+  assert.deepEqual(boardAfter.autoConfirm, { cap: true, round: false, parallel: false });
+  assert.equal(confirmed.ok, true);
+  assert.match(readFileSync(capped, "utf8"), /cost_cap_usd: 10\b/);
+  // With the switch on, a plain repost needs no confirm.
+  assert.equal(JSON.parse((await post("raise-cap", { ...ref, capUsd: 15 })).body).ok, true);
+  assert.match(readFileSync(capped, "utf8"), /cost_cap_usd: 15\b/);
 });
