@@ -157,7 +157,7 @@ const profilesOf = (host: LoopHost): RunnerProfiles => ({ config: { get: () => h
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
-function readRegistry(file: string): string[] {
+export function readRegistry(file: string): string[] {
   try {
     const parsed: unknown = JSON.parse(readText(file) || "[]");
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];

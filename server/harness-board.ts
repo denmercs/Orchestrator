@@ -24,7 +24,7 @@ export type HarnessSettings = { repo: string; epic: string };
 
 const repoUrls = new Map<string, Promise<string>>();
 
-function githubUrl(repo: string) {
+export function githubUrl(repo: string) {
   let url = repoUrls.get(repo);
   if (!url) {
     url = new Promise((done) => {

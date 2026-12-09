@@ -14,23 +14,24 @@ import {
   moveIssueToColumn,
   readIssueStatuses,
 } from "./server/jira";
-import { deleteInitiative, loadHarnessBoards } from "./server/harness-board";
+import { deleteInitiative, githubUrl, loadHarnessBoards } from "./server/harness-board";
 import { loadRunnerConfig, loadStepConfig } from "./server/agent-runner";
 import { startPhaseArchitect } from "./server/harness-architect";
 import { openPhasePlan, refreshPhasePlan } from "./server/phase-plan";
 import { stopPlanServer } from "./server/plan-server";
-import { createHarnessEpic, listHarness } from "./server/harness-layout";
+import { createHarnessEpic, initiativesDir, listHarness } from "./server/harness-layout";
 import { advancePipeline, closeMergedStories, startStory, watchPipelinePrs } from "./server/pipeline-advance";
 import { createLoopAdvance } from "./server/loop-advance";
 import { pollTick } from "./server/poll-tick";
 import { factorySeatTurnEnded } from "./server/factory-slice-stuck";
-import { createInitiativeLoop, type ReadCost } from "./server/initiative-loop";
+import { createInitiativeLoop, initiativeLoopsFile, readRegistry, type ReadCost } from "./server/initiative-loop";
 import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLoopHost } from "./server/loop-host-paseo";
 import { startLocalTicket, startTicket } from "./server/ticket-start";
 import { promoteSessionToStory } from "./shared/promote";
 import { readBranchInitials } from "./server/git-identity";
 import { getBranchInitials } from "./shared/naming";
 import { createContextWatch, paseoPort } from "./server/context-watch";
+import { createControlRoomConnection } from "./server/control-room-connection";
 import { createGateActions, loopGatePort } from "./server/gate-actions";
 import { createVoiceResume } from "./server/voice-resume";
 import { createLoopTrees } from "./server/loop-trees";
@@ -39,6 +40,12 @@ import { createSpeakReplies, speakRoute } from "./server/speak-replies";
 import { copyLoopTree, exportLoopTree, getLoopTree, importLoopTree, resetLoopTree, saveLoopTree } from "./shared/loop-tree";
 import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
 import { gateAct } from "./shared/gates";
+import { controlAct, controlBadge } from "./shared/control-room";
+import { startConsoleServer, type ConsoleServer } from "./server/console-server";
+import { boardSignature, buildBoard } from "./server/control-room-board";
+import { controlRoomFile as defaultControlRoomFile, PREFERRED_PORT } from "./server/control-room-state";
+import { pluginWebDir } from "./server/plugin-dir";
+import { dispatch } from "./server/control-actions";
 import { profilesFromConfigGet } from "./shared/agent-profiles";
 import { applyVoiceSession, VOICE_SESSION_ENV, voiceProfileFor } from "./shared/voice-session";
 import { readTelemetry, summariseTelemetry } from "./server/context-telemetry";
@@ -90,7 +97,7 @@ import { isDead, runFactoryTick, type TickPaseo } from "./server/factory-tick";
 import { factoryStatus } from "./server/factory-status";
 import { commitStory } from "./server/story-git";
 import { MARK } from "./server/story-steps";
-import { namedStories } from "./server/factory-layout";
+import { namedStories, storyKey } from "./server/factory-layout";
 import { createSultiStrip } from "./server/sulti-strip";
 import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
 import { claudeCli, CLI_ENV, runClaudeWith, type Ask } from "./server/claude-cli";
@@ -195,6 +202,13 @@ export default function contribute(
     loopTreesFile?: string;
     // The initiative loop's registry of started repos (tests use a temp file, never ~/.orchestrator).
     initiativeLoopsFile?: string;
+    // Where the Control Room keeps its token and port (tests use a temp file, never ~/.orchestrator).
+    controlRoomFile?: string;
+    // Where the Control Room appends one line per action (tests use a temp file, never ~/.orchestrator).
+    controlActivityFile?: string;
+    // The Control Room's port (tests pass 0 so the OS picks one) and the repos its board lists (tests pass a temp repo).
+    controlPort?: number;
+    controlRepos?: () => Promise<string[]>;
     // Harness repo the poll timer's factory tick reads (tests only; production uses the harness setting).
     harness?: { repo: string; epic: string };
     // How often the PR poll runs factory tick and the initiative loop (tests use a short interval).
@@ -255,7 +269,7 @@ export default function contribute(
   server.handle(getBranchInitials, async () => ({ initials: await readInitials() }));
   server.handle(getEpicBoards, async ({ repos }, { paseo }) => {
     // The board polls every few seconds, so this keeps the loop's Paseo handle fresh for its timer.
-    initiativeLoop.rememberHost(paseoLoopHost(paseo));
+    connection.rememberPaseo(paseo);
     return loadHarnessBoards(repos, await readHarness());
   });
   server.handle(deleteEpicInitiative, deleteInitiative);
@@ -346,6 +360,8 @@ export default function contribute(
     },
     deps.initiativeLoopsFile,
   );
+  // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
+  const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });
   // `orbit start` starts the loop here. The Initiatives tab's Start buttons and the loop start file file slices for
   // the factory manager instead (`fileInitiativeRpc`, `fileForManager`).
   const startLoop = (input: RpcInput<typeof startInitiativeLoop>, paseo: PluginHandlerContext["paseo"]) =>
@@ -406,7 +422,6 @@ export default function contribute(
     return { ok: true as const };
   });
   const context = server.registerSettings(contextSettings);
-  let contextPaseo: PluginHandlerContext["paseo"] | null = null;
   let replayPaseo: PluginHandlerContext["paseo"] | null = null;
   const memoryReplay =
     deps.replay ??
@@ -425,9 +440,9 @@ export default function contribute(
     );
   let replaying = false;
   // The ⌘K RPC and the start file both start the replay here, so they make the same checks.
-  const startReplay = async (input: RpcInput<typeof startMemoryReplay>, paseo: NonNullable<typeof contextPaseo>) => {
+  const startReplay = async (input: RpcInput<typeof startMemoryReplay>, paseo: PluginHandlerContext["paseo"]) => {
     replayPaseo = paseo;
-    contextPaseo = paseo;
+    connection.rememberPaseo(paseo);
     if (replaying || memoryReplay.pendingAgents().length > 0) throw new Error("A memory replay is already running.");
     const corpus = readCorpus(input.root, input.controls);
     // The judge runs on the one-shot model (server/ask.ts); without one, every round would come back with no verdict.
@@ -466,24 +481,109 @@ export default function contribute(
     const state = await context.read();
     return state.status === "ready" ? state.values.autoCompact : true;
   };
-  const contextWatch = createContextWatch(paseoPort(() => contextPaseo, readPolicy, readAutoCompact, initiativeLoop));
+  const contextWatch = createContextWatch(paseoPort(() => connection.paseo(), readPolicy, readAutoCompact, initiativeLoop));
   server.handle(contextAct, (input, { paseo }) => {
-    contextPaseo = paseo;
+    connection.rememberPaseo(paseo);
     return contextWatch.act(input);
   });
   server.handle(gateAct, (input, { paseo }) => {
     // Restart goes through the context watch's fresh adapter, which uses this handle.
-    contextPaseo = paseo;
+    connection.rememberPaseo(paseo);
     return createGateActions(loopGatePort(initiativeLoop, paseo, contextWatch)).act(input);
   });
+  server.handle(controlAct, (input, { paseo }) => {
+    connection.rememberPaseo(paseo);
+    return dispatch(input, {
+      port: loopGatePort(initiativeLoop, paseo, contextWatch),
+      connected: connection.connected,
+      activityFile: deps.controlActivityFile,
+    });
+  });
+  // The Control Room: one loopback server, started the first time the badge asks, stopped by the cleanup below.
+  let projectRoots: { at: number; roots: string[] } | null = null;
+  let lastBoard: { signature: string; board: Awaited<ReturnType<typeof buildBoard>> } | null = null;
+  const controlRepos = async () => {
+    if (deps.controlRepos) return deps.controlRepos();
+    const roots = new Set<string>(readRegistry(deps.initiativeLoopsFile ?? initiativeLoopsFile()));
+    const { repo } = await readHarness();
+    if (repo) roots.add(repo);
+    // Paseo's project roots change rarely: ask at most once every 30 s, like the connection probe.
+    if (await connection.connected()) {
+      if (!projectRoots || Date.now() - projectRoots.at > 30_000) {
+        try {
+          const listed = (await connection.paseo()?.projects.list()) as { projects?: { projectRootPath: string }[] } | undefined;
+          projectRoots = { at: Date.now(), roots: (listed?.projects ?? []).map((project) => project.projectRootPath) };
+        } catch {
+          // The registry and the harness repo still list.
+        }
+      }
+      for (const root of projectRoots?.roots ?? []) roots.add(root);
+    }
+    return [...roots].filter((root) => existsSync(initiativesDir(root)));
+  };
+  const controlBoard = async () => {
+    const repos = await controlRepos();
+    const connected = await connection.connected();
+    // Rebuild only when a story, phase or worktree file, the connection or the minute changed.
+    const signature = boardSignature(repos, connected);
+    if (lastBoard?.signature === signature) return lastBoard.board;
+    const { repo } = await readHarness();
+    const named = repo ? await namedStories(repo) : new Set<string>();
+    const repoUrls: Record<string, string> = {};
+    for (const root of repos) repoUrls[root] = await githubUrl(root);
+    const board = buildBoard({
+      repos,
+      connected,
+      repoUrls,
+      rows: await readTelemetry(),
+      baseCap: await readCost.cap(),
+      adopted: (path) => named.has(storyKey(path)),
+    });
+    lastBoard = { signature, board };
+    return board;
+  };
+  let consoleServer: Promise<ConsoleServer> | null = null;
+  const ensureConsoleServer = () => {
+    consoleServer ??= startConsoleServer({
+      port: deps.controlPort ?? PREFERRED_PORT,
+      stateFile: deps.controlRoomFile ?? defaultControlRoomFile(),
+      // Paseo's CJS bundle has __dirname; the ES-module test run starts from the repo folder.
+      webDir: pluginWebDir(typeof __dirname === "string" ? __dirname : process.cwd()),
+      board: controlBoard,
+      act: async (input) => {
+        // The server only starts from a handler that remembered a handle, so this is a guard.
+        const paseo = connection.paseo();
+        if (!paseo) return { ok: false, error: "Not connected — open the Control Room from Paseo", state: null, agentId: null, undo: null };
+        return dispatch(input, {
+          port: loopGatePort(initiativeLoop, paseo, contextWatch),
+          connected: connection.connected,
+          activityFile: deps.controlActivityFile,
+        });
+      },
+    });
+    consoleServer.catch(() => {
+      consoleServer = null;
+    });
+    return consoleServer;
+  };
+  const stopConsoleServer = () => {
+    const starting = consoleServer;
+    consoleServer = null;
+    void starting?.then((started) => started.stop()).catch(() => undefined);
+  };
+  server.handle(controlBadge, async (_input, { paseo }) => {
+    connection.rememberPaseo(paseo);
+    const [started, board] = await Promise.all([ensureConsoleServer(), controlBoard()]);
+    return { url: started.url, needsYou: board.needsYou.length, running: board.running.length, connected: board.connected };
+  });
   server.handle(contextSessionsRpc, ({ agentIds }, { paseo }) => {
-    contextPaseo = paseo;
+    connection.rememberPaseo(paseo);
     return contextWatch.sessions(agentIds);
   });
   server.handle(contextSummaryRpc, ({ since, today }) => summariseTelemetry(since, undefined, today));
   server.handle(planUsageRpc, (_input, { paseo }) => readPlanUsage(paseo));
   server.handle(storyContextRpc, (input, { paseo }) => {
-    contextPaseo = paseo;
+    connection.rememberPaseo(paseo);
     return loadStoryContext(input, {
       live: (agentId) => contextWatch.live(agentId),
       rows: () => readTelemetry(),
@@ -691,7 +791,7 @@ export default function contribute(
     // The Voice helper's own turns are telemetry only: its spend reaches the context card, and nothing
     // else (resume, loop, pipeline) may act on it.
     if (isVoiceHelper(event.agent)) {
-      contextPaseo = paseo;
+      connection.rememberPaseo(paseo);
       void contextWatch.onTurnEnded(event).catch((error) => console.warn("orchestrator: context watch failed", error));
       return;
     }
@@ -699,7 +799,7 @@ export default function contribute(
     // A memory replay's agent is the runner's business only: the telemetry row first, then its result row.
     if (memoryReplay.pendingAgents().includes(event.agent.id)) {
       replayPaseo = paseo;
-      contextPaseo = paseo;
+      connection.rememberPaseo(paseo);
       void contextWatch
         .onTurnEnded(event)
         .catch((error) => console.warn("orchestrator: context watch failed", error))
@@ -757,7 +857,7 @@ export default function contribute(
       .catch((error) => {
         console.warn("orchestrator: initiative loop failed", error);
       });
-    contextPaseo = paseo;
+    connection.rememberPaseo(paseo);
     void contextWatch.onTurnEnded(event).catch((error) => {
       console.warn("orchestrator: context watch failed", error);
     });
@@ -767,7 +867,7 @@ export default function contribute(
   // opens or starts a turn, not only at the next turn end.
   const arm = (paseo: Parameters<typeof loop.rememberPaseo>[0]) => {
     loop.rememberPaseo(paseo);
-    initiativeLoop.rememberHost(paseoLoopHost(paseo));
+    connection.rememberPaseo(paseo);
     pipelinePaseo = paseo;
   };
   const offSessionOpen = server.before("agent.session_open", (_input, { paseo }) => {
@@ -852,7 +952,7 @@ export default function contribute(
     send: (agentId, text) => paseo.agents.ref(agentId).send(text),
     host: paseoLoopHost(paseo),
   });
-  const paseoNow = () => contextPaseo ?? pipelinePaseo;
+  const paseoNow = () => connection.paseo() ?? pipelinePaseo;
   const replayStartTimer = setInterval(() => {
     void tickReplayStart(replayStart.file, () => paseoNow() !== null, (input) => startReplay(input, paseoNow()!)).catch(
       (error) => console.warn("orchestrator: replay start file failed", error),
@@ -1019,6 +1119,7 @@ export default function contribute(
     offVoiceSettings();
     micOffGate.stop();
     stopPlanServer();
+    stopConsoleServer();
     offBeforeCreate();
     offWorkspaceCreated();
     offTurnEnded();

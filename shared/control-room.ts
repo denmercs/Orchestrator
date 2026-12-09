@@ -1,0 +1,163 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+
+// The Control Room contract: the shapes the page, the Paseo badge and the action registry share. No Node imports.
+
+// The control actions (see CONTEXT.md, "Control action"). Each takes a story reference.
+export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave"] as const;
+export type ActionName = (typeof CONTROL_ACTIONS)[number];
+
+export type ConfirmKind = "cap" | "round" | "parallel" | "merge" | "conflict" | "update" | "release";
+
+export type StoryRef = { repo: string; initiative: string; storyId: string };
+export type StepName = "plan" | "implement" | "review" | "pr" | "merge";
+
+export type ButtonView = {
+  action: ActionName | "open-pr" | "open-story" | "view-log";
+  label: string;
+  primary: boolean;
+  confirm: ConfirmKind | null;
+  // Why the button is disabled, e.g. "Not connected"; null when it works.
+  disabled: string | null;
+  // What the button posts: the story ref and fixed params.
+  input: Record<string, unknown>;
+};
+
+export type CardKind =
+  | "stuck"
+  | "cap"
+  | "round-limit"
+  | "usage-pause"
+  | "step-blocked"
+  | "ci-gave-up"
+  | "pr-conflict"
+  | "ready-to-merge"
+  | "plan"
+  | "new-story"
+  | "paused"
+  | "not-live";
+
+export type CapInfo = { spentUsd: number; capUsd: number; nextCapUsd: number };
+
+export type CardView = {
+  key: string;
+  kind: CardKind;
+  kindLabel: string;
+  // null for the not-live card.
+  story: (StoryRef & { title: string; phase: string }) | null;
+  // blocked_at, for the age.
+  since: string | null;
+  sentence: string;
+  // Only for kind "cap"; no other card shows money.
+  cap: CapInfo | null;
+  // Exactly one primary.
+  buttons: ButtonView[];
+  ownedByFactory: boolean;
+};
+
+export type RunningView = {
+  story: StoryRef & { title: string; phase: string };
+  step: StepName;
+  round: number;
+  startedAt: string | null;
+  lastActivityAt: string | null;
+  // No activity for 10 minutes.
+  quiet: boolean;
+  pr: number | null;
+  ci: "pending" | "green" | "failing" | null;
+  pauseAfterStep: boolean;
+};
+
+export type LiveView = {
+  state: "live" | "behind" | "unknown";
+  loaded: string | null;
+  behind: number;
+  notLive: string[];
+  reason: string | null;
+};
+
+export type BoardView = {
+  connected: boolean;
+  initiatives: { repo: string; slug: string; title: string; loop: "off" | "on" | "done" }[];
+  phases: {
+    repo: string;
+    initiative: string;
+    id: string;
+    title: string;
+    merged: number;
+    total: number;
+    state: "done" | "active" | "held" | "todo";
+  }[];
+  loop: {
+    parallel: number;
+    inFlight: number;
+    ready: number;
+    paused: boolean;
+    holdWindow: string | null;
+    usagePausedUntil: string | null;
+  };
+  // Most urgent first.
+  needsYou: CardView[];
+  running: RunningView[];
+  live: LiveView | null;
+  autoConfirm: { cap: boolean; round: boolean; parallel: boolean };
+};
+
+// A story's state as re-read from disk, so a refusal can redraw its card.
+export type StoryState = { storyId: string; status: string; blockKind: string };
+
+export type ActResult = {
+  ok: boolean;
+  error: string | null;
+  // The story's current state; on refusal, what it is now.
+  state: StoryState | null;
+  agentId: string | null;
+  undo: { token: string; expiresAt: string } | null;
+};
+
+const storyRef = { repo: z.string(), initiative: z.string(), storyId: z.string() };
+
+export const controlActInput = z.discriminatedUnion(
+  "action",
+  CONTROL_ACTIONS.map((action) => z.object({ action: z.literal(action), ...storyRef })) as unknown as [
+    z.ZodObject<{ action: z.ZodLiteral<ActionName> } & typeof storyRef>,
+    ...z.ZodObject<{ action: z.ZodLiteral<ActionName> } & typeof storyRef>[],
+  ],
+);
+
+const actResult = z.object({
+  ok: z.boolean(),
+  error: z.string().nullable(),
+  state: z.object({ storyId: z.string(), status: z.string(), blockKind: z.string() }).nullable(),
+  agentId: z.string().nullable(),
+  undo: z.object({ token: z.string(), expiresAt: z.string() }).nullable(),
+});
+
+// One control action on a story, from Paseo or the Control Room page: the same dispatcher answers both.
+export const controlAct = defineRpc({
+  name: "orchestration.control.act",
+  input: controlActInput,
+  output: actResult,
+});
+
+// The Paseo badge: the Control Room URL and two counts. Calling it also arms the loop.
+export const controlBadge = defineRpc({
+  name: "orchestration.control.badge",
+  input: z.object({}),
+  output: z.object({
+    url: z.string(),
+    needsYou: z.number(),
+    running: z.number(),
+    connected: z.boolean(),
+  }),
+});
+
+// A card's stable key: repo, initiative, story and kind.
+export const cardKey = (story: StoryRef, kind: CardKind) =>
+  `${story.repo}\n${story.initiative}\n${story.storyId}\n${kind}`;
+
+// The badge's one line.
+export const badgeLabel = (needsYou: number, running: number) =>
+  needsYou === 0
+    ? "Nothing needs you"
+    : `${needsYou} need you · ${running} running → Open Control Room`;

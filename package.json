@@ -10,6 +10,7 @@
     "index.server.ts",
     "index.server.tsx",
     "client/",
+    "web/",
     "server/",
     "shared/"
   ],
@@ -28,6 +29,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
+    "htm": "3.1.1",
     "playwright-core": "1.63.0",
     "react": "^19.0.0",
     "react-native": "^0.81.5",

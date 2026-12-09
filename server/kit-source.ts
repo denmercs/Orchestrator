@@ -18,6 +18,18 @@ function configuredPath(home: string): string | null {
   }
 }
 
+// The installed plugin folder, found the way kitDir() does but without needing a skills folder; null when none.
+export function installedPluginDir(home = process.env.PASEO_HOME ?? join(homedir(), ".paseo")): string | null {
+  const configured = configuredPath(home);
+  if (configured && existsSync(configured)) return configured;
+  const root = join(home, "plugins", "orchestrator");
+  const found = (existsSync(root) ? readdirSync(root) : [])
+    .map((id) => join(root, id, "checkout"))
+    .filter((dir) => existsSync(dir))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  return found[0] ?? null;
+}
+
 export function kitDir(): string {
   const home = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
   const configured = configuredPath(home);
