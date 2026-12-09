@@ -784,6 +784,20 @@ test("roundLimitBlock reads the blocking count and rounds back out of afterRevie
   assert.equal(roundLimitBlock("Implement is blocked; open its session."), null);
 });
 
+test("roundLimitBlock round-trips afterReview's reason for any blocking count and round", () => {
+  for (let blocking = 1; blocking <= 50; blocking++) {
+    // Arrange: `blocking` open blocking findings at the limit.
+    const state = findings(Array.from({ length: blocking }, (_, i) => `- [ ] blocking: a${i} — b — c`).join("\n"));
+    for (let rounds = 1; rounds <= 50; rounds++) {
+      // Act
+      const result = afterReview(state, "review-done", rounds, rounds);
+      // Assert
+      assert.equal(result.kind, "blocked");
+      assert.deepEqual(roundLimitBlock(result.kind === "blocked" ? result.reason : ""), { blocking, rounds });
+    }
+  }
+});
+
 test("reviewLimit adds the granted extra rounds to the base, ignoring junk", () => {
   assert.equal(reviewLimit(3, 0), 3);
   assert.equal(reviewLimit(3, 2), 5);

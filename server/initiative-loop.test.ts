@@ -4151,6 +4151,25 @@ test("grantRound at the limit writes extra_rounds and starts Implement for the n
   assert.equal(Number(storyMeta(again.story).extra_rounds), 2);
 });
 
+test("grantRound leaves extra_rounds as it was when the Implement start fails, so a retry counts one round", async () => {
+  // Arrange: workspace creation fails, as when Paseo is down.
+  const fx = roundBlocked({ round: 3, extra_rounds: 1 });
+  const { host } = fakePaseo([]);
+  const failing: LoopHost = { ...host, startStepAgent: async () => { throw new Error("paseo is down"); } };
+
+  // Act
+  const result = await fx.initiative.grantRound(failing, fx.ref);
+
+  // Assert: the error comes back, the story is still blocked, and the earlier grant is the only one counted.
+  assert.equal(result.error, "paseo is down");
+  const meta = storyMeta(fx.story);
+  assert.deepEqual([Number(meta.extra_rounds), meta.status], [1, "blocked"]);
+
+  // A retry with Paseo back adds exactly one.
+  assert.equal((await fx.initiative.grantRound(host, fx.ref)).error, null);
+  assert.equal(Number(storyMeta(fx.story).extra_rounds), 2);
+});
+
 test("capInfo and roundInfo return the facts the confirm needs, and null for an unknown story", async () => {
   // Arrange
   const capped = capBlocked("cost-cap", { cost_cap_usd: 10 });

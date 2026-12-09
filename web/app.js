@@ -206,8 +206,19 @@ const App = () => {
 
   const setAuto = async (kind, on) => {
     setFlipped((f) => ({ ...f, [kind]: on }));
-    await post({ action: "set-auto-confirm", input: { kind, on } });
+    const result = await post({ action: "set-auto-confirm", input: { kind, on } });
+    // A refused post puts the switch back; an accepted one is shown by the board's own setting.
+    if (!result.ok) setFlipped((f) => { const { [kind]: _gone, ...rest } = f; return rest; });
   };
+
+  // Once the board reports a switch as flipped, the board is the truth again (it can change elsewhere).
+  useEffect(() => {
+    if (!board) return;
+    setFlipped((f) => {
+      const keep = Object.fromEntries(Object.entries(f).filter(([kind, on]) => board.autoConfirm?.[kind] !== on));
+      return Object.keys(keep).length === Object.keys(f).length ? f : keep;
+    });
+  }, [board]);
 
   const act = async (card, button) => {
     // Read findings and Leave blocked never post; Set custom cap opens its dialog from the card's own cap data.

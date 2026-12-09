@@ -1416,14 +1416,18 @@ export function createInitiativeLoop(
           return { error: `${story.id} isn't blocked at the review round limit.` };
         }
         if (await adopted(init, story)) return { error: FACTORY_OWNS(story) };
+        const before = Math.floor(Number(meta.extra_rounds)) || 0;
+        const round = (Number(meta.round) || 1) + 1;
+        // Written first, and put back when no agent started, so a refused or failed start
+        // never counts a round the person didn't get.
+        writeFrontmatter(story.path, { extra_rounds: before + 1 });
         try {
-          const granted = (Math.floor(Number(meta.extra_rounds)) || 0) + 1;
-          const round = (Number(meta.round) || 1) + 1;
-          writeFrontmatter(story.path, { extra_rounds: granted });
           const agentId = await startStep(loopHost, await readConfig(), init, phaseDir, story, "implement", round);
-          if (!agentId) return { error: `${story.id}'s Implement is already starting.` };
-          return { error: null };
+          if (agentId) return { error: null };
+          writeFrontmatter(story.path, { extra_rounds: before });
+          return { error: `${story.id}'s Implement is already starting.` };
         } catch (cause) {
+          writeFrontmatter(story.path, { extra_rounds: before });
           return { error: cause instanceof Error ? cause.message : String(cause) };
         }
       });

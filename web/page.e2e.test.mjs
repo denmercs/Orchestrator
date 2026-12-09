@@ -434,3 +434,24 @@ test("the Loop menu holds the cap and round auto-confirm switches, shows the boa
   await sent;
   assert.deepEqual(sentActions(), ["set-auto-confirm::false::round:true"]);
 });
+
+test("a refused auto-confirm change puts the Loop menu switch back", async (t) => {
+  // Arrange: the server refuses every set-auto-confirm post.
+  const refuse = async (input) => (input.action === "set-auto-confirm" ? { ...OK, ok: false, error: "Not allowed." } : askFirst(input));
+  const opened = await open(t, true, "", { repo: stoppedRepo(), autoConfirm: { cap: false, round: false, parallel: false }, act: refuse });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+  await page.getByRole("button", { name: "Loop" }).click();
+  const round = page.getByRole("checkbox", { name: "Auto-confirm extra review rounds" });
+
+  // Act
+  const sent = page.waitForRequest((r) => r.method() === "POST");
+  await round.click();
+  await sent;
+
+  // Assert: the post went out and the switch shows the board's unchanged setting.
+  assert.deepEqual(sentActions(), ["set-auto-confirm::false::round:true"]);
+  assert.equal(await round.isChecked(), false);
+});
