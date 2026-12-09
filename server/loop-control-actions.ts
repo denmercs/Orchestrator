@@ -48,6 +48,11 @@ function result(input: StoryRef, outcome: StoryControlResult): ActResult {
 // How long an undo token stays good, and the tokens waiting to be used: token to the inverse action. In memory only.
 const UNDO_MS = 5_000;
 const undos = new Map<string, { run: () => Promise<ActResult>; expiresAt: number }>();
+// Stores an undo and drops the ones that have expired, so unused tokens don't pile up.
+function addUndo(token: string, entry: { run: () => Promise<ActResult>; expiresAt: number }, now: number) {
+  for (const [key, old] of undos) if (old.expiresAt < now) undos.delete(key);
+  undos.set(token, entry);
+}
 
 function phaseResult(outcome: PhaseControlResult, undo: ActResult["undo"] = null): ActResult {
   return { ok: outcome.error === null, error: outcome.error, state: null, agentId: null, undo: outcome.error === null ? undo : null, confirm: null };
@@ -70,10 +75,11 @@ export function createLoopControlHandlers(notConnected: string) {
       const phase = { repo: input.repo, initiative: input.initiative, phase: input.phase };
       const outcome = await ctx.loop.holdPhase(phase);
       const now = (ctx.now?.() ?? new Date()).getTime();
+      if (outcome.error !== null) return phaseResult(outcome);
       const token = randomUUID();
       // Undo releases at once: the person already chose, so it needs no confirm.
-      undos.set(token, { run: async () => phaseResult(await ctx.loop.releasePhase(phase)), expiresAt: now + UNDO_MS });
-      return phaseResult(outcome, outcome.error === null ? { token, expiresAt: new Date(now + UNDO_MS).toISOString() } : null);
+      addUndo(token, { run: async () => phaseResult(await ctx.loop.releasePhase(phase)), expiresAt: now + UNDO_MS }, now);
+      return phaseResult(outcome, { token, expiresAt: new Date(now + UNDO_MS).toISOString() });
     },
     "release-phase": async (input, ctx) => {
       if (!input.phase) return phaseResult({ error: NO_PHASE, held: false });
@@ -83,15 +89,19 @@ export function createLoopControlHandlers(notConnected: string) {
         const message = stories.length === 0 ? "Releasing starts no stories right now." : `Releasing starts ${stories.length} ${stories.length === 1 ? "story" : "stories"}: ${stories.join(", ")}.`;
         return { ok: false, error: "confirm", state: null, agentId: null, undo: null, confirm: { kind: "release", message, stories } };
       }
-      return phaseResult(await ctx.loop.releasePhase(phase));
+      const outcome = await ctx.loop.releasePhase(phase);
+      // The stories the confirm listed start now, not at the next tick.
+      if (outcome.error === null && (await ctx.connected())) await ctx.loop.fill();
+      return phaseResult(outcome);
     },
     // Set parallel: the override lives in the Control Room state file. Lowering applies at once; raising asks first
     // (listing what it would start) unless autoConfirm.parallel is set. Only the fill needs Paseo.
     "set-parallel": async (input, ctx) => {
       if (!ctx.stateFile || !ctx.parallelSetting || input.n === undefined || input.from === undefined) return phaseResult({ error: "Parallel can't be set from here.", held: false });
       const { stateFile } = ctx;
-      const state = loadControlRoomState(stateFile);
       const setting = await ctx.parallelSetting();
+      // Read after the await, so the check and the save below see the same file with nothing in between.
+      const state = loadControlRoomState(stateFile);
       const current = state.parallel ?? setting;
       if (current !== input.from) return phaseResult({ error: `Parallel is now ${current}, not ${input.from}.`, held: false });
       const target = input.n ?? setting;
@@ -110,7 +120,7 @@ export function createLoopControlHandlers(notConnected: string) {
       const now = (ctx.now?.() ?? new Date()).getTime();
       const token = randomUUID();
       // Undo puts the override back as it was (a number, or none), without asking.
-      undos.set(token, { run: async () => (saveParallel(stateFile, state.parallel), phaseResult({ error: null, held: false })), expiresAt: now + UNDO_MS });
+      addUndo(token, { run: async () => (saveParallel(stateFile, state.parallel), phaseResult({ error: null, held: false })), expiresAt: now + UNDO_MS }, now);
       return phaseResult({ error: null, held: false }, { token, expiresAt: new Date(now + UNDO_MS).toISOString() });
     },
     // Pause loop only writes initiative.md, so it works when not connected. Its undo resumes, which needs Paseo.
@@ -119,7 +129,7 @@ export function createLoopControlHandlers(notConnected: string) {
       if (!outcome.ok) return phaseResult({ error: outcome.error ?? "The loop could not be paused.", held: false });
       const now = (ctx.now?.() ?? new Date()).getTime();
       const token = randomUUID();
-      undos.set(token, { run: () => resumeLoop(input, ctx), expiresAt: now + UNDO_MS });
+      addUndo(token, { run: () => resumeLoop(input, ctx), expiresAt: now + UNDO_MS }, now);
       return phaseResult({ error: null, held: false }, { token, expiresAt: new Date(now + UNDO_MS).toISOString() });
     },
     "resume-loop": (input, ctx) => resumeLoop(input, ctx),

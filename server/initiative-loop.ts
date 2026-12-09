@@ -1229,7 +1229,7 @@ export function createInitiativeLoop(
     if (!phaseDir) return { error: `${input.phase} isn't a phase of ${input.initiative}.`, held: false };
     const held = phaseHeld(phaseDir);
     const label = phaseLabel(phaseMeta(phaseDir).phase ?? "");
-    if (held === on) return { error: `${label} ${on ? "is already held" : "isn't held"}.`, held };
+    if (on && held) return { error: `${label} is already held.`, held };
     if (on) {
       writeFrontmatter(join(phaseDir, PHASE_FILE), { hold: "true" });
       return { error: null, held: true };
@@ -1244,8 +1244,11 @@ export function createInitiativeLoop(
       if (blockedBy === LEGACY_HOLD) legacy.push(story);
       else realDependencies.push({ storyId: story.id, blockedBy });
     }
-    // Held only by real dependencies: nothing here to release.
-    if (!fieldHold && legacy.length === 0) return { error: `${label} isn't held.`, held, realDependencies };
+    // Nothing to release. Say which stories only wait on a real dependency, so the answer doesn't contradict a ⚑.
+    if (!fieldHold && legacy.length === 0) {
+      const waits = realDependencies.map((d) => `${d.storyId}: ${d.blockedBy}`).join("; ");
+      return { error: `${label} isn't held${waits ? `; it only waits on real dependencies (${waits})` : ""}.`, held, realDependencies };
+    }
     if (fieldHold) writeFrontmatter(join(phaseDir, PHASE_FILE), { hold: null });
     for (const story of legacy) writeFrontmatter(story.path, { blocked_by: null });
     return { error: null, held: phaseHeld(phaseDir), realDependencies };
@@ -1435,6 +1438,8 @@ export function createInitiativeLoop(
         if (!story) return { error: `${input.storyId} isn't on that board.`, status: null };
         const status = story.meta.status ?? null;
         if (!ACTIVE.has(status ?? "")) return { error: `${story.id} is now ${status ?? "unknown"}, not running.`, status };
+        // reconcile never pauses at the PR step, so a mark there would only linger into a later fix round.
+        if (on && (story.meta.step === "pr" || status === "pr-open")) return { error: `${story.id} is at its PR step, which can't be paused after.`, status };
         writeFrontmatter(story.path, { pause_after_step: on ? "true" : null });
         return { error: null, status };
       });
@@ -1515,7 +1520,8 @@ export function createInitiativeLoop(
         if (status !== "blocked" || kind !== "stuck") {
           return { error: `${story.id} is ${status === "blocked" ? `blocked on ${kind || "something else"}` : (status ?? "unknown")}, not stuck.`, status: status ?? null };
         }
-        writeFrontmatter(story.path, { block_kind: "manager-pause", ...STUCK_CLEAR });
+        // Keep the stuck signal: Resume acknowledges it, as Resume agent does, so the story isn't blocked again for the same signal.
+        writeFrontmatter(story.path, { ...STUCK_CLEAR, block_kind: "manager-pause", stuck_signal: story.meta.stuck_signal || null });
         return { error: null, status: "blocked" };
       });
     },
@@ -1530,7 +1536,10 @@ export function createInitiativeLoop(
         if (status !== "blocked" || meta.block_kind !== "manager-pause") {
           return { error: `${id} is ${status === "blocked" ? `blocked on ${meta.block_kind || "something else"}` : (status ?? "unknown")}, not paused.`, status };
         }
+        const signal = (meta.stuck_signal || null) as StuckSignal | null;
         if (!(await reopenFound(found))) return { error: `${id} can't be resumed from here.`, status };
+        // A pause that began on a stuck block: acknowledge the signal, as Resume agent does.
+        if (signal) writeFrontmatter(found.story.path, { stuck_ack: signal });
         return { error: null, status: found.story.meta.blocked_from ?? null };
       });
       if (!result.error) await this.tick();

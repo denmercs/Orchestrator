@@ -253,6 +253,12 @@ test("setPauseAfterStep marks and unmarks a running story, and refuses a story t
   assert.ok(!storyMeta(story).pause_after_step);
   const missing = await initiative.setPauseAfterStep({ ...ref, storyId: "S9" }, true);
   assert.match(missing.error ?? "", /isn't on that board/);
+
+  // A story at its PR step is refused: reconcile never pauses there, so the mark would outlive the PR.
+  writeFrontmatter(story, { status: "pr-open", step: "pr" });
+  const atPr = await initiative.setPauseAfterStep(ref, true);
+  assert.match(atPr.error ?? "", /PR step/);
+  assert.ok(!storyMeta(story).pause_after_step);
 });
 
 test("pauseStory turns a stuck block into a manager pause that keeps where it came from; other states are refused with their state", async () => {
@@ -304,6 +310,15 @@ test("resumeManagerPause reopens a paused story and starts the next step at once
     created.map((agent) => agent.labels["loop-step"]),
     ["review"],
   );
+
+  // The review agent is mid-step (not done), so the tick after Resume has nothing to advance.
+  writeFileSync(join(worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nreview-running\n", "utf8");
+  // A pause that began on a stuck block keeps the signal, and Resume acknowledges it so the story isn't blocked again for it.
+  writeFrontmatter(story, { status: "blocked", blocked_from: "reviewing", block_kind: "stuck", stuck_signal: "idle", blocked_reason: "Idle." });
+  assert.equal((await initiative.pauseStory(ref)).error, null);
+  assert.equal(storyMeta(story).stuck_signal, "idle");
+  assert.equal((await initiative.resumeManagerPause(ref)).error, null);
+  assert.equal(storyMeta(story).stuck_ack, "idle");
 
   // A story blocked on something else is refused and left alone.
   writeFrontmatter(story, { status: "blocked", blocked_from: "reviewing", block_kind: "stuck" });
@@ -4180,7 +4195,7 @@ test("legacy hold: a phase whose every todo story has blocked_by reads as held; 
   assert.equal((await initiative.releasePhase(ref)).error, null);
   assert.equal(storyMeta(story).blocked_by, undefined);
   const nothing = await initiative.releasePhase(ref);
-  assert.match(nothing.error ?? "", /isn't held/);
+  assert.match(nothing.error ?? "", /isn't held.*S2: orchestrator loop-tree phase 1/);
   assert.equal(storyMeta(second).blocked_by, "orchestrator loop-tree phase 1");
 });
 

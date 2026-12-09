@@ -152,12 +152,15 @@ test("release-phase with confirmed goes ahead; if the phase is no longer held it
   const { ctx, calls, phase } = setup({ error: null, status: null });
   const done = await dispatch({ action: "release-phase", ...phaseRef, confirmed: true }, ctx);
   assert.equal(done.ok, true);
-  assert.deepEqual(calls, ["release-phase:1-meter"]);
+  // The stories the confirm listed start at once (a fill), not at the next tick.
+  assert.deepEqual(calls, ["release-phase:1-meter", "fill"]);
 
   phase.error = "Phase 1 isn't held.";
   phase.held = false;
+  calls.length = 0;
   const refused = await dispatch({ action: "release-phase", ...phaseRef, confirmed: true }, ctx);
   assert.deepEqual([refused.ok, refused.error], [false, "Phase 1 isn't held."]);
+  assert.deepEqual(calls, ["release-phase:1-meter"]);
 });
 
 test("undo of a hold releases the phase without asking, once, and only within 5 seconds", async () => {
@@ -218,6 +221,15 @@ test("set-parallel lowering applies at once, starts nothing, and its undo puts t
   const undone = await dispatch({ action: "undo", token: lowered.undo!.token }, ctx);
   assert.equal(undone.ok, true);
   assert.equal(overrideOf(), null);
+});
+
+test("two set-parallel posts with the same from: the second is refused, because the check re-reads the file", async () => {
+  const { ctx, phase } = setup({ error: null, status: null });
+  phase.setting = 3;
+  const [first, second] = await Promise.all([dispatch({ action: "set-parallel", n: 2, from: 3 }, ctx), dispatch({ action: "set-parallel", n: 1, from: 3 }, ctx)]);
+  assert.deepEqual([first.ok, second.ok], [true, false]);
+  assert.match(second.error ?? "", /now 2/);
+  assert.equal(overrideOf(), 2);
 });
 
 test("set-parallel raising asks first, listing exactly the stories the new value adds; nothing is saved or started", async () => {

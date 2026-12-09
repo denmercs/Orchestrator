@@ -386,8 +386,9 @@ test("a running row's toggle posts pause-after-step", async (t) => {
   await page.keyboard.press("r");
   posted.length = 0;
 
-  await page.getByRole("article", { name: "Running S9" }).getByRole("button", { name: "Pause after step" }).click();
+  await page.getByRole("article", { name: "Running S9" }).getByRole("button", { name: "Pause after this step" }).click();
 
+  await page.waitForFunction(() => document.querySelectorAll("[role=status]").length > 0);
   assert.deepEqual(posted.map((p) => [p.action, p.storyId, p.on]), [["pause-after-step", "S9", true]]);
 });
 
@@ -404,7 +405,55 @@ test("a row with pauseAfterStep set says so and its toggle turns it off", async 
 
   await row.getByRole("button", { name: "Don't pause" }).click();
 
+  await page.waitForFunction(() => document.querySelectorAll("[role=status]").length > 0);
   assert.deepEqual(posted.map((p) => [p.action, p.on]), [["pause-after-step", false]]);
+});
+
+test("the Running header has the parallel stepper, and its raise posts set-parallel", async (t) => {
+  const opened = await open(t, true, "", loopOptions());
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  const running = page.getByRole("region", { name: "Running" });
+  await running.getByText("Parallel: 1 of 2 slots used · 1 ready").waitFor();
+  await running.getByText("Set here; overrides the Paseo setting (3)").waitFor();
+  posted.length = 0;
+
+  await running.getByRole("button", { name: "More parallel" }).click();
+
+  await page.waitForFunction(() => document.querySelectorAll("[role=status]").length > 0);
+  assert.deepEqual(posted.map((p) => [p.action, p.n, p.from]), [["set-parallel", 3, 2]]);
+});
+
+test("the Loop menu lists each phase with Hold phase / Release phase… and posts them", async (t) => {
+  const opened = await open(t, true, "", loopOptions());
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("button", { name: "Loop", exact: true }).click();
+  const menu = page.getByRole("region", { name: "Loop menu" });
+  await menu.getByRole("button", { name: "Hold phase" }).waitFor();
+  posted.length = 0;
+
+  await menu.getByRole("button", { name: "Hold phase" }).click();
+  await menu.getByRole("button", { name: "Release phase…" }).click();
+
+  await page.waitForFunction(() => document.querySelectorAll("[role=status]").length > 0);
+  assert.deepEqual(posted.map((p) => [p.action, p.phase]), [["hold-phase", "1-first"], ["release-phase", "2-next"]]);
+});
+
+test("a row at its PR step has no pause toggle", async (t) => {
+  const opened = await open(t, true, "", loopOptions({ repo: loopFixture({ status: "pr-open", step: "pr" }) }));
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  const row = page.getByRole("article", { name: "Running S9" });
+  await row.waitFor();
+
+  assert.equal(await row.getByRole("button").count(), 0);
 });
 
 test("an action that returns an undo token toasts Undo, and Undo posts the token", async (t) => {

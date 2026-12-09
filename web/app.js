@@ -67,11 +67,30 @@ const NeedsYou = ({ board, focusKey, results, onAct }) => html`
     ${board.needsYou.length === 0 ? html`<p class="empty">Nothing needs you.</p>` : board.needsYou.map((c) => html`<${Card} key=${c.key} card=${c} focused=${focusKey === c.key} result=${results[c.key]} onAct=${(b) => onAct(c, b)} />`)}
   </section>`;
 
+// The parallel stepper: slots used, the override line, − / + and Use the Paseo setting. Shared by the Running header and the Loop menu.
+const ParallelStepper = ({ loop, onRun }) => {
+  const setTo = (n) => onRun({ action: "set-parallel", input: { n, from: loop.parallel } });
+  return html`<div class="parallel">
+    <p>Parallel: ${loop.inFlight} of ${loop.parallel} slots used · ${loop.ready} ready</p>
+    <p>${loop.parallelOverride === null ? `Using the Paseo setting (${loop.parallelSetting})` : `Set here; overrides the Paseo setting (${loop.parallelSetting})`}</p>
+    <div class="actions">
+      <button class="btn" aria-label="Fewer parallel" disabled=${loop.parallel <= 1} onClick=${() => setTo(loop.parallel - 1)}>−</button>
+      <button class="btn" aria-label="More parallel" disabled=${loop.parallel >= 4} onClick=${() => setTo(loop.parallel + 1)}>+</button>
+      ${loop.parallelOverride === null ? "" : html`<button class="btn" onClick=${() => setTo(null)}>Use the Paseo setting</button>`}
+    </div>
+  </div>`;
+};
+
+// Hold phase / Release phase… for one phase, in the rail and in the Loop menu.
+const PhaseToggle = ({ p, onRun }) =>
+  p.state === "done" ? "" : html`<button onClick=${() => onRun({ action: p.state === "held" ? "release-phase" : "hold-phase", input: { repo: p.repo, initiative: p.initiative, phase: p.dir } })}>${p.state === "held" ? "Release phase…" : "Hold phase"}</button>`;
+
 const runKey = (r) => `run:${r.story.storyId}`;
 
 const Running = ({ board, focusKey, onRun }) => html`
   <section aria-label="Running">
     <h2>Running</h2>
+    <${ParallelStepper} loop=${board.loop} onRun=${onRun} />
     ${board.running.length === 0 ? html`<p class="empty">Nothing is running.</p>` : board.running.map((r) => html`
       <article class=${focusKey === runKey(r) ? "card focused" : "card"} aria-label=${`Running ${r.story.storyId}`} tabindex="-1" data-key=${runKey(r)} key=${runKey(r)}>
         <header>
@@ -79,7 +98,7 @@ const Running = ({ board, focusKey, onRun }) => html`
           <span class="meta">${r.step} · round ${r.round}</span>
         </header>
         <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}${r.pauseAfterStep ? ` · pauses after ${r.step[0].toUpperCase()}${r.step.slice(1)}` : ""}</p>
-        <div class="actions"><button class="btn" onClick=${() => onRun({ action: "pause-after-step", input: { repo: r.story.repo, initiative: r.story.initiative, storyId: r.story.storyId, on: !r.pauseAfterStep } })}>${r.pauseAfterStep ? "Don't pause" : "Pause after step"}</button></div>
+        <div class="actions">${r.step === "pr" || r.step === "merge" ? "" : html`<button class="btn" onClick=${() => onRun({ action: "pause-after-step", input: { repo: r.story.repo, initiative: r.story.initiative, storyId: r.story.storyId, on: !r.pauseAfterStep } })}>${r.pauseAfterStep ? "Don't pause" : "Pause after this step"}</button>`}</div>
       </article>`)}
   </section>`;
 
@@ -107,21 +126,13 @@ const Confirm = ({ message, stories = [], onAnswer }) => html`
 const Toast = ({ text, onUndo }) => html`<div class="toast" role="status">${text}${onUndo ? html` <button class="btn" onClick=${onUndo}>Undo</button>` : ""}</div>`;
 
 // The Loop menu: parallel slots and the override, then Pause or Resume for each initiative.
-const LoopMenu = ({ board, onRun }) => {
-  const { loop } = board;
-  const setTo = (n) => onRun({ action: "set-parallel", input: { n, from: loop.parallel } });
-  return html`<section class="loop-menu" role="region" aria-label="Loop menu">
-    <p>Parallel: ${loop.inFlight} of ${loop.parallel} slots used · ${loop.ready} ready</p>
-    <p>${loop.parallelOverride === null ? `Using the Paseo setting (${loop.parallelSetting})` : `Set here; overrides the Paseo setting (${loop.parallelSetting})`}</p>
-    <div class="actions">
-      <button class="btn" aria-label="Fewer parallel" disabled=${loop.parallel <= 1} onClick=${() => setTo(loop.parallel - 1)}>−</button>
-      <button class="btn" aria-label="More parallel" disabled=${loop.parallel >= 4} onClick=${() => setTo(loop.parallel + 1)}>+</button>
-      ${loop.parallelOverride === null ? "" : html`<button class="btn" onClick=${() => setTo(null)}>Use the Paseo setting</button>`}
-    </div>
+const LoopMenu = ({ board, onRun }) => html`<section class="loop-menu" role="region" aria-label="Loop menu">
+    <${ParallelStepper} loop=${board.loop} onRun=${onRun} />
     ${board.initiatives.filter((i) => i.loop !== "done").map((i) => html`
       <p key=${`${i.repo}/${i.slug}`}><button class="btn" onClick=${() => onRun({ action: i.loop === "on" ? "pause-loop" : "resume-loop", input: { repo: i.repo, initiative: i.slug } })}>${i.loop === "on" ? "Pause" : "Resume"} ${i.title}</button></p>`)}
+    ${board.phases.filter((p) => p.state !== "done").map((p) => html`
+      <p key=${`${p.repo}/${p.initiative}/${p.id}`}>Phase ${p.id} ${p.title} <${PhaseToggle} p=${p} onRun=${onRun} /></p>`)}
   </section>`;
-};
 
 // The loop-wide usage pause: Resume now posts `resume-paused` for each story whose reset has passed.
 const UsageBanner = ({ loop, onResume }) => {
@@ -291,7 +302,7 @@ const App = () => {
         ${board.phases.map((p) => html`
           <div class="phase" key=${`${p.repo}/${p.initiative}/${p.id}`}>
             <span>${p.id} ${STATE_MARK[p.state]}</span><span>${p.state === "active" ? `${p.merged}/${p.total}` : p.state === "held" ? "held" : ""}</span>
-            ${p.state === "done" ? "" : html`<button onClick=${() => run({ action: p.state === "held" ? "release-phase" : "hold-phase", input: { repo: p.repo, initiative: p.initiative, phase: p.dir } })}>${p.state === "held" ? "Release phase…" : "Hold phase"}</button>`}
+            <${PhaseToggle} p=${p} onRun=${run} />
           </div>`)}
       </nav>
       <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} />` : html`<${NeedsYou} board=${board} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
