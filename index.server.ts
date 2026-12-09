@@ -806,9 +806,7 @@ export default function contribute(
       void readHarness()
         .then(({ repo }) => {
           if (!repo) return;
-          return runFactoryTick(repo, factoryPorts(repo, paseo)).catch((error) => {
-            console.warn("orchestrator: factory tick failed", error);
-          });
+          return runFactoryTick(repo, factoryPorts(repo, paseo));
         })
         .catch((error) => {
           console.warn("orchestrator: factory tick failed", error);
