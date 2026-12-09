@@ -422,6 +422,26 @@ test("quickpressReaStartGate holds a QuickPress plan that declares rea_waiver: y
   assert.match(gate?.why ?? "", /declares rea_waiver: yes/);
 });
 
+test("quickpressReaStartGate allows a ship slice whose spec says No REA scout", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rea-gate-"));
+  roots.push(root);
+  writeFactoryRoot(root, "quickpress-rea");
+  writeSlice(
+    root,
+    "quickpress-rea",
+    "rib-agt-001-tool-adapter",
+    { kind: "ship", run: "on" },
+    { spec: "# RIB-AGT-001\n\nNo REA scout — mock tool adapter only.\n" },
+  );
+  const gate = await quickpressReaStartGate(
+    root,
+    sliceFor("quickpress-rea", "rib-agt-001-tool-adapter", { kind: "ship", depends: [] }),
+    "test",
+    idlePorts,
+  );
+  assert.equal(gate, null);
+});
+
 test("seatPrompt tells only quickpress-rea seats to keep output out of proof.md", () => {
   const qa = qpSlice();
   assert.match(seatPrompt("qa", qa, "", "", "/f"), /Never paste command, test or checker output into `proof\.md`/);
