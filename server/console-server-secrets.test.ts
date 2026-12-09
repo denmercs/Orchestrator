@@ -82,7 +82,7 @@ test("no marker from a non-allow-listed story field or a free-text reason reache
     webDir,
     board: async () =>
       buildBoard({ repos: [repo], connected: true, rows: [], baseCap: 10, adopted: () => false }),
-    act: async () => ({ ok: true, error: null, state: null, agentId: null, undo: null }),
+    act: async () => ({ ok: true, error: null, state: null, agentId: null, undo: null, confirm: null }),
   });
   stoppers.push(() => server.stop());
   const token = loadControlRoomState(stateFile).token;

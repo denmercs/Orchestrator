@@ -46,6 +46,7 @@ import { boardSignature, buildBoard } from "./server/control-room-board";
 import { controlRoomFile as defaultControlRoomFile, PREFERRED_PORT } from "./server/control-room-state";
 import { pluginWebDir } from "./server/plugin-dir";
 import { dispatch } from "./server/control-actions";
+import { inHoldWindow } from "./server/usage-limit";
 import { profilesFromConfigGet } from "./shared/agent-profiles";
 import { applyVoiceSession, VOICE_SESSION_ENV, voiceProfileFor } from "./shared/voice-session";
 import { readTelemetry, summariseTelemetry } from "./server/context-telemetry";
@@ -491,12 +492,28 @@ export default function contribute(
     connection.rememberPaseo(paseo);
     return createGateActions(loopGatePort(initiativeLoop, paseo, contextWatch)).act(input);
   });
-  server.handle(controlAct, (input, { paseo }) => {
+  // Whether the loop's hold window is on now, read per action so a settings change counts.
+  const holdWindowNow = async () => {
+    const config = await readLoopConfig();
+    return inHoldWindow(config.holdFrom, config.holdUntil, new Date());
+  };
+  // The hold window for the board: its label and whether it is on now; null when none is set.
+  const holdWindowView = async () => {
+    const config = await readLoopConfig();
+    if (config.holdFrom === null || config.holdUntil === null || config.holdFrom === config.holdUntil) return null;
+    const hour = (h: number) => `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
+    return {
+      label: `${hour(config.holdFrom)} to ${hour(config.holdUntil)}`,
+      active: inHoldWindow(config.holdFrom, config.holdUntil, new Date()),
+    };
+  };
+  server.handle(controlAct, async (input, { paseo }) => {
     connection.rememberPaseo(paseo);
     return dispatch(input, {
       port: loopGatePort(initiativeLoop, paseo, contextWatch),
       connected: connection.connected,
       activityFile: deps.controlActivityFile,
+      holdWindow: await holdWindowNow(),
     });
   });
   // The Control Room: one loopback server, started the first time the badge asks, stopped by the cleanup below.
@@ -538,6 +555,8 @@ export default function contribute(
       rows: await readTelemetry(),
       baseCap: await readCost.cap(),
       adopted: (path) => named.has(storyKey(path)),
+      holdWindow: await holdWindowView(),
+      now: new Date(),
     });
     lastBoard = { signature, board };
     return board;
@@ -553,11 +572,12 @@ export default function contribute(
       act: async (input) => {
         // The server only starts from a handler that remembered a handle, so this is a guard.
         const paseo = connection.paseo();
-        if (!paseo) return { ok: false, error: "Not connected — open the Control Room from Paseo", state: null, agentId: null, undo: null };
+        if (!paseo) return { ok: false, error: "Not connected — open the Control Room from Paseo", state: null, agentId: null, undo: null, confirm: null };
         return dispatch(input, {
           port: loopGatePort(initiativeLoop, paseo, contextWatch),
           connected: connection.connected,
           activityFile: deps.controlActivityFile,
+          holdWindow: await holdWindowNow(),
         });
       },
     });

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { controlActInput, type ActResult, type ActionName, type StoryState } from "../shared/control-room";
 import { boardKey } from "../shared/gates";
 import { createGateActions, type GatePort } from "./gate-actions";
+import { createResumeActions } from "./resume-actions";
 
 // The Control Room's action registry (see CONTEXT.md, "Control action"): one handler per action, one
 // dispatcher for both the Paseo RPC and the page's POST route.
@@ -18,9 +19,11 @@ export type ControlContext = {
   // Where the activity line goes; tests point it at a temp folder.
   activityFile?: string;
   now?: () => Date;
+  // Whether the loop's hold window is on right now; Resume now confirms before overriding it.
+  holdWindow?: boolean;
 };
 
-type StoryInput = { repo: string; initiative: string; storyId: string };
+type StoryInput = { repo: string; initiative: string; storyId: string; confirmed?: boolean };
 type Handler = (input: StoryInput, ctx: ControlContext) => Promise<ActResult>;
 
 const done = (error: string | null, state: StoryState | null, agentId: string | null = null): ActResult => ({
@@ -29,6 +32,7 @@ const done = (error: string | null, state: StoryState | null, agentId: string | 
   state,
   agentId,
   undo: null,
+  confirm: null,
 });
 
 // The story as it is on disk now, so a refused card can redraw.
@@ -46,7 +50,29 @@ const gateHandler =
     return done(result.error ?? (result.ok ? null : "refused"), await stateOf(input, ctx), result.agentId);
   };
 
+// Resume agent: needs Paseo, since it messages the agent or starts a fresh step.
+const resumeStuck: Handler = async (input, ctx) => {
+  if (!(await ctx.connected())) return done(NOT_CONNECTED, await stateOf(input, ctx));
+  const result = await createResumeActions(ctx.port).resumeStuck({ board: boardKey(input), storyId: input.storyId });
+  return done(result.error ?? (result.ok ? null : "refused"), await stateOf(input, ctx), result.agentId);
+};
+
+const HOLD_CONFIRM = { kind: "hold", message: "This overrides the hold window for this story only." } as const;
+
+// Resume now: needs Paseo only when an agent must be woken. Inside the hold window it asks first.
+const resumePaused: Handler = async (input, ctx) => {
+  const result = await createResumeActions(ctx.port).resumePaused(
+    { board: boardKey(input), storyId: input.storyId },
+    { connected: ctx.connected, holdWindow: ctx.holdWindow ?? false, confirmed: input.confirmed === true, notConnected: NOT_CONNECTED },
+  );
+  const state = await stateOf(input, ctx);
+  if (result.confirm) return { ...done("confirm", state), confirm: HOLD_CONFIRM };
+  return done(result.error ?? (result.ok ? null : "refused"), state, result.agentId);
+};
+
 export const HANDLERS: Record<ActionName, Handler> = {
+  "resume-stuck": resumeStuck,
+  "resume-paused": resumePaused,
   approve: gateHandler("approve", true),
   nudge: gateHandler("nudge", true),
   restart: gateHandler("restart", true),

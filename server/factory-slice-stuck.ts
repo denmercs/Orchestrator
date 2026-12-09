@@ -52,7 +52,7 @@ export async function factorySeatTurnEnded(
   const marker = worktree ? readMarker(readText(join(worktree, ".harness", "state.md"))).marker : null;
   const step = labels["loop-step"];
   if (step ? marker !== `${step}-running` : marker === TEST_DONE || marker === TEST_FAILED) return;
-  const evidence = carryStuck(story.path, story.meta, turnItems(event.timeline), {
+  const { evidence } = carryStuck(story.path, story.meta, turnItems(event.timeline), {
     step: step ?? null,
     subagents: story.meta.cycles === "subagents",
     stuckTurns: (await deps.readConfig()).stuckTurns,

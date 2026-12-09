@@ -1,5 +1,5 @@
 import type { ToolItem } from "../shared/exploration";
-import { stuckCheck, type StuckCounters } from "../shared/stuck";
+import { stuckCheck, type StuckCounters, type StuckSignal } from "../shared/stuck";
 import { writeFrontmatter } from "./harness-layout";
 
 // This turn's items: those after the last user message.
@@ -7,6 +7,12 @@ export function turnItems(timeline: readonly unknown[] | undefined): readonly To
   const items = (timeline ?? []) as readonly ToolItem[];
   return items.slice(items.map((item) => item.type).lastIndexOf("user_message") + 1);
 }
+
+// The signal a person acknowledged with Resume agent: that check stays quiet until a new step clears it.
+export function ackOf(meta: Record<string, string>): StuckSignal | null {
+  return SIGNALS.includes(meta.stuck_ack as StuckSignal) ? (meta.stuck_ack as StuckSignal) : null;
+}
+const SIGNALS: readonly StuckSignal[] = ["idle", "fail-tests", "ceremony", "mid-idle", "mid-fail", "long-run"];
 
 // The counters a story carries in its frontmatter; an unreadable list restarts the streak.
 function carried(meta: Record<string, string>): StuckCounters {
@@ -34,8 +40,8 @@ export function carryStuck(
   meta: Record<string, string>,
   items: readonly ToolItem[],
   options: { step: string | null; subagents: boolean; stuckTurns: number },
-): string | null {
-  const { counters, evidence } = stuckCheck(carried(meta), items, options);
+): { evidence: string | null; signal: StuckSignal | null } {
+  const { counters, evidence, signal } = stuckCheck(carried(meta), items, { ...options, ack: ackOf(meta) });
   writeFrontmatter(file, {
     idle_turns: counters.idle_turns || null,
     fail_tests: counters.fail_tests.length ? JSON.stringify(counters.fail_tests) : null,
@@ -44,5 +50,5 @@ export function carryStuck(
     fail_edits: counters.fail_edits === "none" ? null : counters.fail_edits,
     ...(!evidence && meta.stuck_nudged ? { stuck_nudged: null } : {}),
   });
-  return evidence;
+  return { evidence, signal };
 }

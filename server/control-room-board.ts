@@ -1,9 +1,11 @@
 import { existsSync, readFileSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { clockTime } from "../shared/plan-usage";
 import { cardKey, type BoardView, type ButtonView, type CardKind, type CardView, type RunningView, type StepName, type StoryRef } from "../shared/control-room";
 import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, initiativeTitle, PHASE_FILE, PHASES_DIR, readStoryFiles } from "./harness-layout";
 import { storyCap } from "./initiative-loop";
+import { PLAIN_SIGNAL } from "../shared/stuck";
 
 // The Control Room's board view (see CONTEXT.md, "Control Room"): pure over story files plus injected readers.
 // Only the story fields read below reach a view; raw frontmatter is never passed through.
@@ -25,10 +27,12 @@ export type BoardInputs = {
   repoUrls?: Record<string, string>;
   // The clock for `quiet`; tests inject one.
   now?: Date;
+  // The loop's hold window: its label, and whether it is on now. Null when none is set.
+  holdWindow?: { label: string; active: boolean } | null;
 };
 
 // H1's kinds, in the order they show.
-const ORDER: CardKind[] = ["plan", "cap", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up"];
+const ORDER: CardKind[] = ["plan", "cap", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause"];
 
 const KIND_LABEL: Partial<Record<CardKind, string>> = {
   plan: "Plan waiting",
@@ -37,14 +41,19 @@ const KIND_LABEL: Partial<Record<CardKind, string>> = {
   stuck: "Stuck",
   "step-blocked": "Step blocked",
   "ci-gave-up": "CI gave up",
+  "usage-pause": "Usage pause",
 };
 
 // Which card a story's state makes, or null: stuck → stuck; cost-cap → cap; ci → ci-gave-up; cost-cap-left → none;
 // every other block kind (step, retry-limit, start, pr, none) → step-blocked.
-function kindOf(meta: Record<string, string>): CardKind | null {
+// A usage pause whose reset has passed on a story that is neither blocked nor merged also makes a card.
+export const pauseOver = (meta: Record<string, string>, now: number) =>
+  meta.status !== "blocked" && meta.status !== "merged" && Date.parse(meta.paused_until ?? "") <= now;
+
+function kindOf(meta: Record<string, string>, now: number): CardKind | null {
   if (meta.status === "awaiting-approval") return "plan";
   if (meta.status === "pr-open" && meta.ci === "green") return "ready-to-merge";
-  if (meta.status !== "blocked") return null;
+  if (meta.status !== "blocked") return pauseOver(meta, now) ? "usage-pause" : null;
   switch (meta.block_kind) {
     case "cost-cap-left":
       return null;
@@ -75,9 +84,13 @@ function button(
 }
 
 // These actions message or start an agent; leave and open-pr only touch files or the browser.
-const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry"]);
+// A todo story's Resume now only clears the pause, so it works without Paseo.
+const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused"]);
+// Pause story is a placeholder until the loop controls land.
+const PAUSE_STORY_REASON = "comes with loop controls";
 
 export function buildCards(inputs: BoardInputs): CardView[] {
+  const now = (inputs.now ?? new Date()).getTime();
   const found: { card: CardView; at: string }[] = [];
   for (const repo of inputs.repos) {
     const root = initiativesDir(repo);
@@ -87,7 +100,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
         const phase = phaseTitle(join(phasesRoot, phaseDir), phaseDir);
         for (const file of readStoryFiles(join(phasesRoot, phaseDir))) {
           const meta = file.meta;
-          const kind = kindOf(meta);
+          const kind = kindOf(meta, now);
           if (!kind) continue;
           const ref: StoryRef = { repo, initiative, storyId: file.id };
           const pr = Number(meta.pr) > 0 ? Number(meta.pr) : null;
@@ -110,8 +123,17 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             sentence = pr === null ? "The PR is green on the latest commit." : `PR #${pr} is green on the latest commit.`;
             buttons = [button(ref, "open-pr", "Review & merge", true, { pr, url: prUrl })];
           } else if (kind === "stuck") {
-            sentence = "The agent stopped and is waiting.";
-            buttons = [button(ref, "restart", "Restart from handoff", true), button(ref, "nudge", "Nudge", false)];
+            const evidence = Object.hasOwn(PLAIN_SIGNAL, meta.stuck_signal) ? PLAIN_SIGNAL[meta.stuck_signal as keyof typeof PLAIN_SIGNAL] : "";
+            sentence = evidence ? `The agent stopped and is waiting (${evidence}).` : "The agent stopped and is waiting.";
+            buttons = [
+              button(ref, "resume-stuck", "Resume agent", true),
+              button(ref, "restart", "Restart step", false),
+              button(ref, "pause-story", "Pause story", false),
+            ];
+          } else if (kind === "usage-pause") {
+            sentence = `Paused for usage limit, reset at ${clockTime(new Date(meta.paused_until))}.`;
+            const held = inputs.holdWindow?.active === true;
+            buttons = [{ ...button(ref, "resume-paused", held ? "Resume now…" : "Resume now", true), confirm: held ? "hold" : null }];
           } else if (kind === "step-blocked") {
             sentence = "A step stopped and needs a retry.";
             buttons = [button(ref, "retry", "Retry", true), button(ref, "nudge", "Nudge", false)];
@@ -123,13 +145,15 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             ...b,
             disabled: owned
               ? OWNED_BY_FACTORY
-              : !inputs.connected && NEEDS_PASEO.has(b.action)
-                ? NOT_CONNECTED_REASON
-                : b.action === "open-pr" && !b.input.url
-                  ? NO_PR_LINK
-                  : null,
+              : b.action === "pause-story"
+                ? PAUSE_STORY_REASON
+                : !inputs.connected && NEEDS_PASEO.has(b.action) && !(b.action === "resume-paused" && meta.status === "todo")
+                  ? NOT_CONNECTED_REASON
+                  : b.action === "open-pr" && !b.input.url
+                    ? NO_PR_LINK
+                    : null,
           }));
-          const at = meta.blocked_at || "";
+          const at = meta.blocked_at || (kind === "usage-pause" ? meta.paused_until : "") || "";
           found.push({
             at,
             card: {
@@ -205,7 +229,7 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
         for (const file of readStoryFiles(join(phasesRoot, phaseDir))) {
           const meta = file.meta;
           const running = RUNNING.has(meta.status) || (meta.status === "pr-open" && meta.ci !== "green");
-          if (!running) continue;
+          if (!running || pauseOver(meta, now)) continue;
           const last = lastActivity(file.path, meta.worktree || "");
           out.push({
             story: { repo, initiative, storyId: file.id, title: meta.title || file.id, phase },
@@ -217,6 +241,7 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
             pr: Number(meta.pr) > 0 ? Number(meta.pr) : null,
             ci: meta.ci === "pending" || meta.ci === "green" || meta.ci === "failing" ? meta.ci : null,
             pauseAfterStep: false,
+            pausedUntil: Date.parse(meta.paused_until ?? "") > now ? meta.paused_until : null,
           });
         }
       }
@@ -255,11 +280,28 @@ export function buildBoard(inputs: BoardInputs): BoardView {
   }
   const needsYou = buildCards(inputs);
   const running = buildRunning(inputs);
+  const now = (inputs.now ?? new Date()).getTime();
+  // The loop-wide gate: the latest future pause no provider limit owns (see `advance`).
+  let gate = 0;
+  const usageResumable: StoryRef[] = [];
+  for (const repo of inputs.repos) {
+    const root = initiativesDir(repo);
+    for (const initiative of dirsIn(root)) {
+      const phasesRoot = join(root, initiative, PHASES_DIR);
+      for (const phaseDir of dirsIn(phasesRoot)) {
+        for (const file of readStoryFiles(join(phasesRoot, phaseDir))) {
+          const until = Date.parse(file.meta.paused_until ?? "");
+          if (!file.meta.paused_for && until > now) gate = Math.max(gate, until);
+          if (pauseOver(file.meta, now)) usageResumable.push({ repo, initiative, storyId: file.id });
+        }
+      }
+    }
+  }
   return {
     connected: inputs.connected,
     initiatives,
     phases,
-    loop: { parallel: 0, inFlight: running.length, ready: 0, paused: false, holdWindow: null, usagePausedUntil: null },
+    loop: { parallel: 0, inFlight: running.length, ready: 0, paused: false, holdWindow: inputs.holdWindow?.label ?? null, usagePausedUntil: gate ? new Date(gate).toISOString() : null, usageResumable },
     needsYou,
     running,
     live: null,

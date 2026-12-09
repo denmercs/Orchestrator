@@ -194,9 +194,9 @@ test("midTurnCheck names a test failing in 3 runs, with +N more, and a passing l
 
 test("midTurnCheck tracks the fingerprint: first sight, change, and unknown", () => {
   const first = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1", mid: { fingerprint: null, changed: null } });
-  assert.deepEqual(first, { mid: { fingerprint: "f1", changed: iso(NOW) }, evidence: null, progressed: false, interrupt: false });
+  assert.deepEqual(first, { mid: { fingerprint: "f1", changed: iso(NOW) }, evidence: null, signal: null, progressed: false, interrupt: false });
   const edited = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f2" });
-  assert.deepEqual(edited, { mid: { fingerprint: "f2", changed: iso(NOW) }, evidence: null, progressed: true, interrupt: false });
+  assert.deepEqual(edited, { mid: { fingerprint: "f2", changed: iso(NOW) }, evidence: null, signal: null, progressed: true, interrupt: false });
   const unknown = midTurnCheck({ ...midOpts, runs: [], fingerprint: null, mid: { fingerprint: "f1", changed: iso(NOW - MID_TURN_IDLE_MS) } });
   assert.deepEqual(unknown.mid, { fingerprint: "f1", changed: iso(NOW - MID_TURN_IDLE_MS) });
   assert.equal(unknown.evidence, null);
@@ -233,7 +233,7 @@ test("midTurnCheck keeps a failing streak as evidence when the worktree also cha
 test("midTurnCheck isn't idle while a brief run is going, and is again once it isn't", () => {
   const old = { fingerprint: "f1", changed: iso(NOW - 2 * MID_TURN_IDLE_MS) };
   const running = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1", mid: old, testRunning: true });
-  assert.deepEqual(running, { mid: old, evidence: null, progressed: false, interrupt: false });
+  assert.deepEqual(running, { mid: old, evidence: null, signal: null, progressed: false, interrupt: false });
   // A run past the cap reaches here as not running, so idleness counts again.
   const capped = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1", mid: old, testRunning: false });
   assert.equal(capped.evidence, "no file edits in 20 minutes");
@@ -242,7 +242,7 @@ test("midTurnCheck isn't idle while a brief run is going, and is again once it i
 test("midTurnCheck restarts the idle clock at the last finished run, pass or fail, without calling it progress", () => {
   const old = { fingerprint: "f1", changed: iso(NOW - 2 * MID_TURN_IDLE_MS) };
   const failed = midTurnCheck({ ...midOpts, runs: [["a"]], fingerprint: "f1", mid: old, lastRunMs: NOW - 60_000 });
-  assert.deepEqual(failed, { mid: old, evidence: null, progressed: false, interrupt: false });
+  assert.deepEqual(failed, { mid: old, evidence: null, signal: null, progressed: false, interrupt: false });
   const passed = midTurnCheck({ ...midOpts, runs: [[]], fingerprint: "f1", mid: old, lastRunMs: NOW - 60_000 });
   assert.deepEqual([passed.evidence, passed.progressed], [null, true]);
   const stale = midTurnCheck({ ...midOpts, runs: [["a"]], fingerprint: "f1", mid: old, lastRunMs: NOW - MID_TURN_IDLE_MS });
@@ -266,7 +266,7 @@ test("toolRunningSince is the oldest running call in the turn, null when none", 
 test("midTurnCheck isn't idle while any tool call runs under the cap, and null leaves it as before", () => {
   const old = { fingerprint: "f1", changed: iso(NOW - 2 * MID_TURN_IDLE_MS) };
   const running = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1", mid: old, toolRunningSinceMs: NOW - RUN_CAP_MS + 1 });
-  assert.deepEqual(running, { mid: old, evidence: null, progressed: false, interrupt: false });
+  assert.deepEqual(running, { mid: old, evidence: null, signal: null, progressed: false, interrupt: false });
   const unknown = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1", mid: old, toolRunningSinceMs: null });
   assert.deepEqual([unknown.evidence, unknown.interrupt], ["no file edits in 20 minutes", false]);
   // A running call doesn't hide a test that keeps failing.
@@ -277,9 +277,58 @@ test("midTurnCheck isn't idle while any tool call runs under the cap, and null l
 test("midTurnCheck interrupts a call running past the cap, skipping the nudge, on Implement only", () => {
   assert.equal(RUN_CAP_MS, 60 * 60_000);
   const over = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1", toolRunningSinceMs: NOW - RUN_CAP_MS });
-  assert.deepEqual(over, { mid: midOpts.mid, evidence: "one command running over 60 minutes", progressed: false, interrupt: true });
+  assert.deepEqual(over, { mid: midOpts.mid, evidence: "one command running over 60 minutes", signal: "long-run", progressed: false, interrupt: true });
   const review = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1", step: "review", toolRunningSinceMs: NOW - RUN_CAP_MS });
   assert.deepEqual([review.evidence, review.interrupt], [null, false]);
   const sub = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1", subagents: true, toolRunningSinceMs: NOW - RUN_CAP_MS });
   assert.deepEqual([sub.evidence, sub.interrupt], [null, false]);
+});
+
+test("stuckCheck returns the signal that fired, null with no evidence", () => {
+  const state = edit("/w/.harness/state.md");
+  assert.equal(stuckCheck(zero, [read], opts).signal, null);
+  assert.equal(stuckCheck({ ...zero, idle_turns: 2 }, [read], opts).signal, "idle");
+  assert.equal(stuckCheck({ ...zero, fail_tests: ["a"], fail_runs: 2 }, [fail("a")], opts).signal, "fail-tests");
+  assert.equal(stuckCheck({ ...zero, ceremony_turns: 2 }, [state], { ...opts, step: "review" }).signal, "ceremony");
+});
+
+test("stuckCheck ack skips the acknowledged family and falls through to another signal", () => {
+  const both = { ...zero, idle_turns: 2, fail_tests: ["a"], fail_runs: 2 };
+  // Test failures and no edits both hold: the failing test is named first, then idle once its family is acked.
+  assert.equal(stuckCheck(both, [fail("a")], opts).signal, "fail-tests");
+  const failAcked = stuckCheck(both, [fail("a")], { ...opts, ack: "fail-tests" });
+  assert.deepEqual([failAcked.signal, failAcked.evidence], ["idle", "no file edits in 3 turns"]);
+  // The family covers the mid-turn name too.
+  assert.equal(stuckCheck(both, [fail("a")], { ...opts, ack: "mid-fail" }).signal, "idle");
+  // Idle acked (either name) leaves the failing test.
+  assert.equal(stuckCheck(both, [fail("a")], { ...opts, ack: "idle" }).signal, "fail-tests");
+  assert.equal(stuckCheck(both, [fail("a")], { ...opts, ack: "mid-idle" }).signal, "fail-tests");
+  // Idle alone, acked: nothing left to say.
+  const idleOnly = stuckCheck({ ...zero, idle_turns: 2 }, [read], { ...opts, ack: "idle" });
+  assert.deepEqual([idleOnly.signal, idleOnly.evidence], [null, null]);
+  // Ceremony acks only itself: an acked idle doesn't hide ceremony turns.
+  const ceremony = { ...zero, ceremony_turns: 2, idle_turns: 2 };
+  assert.equal(stuckCheck(ceremony, [edit("/w/.harness/state.md")], { ...opts, ack: "idle" }).signal, "ceremony");
+  assert.equal(stuckCheck(ceremony, [edit("/w/.harness/state.md")], { ...opts, ack: "ceremony" }).signal, "idle");
+});
+
+test("midTurnCheck returns the signal that fired and ack skips its family", () => {
+  const old = { fingerprint: "f1", changed: iso(NOW - 2 * MID_TURN_IDLE_MS) };
+  const failing = { ...midOpts, runs: [["a"], ["a"], ["a"]], fingerprint: "f1", mid: old };
+  assert.equal(midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1" }).signal, null);
+  assert.equal(midTurnCheck(failing).signal, "mid-fail");
+  // Failing and idle both hold: acking the test failures (by either name) falls through to idle.
+  const failAcked = midTurnCheck({ ...failing, ack: "fail-tests" });
+  assert.deepEqual([failAcked.signal, failAcked.evidence], ["mid-idle", "no file edits in 20 minutes"]);
+  assert.equal(midTurnCheck({ ...failing, ack: "mid-fail" }).signal, "mid-idle");
+  assert.equal(midTurnCheck({ ...failing, ack: "idle" }).signal, "mid-fail");
+  // Idle alone, acked by its turn-end name: no evidence.
+  const idleAcked = midTurnCheck({ ...midOpts, runs: [], fingerprint: "f1", mid: old, ack: "idle" });
+  assert.deepEqual([idleAcked.signal, idleAcked.evidence], [null, null]);
+  // A command past the cap is long-run, and only its own ack skips the cap.
+  const over = { ...midOpts, runs: [], fingerprint: "f1", toolRunningSinceMs: NOW - RUN_CAP_MS };
+  assert.deepEqual([midTurnCheck(over).signal, midTurnCheck(over).interrupt], ["long-run", true]);
+  assert.equal(midTurnCheck({ ...over, ack: "idle" }).signal, "long-run");
+  const capAcked = midTurnCheck({ ...over, ack: "long-run" });
+  assert.deepEqual([capAcked.signal, capAcked.evidence, capAcked.interrupt], [null, null, false]);
 });

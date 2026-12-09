@@ -45,6 +45,32 @@ export type StuckCounters = { idle_turns: number; fail_tests: string[]; fail_run
 
 const FAIL_RUNS = 3;
 
+// Which check fired: the turn-end ones (`idle`, `fail-tests`, `ceremony`) and the mid-turn ones
+// (`mid-idle`, `mid-fail`, `long-run`).
+export type StuckSignal = "idle" | "fail-tests" | "ceremony" | "mid-idle" | "mid-fail" | "long-run";
+
+// What the person would call each signal, for the Stuck card and the message to the agent.
+export const PLAIN_SIGNAL: Record<StuckSignal, string> = {
+  idle: "no edits for a while",
+  "fail-tests": "repeated failing test runs",
+  ceremony: "turns that edited only .harness files",
+  "mid-idle": "no edits mid-turn",
+  "mid-fail": "repeated failing test runs mid-turn",
+  "long-run": "a command that ran over an hour",
+};
+
+// An acknowledged signal covers its family: the turn-end and mid-turn names of a test failure, or of
+// no edits. Ceremony and a long run cover only themselves.
+const FAMILY: Record<StuckSignal, StuckSignal[]> = {
+  "fail-tests": ["fail-tests", "mid-fail"],
+  "mid-fail": ["fail-tests", "mid-fail"],
+  idle: ["idle", "mid-idle"],
+  "mid-idle": ["idle", "mid-idle"],
+  ceremony: ["ceremony"],
+  "long-run": ["long-run"],
+};
+const acked = (ack: StuckSignal | null | undefined, signal: StuckSignal) => ack != null && FAMILY[ack].includes(signal);
+
 // The shared-failure streak: each run's failing names fold into the carried streak. A pass resets it;
 // a run sharing no name with the streak restarts it. `restarted` is true when either happened during the fold,
 // so the streak left standing began inside these runs rather than carrying on from before.
@@ -114,8 +140,8 @@ const CEREMONY_EXEMPT = new Set(["plan", "diagnose"]);
 export function stuckCheck(
   counters: StuckCounters,
   items: readonly ToolItem[],
-  { step, subagents, stuckTurns }: { step: string | null; subagents: boolean; stuckTurns: number },
-): { counters: StuckCounters; evidence: string | null } {
+  { step, subagents, stuckTurns, ack }: { step: string | null; subagents: boolean; stuckTurns: number; ack?: StuckSignal | null },
+): { counters: StuckCounters; evidence: string | null; signal: StuckSignal | null } {
   let { idle_turns, fail_tests, fail_runs, ceremony_turns, fail_edits } = counters;
   if (step === "implement" && !subagents) {
     idle_turns = exploration(toolSteps(items), { step }).edited ? 0 : idle_turns + 1;
@@ -130,14 +156,17 @@ export function stuckCheck(
   fail_edits = fail_runs === 0 ? "none" : fresh || RANK[turnEdits] > RANK[fail_edits] ? turnEdits : fail_edits;
   if (edited.code || edited.test) ceremony_turns = 0;
   else if (edited.harness) ceremony_turns += 1;
-  let evidence = failEvidence(fail_tests, fail_runs, fail_edits);
-  if (evidence === null && !CEREMONY_EXEMPT.has(step ?? "") && ceremony_turns >= stuckTurns) {
+  let evidence = acked(ack, "fail-tests") ? null : failEvidence(fail_tests, fail_runs, fail_edits);
+  let signal: StuckSignal | null = evidence === null ? null : "fail-tests";
+  if (evidence === null && !acked(ack, "ceremony") && !CEREMONY_EXEMPT.has(step ?? "") && ceremony_turns >= stuckTurns) {
     evidence = `${ceremony_turns} turns in a row edited only .harness files`;
+    signal = "ceremony";
   }
-  if (evidence === null && step === "implement" && !subagents && idle_turns >= stuckTurns) {
+  if (evidence === null && !acked(ack, "idle") && step === "implement" && !subagents && idle_turns >= stuckTurns) {
     evidence = `no file edits in ${idle_turns} turns`;
+    signal = "idle";
   }
-  return { counters: { idle_turns, fail_tests, fail_runs, ceremony_turns, fail_edits }, evidence };
+  return { counters: { idle_turns, fail_tests, fail_runs, ceremony_turns, fail_edits }, evidence, signal };
 }
 
 export const MID_TURN_IDLE_MS = 20 * 60_000;
@@ -173,7 +202,7 @@ export type MidTurn = { fingerprint: string | null; changed: string | null };
 // (`toolRunningSinceMs`, null = unknown) isn't idle, and the last finished run (`lastRunMs`, pass or
 // fail) restarts the idle clock. A call past the cap is stuck inside it, where a steer can't land, so
 // it skips the nudge (`interrupt`).
-export function midTurnCheck({ runs, fingerprint, now, mid, step, subagents, testRunning, lastRunMs, toolRunningSinceMs }: {
+export function midTurnCheck({ runs, fingerprint, now, mid, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack }: {
   runs: readonly string[][];
   fingerprint: string | null;
   now: number;
@@ -183,7 +212,8 @@ export function midTurnCheck({ runs, fingerprint, now, mid, step, subagents, tes
   testRunning: boolean;
   lastRunMs: number | null;
   toolRunningSinceMs: number | null;
-}): { mid: MidTurn; evidence: string | null; progressed: boolean; interrupt: boolean } {
+  ack?: StuckSignal | null;
+}): { mid: MidTurn; evidence: string | null; signal: StuckSignal | null; progressed: boolean; interrupt: boolean } {
   const streak = foldRuns({ fail_tests: [], fail_runs: 0 }, runs);
   let progressed = runs.length > 0 && runs[runs.length - 1].length === 0;
   let next = mid;
@@ -192,16 +222,18 @@ export function midTurnCheck({ runs, fingerprint, now, mid, step, subagents, tes
     if (mid.fingerprint !== null) progressed = true;
   }
   const idleWatch = step === "implement" && !subagents;
-  if (idleWatch && toolRunningSinceMs !== null && now - toolRunningSinceMs >= RUN_CAP_MS) {
-    return { mid: next, evidence: `one command running over ${RUN_CAP_MS / 60_000} minutes`, progressed: false, interrupt: true };
+  if (idleWatch && !acked(ack, "long-run") && toolRunningSinceMs !== null && now - toolRunningSinceMs >= RUN_CAP_MS) {
+    return { mid: next, evidence: `one command running over ${RUN_CAP_MS / 60_000} minutes`, signal: "long-run", progressed: false, interrupt: true };
   }
   const running = testRunning || toolRunningSinceMs !== null;
-  let evidence = failEvidence(streak.fail_tests, streak.fail_runs);
+  let evidence = acked(ack, "mid-fail") ? null : failEvidence(streak.fail_tests, streak.fail_runs);
+  let signal: StuckSignal | null = evidence === null ? null : "mid-fail";
   const activeMs = Math.max(Date.parse(next.changed ?? ""), lastRunMs ?? -Infinity);
-  if (evidence === null && fingerprint !== null && idleWatch && next.changed !== null
+  if (evidence === null && !acked(ack, "mid-idle") && fingerprint !== null && idleWatch && next.changed !== null
     && fingerprint === mid.fingerprint && !running && now - activeMs >= MID_TURN_IDLE_MS) {
     evidence = `no file edits in ${MID_TURN_IDLE_MS / 60_000} minutes`;
+    signal = "mid-idle";
   }
   // As at a turn end, an edit doesn't excuse a test that keeps failing.
-  return { mid: next, evidence, progressed: progressed && evidence === null, interrupt: false };
+  return { mid: next, evidence, signal, progressed: progressed && evidence === null, interrupt: false };
 }

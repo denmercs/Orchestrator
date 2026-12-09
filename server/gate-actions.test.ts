@@ -56,6 +56,8 @@ function fakePort(
       retried.push(storyId);
       return retryResult;
     },
+    resumeStuck: async () => ({ error: null, signal: null }),
+    clearPause: async () => ({ error: null }),
     closedPr: async () => {
       calls.push("closedPr");
       return closed;
@@ -380,6 +382,8 @@ function realPort(agents: Record<string, { status: string; archivedAt?: string }
       retried.push([api, ref]);
       return { ok: true, error: null, agentId: "r1" };
     },
+    resumeStuck: async () => ({ error: null, signal: null }),
+    clearPause: async () => ({ error: null }),
     closedPr: async (ref: { repo: string; initiative: string; storyId: string }) => {
       looked.push(ref);
       return 45;

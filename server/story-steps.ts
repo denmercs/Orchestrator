@@ -61,6 +61,8 @@ export const STUCK_CLEAR = {
   ceremony_turns: null,
   fail_edits: null,
   stuck_nudged: null,
+  stuck_ack: null,
+  stuck_signal: null,
   mid_turn: null,
   mid_fingerprint: null,
   mid_changed: null,

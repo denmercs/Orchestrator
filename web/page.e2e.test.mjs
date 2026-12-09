@@ -17,8 +17,8 @@ let connected = true;
 const posted = [];
 
 // One story per kind that matters here: S1 waits for approval, S5 is step-blocked, S9 runs but has been quiet for an hour.
-function story(phase, id, fields) {
-  const dir = join(repo, ".harness", "initiatives", "init", "phases", phase, "stories");
+function story(phase, id, fields, root = repo) {
+  const dir = join(root,".harness", "initiatives", "init", "phases", phase, "stories");
   mkdirSync(dir, { recursive: true });
   const lines = Object.entries({ id, title: `Title of ${id}`, ...fields }).map(([k, v]) => `${k}: ${v}`);
   const file = join(dir, `${id}.md`);
@@ -48,17 +48,20 @@ after(async () => {
 });
 
 // A real console server over the fixture repo; every story is "implementing" to the port, so a retry is refused.
-async function serve(isConnected) {
+// `options.repo` swaps the fixture repo, `options.holdWindow` feeds the board, and `options.act` replaces the dispatcher.
+async function serve(isConnected, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), "page-e2e-state-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const port = { story: async () => ({ status: "implementing", agent: "a1", waitingOn: null }) };
+  const root = options.repo ?? repo;
   const server = await startConsoleServer({
     port: 0,
     stateFile: join(dir, "control-room.json"),
     webDir,
-    board: async () => buildBoard({ repos: [repo], connected: isConnected, rows: [], baseCap: 10, adopted: () => false, repoUrls: { [repo]: "https://github.com/o/r" } }),
+    board: async () => buildBoard({ repos: [root], connected: isConnected, rows: [], baseCap: 10, adopted: () => false, repoUrls: { [root]: "https://github.com/o/r" }, holdWindow: options.holdWindow }),
     act: (input) => {
       posted.push(input);
+      if (options.act) return options.act(input);
       return dispatch(input, { port, connected: async () => isConnected, activityFile: join(dir, "activity.jsonl") });
     },
   });
@@ -66,9 +69,9 @@ async function serve(isConnected) {
   return server;
 }
 
-async function open(t, isConnected, path = "") {
+async function open(t, isConnected, path = "", options = {}) {
   if (skipReason) return t.skip(skipReason), null;
-  const server = await serve(isConnected);
+  const server = await serve(isConnected, options);
   const context = await browser.newContext();
   cleanups.push(() => context.close());
   const page = await context.newPage();
@@ -193,4 +196,106 @@ test("the ready-to-merge primary is a link to the PR, not a posted action", asyn
   assert.equal(await link.getAttribute("href"), "https://github.com/o/r/pull/7");
   assert.equal(await link.getAttribute("target"), "_blank");
   assert.deepEqual(posted, []);
+});
+
+// A repo with usage pauses: V7 and V8 have passed their reset, V9 is still waiting for its reset (a Running row).
+const clock = (date) => date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ").toLowerCase();
+const OK = { ok: true, error: null, state: null, agentId: "a1", undo: null, confirm: null };
+
+function pausedRepo({ passed, ahead }) {
+  const root = mkdtempSync(join(tmpdir(), "page-e2e-paused-"));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const ago = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  for (const id of passed) story("1-first", id, { status: "implementing", step: "implement", round: "1", paused_until: ago }, root);
+  for (const [id, until] of ahead) story("1-first", id, { status: "implementing", step: "implement", round: "1", paused_until: until.toISOString() }, root);
+  return root;
+}
+
+const HOLD = { label: "8:00 pm to 10:00 pm", active: true };
+const holdAnswer = (input) => (input.confirmed ? OK : { ...OK, ok: false, error: "confirm", confirm: { kind: "hold", message: "Inside the hold window. Resume V8 anyway?" } });
+
+test("Resume now inside the hold window asks first: Cancel posts nothing more, Confirm reposts with confirmed and toasts", async (t) => {
+  const opened = await open(t, true, "", { repo: pausedRepo({ passed: ["V8"], ahead: [] }), holdWindow: HOLD, act: async (input) => holdAnswer(input) });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  // Act 1: the first post comes back as a confirm, so the dialog opens with the server's message.
+  await page.getByRole("button", { name: "Resume now…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm" });
+  await dialog.getByText("Inside the hold window. Resume V8 anyway?").waitFor();
+  assert.deepEqual(posted.map((p) => `${p.action}:${p.storyId}:${p.confirmed ?? false}`), ["resume-paused:V8:false"]);
+
+  // Act 2: Cancel closes it and nothing is posted again.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(posted.length, 1);
+
+  // Act 3: ask again and Confirm; the same action goes out with confirmed: true and the toast says it was resumed.
+  await page.getByRole("button", { name: "Resume now…" }).click();
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  const toast = page.getByRole("status").filter({ hasText: "Resumed V8." });
+  await toast.waitFor();
+  assert.deepEqual(posted.map((p) => `${p.action}:${p.storyId}:${p.confirmed ?? false}`), ["resume-paused:V8:false", "resume-paused:V8:false", "resume-paused:V8:true"]);
+  assert.equal(await toast.getByRole("button").count(), 0, "no Undo on the toast");
+
+  // The toast goes by itself after about 4 s.
+  await toast.waitFor({ state: "detached", timeout: 7000 });
+});
+
+test("the banner's Resume now posts resume-paused once per resumable story, and a Running row says when its pause ends", async (t) => {
+  const until = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  const opened = await open(t, true, "", { repo: pausedRepo({ passed: ["V7", "V8"], ahead: [["V9", until]] }), act: async () => OK });
+  if (!opened) return;
+  const { page } = opened;
+  const banner = page.getByRole("status").filter({ hasText: "Loop paused until" });
+  await banner.waitFor();
+  posted.length = 0;
+
+  assert.ok((await banner.textContent()).includes(`Loop paused until ${clock(until)} (usage limit).`));
+  await banner.getByRole("button", { name: "Resume now" }).click();
+
+  await page.getByRole("status").filter({ hasText: "Resumed V7, V8." }).waitFor();
+  assert.deepEqual(posted.map((p) => `${p.action}:${p.storyId}`).sort(), ["resume-paused:V7", "resume-paused:V8"]);
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  await page.getByRole("article", { name: "Running V9" }).getByText(`paused until ${clock(until)}`).waitFor();
+});
+
+test("the banner's Resume now is disabled with the reset time when no pause has passed", async (t) => {
+  const until = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  const opened = await open(t, true, "", { repo: pausedRepo({ passed: [], ahead: [["V9", until]] }), act: async () => OK });
+  if (!opened) return;
+  const { page } = opened;
+  const banner = page.getByRole("status").filter({ hasText: "Loop paused until" });
+  await banner.waitFor();
+
+  const resume = banner.getByRole("button", { name: "Resume now" });
+  assert.equal(await resume.isDisabled(), true);
+  assert.equal(await resume.getAttribute("title"), `resets ${clock(until)}`);
+});
+
+test("the banner asks once for the whole batch inside the hold window and the toast names a refusal", async (t) => {
+  const until = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  const answer = (input) => {
+    if (input.storyId === "V8") return { ...OK, ok: false, error: "V8 is now blocked, not paused." };
+    return holdAnswer(input);
+  };
+  const opened = await open(t, true, "", { repo: pausedRepo({ passed: ["V7", "V8", "V6"], ahead: [["V9", until]] }), holdWindow: HOLD, act: async (input) => answer(input) });
+  if (!opened) return;
+  const { page } = opened;
+  const banner = page.getByRole("status").filter({ hasText: "Loop paused until" });
+  await banner.waitFor();
+  posted.length = 0;
+
+  await banner.getByRole("button", { name: "Resume now" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm" });
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+
+  await page.getByRole("status").filter({ hasText: "Resumed V6, V7; V8: V8 is now blocked, not paused." }).waitFor();
+  assert.equal(posted.filter((p) => p.confirmed).length, 2, "both held stories reposted with confirmed");
+  assert.equal(await page.getByRole("dialog", { name: "Confirm" }).count(), 0, "asked only once");
 });
