@@ -67,7 +67,7 @@ test("the core skill holds the rules and checklist for every stack and points Ja
   assert.match(TESTING_SKILL, /## Core rules/);
   assert.match(TESTING_SKILL, /## Checklist/);
   assert.match(TESTING_SKILL, /Also read `javascript\.md` next to this file/);
-  for (const stackOnly of [/## Testing Library/, /## Jest/, /## Mocking/, /## WordPress/, /createRegistry/]) {
+  for (const stackOnly of [/## Testing Library/, /## Jest/, /## Mocking/, /## WordPress/, /## React Native/, /createRegistry/]) {
     assert.doesNotMatch(TESTING_SKILL, stackOnly);
     assert.match(TESTING_JS, stackOnly);
   }
@@ -148,4 +148,33 @@ test("the JavaScript half has a Property-based tests section and the core checkl
   assert.match(section, /example test/);
   const checklist = /## Checklist[\s\S]*?(?=\n## )/.exec(TESTING_SKILL)?.[0] ?? "";
   assert.match(checklist, /- \[ \] .*property-based/i);
+});
+
+test("the JavaScript half has a React Native section with the Testing Library rules", () => {
+  // Arrange: the section, cut from its heading to the next one.
+  const section = /## React Native\n([\s\S]*?)(?=\n## )/.exec(TESTING_JS)?.[1] ?? "";
+
+  // Assert: it names the library, the queries, the testID rule, native-module mocking and timers with animations.
+  assert.match(section, /@testing-library\/react-native/);
+  for (const name of ["screen", "userEvent", "getByRole", "getByLabelText", "getByText", "toBeOnTheScreen"]) assert.match(section, new RegExp(name));
+  assert.match(section, /testID/);
+  assert.match(section, /native module/i);
+  assert.match(section, /boundary/);
+  assert.match(section, /\bact\b/);
+  assert.match(section, /useFakeTimers/);
+  assert.match(section, /animation/i);
+  // The shipped mock is imported under a `mock`-prefixed name, because jest.mock hoisting rejects other outside names in a factory.
+  assert.match(section, /import mock\w+ from/);
+  assert.doesNotMatch(section, /ES import in the factory/);
+});
+
+test("the core skill names React Native in its description, no-testID rule and pointer line", () => {
+  // Arrange: the description line, cut from the frontmatter.
+  const description = /^description: (.*)$/m.exec(TESTING_SKILL)?.[1] ?? "";
+
+  // Assert: React Native repos pick the skill up from the description, read rule 3 as the same no-test-id rule,
+  // and are sent to `javascript.md` by the pointer line.
+  assert.match(description, /React Native/);
+  assert.match(TESTING_SKILL, /React Native: no \`testID\`/);
+  assert.match(TESTING_SKILL, /Writing or judging tests with [^?]*React Native[^?]*\? Also read `javascript\.md`/);
 });
