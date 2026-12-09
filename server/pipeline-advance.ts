@@ -42,6 +42,7 @@ import { isOrchestratorRepo, orchestratorStepConfig, sliceRepoRoot, usesProductP
 import type { LoopStep } from "../shared/story-method";
 import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
 import { installSkills } from "./skill-sources";
+import { featureMapFailure, prepareFeatureMap } from "./feature-map";
 import { prepareStepRuntime, runtimeFailure } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
 import { commitStory, currentBranch, failureText, openStoryPr, pushStoryFix } from "./story-git";
@@ -362,6 +363,11 @@ async function startPhase(
       cwd && !fix
         ? await prepareStepRuntime(cwd, id, { base: BASE, state: readState(cwd), cycle: step.cycle }).catch((error) => runtimeFailure(id, error))
         : {};
+    // Stories with Feature cards (never Fix CI): Implement is told where the map is, Review gets the feature map verdict.
+    const featureMap =
+      cwd && !fix
+        ? await prepareFeatureMap(cwd, id, { base: BASE, state: readState(cwd) }).catch((error) => featureMapFailure(id, error))
+        : {};
     // Every phase, Fix CI included: the kit rules the repo lists in `.orchestrator/pipeline.json`.
     if (cwd) {
       const rules = await prepareRules(cwd).catch((error) => ({
@@ -385,6 +391,7 @@ async function startPhase(
           base: BASE,
           testingSkill: testing.path,
           ...runtime,
+          ...featureMap,
           reviewMode,
         });
     let agentConfig = await loadPhaseConfig(paseo, phase.profile, target.agentConfig);

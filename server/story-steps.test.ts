@@ -222,6 +222,18 @@ test("launchStep for review on a UI story with no runtime evidence tells the rev
   assert.match(prompt, /add one `blocking:` line naming this reason: runtime evidence is missing/);
 });
 
+test("launchStep for review on a story whose feature card has no row in the map tells the reviewer to write a blocking line", async () => {
+  // Arrange: a story whose plan has a Feature card `x`, and a map with no row for it.
+  const { worktree, storyFile, ctx } = committed("notes.md");
+  writeFileSync(join(worktree, ".harness", "state.md"), "## Plan\nDo it.\n\n**Feature:** `x`\n\n## Cycles\n", "utf8");
+  mkdirSync(join(worktree, "docs"), { recursive: true });
+  writeFileSync(join(worktree, "docs", "feature-map.md"), "| ID | Behavior | Proof |\n|---|---|---|\n| y | Y works | server/y.test.ts |\n");
+  // Act
+  const prompt = await promptFor("review", worktree, storyFile, ctx);
+  // Assert: the missing row is a blocking instruction naming the card.
+  assert.match(prompt, /blocking:[^\n]*no row for `x`/);
+});
+
 test("launchStep for implement on a non-UI story has no run-the-app line, and a UI story has one", async () => {
   // Arrange: one worktree changes only a .md file, the other a .tsx file.
   const plain = committed("notes.md");

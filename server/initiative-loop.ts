@@ -63,6 +63,7 @@ import {
 import { carryStuck, turnItems } from "./stuck-carry";
 import { MARK, RESTART_LINE, STUCK_CLEAR, launchStep, nudgePrompt, planMissing, repoPhases } from "./story-steps";
 import { skillPaths } from "./skill-sources";
+import { featureMapFailure, prepareFeatureMap } from "./feature-map";
 import { prepareStepRuntime, runtimeFailure } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
 import { commitStory, failureText, openStoryPr, pushStoryFix, uniqueBranch } from "./story-git";
@@ -1178,11 +1179,15 @@ export function createInitiativeLoop(
       const runtime = worktree
         ? await prepareStepRuntime(worktree, step, { base: ctx.base, state, cycle }).catch((error) => runtimeFailure(step, error))
         : {};
+      const featureMap = worktree
+        ? await prepareFeatureMap(worktree, step, { base: ctx.base, state }).catch((error) => featureMapFailure(step, error))
+        : {};
       const prompt = stepPrompt(step, ctx, {
         round,
         cycle,
         cycles,
         ...runtime,
+        ...featureMap,
         plan: readSection(state, "Plan"),
         missing: found.story.meta.worktree ? planMissing(step, state, found.story.meta.worktree) : [],
         skills: await resumeSkills(step, found.story.meta, round),

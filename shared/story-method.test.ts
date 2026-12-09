@@ -727,3 +727,42 @@ test("review names the runtime evidence verdict: fail is blocking with the reaso
     assert.equal(stepPrompt("review", story, { ...findingsOnly, evidence: { status: "fail", reason: "missing" } }), stepPrompt("review", story, findingsOnly));
   }
 });
+
+test("implement names the feature ids and map path, and says to create the map with its header; no featureMap gets none; the subagent parent gets it in its closing step", () => {
+  // Arrange
+  const featureMap = { path: "docs/feature-map.md", ids: ["checkout-empty-form", "search-by-title"] };
+  const cycle = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser"))[0];
+  // Act
+  const withMap = stepPrompt("implement", story, { round: 1, cycle, featureMap });
+  const without = stepPrompt("implement", story, { round: 1, cycle });
+  // Assert: ids, path, add-or-update, and create-if-missing with the header
+  assert.equal(withMap.match(/feature map[^\n]*docs\/feature-map\.md/gi)?.length, 1);
+  assert.match(withMap, /checkout-empty-form/);
+  assert.match(withMap, /search-by-title/);
+  assert.match(withMap, /add or update[^\n]*rows/i);
+  assert.match(withMap, /create the file[^\n]*\| ID \| Behavior \| Proof \|/);
+  assert.doesNotMatch(without, /feature map/i);
+  // The subagent parent gets the line in its closing instruction, and a map with no ids adds nothing
+  const cycles = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser\n- [ ] Cycle 2 — Rank: test order → sort"));
+  const parent = stepPrompt("implement", story, { round: 1, cycles, featureMap });
+  assert.match(parent, /When every cycle is ticked, Feature map: add or update rows in `docs\/feature-map\.md` for `checkout-empty-form`/);
+  assert.doesNotMatch(stepPrompt("implement", story, { round: 1, cycles }), /feature map/i);
+  assert.equal(stepPrompt("implement", story, { round: 1, cycle, featureMap: { path: "docs/feature-map.md", ids: [] } }), without);
+});
+
+test("review adds one blocking line with the feature map reasons on fail; pass and absent add nothing", () => {
+  // Arrange
+  const base = stepPrompt("review", story, { round: 1 });
+  // Act
+  const fail = stepPrompt("review", story, {
+    round: 1,
+    featureCheck: { status: "fail", reasons: ["the feature map has no row for `a`", "`b` names `x.test.ts`, which does not exist"] },
+  });
+  // Assert
+  assert.equal(fail.match(/`blocking:` line[^\n]*feature map/gi)?.length, 1);
+  assert.match(fail, /no row for `a`/);
+  assert.match(fail, /`b` names `x\.test\.ts`, which does not exist/);
+  assert.equal(stepPrompt("review", story, { round: 1, featureCheck: { status: "pass", reasons: [] } }), base);
+  // Implement never shows the review line
+  assert.doesNotMatch(stepPrompt("implement", story, { round: 1, featureCheck: { status: "fail", reasons: ["r"] } }), /`blocking:`[^\n]*feature map/);
+});
