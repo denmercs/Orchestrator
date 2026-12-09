@@ -48,7 +48,7 @@ async function start(extra: { pingMs?: number } = {}) {
     },
     act: async () => {
       generation += 1; // the action changes what the board shows
-      return { ok: true, error: null, state: null, agentId: null, undo: null };
+      return { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null };
     },
   });
   stoppers.push(() => server.stop());

@@ -3,6 +3,7 @@ import type { GateAction } from "../shared/gates";
 import type { ActResult } from "./context-watch";
 import type { BlockKind } from "./initiative-loop";
 import type { LoopHost } from "../shared/loop-host";
+import type { StuckSignal } from "../shared/stuck";
 import { paseoLoopHost } from "./loop-host-paseo";
 
 // Gate actions (see CONTEXT.md, "Gate action"): the rules for acting on a story's gate from outside
@@ -20,7 +21,16 @@ export type GateResult = { ok: boolean; error: string | null; agentId: string | 
 
 // What a gate action needs to know about a story. `blockKind` is absent or null for a block that
 // predates block kinds, and for a permission wait.
-export type GateStory = { status: string; agent: string | null; waitingOn: string | null; blockKind?: BlockKind | null };
+export type GateStory = {
+  status: string;
+  agent: string | null;
+  waitingOn: string | null;
+  blockKind?: BlockKind | null;
+  // The stuck signal that blocked the story, when it was a stuck block that recorded one.
+  stuckSignal?: StuckSignal | null;
+  // The usage pause's reset time, while the story carries one.
+  pausedUntil?: string | null;
+};
 
 export type StoryRef = { board: string; storyId: string };
 
@@ -33,12 +43,19 @@ export type GatePort = {
   story(ref: StoryRef): Promise<GateStory | null>;
   session(agentId: string): Promise<AgentSession>;
   send(agentId: string, text: string): Promise<void>;
+  // Whether the agent's session is in the middle of a turn. Absent, none is.
+  running?(agentId: string): Promise<boolean>;
   // Start fresh on the agent; `agentId` in the result is the new session.
   startFresh(agentId: string): Promise<GateResult>;
   // Back to `blocked_from`, with the block fields cleared.
   reopen(ref: StoryRef): Promise<void>;
   // The loop starts the story's step again in a fresh session; `agentId` in the result is that session.
-  retryStep(ref: StoryRef): Promise<GateResult>;
+  // `stuckAck` carries an acknowledged stuck signal onto the new step; `paused` lets it start a story whose usage pause has passed.
+  retryStep(ref: StoryRef, options?: { stuckAck?: StuckSignal | null; paused?: boolean }): Promise<GateResult>;
+  // Resume agent on a stuck block: reopens it and acknowledges the signal that blocked it.
+  resumeStuck(ref: StoryRef): Promise<{ error: string | null; signal: StuckSignal | null }>;
+  // Resume now: clears a usage pause whose reset has passed.
+  clearPause(ref: StoryRef): Promise<{ error: string | null }>;
   // The story's PR number while that PR is closed; null when it isn't closed, or there is none.
   closedPr(ref: StoryRef): Promise<number | null>;
   // Continue on a cost-cap block: the story's cap goes up by the base cap and it reopens.
@@ -170,7 +187,13 @@ type PaseoApi = PluginHandlerContext["paseo"];
 type LoopFiles = {
   gateStory(ref: { repo: string; initiative: string; storyId: string }): Promise<GateStory | null>;
   reopen(ref: { repo: string; initiative: string; storyId: string }): Promise<void>;
-  retryStep(host: LoopHost, ref: { repo: string; initiative: string; storyId: string }): Promise<GateResult>;
+  retryStep(
+    host: LoopHost,
+    ref: { repo: string; initiative: string; storyId: string },
+    options?: { stuckAck?: StuckSignal | null; paused?: boolean },
+  ): Promise<GateResult>;
+  resumeStuck(ref: { repo: string; initiative: string; storyId: string }): Promise<{ error: string | null; signal: StuckSignal | null }>;
+  clearPause(ref: { repo: string; initiative: string; storyId: string }): Promise<{ error: string | null }>;
   closedPr(ref: { repo: string; initiative: string; storyId: string }): Promise<number | null>;
   raiseCap(ref: { repo: string; initiative: string; storyId: string }): Promise<void>;
   leaveStopped(ref: { repo: string; initiative: string; storyId: string }): Promise<void>;
@@ -206,6 +229,13 @@ export function loopGatePort(loop: LoopFiles, paseo: PaseoApi, contextWatch: Fre
     async send(agentId, text) {
       await paseo.agents.ref(agentId).send(text);
     },
+    async running(agentId) {
+      try {
+        return (await paseo.agents.ref(agentId).refresh())?.agent?.status === "running";
+      } catch {
+        return false;
+      }
+    },
     async startFresh(agentId) {
       const { ok, error, agentId: next } = await contextWatch.act({ agentId, action: "fresh" });
       return { ok, error, agentId: next };
@@ -214,9 +244,17 @@ export function loopGatePort(loop: LoopFiles, paseo: PaseoApi, contextWatch: Fre
       const split = splitBoard(board);
       if (split) await loop.reopen({ ...split, storyId });
     },
-    async retryStep({ board, storyId }) {
+    async retryStep({ board, storyId }, options) {
       const split = splitBoard(board);
-      return split ? loop.retryStep(paseoLoopHost(paseo), { ...split, storyId }) : refuse(`${storyId} is not on that board.`);
+      return split ? loop.retryStep(paseoLoopHost(paseo), { ...split, storyId }, options) : refuse(`${storyId} is not on that board.`);
+    },
+    async resumeStuck({ board, storyId }) {
+      const split = splitBoard(board);
+      return split ? loop.resumeStuck({ ...split, storyId }) : { error: `${storyId} is not on that board.`, signal: null };
+    },
+    async clearPause({ board, storyId }) {
+      const split = splitBoard(board);
+      return split ? loop.clearPause({ ...split, storyId }) : { error: `${storyId} is not on that board.` };
     },
     async closedPr({ board, storyId }) {
       const split = splitBoard(board);

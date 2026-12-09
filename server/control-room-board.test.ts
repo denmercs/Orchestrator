@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { clockTime } from "../shared/plan-usage";
 import type { CardView } from "../shared/control-room";
 import type { TelemetryRow } from "./context-telemetry";
 import { buildBoard, buildCards, buildRunning } from "./control-room-board";
@@ -33,10 +34,10 @@ function fixture() {
   story("1-first", "S1", { status: "awaiting-approval" });
   story("1-first", "S2", blocked("cost-cap", "2026-12-01T10:00:00.000Z"));
   story("1-first", "S3", { status: "pr-open", ci: "green", pr: "7" });
-  story("1-first", "S4", blocked("stuck", "2026-12-01T09:00:00.000Z"));
+  story("1-first", "S4", blocked("stuck", "2026-12-01T09:00:00.000Z", { stuck_signal: "idle" }));
   story("1-first", "S5", blocked("step", "2026-12-01T09:30:00.000Z"));
   story("2-second", "S6", blocked("ci", "2026-12-01T08:00:00.000Z", { pr: "9" }));
-  story("2-second", "S7", blocked("stuck", "2026-12-01T08:00:00.000Z"));
+  story("2-second", "S7", blocked("stuck", "2026-12-01T08:00:00.000Z", { stuck_signal: "fail-tests" }));
   story("2-second", "S8", blocked("cost-cap-left", "2026-12-01T07:00:00.000Z"));
   story("2-second", "S9", { status: "implementing", secret: "secret-marker" });
 }
@@ -82,13 +83,42 @@ test("each card has exactly one primary button, chosen by kind", () => {
   assert.deepEqual(labels(byStory(cards, "S1")), ["approve*"]);
   assert.deepEqual(labels(byStory(cards, "S2")), ["leave*"]);
   assert.deepEqual(labels(byStory(cards, "S3")), ["open-pr*"]);
-  assert.deepEqual(labels(byStory(cards, "S4")), ["restart*", "nudge"]);
+  assert.deepEqual(labels(byStory(cards, "S4")), ["resume-stuck*", "restart", "pause-story"]);
   assert.deepEqual(labels(byStory(cards, "S5")), ["retry*", "nudge"]);
   assert.deepEqual(labels(byStory(cards, "S6")), ["retry*", "open-pr"]);
   assert.equal(byStory(cards, "S1").buttons[0].label, "Approve plan");
-  assert.equal(byStory(cards, "S4").buttons[0].label, "Restart from handoff");
-  assert.deepEqual(byStory(cards, "S4").buttons[0].input, { repo, initiative: "init", storyId: "S4" });
   assert.equal(byStory(cards, "S3").buttons[0].input.pr, 7);
+});
+
+test("the Stuck card offers Resume agent, Restart step and a disabled Pause story, and says why the agent stopped", () => {
+  fixture();
+
+  const card = byStory(build(), "S4");
+
+  assert.equal(card.sentence, "The agent stopped and is waiting (no edits for a while).");
+  assert.deepEqual(
+    card.buttons.map((b) => [b.action, b.label, b.primary, b.disabled]),
+    [
+      ["resume-stuck", "Resume agent", true, null],
+      ["restart", "Restart step", false, null],
+      ["pause-story", "Pause story", false, "comes with loop controls"],
+    ],
+  );
+  assert.deepEqual(card.buttons[0].input, { repo, initiative: "init", storyId: "S4" });
+});
+
+test("step-blocked, retry-limit and ci-gave-up cards all have Retry as their primary", () => {
+  story("1-first", "A1", blocked("step", "2026-12-01T09:00:00.000Z"));
+  story("1-first", "A2", blocked("retry-limit", "2026-12-01T09:01:00.000Z"));
+  story("1-first", "A3", blocked("ci", "2026-12-01T09:02:00.000Z", { pr: "9" }));
+
+  const cards = build();
+
+  for (const id of ["A1", "A2", "A3"]) {
+    const primary = byStory(cards, id).buttons.find((b) => b.primary);
+    assert.equal(primary?.action, "retry", id);
+    assert.equal(primary?.label, "Retry", id);
+  }
 });
 
 test("the cap card says what was spent from telemetry; no other card shows a dollar sign", () => {
@@ -151,7 +181,11 @@ test("not connected disables the buttons that need Paseo, not the ones that don'
   assert.deepEqual(disabled("S2"), [["leave", null]]);
   assert.deepEqual(disabled("S3"), [["open-pr", null]]);
   assert.deepEqual(disabled("S6"), [["retry", "Not connected"], ["open-pr", null]]);
-  assert.deepEqual(disabled("S4"), [["restart", "Not connected"], ["nudge", "Not connected"]]);
+  assert.deepEqual(disabled("S4"), [
+    ["resume-stuck", "Not connected"],
+    ["restart", "Not connected"],
+    ["pause-story", "comes with loop controls"],
+  ]);
 });
 
 // Running rows and the board.
@@ -229,4 +263,43 @@ test("the ready-to-merge and ci-gave-up PR buttons carry the PR link; no repo li
   assert.equal(byStory(linked, "S3").buttons[0].input.url, "https://github.com/o/r/pull/7");
   assert.equal(byStory(linked, "S6").buttons[1].input.url, "https://github.com/o/r/pull/9");
   assert.equal(byStory(unlinked, "S3").buttons[0].disabled, "No GitHub link for this PR");
+});
+
+test("usage pause: a story whose reset passed gets a Resume now card; before the reset it stays in Running with pausedUntil and no card", () => {
+  const past = new Date(NOW.getTime() - 5 * 60_000);
+  const future = new Date(NOW.getTime() + 40 * 60_000);
+  story("1-first", "U1", { status: "implementing", paused_until: past.toISOString(), paused_for: "claude", blocked_at: "2026-12-09T10:00:00.000Z" });
+  story("1-first", "U2", { status: "implementing", paused_until: future.toISOString() });
+  story("1-first", "U6", { status: "implementing", paused_until: new Date(NOW.getTime() + 90 * 60_000).toISOString(), paused_for: "claude" });
+  story("1-first", "U3", { status: "todo", paused_until: past.toISOString() });
+  story("1-first", "U4", blocked("step", "2026-12-09T09:00:00.000Z", { paused_until: past.toISOString() }));
+  story("1-first", "U5", { status: "merged", paused_until: past.toISOString() });
+  const base = { ...inputs(), holdWindow: { label: "9 pm to 6 am", active: false } };
+
+  const board = buildBoard(base);
+  const cards = board.needsYou.filter((c) => c.kind === "usage-pause");
+
+  assert.deepEqual(cards.map((c) => c.story?.storyId), ["U1", "U3"]);
+  const u1 = cards[0];
+  assert.equal(u1.sentence, `Paused for usage limit, reset at ${clockTime(past)}.`);
+  assert.deepEqual(u1.buttons.map((b) => `${b.action}:${b.label}:${b.primary}:${b.confirm}`), ["resume-paused:Resume now:true:null"]);
+  assert.equal(board.needsYou.find((c) => c.story?.storyId === "U4")?.kind, "step-blocked");
+  assert.equal(board.needsYou.some((c) => c.story?.storyId === "U2" || c.story?.storyId === "U5"), false);
+  const u2 = board.running.find((r) => r.story.storyId === "U2");
+  assert.equal(u2?.pausedUntil, future.toISOString());
+  assert.equal(board.running.find((r) => r.story.storyId === "U1")?.pausedUntil, null);
+
+  assert.equal(board.loop.usagePausedUntil, future.toISOString());
+  assert.equal(board.loop.holdWindow, "9 pm to 6 am");
+  assert.deepEqual(board.loop.usageResumable.map((s) => s.storyId), ["U1", "U3"]);
+
+  const held = buildBoard({ ...base, holdWindow: { label: "9 pm to 6 am", active: true } });
+  const button = held.needsYou.find((c) => c.story?.storyId === "U1")!.buttons[0];
+  assert.equal(button.label, "Resume now…");
+  assert.equal(button.confirm, "hold");
+
+  const off = buildBoard({ ...inputs(), connected: false });
+  assert.equal(off.needsYou.find((c) => c.story?.storyId === "U1")!.buttons[0].disabled, "Not connected");
+  assert.equal(off.needsYou.find((c) => c.story?.storyId === "U3")!.buttons[0].disabled, null);
+  assert.equal(off.loop.holdWindow, null);
 });

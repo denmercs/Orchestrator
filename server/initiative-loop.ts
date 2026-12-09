@@ -23,7 +23,7 @@ import {
 } from "./factory-manager";
 import { repoAutoMerge, repoMaxFixes, repoReviewMode } from "./repo-pipeline";
 import type { ToolItem } from "../shared/exploration";
-import { midTurnCheck, toolRunningSince, type TimelineEntry } from "../shared/stuck";
+import { midTurnCheck, toolRunningSince, type StuckSignal, type TimelineEntry } from "../shared/stuck";
 import { appendOutcome, type OutcomeEvent } from "../shared/story-outcome";
 import {
   PHASES_DIR,
@@ -60,7 +60,7 @@ import {
   type LoopStep,
   type StoryContext,
 } from "../shared/story-method";
-import { carryStuck, turnItems } from "./stuck-carry";
+import { ackOf, carryStuck, turnItems } from "./stuck-carry";
 import { MARK, RESTART_LINE, STUCK_CLEAR, launchStep, nudgePrompt, planMissing, repoPhases } from "./story-steps";
 import { skillPaths } from "./skill-sources";
 import { featureMapFailure, prepareFeatureMap } from "./feature-map";
@@ -263,7 +263,7 @@ export function storyCap(meta: Record<string, string>, base: number) {
   return own > 0 ? own : base;
 }
 // A permission wait is answered in the session, so it passes `record = false` and stays out of ## Outcome.
-function block(story: StoryFile, reason: string, kind?: BlockKind, record = true) {
+function block(story: StoryFile, reason: string, kind?: BlockKind, record = true, signal?: StuckSignal) {
   if (record) recordOutcome(story, { kind: "blocked", reason });
   writeFrontmatter(story.path, {
     status: "blocked",
@@ -271,6 +271,7 @@ function block(story: StoryFile, reason: string, kind?: BlockKind, record = true
     blocked_from: story.meta.status ?? "todo",
     block_kind: kind ?? null,
     blocked_at: new Date().toISOString(),
+    ...(signal ? { stuck_signal: signal } : {}),
   });
 }
 
@@ -852,6 +853,34 @@ export function createInitiativeLoop(
   // Keeps an in-flight step moving when its session can't. A session that is gone, closed or errored
   // gets a fresh one; a stalled one (a failed turn, or a turn that ended without the step's marker)
   // gets a nudge. Each counts as a retry; past maxRetries the story blocks for you.
+  // What `reopen` does for a located story; false when it was left alone. Runs inside the serial chain.
+  async function reopenFound(found: ReturnType<typeof locateStory>): Promise<boolean> {
+    const story = found?.story;
+    if (!found || story?.meta.status !== "blocked" || !story.meta.blocked_from) return false;
+    if (await adopted(found.init, story)) return false;
+    const kind = story.meta.block_kind;
+    if (kind === "step" && story.meta.step && story.meta.worktree) {
+      const state = readText(stateFile(story.meta.worktree));
+      if (state) writeFileSync(stateFile(story.meta.worktree), writeMarker(state, `${story.meta.step}-running`), "utf8");
+    }
+    writeFrontmatter(story.path, {
+      status: story.meta.blocked_from,
+      blocked_reason: null,
+      blocked_from: null,
+      blocked_at: null,
+      limit_recovered: null,
+      block_kind: null,
+      waiting_on: null,
+      stalled: null,
+      paused_until: null,
+      paused_for: null,
+      retries: null,
+      ...STUCK_CLEAR,
+      ...(kind === "ci" ? { fix_attempts: null, fixed_sha: null } : {}),
+    });
+    return true;
+  }
+
   async function supervise(loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, story: StoryFile, owned?: Set<string>) {
     if (await adopted(init, story, owned)) return;
     const { meta } = story;
@@ -960,8 +989,8 @@ export function createInitiativeLoop(
     const toolRunningSinceMs = idleWatch ? await runningToolSince(loopHost, meta.agent, turn.turnId) : null;
     const lastRunMs = logged.length > 0 ? logged[logged.length - 1].mtimeMs : null;
     const stored = { fingerprint: carried ? meta.mid_fingerprint || null : null, changed: carried ? meta.mid_changed || null : null };
-    const { mid, evidence, progressed, interrupt } = midTurnCheck({
-      runs, fingerprint, now, mid: stored, step, subagents, testRunning, lastRunMs, toolRunningSinceMs,
+    const { mid, evidence, signal, progressed, interrupt } = midTurnCheck({
+      runs, fingerprint, now, mid: stored, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack: ackOf(meta),
     });
     if (mid.fingerprint !== stored.fingerprint || mid.changed !== stored.changed) {
       writeFrontmatter(story.path, { mid_fingerprint: mid.fingerprint, mid_changed: mid.changed });
@@ -975,7 +1004,7 @@ export function createInitiativeLoop(
     // Already nudged (here or at a turn end), or stuck inside one call a steer can't reach: block, then
     // stop the running turn.
     if (interrupt || meta.stuck_nudged || (carried && meta.mid_nudged)) {
-      block(story, `stuck: ${evidence}`, "stuck");
+      block(story, `stuck: ${evidence}`, "stuck", true, signal ?? undefined);
       await loopHost
         .sendToStep(meta.agent, `The loop blocked this story as stuck: ${evidence}; stop and wait.`, { activeTurnBehavior: "interrupt" })
         .catch(() => undefined);
@@ -1238,6 +1267,8 @@ export function createInitiativeLoop(
           agent: story.meta.agent || null,
           waitingOn: story.meta.waiting_on || null,
           blockKind: (story.meta.block_kind || null) as BlockKind | null,
+          stuckSignal: (story.meta.stuck_signal || null) as StuckSignal | null,
+          pausedUntil: story.meta.paused_until || null,
         };
       });
     },
@@ -1265,30 +1296,37 @@ export function createInitiativeLoop(
     // Only a blocked story that knows where it came from moves; anything else is left alone.
     reopen(input: StoryRef): Promise<void> {
       return serial(async () => {
+        await reopenFound(locateStory(input));
+      });
+    },
+
+    // Resume agent on a stuck block: reopens like `reopen`, then acknowledges the signal that blocked it
+    // (reopen clears the stuck fields, so the ack goes after). Anything but a stuck block is refused with
+    // the story's state and left alone. A block from before `stuck_signal` existed resumes with no ack.
+    resumeStuck(input: StoryRef): Promise<{ error: string | null; signal: StuckSignal | null }> {
+      return serial(async () => {
         const found = locateStory(input);
-        const story = found?.story;
-        if (!found || story?.meta.status !== "blocked" || !story.meta.blocked_from) return;
-        if (await adopted(found.init, story)) return;
-        const kind = story.meta.block_kind;
-        if (kind === "step" && story.meta.step && story.meta.worktree) {
-          const state = readText(stateFile(story.meta.worktree));
-          if (state) writeFileSync(stateFile(story.meta.worktree), writeMarker(state, `${story.meta.step}-running`), "utf8");
-        }
-        writeFrontmatter(story.path, {
-          status: story.meta.blocked_from,
-          blocked_reason: null,
-          blocked_from: null,
-          blocked_at: null,
-          limit_recovered: null,
-          block_kind: null,
-          waiting_on: null,
-          stalled: null,
-          paused_until: null,
-          paused_for: null,
-          retries: null,
-          ...STUCK_CLEAR,
-          ...(kind === "ci" ? { fix_attempts: null, fixed_sha: null } : {}),
-        });
+        if (!found) return { error: `${input.storyId} isn't on that board.`, signal: null };
+        const { id, meta } = found.story;
+        if (meta.status !== "blocked") return { error: `${id} is now ${meta.status ?? "unknown"}, not blocked.`, signal: null };
+        if (meta.block_kind !== "stuck") return { error: `${id} is blocked on ${meta.block_kind || "something else"}, not stuck.`, signal: null };
+        const signal = (meta.stuck_signal || null) as StuckSignal | null;
+        if (!(await reopenFound(found))) return { error: `${id} can't be resumed from here.`, signal: null };
+        if (signal) writeFrontmatter(found.story.path, { stuck_ack: signal });
+        return { error: null, signal };
+      });
+    },
+
+    // Resume now: clears a usage pause whose reset has passed. A pause that is unset or still ahead is refused.
+    clearPause(input: StoryRef): Promise<{ error: string | null }> {
+      return serial(async () => {
+        const story = findStory(input);
+        if (!story) return { error: `${input.storyId} isn't on that board.` };
+        const until = Date.parse(story.meta.paused_until ?? "");
+        if (Number.isNaN(until)) return { error: `${story.id} isn't paused.` };
+        if (Date.now() < until) return { error: `${story.id}'s usage pause hasn't reset yet.` };
+        writeFrontmatter(story.path, { paused_until: null, paused_for: null });
+        return { error: null };
       });
     },
 
@@ -1333,7 +1371,13 @@ export function createInitiativeLoop(
     // Retry on a blocked step whose session ended or is gone: the step starts again in a fresh session,
     // same step, round and cycle, as supervise does for a dead session. startStep clears the block.
     // Anything but a blocked agent step is refused and left alone; startStep's own error comes back as is.
-    retryStep(loopHost: LoopHost, input: StoryRef): Promise<{ ok: boolean; error: string | null; agentId: string | null }> {
+    // `stuckAck` writes the acknowledgement after the new step starts (startStep clears it); `paused` lets a
+    // non-blocked story whose usage pause has passed start a fresh step.
+    retryStep(
+      loopHost: LoopHost,
+      input: StoryRef,
+      options: { stuckAck?: StuckSignal | null; paused?: boolean } = {},
+    ): Promise<{ ok: boolean; error: string | null; agentId: string | null }> {
       host = loopHost;
       return serial(async () => {
         const found = locateStory(input);
@@ -1341,7 +1385,8 @@ export function createInitiativeLoop(
         const { init, phaseDir, story } = found;
         const { meta } = story;
         if (await adopted(init, story)) return { ok: false, error: FACTORY_OWNS(story), agentId: null };
-        if (meta.status !== "blocked") return { ok: false, error: `${story.id} isn't blocked.`, agentId: null };
+        const pauseOver = options.paused && Date.parse(meta.paused_until ?? "") <= Date.now();
+        if (meta.status !== "blocked" && !pauseOver) return { ok: false, error: `${story.id} isn't blocked.`, agentId: null };
         const step = meta.step as LoopStep | undefined;
         if (!step || !SUPERVISED_STEPS.has(step)) {
           return { ok: false, error: `${story.id} has no step to start again.`, agentId: null };
@@ -1361,6 +1406,7 @@ export function createInitiativeLoop(
             retry: new Date().toISOString(),
           });
           if (!agentId) return { ok: false, error: `${story.id}'s ${STEP_LABELS[step]} is already starting.`, agentId: null };
+          if (options.stuckAck) writeFrontmatter(story.path, { stuck_ack: options.stuckAck });
           return { ok: true, error: null, agentId };
         } catch (cause) {
           return { ok: false, error: cause instanceof Error ? cause.message : String(cause), agentId: null };
@@ -1469,13 +1515,13 @@ export function createInitiativeLoop(
             writeFrontmatter(after.path, { paused_until: resumeAt.toISOString(), paused_for: "claude", stalled: null });
             return;
           }
-          const evidence = carryStuck(after.path, after.meta, turn, {
+          const { evidence, signal } = carryStuck(after.path, after.meta, turn, {
             step: after.meta.step ?? null,
             subagents: after.meta.cycles === "subagents",
             stuckTurns: (await readConfig()).stuckTurns,
           });
           if (evidence && after.meta.stuck_nudged) {
-            block(after, `stuck: ${evidence}`, "stuck");
+            block(after, `stuck: ${evidence}`, "stuck", true, signal ?? undefined);
           } else if (evidence) {
             const why = `You look stuck: ${evidence}.`;
             // Unsent, the session would sit idle with nothing for the tick to act on: stall it instead.

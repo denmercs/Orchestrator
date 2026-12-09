@@ -39,6 +39,9 @@ const post = async (button) => {
   }
 };
 
+// "8:20 pm", from a reset time the server sent as ISO.
+const clock = (iso) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ").toLowerCase();
+
 const addressOf = (button) => (typeof button.input?.url === "string" && /^https:/.test(button.input.url) ? button.input.url : null);
 
 const Button = ({ button, onAct }) => {
@@ -55,7 +58,7 @@ const Card = ({ card, focused, result, onAct }) => html`
     </header>
     <p>${card.sentence}</p>
     <div class="actions">${card.buttons.map((b) => html`<${Button} key=${b.label} button=${b} onAct=${onAct} />`)}</div>
-    ${result ? html`<p class=${result.ok ? "result" : "result refused"} role="status">${result.ok ? "Done." : result.error}</p>` : ""}
+    ${result && !result.ok ? html`<p class="result refused" role="status">${result.error}</p>` : ""}
   </article>`;
 
 const NeedsYou = ({ board, focusKey, results, onAct }) => html`
@@ -75,7 +78,7 @@ const Running = ({ board, focusKey }) => html`
           <strong>${r.story.storyId} ${r.story.title}</strong>
           <span class="meta">${r.step} · round ${r.round}</span>
         </header>
-        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}</p>
+        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}</p>
       </article>`)}
   </section>`;
 
@@ -87,12 +90,36 @@ const Shortcuts = ({ onClose }) => html`
     </div>
   </div>`;
 
+// Asks the person to confirm what the server said needs confirming.
+const Confirm = ({ message, onAnswer }) => html`
+  <div class="overlay">
+    <div class="dialog" role="dialog" aria-label="Confirm">
+      <p>${message}</p>
+      <div class="actions">
+        <button class="btn primary" onClick=${() => onAnswer(true)}>Confirm</button>
+        <button class="btn" onClick=${() => onAnswer(false)}>Cancel</button>
+      </div>
+    </div>
+  </div>`;
+
+const Toast = ({ text }) => html`<div class="toast" role="status">${text}</div>`;
+
+// The loop-wide usage pause: Resume now posts `resume-paused` for each story whose reset has passed.
+const UsageBanner = ({ loop, onResume }) => {
+  const ready = loop.usageResumable.length > 0;
+  return html`<p class="banner" role="status">Loop paused until ${clock(loop.usagePausedUntil)} (usage limit).
+    <button class="btn" disabled=${!ready} title=${ready ? "" : `resets ${clock(loop.usagePausedUntil)}`} onClick=${onResume}>Resume now</button></p>`;
+};
+
 const App = () => {
   const [board, setBoard] = useState(null);
   const [section, setSection] = useState("needs-you");
   const [focusKey, setFocusKey] = useState(null);
   const [results, setResults] = useState({});
   const [help, setHelp] = useState(false);
+  const [ask, setAsk] = useState(null);
+  const [toast, setToast] = useState(null);
+  const toastTimer = useRef(null);
   const search = useRef(null);
   const keys = useRef(null);
   // The `g` of a two-key shortcut waits here, so a board update between the keys does not drop it.
@@ -118,9 +145,33 @@ const App = () => {
     document.title = count > 0 ? `(${count}) Orchestrator` : "Orchestrator";
   }, [count]);
 
+  const say = (text) => {
+    clearTimeout(toastTimer.current);
+    setToast(text);
+    toastTimer.current = setTimeout(() => setToast(null), 4000);
+  };
+
+  // Posts a button; a confirm answer opens the dialog and, if confirmed, reposts with `confirmed: true`.
+  // Returns the final result, or null when the person cancelled.
+  const run = async (button) => {
+    let result = await post(button);
+    if (!result.ok && result.error === "confirm" && result.confirm) {
+      const yes = await new Promise((resolve) => setAsk({ message: result.confirm.message, resolve }));
+      setAsk(null);
+      if (!yes) return null;
+      result = await post({ ...button, input: { ...button.input, confirmed: true } });
+    }
+    if (result.ok) say(/^resume-/.test(button.action) && button.input?.storyId ? `Resumed ${button.input.storyId}.` : "Done.");
+    return result;
+  };
+
   const act = async (card, button) => {
-    const result = await post(button);
+    const result = await run(button);
     setResults((r) => ({ ...r, [card.key]: result }));
+  };
+
+  const resumeAll = async () => {
+    for (const ref of board.loop.usageResumable) await run({ action: "resume-paused", input: { ...ref } });
   };
 
   // The keys act on what is on screen now; the handler is rebuilt each render and called through a ref.
@@ -178,6 +229,7 @@ const App = () => {
       <input ref=${search} type="search" role="searchbox" aria-label="Search" placeholder="Search ( / )" />
     </div>
     ${lost ? html`<p class="banner" role="status">Reconnecting…</p>` : ""}
+    ${board.loop.usagePausedUntil ? html`<${UsageBanner} loop=${board.loop} onResume=${resumeAll} />` : ""}
     ${board.connected ? "" : html`<p class="banner" role="status">Not connected — open from Paseo</p>`}
     <div class="layout">
       <nav class="rail" aria-label="Sections">
@@ -191,7 +243,9 @@ const App = () => {
       </nav>
       <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} />` : html`<${NeedsYou} board=${board} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
-    ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}`;
+    ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}
+    ${ask ? html`<${Confirm} message=${ask.message} onAnswer=${(yes) => ask.resolve(yes)} />` : ""}
+    ${toast ? html`<${Toast} text=${toast} />` : ""}`;
 };
 
 render(html`<${App} />`, document.getElementById("app"));

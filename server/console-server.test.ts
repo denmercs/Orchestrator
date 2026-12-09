@@ -53,7 +53,7 @@ async function start(port = 0) {
     board: async () => board,
     act: async (input) => {
       acted.push(input);
-      return { ok: true, error: null, state: null, agentId: null, undo: null };
+      return { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null };
     },
   });
   stoppers.push(() => server.stop());
@@ -301,4 +301,33 @@ test("retry through POST api/act and through the RPC's dispatch call give the sa
   assert.equal(unknown.status, 404);
   assert.equal(malformed.status, 400);
   assert.deepEqual(calls, []);
+});
+
+test("resume-paused through POST api/act answers the hold-window confirm, then runs once confirmed", async () => {
+  // Arrange: a paused story inside the hold window behind a fake port.
+  const calls: string[] = [];
+  const port = {
+    story: async () => ({ status: "todo", agent: null, waitingOn: null, pausedUntil: new Date(Date.now() - 60_000).toISOString() }),
+    clearPause: async () => (calls.push("clearPause"), { error: null }),
+  } as unknown as GatePort;
+  const ctx = { port, connected: async () => true, holdWindow: true, activityFile: join(dir, "activity.jsonl") };
+  const ref = { repo: dir, initiative: "i", storyId: "V1" };
+  const server = await startConsoleServer({ port: 0, stateFile, webDir, board: async () => board, act: (input) => dispatch(input, ctx) });
+  stoppers.push(() => server.stop());
+  const token = tokenOf();
+  const post = (body: object) =>
+    send(server, `/${token}/api/act/resume-paused`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: `http://127.0.0.1:${server.port}` },
+      body: JSON.stringify(body),
+    });
+  // Act
+  const asked = await post(ref);
+  const confirmed = await post({ ...ref, confirmed: true });
+  // Assert
+  assert.equal(asked.status, 200);
+  assert.equal(JSON.parse(asked.body).error, "confirm");
+  assert.deepEqual(JSON.parse(asked.body).confirm, { kind: "hold", message: "This overrides the hold window for this story only." });
+  assert.equal(JSON.parse(confirmed.body).ok, true);
+  assert.deepEqual(calls, ["clearPause"]);
 });

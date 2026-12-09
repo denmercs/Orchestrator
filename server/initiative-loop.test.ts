@@ -384,6 +384,17 @@ test("starting a new step clears the stuck counters and the nudge", async () => 
   assert.deepEqual([meta.mid_turn, meta.mid_fingerprint, meta.mid_changed, meta.mid_nudged], [undefined, undefined, undefined, undefined]);
 });
 
+test("starting a new step clears the stuck acknowledgement and signal", async () => {
+  const fx = diagnoseEnded("diagnose-done");
+  writeFrontmatter(fx.story, { stuck_ack: "idle", stuck_signal: "idle" });
+
+  await loop().onTurnEnded(fx.api, fx.turnEnded("a1"));
+
+  assert.deepEqual(fx.created.map((agent) => agent.labels["loop-step"]), ["implement"]);
+  const meta = storyMeta(fx.story);
+  assert.deepEqual([meta.stuck_ack, meta.stuck_signal], [undefined, undefined]);
+});
+
 test("reopen clears the stuck counters and the nudge", async () => {
   const { root, story } = fixture("a1");
   writeFrontmatter(story, {
@@ -1217,6 +1228,35 @@ test("still stuck on the next turn end blocks the story as a stuck gate", async 
   const board = { repo: "r", initiative: "demo", state: { initiative: "Demo", epic: { id: "1" }, repoUrl: "", stories: readStories(join(dirname(story), "..")) } };
   const gates = gatesOf([board as unknown as Parameters<typeof gatesOf>[0][number]]);
   assert.deepEqual(gates.map((gate) => [gate.kind, gate.text]), [["stuck", "stuck: no file edits in 4 turns"]]);
+});
+
+test("a stuck block at a turn end records which signal fired", async () => {
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, { idle_turns: 3, stuck_nudged: 1 });
+  const { api } = fakePaseo([{ id: "a1", labels }]);
+
+  await stuckLoop().onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, readCall]));
+
+  const meta = storyMeta(story);
+  assert.deepEqual([meta.status, meta.block_kind, meta.stuck_signal], ["blocked", "stuck", "idle"]);
+});
+
+test("a turn end with the idle signal acknowledged does not nudge on it", async () => {
+  const run = async (ack: Record<string, string>) => {
+    const { story, labels } = fixture("a1");
+    writeFrontmatter(story, { idle_turns: 3, ...ack });
+    const { api, sent } = fakePaseo([{ id: "a1", labels }]);
+    await stuckLoop().onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, readCall]));
+    return { sent, meta: storyMeta(story) };
+  };
+
+  const unacked = await run({});
+  assert.equal(unacked.sent.length, 1);
+  assert.equal(unacked.meta.stuck_nudged, "1");
+
+  const acked = await run({ stuck_ack: "idle" });
+  assert.deepEqual(acked.sent, []);
+  assert.deepEqual([acked.meta.status, acked.meta.stuck_nudged, acked.meta.stuck_signal], ["implementing", undefined, undefined]);
 });
 
 test("an edit after the nudge clears it instead of blocking", async () => {
@@ -2321,8 +2361,8 @@ test("gateStory finds a story in any phase by its id, and is null when it isn't 
   assert.deepEqual(
     [await initiative.gateStory(ref("S1")), await initiative.gateStory(ref("S2"))],
     [
-      { status: "implementing", agent: "a1", waitingOn: null, blockKind: null },
-      { status: "blocked", agent: null, waitingOn: "permission", blockKind: "ci" },
+      { status: "implementing", agent: "a1", waitingOn: null, blockKind: null, stuckSignal: null, pausedUntil: null },
+      { status: "blocked", agent: null, waitingOn: "permission", blockKind: "ci", stuckSignal: null, pausedUntil: null },
     ],
   );
   assert.deepEqual([await initiative.gateStory(ref("S9")), await initiative.gateStory(ref("S1", "nope"))], [null, null]);
@@ -2966,6 +3006,26 @@ test("evidence again after the mid-turn nudge blocks the story as stuck and inte
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].options, { activeTurnBehavior: "interrupt" });
   assert.match(sent[0].text, /The loop blocked this story as stuck: .*stop and wait/);
+});
+
+test("a mid-turn stuck block records which signal fired, and an acknowledged signal does not block", async () => {
+  const run = async (ack: Record<string, string>) => {
+    const { worktree, story, labels } = fixture("a1");
+    writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() - 30_000).toISOString(), stuck_nudged: 1, ...ack });
+    for (const stamp of ["01", "02", "03"]) failingLog(worktree, `implement-2026-10-11T10-00-${stamp}.log`, "parses a turn");
+    const { api, sent } = fakePaseo(runningTurn(labels));
+    const initiative = loop();
+    initiative.rememberHost(api);
+    await initiative.tick();
+    return { sent, meta: storyMeta(story) };
+  };
+
+  const unacked = await run({});
+  assert.deepEqual([unacked.meta.status, unacked.meta.stuck_signal], ["blocked", "mid-fail"]);
+
+  const acked = await run({ stuck_ack: "fail-tests" });
+  assert.equal(acked.sent.length, 0);
+  assert.deepEqual([acked.meta.status, acked.meta.stuck_signal], ["implementing", undefined]);
 });
 
 test("runs from before the mid-turn nudge are not evidence again", async () => {
@@ -3820,4 +3880,110 @@ test("resumePrompt for a Review whose plan has a Feature card with no map row ca
   const prompt = await loop().resumePrompt({ ...labels, "loop-step": "review" });
   // Assert
   assert.match(prompt ?? "", /`blocking:` line[^\n]*feature map[^\n]*login/i);
+});
+
+test("gateStory reports the stuck signal and the pause reset", async () => {
+  const { root, story } = fixture("a1");
+  writeFrontmatter(story, { stuck_signal: "idle", paused_until: "2026-10-11T20:20:00.000Z" });
+
+  const gate = await loop().gateStory({ repo: root, initiative: "demo", storyId: "S1" });
+
+  assert.equal(gate?.stuckSignal, "idle");
+  assert.equal(gate?.pausedUntil, "2026-10-11T20:20:00.000Z");
+  writeFrontmatter(story, { stuck_signal: null, paused_until: null });
+  const bare = await loop().gateStory({ repo: root, initiative: "demo", storyId: "S1" });
+  assert.deepEqual([bare?.stuckSignal, bare?.pausedUntil], [null, null]);
+});
+
+test("resumeStuck reopens a stuck story and acknowledges the signal that blocked it", async () => {
+  const { root, story } = fixture("a1");
+  writeFrontmatter(story, {
+    status: "blocked",
+    blocked_reason: "Implement: stuck.",
+    blocked_from: "implementing",
+    block_kind: "stuck",
+    stuck_signal: "fail-tests",
+    idle_turns: 3,
+    stuck_nudged: 1,
+  });
+
+  const result = await loop().resumeStuck({ repo: root, initiative: "demo", storyId: "S1" });
+
+  assert.deepEqual(result, { error: null, signal: "fail-tests" });
+  const meta = storyMeta(story);
+  assert.deepEqual(
+    [meta.status, meta.block_kind, meta.blocked_reason, meta.idle_turns, meta.stuck_nudged, meta.stuck_ack, meta.stuck_signal],
+    ["implementing", undefined, undefined, undefined, undefined, "fail-tests", undefined],
+  );
+});
+
+test("resumeStuck refuses a story that isn't stuck, with its state, and leaves it alone", async () => {
+  const { root, story } = fixture("a1");
+  const ref = { repo: root, initiative: "demo", storyId: "S1" };
+  const running = readFileSync(story, "utf8");
+
+  const notBlocked = await loop().resumeStuck(ref);
+  assert.equal(notBlocked.signal, null);
+  assert.match(notBlocked.error ?? "", /S1 is now implementing, not blocked/);
+  assert.equal(readFileSync(story, "utf8"), running);
+
+  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "ci" });
+  const blockedCi = readFileSync(story, "utf8");
+  const wrongKind = await loop().resumeStuck(ref);
+  assert.match(wrongKind.error ?? "", /S1 is blocked on ci, not stuck/);
+  assert.equal(readFileSync(story, "utf8"), blockedCi);
+
+  const missing = await loop().resumeStuck({ ...ref, storyId: "S9" });
+  assert.ok(missing.error);
+});
+
+test("retryStep with stuckAck keeps the acknowledgement on the fresh step", async () => {
+  const { root, story, labels } = fixture("a1");
+  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "stuck", stuck_signal: "idle" });
+  const { api } = fakePaseo([{ id: "a1", labels, status: "closed" }]);
+
+  const result = await loop().retryStep(api, { repo: root, initiative: "demo", storyId: "S1" }, { stuckAck: "idle" });
+
+  assert.equal(result.ok, true);
+  const meta = storyMeta(story);
+  assert.deepEqual([meta.status, meta.stuck_ack, meta.stuck_signal], ["implementing", "idle", undefined]);
+});
+
+test("clearPause clears a pause whose reset has passed, and refuses before the reset or when there is none", async () => {
+  const { root, story } = fixture("a1");
+  const ref = { repo: root, initiative: "demo", storyId: "S1" };
+
+  const none = await loop().clearPause(ref);
+  assert.ok(none.error, "no pause to clear");
+
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  writeFrontmatter(story, { paused_until: future, paused_for: "usage" });
+  const before = readFileSync(story, "utf8");
+  const early = await loop().clearPause(ref);
+  assert.ok(early.error, "reset not passed");
+  assert.equal(readFileSync(story, "utf8"), before);
+
+  writeFrontmatter(story, { paused_until: new Date(Date.now() - 60_000).toISOString() });
+  const cleared = await loop().clearPause(ref);
+  assert.equal(cleared.error, null);
+  const meta = storyMeta(story);
+  assert.deepEqual([meta.paused_until, meta.paused_for], [undefined, undefined]);
+});
+
+test("retryStep with paused starts a fresh step for a non-blocked story whose pause has passed", async () => {
+  const { root, story, labels } = fixture("a1");
+  writeFrontmatter(story, { paused_until: new Date(Date.now() - 60_000).toISOString() });
+  const { api, created } = fakePaseo([{ id: "a1", labels, status: "closed" }]);
+  const ref = { repo: root, initiative: "demo", storyId: "S1" };
+
+  const refused = await loop().retryStep(api, ref);
+  assert.equal(refused.ok, false);
+  assert.equal(created.length, 0);
+
+  const result = await loop().retryStep(api, ref, { paused: true });
+
+  assert.deepEqual(result, { ok: true, error: null, agentId: "n1" });
+  assert.deepEqual(created.map((agent) => agent.labels["loop-step"]), ["implement"]);
+  const meta = storyMeta(story);
+  assert.deepEqual([meta.status, meta.agent, meta.paused_until], ["implementing", "n1", undefined]);
 });
