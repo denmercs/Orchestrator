@@ -15,9 +15,11 @@ import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { runOnDevice } from './run-on-device.mjs';
 
 export const USAGE = `Usage: run-the-app.mjs --url <url> --slug <kebab> [--root .] [--wait-for <css>]
-  [--journey <file>] [--timeout <ms, default 30000>] [--allow-host <host>]...`;
+  [--journey <file>] [--timeout <ms, default 30000>] [--allow-host <host>]...
+       run-the-app.mjs --platform android|ios --slug <kebab> [--root .] [--begin]`;
 
 /**
  * @param {string[]} argv
@@ -25,7 +27,7 @@ export const USAGE = `Usage: run-the-app.mjs --url <url> --slug <kebab> [--root 
  *   journey?: string, timeout: number, allowHosts: string[] }}
  */
 export function parseArgs(argv) {
-	const opts = { help: false, root: '.', timeout: 30000, allowHosts: [] };
+	const opts = { help: false, root: '.', timeout: 30000, allowHosts: [], begin: false };
 	for (let i = 0; i < argv.length; i++) {
 		let arg = argv[i];
 		let value;
@@ -49,6 +51,8 @@ export function parseArgs(argv) {
 			case '--wait-for': opts.waitFor = take(); break;
 			case '--journey': opts.journey = take(); break;
 			case '--timeout': opts.timeout = Number(take()) || 30000; break;
+			case '--platform': opts.platform = take(); break;
+			case '--begin': opts.begin = true; break;
 			case '--allow-host': { const host = take(); if (host) opts.allowHosts.push(host); break; }
 			default: break;
 		}
@@ -216,19 +220,30 @@ async function capture(chromium, opts, root, evidence) {
 	}
 }
 
-export async function main(argv) {
+export async function main(argv, device = {}) {
 	const opts = parseArgs(argv);
 	if (opts.help) {
 		console.log(USAGE);
 		return 0;
 	}
-	if (!opts.url || !opts.slug) {
+	if (opts.platform !== undefined && opts.platform !== 'android' && opts.platform !== 'ios') {
+		console.error(USAGE);
+		return 2;
+	}
+	if ((!opts.url && !opts.platform) || !opts.slug) {
 		console.error(USAGE);
 		return 2;
 	}
 	if (!/^[a-z0-9-]+$/.test(opts.slug)) {
 		console.error(`run-the-app: --slug must match [a-z0-9-]+, got ${opts.slug}`);
 		return 2;
+	}
+	if (opts.platform) {
+		const root = resolve(opts.root);
+		const evidence = newEvidence(opts, root);
+		await runOnDevice(opts, root, evidence, device.probe, device.runner);
+		if (opts.begin && !evidence.reason) return 0;
+		return finish(root, opts.slug, evidence);
 	}
 	if (!/^https?:\/\/[^/]/i.test(opts.url) || !URL.canParse(opts.url)) {
 		console.error(`run-the-app: --url must be an http(s) URL, got ${opts.url}`);
@@ -239,11 +254,24 @@ export async function main(argv) {
 		return 2;
 	}
 	const root = resolve(opts.root);
-	const evidence = {
+	const evidence = newEvidence(opts, root);
+	const chromium = loadChromium(root);
+	if (!chromium) {
+		evidence.step = 'launch';
+		evidence.reason = `launch: Playwright not found in ${root} (install playwright or playwright-core in the app repo)`;
+	} else {
+		await capture(chromium, opts, root, evidence);
+	}
+	return finish(root, opts.slug, evidence);
+}
+
+function newEvidence(opts, root) {
+	return {
 		ok: false,
 		reason: null,
 		step: null,
-		url: opts.url,
+		platform: opts.platform ?? 'web',
+		url: opts.url ?? null,
 		journey: opts.journey ?? null,
 		waitFor: opts.waitFor ?? null,
 		consoleErrors: [],
@@ -256,14 +284,10 @@ export async function main(argv) {
 		environment: null,
 		startedAt: new Date().toISOString(),
 	};
-	const chromium = loadChromium(root);
-	if (!chromium) {
-		evidence.step = 'launch';
-		evidence.reason = `launch: Playwright not found in ${root} (install playwright or playwright-core in the app repo)`;
-	} else {
-		await capture(chromium, opts, root, evidence);
-	}
-	writeEvidence(root, opts.slug, evidence);
+}
+
+function finish(root, slug, evidence) {
+	writeEvidence(root, slug, evidence);
 	if (evidence.reason) console.error(`run-the-app: ${evidence.reason}`);
 	return evidence.ok ? 0 : 1;
 }

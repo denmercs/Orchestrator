@@ -100,7 +100,7 @@ export async function prepareRuntime(worktree: string, step: string, options: { 
     const dest = join(worktree, ".harness", "skills", "run-the-app");
     rmSync(dest, { recursive: true, force: true });
     mkdirSync(dest, { recursive: true });
-    cpSync(join(kitDir(), "implement", "run-the-app"), dest, { recursive: true, filter: (source) => !source.endsWith(".test.mjs") });
+    cpSync(join(kitDir(), "implement", "run-the-app"), dest, { recursive: true, filter: (source) => !source.endsWith(".test.mjs") && !source.endsWith(".live.mjs") });
     await excludeHarness(worktree);
     return { runApp: true };
   }

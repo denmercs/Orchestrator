@@ -375,3 +375,64 @@ test('usage: a --slug that could leave .harness/evidence is refused', () => {
 	assert.match(run.stderr, /--slug/);
 	assert.equal(wroteEvidence, false);
 });
+
+// Run the script with a PATH that holds no adb or git, and no device pinned by env.
+function runWithoutTools(args, root) {
+	const bare = mkdtempSync(join(tmpdir(), 'run-the-app-bare-'));
+	const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(path|run_the_app_device)$/i.test(key)));
+	try {
+		return spawnSync(process.execPath, [SCRIPT, ...args, '--root', root], { encoding: 'utf8', env: { ...env, PATH: bare } });
+	} finally {
+		rmSync(bare, { recursive: true, force: true });
+	}
+}
+
+test('device: no adb on the machine writes not-ok evidence naming platform android and step device', () => {
+	// Arrange: an app root and a PATH without adb; --platform needs no --url
+	const root = mkdtempSync(join(tmpdir(), 'run-the-app-'));
+	try {
+		// Act
+		const run = runWithoutTools(['--platform', 'android', '--slug', 't'], root);
+		// Assert: exit 1, and the JSON still has V1's keys plus platform
+		assert.equal(run.status, 1, run.stderr);
+		const evidence = JSON.parse(readFileSync(join(root, '.harness', 'evidence', 'run-t.json'), 'utf8'));
+		assert.equal(evidence.ok, false);
+		assert.equal(evidence.reason, 'no device');
+		assert.equal(evidence.step, 'device');
+		assert.equal(evidence.platform, 'android');
+		for (const key of ['ok', 'reason', 'step', 'url', 'journey', 'waitFor', 'consoleErrors', 'pageErrors', 'failedRequests', 'blocked', 'screenshot', 'sha', 'environment', 'startedAt']) {
+			assert.ok(key in evidence, `missing key ${key}`);
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('device: a bad platform exits 2 with usage and writes no evidence', () => {
+	// Arrange
+	const root = mkdtempSync(join(tmpdir(), 'run-the-app-'));
+	try {
+		// Act
+		const run = spawnSync(process.execPath, [SCRIPT, '--platform', 'windows', '--slug', 't', '--root', root], { encoding: 'utf8' });
+		// Assert
+		assert.equal(run.status, 2);
+		assert.match(run.stderr, /Usage/);
+		assert.equal(existsSync(join(root, '.harness', 'evidence', 'run-t.json')), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('web evidence names platform web', () => {
+	// Arrange: no Playwright in the root, so the web path fails fast but still writes evidence
+	const root = mkdtempSync(join(tmpdir(), 'run-the-app-'));
+	try {
+		// Act
+		spawnSync(process.execPath, [SCRIPT, '--url', 'http://localhost:1/', '--slug', 't', '--wait-for', '#ready', '--root', root], { encoding: 'utf8' });
+		// Assert
+		const evidence = JSON.parse(readFileSync(join(root, '.harness', 'evidence', 'run-t.json'), 'utf8'));
+		assert.equal(evidence.platform, 'web');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

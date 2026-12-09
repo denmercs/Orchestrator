@@ -171,6 +171,23 @@ test("implement on a UI story copies run-the-app under .harness, keeps it out of
   }
 });
 
+test("the copied run-the-app skill leaves out its test and live-smoke files but keeps the device script", async () => {
+  const dir = repo();
+  try {
+    put(dir, "src/App.tsx", "x");
+    commitAll(dir);
+
+    await withKit(() => prepareRuntime(dir, "implement", { base: "main" }));
+
+    const scripts = join(dir, ".harness/skills/run-the-app/scripts");
+    assert.ok(existsSync(join(scripts, "run-on-device.mjs")));
+    assert.ok(!existsSync(join(scripts, "run-on-device.live.mjs")));
+    assert.ok(!existsSync(join(scripts, "run-on-device.test.mjs")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("implement on a non-UI story, or with uiGlobs false, returns nothing and copies nothing", async () => {
   const dir = repo();
   try {
