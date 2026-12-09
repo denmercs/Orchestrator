@@ -21,6 +21,7 @@ async function withRepo(packageJson, fn) {
 }
 
 const PIPELINE = ".orchestrator/pipeline.json";
+// quiet: no host env, no tools on PATH, and a linker that links nothing, so a test sees only the step it targets.
 const quiet = { env: {}, which: () => null, link: () => [] };
 const lineFor = (result, step) => result.lines.find((l) => l.step === step);
 
@@ -59,7 +60,9 @@ test("a second run reports the pipeline step unchanged", async () => {
   });
 });
 
-const KIT = join(tmpdir(), "orchestrator-kit");
+// The real checkout is the kit: the MCP step only writes an entry when <kit>/test-orchestrator/mcp.ts exists.
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+const KIT = ROOT;
 const entryFor = (kit) => ({ command: "node", args: ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", join(kit, "test-orchestrator", "mcp.ts")] });
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 
@@ -94,6 +97,24 @@ test("Cursor env picks Cursor and --host both writes both files", async () => {
   });
 });
 
+test("Claude Code run inside Cursor's terminal (both variables set) writes .mcp.json", async () => {
+  await withRepo(null, async (repo) => {
+    await setup({ repo, kit: KIT }, { ...quiet, env: { CLAUDECODE: "1", CURSOR_TRACE_ID: "t" } });
+    assert.ok(readJson(join(repo, ".mcp.json")).mcpServers["test-orchestrator"]);
+    assert.equal(readdirSync(repo).includes(".cursor"), false);
+  });
+});
+
+test("a kit without test-orchestrator/mcp.ts is skipped with the --kit hint and writes no entry", async () => {
+  await withRepo(null, async (repo) => {
+    const result = await setup({ repo, kit: repo, host: "claude" }, quiet);
+    const line = lineFor(result, "mcp");
+    assert.equal(line.status, "skipped");
+    assert.match(line.text, /--kit/);
+    assert.equal(readdirSync(repo).includes(".mcp.json"), false);
+  });
+});
+
 test("broken JSON is skipped and left untouched", async () => {
   await withRepo(null, async (repo) => {
     writeFileSync(join(repo, ".mcp.json"), "{ not json");
@@ -113,7 +134,7 @@ test("an unknown host is skipped with the --host hint and writes nothing", async
   });
 });
 
-const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+// A fake link-kit: replays the given output lines instead of touching the home folder.
 const fakeLinker = (lines) => (argv, { log }) => lines.forEach(log);
 
 test("link step: linked lines count as done and the home/kit flags pass through", async () => {
@@ -185,6 +206,19 @@ test("--profile with an existing pipeline.json is printed as lines to add and th
   });
 });
 
+test("--profile rerun with the same values reports models unchanged; a differing one is listed", async () => {
+  await withRepo(null, async (repo) => {
+    await setup({ repo, profiles: ["plan=opus-high"] }, quiet);
+    const same = await setup({ repo, profiles: ["plan=opus-high"] }, quiet);
+    assert.equal(lineFor(same, "models").status, "unchanged");
+    const diff = await setup({ repo, profiles: ["plan=opus-high", "review=deep"] }, quiet);
+    const line = lineFor(diff, "models");
+    assert.equal(line.status, "skipped");
+    assert.match(line.text, /phases.review.profile/);
+    assert.doesNotMatch(line.text, /phases.plan/);
+  });
+});
+
 test("an unknown phase exits 1 and writes nothing", async () => {
   await withRepo(null, async (repo) => {
     const result = await setup({ repo, host: "claude", profiles: ["plna=x"] }, quiet);
@@ -194,7 +228,7 @@ test("an unknown phase exits 1 and writes nothing", async () => {
   });
 });
 
-test("a manager profile, or a Sonnet manager, is refused and writes nothing", async () => {
+test("any manager profile is refused (the manager model lives in manager.md) and writes nothing", async () => {
   await withRepo(null, async (repo) => {
     for (const profiles of [["manager=opus-high"], ["manager=Sonnet 4"]]) {
       const result = await setup({ repo, host: "claude", profiles }, quiet);
@@ -254,7 +288,10 @@ test("a bad flag or a Sonnet manager exits 1 with the reason on stderr", () => {
 
 test("a full CLI run twice: the second run changes nothing and says so", async () => {
   await withRepo({ dependencies: { react: "19" } }, async (repo) => {
+    // An empty temp kit (no link-kit, so the kit step is skipped) holding only mcp.ts; --home repo keeps links out of the real home.
     const kit = mkdtempSync(join(tmpdir(), "setup-kit-"));
+    mkdirSync(join(kit, "test-orchestrator"));
+    writeFileSync(join(kit, "test-orchestrator", "mcp.ts"), "");
     try {
       const args = ["--repo", repo, "--kit", kit, "--home", repo, "--host", "claude", "--profile", "plan=opus-high"];
       const first = cli(...args);
@@ -265,6 +302,7 @@ test("a full CLI run twice: the second run changes nothing and says so", async (
       assert.equal(second.status, 0, second.stderr);
       assert.match(second.stdout.trim().split("\n").at(-1), /^nothing changed$/);
       assert.match(second.stdout, /mcp: unchanged/);
+      assert.match(second.stdout, /models: unchanged/);
       assert.match(second.stdout, /pipeline: unchanged/);
       assert.deepEqual([".mcp.json", PIPELINE].map((f) => readFileSync(join(repo, f), "utf8")), files);
     } finally {

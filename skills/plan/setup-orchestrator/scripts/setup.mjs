@@ -62,7 +62,10 @@ function modelsStep(ctx) {
   const entries = Object.entries(ctx.profiles);
   if (!entries.length) return { status: "unchanged", text: "no --profile given, phases keep the host's models" };
   if (!existsSync(join(ctx.repo, PIPELINE_FILE))) return { status: "done", text: `wrote ${entries.map(([p, v]) => `${p}=${v}`).join(", ")} into the starter ${PIPELINE_FILE}` };
-  const lines = entries.map(([p, v]) => `phases.${p}.profile = "${v}"`).join("; ");
+  const have = readJson(join(ctx.repo, PIPELINE_FILE))?.phases ?? {};
+  const todo = entries.filter(([p, v]) => have[p]?.profile !== v);
+  if (!todo.length) return { status: "unchanged", text: `${PIPELINE_FILE} already has these profiles` };
+  const lines = todo.map(([p, v]) => `phases.${p}.profile = "${v}"`).join("; ");
   return { status: "skipped", text: `${PIPELINE_FILE} exists and is never edited, add by hand: ${lines}` };
 }
 
@@ -82,8 +85,9 @@ const HOST_HINT = "rerun with --host claude|cursor|both";
 
 function detectHost(host, env) {
   if (host) return host === "both" ? ["claude", "cursor"] : [host];
-  if (env.CURSOR_TRACE_ID || env.CURSOR_AGENT) return ["cursor"];
+  // Claude Code sets CLAUDECODE itself; Cursor's variables leak into its integrated terminal, so Claude Code wins.
   if (env.CLAUDECODE === "1") return ["claude"];
+  if (env.CURSOR_TRACE_ID || env.CURSOR_AGENT) return ["cursor"];
   return [];
 }
 
@@ -91,7 +95,9 @@ function mcpStep(ctx) {
   if (ctx.host && !["claude", "cursor", "both"].includes(ctx.host)) return { status: "skipped", text: `unknown host "${ctx.host}", ${HOST_HINT}` };
   const hosts = detectHost(ctx.host, ctx.deps.env ?? process.env);
   if (!hosts.length) return { status: "skipped", text: `host unknown, ${HOST_HINT}` };
-  const entry = { command: "node", args: ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", join(ctx.kit, "test-orchestrator", "mcp.ts")] };
+  const mcpScript = join(ctx.kit, "test-orchestrator", "mcp.ts");
+  if (!existsSync(mcpScript)) return { status: "skipped", text: `no test-orchestrator/mcp.ts under ${ctx.kit}, pass --kit <Orchestrator checkout>` };
+  const entry = { command: "node", args: ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", mcpScript] };
   const notes = [];
   let status = "unchanged";
   for (const host of hosts) {
