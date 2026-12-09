@@ -101,6 +101,8 @@ export type LaunchInput = {
   cycles?: Cycle[];
   // A supervised restart of a step whose session died; it keeps the story's retry count.
   attempt?: number;
+  // The clock for `step_started_at`; tests inject one.
+  now?: () => Date;
 };
 
 // Starts one story step in a worktree: marks it running, installs the brief and skills, builds the
@@ -213,7 +215,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     status: STATUS_FOR[step],
     ...(step === "fix"
       ? {}
-      : { step, round, cycle: input.cycle?.number ?? null, cycles: input.cycles ? "subagents" : null }),
+      : { step, round, step_started_at: (input.now?.() ?? new Date()).toISOString(), cycle: input.cycle?.number ?? null, cycles: input.cycles ? "subagents" : null }),
     agent: agent.id,
     blocked_reason: null,
     blocked_from: null,

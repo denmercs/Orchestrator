@@ -1537,3 +1537,119 @@ test("the file-initiative and file-slice RPCs write inbox slices in the harness 
     stop();
   }
 });
+
+// Each handler the Control Room's page or the Paseo UI calls hands the plugin a live Paseo handle. Every one must be
+// remembered (the loop's host and the context watch's handle), so a timer waiting on a handle starts without a session event.
+for (const [name, rpc, input] of [
+  ["orchestration.epic-boards", "getEpicBoards", { repos: [] }],
+  ["orchestration.gates.act", "gateAct", { board: "b", storyId: "S1", action: "approve" }],
+  ["orchestration.context.act", "contextAct", { agentId: "a1", action: "compact" }],
+] as const) {
+  test(`${rpc} remembers the Paseo handle, so a start file waiting for one runs`, async () => {
+    // Arrange: a replay start file that waits while no handler or event has given the plugin a Paseo handle.
+    const file = join(mkdtempSync(join(tmpdir(), "remember-paseo-")), "replay-start.json");
+    const { handlers, fake, stop } = wired([], true, { file, everyMs: 5 });
+    try {
+      const root = repoWithCorpus([row("S1", "failed")]);
+      writeFileSync(file, JSON.stringify({ root, controls: 0 }));
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(existsSync(file), true, "the file waits while there is no Paseo API");
+      const handler = handlers.get(name);
+      assert.ok(handler, `${rpc} is handled`);
+
+      // Act: the handler runs with a handle (the session it looks for is gone, so it refuses; only the handle matters).
+      const paseo = { agents: { ref: () => ({ refresh: async () => null }), list: noSessions } };
+      await Promise.resolve(handler(input, { paseo })).catch(() => undefined);
+      await until(() => existsSync(file.replace(/\.json$/, ".result.json")));
+
+      // Assert: the waiting file was taken up, using the handle the handler was given.
+      assert.equal(existsSync(file), false);
+      assert.equal(fake.replayed.length, 1);
+    } finally {
+      stop();
+    }
+  });
+}
+
+test("orchestration.control.act refuses retry on a running story with its state, and gates.act still answers", async () => {
+  // Arrange: an implementing story on disk, and an activity file in a temp folder (never ~/.orchestrator).
+  const root = mkdtempSync(join(tmpdir(), "control-act-"));
+  const phase = join(root, ".harness", "initiatives", "demo", "phases", "1-meter");
+  mkdirSync(join(phase, "stories"), { recursive: true });
+  writeFileSync(join(root, ".harness", "initiatives", "demo", "initiative.md"), "---\nloop: on\n---\n# Initiative: Demo\n", "utf8");
+  writeFileSync(join(phase, "phase.md"), "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
+  writeFileSync(join(phase, "stories", "01-story.md"), "---\nid: S1\ntitle: Demo\nstatus: implementing\nagent: a1\n---\n", "utf8");
+  const controlActivityFile = join(mkdtempSync(join(tmpdir(), "control-activity-")), "activity.jsonl");
+  const { handlers, stop } = wired([], true, undefined, undefined, undefined, { controlActivityFile });
+  try {
+    const paseo = { projects: { list: async () => [] }, agents: { ref: () => ({ refresh: async () => null }), list: noSessions } };
+    const control = handlers.get("orchestration.control.act");
+    const gates = handlers.get("orchestration.gates.act");
+    assert.ok(control, "controlAct is handled");
+    assert.ok(gates, "gateAct is still handled");
+
+    // Act
+    const result = (await control({ action: "retry", repo: root, initiative: "demo", storyId: "S1" }, { paseo })) as {
+      ok: boolean;
+      error: string | null;
+      state: unknown;
+    };
+    const gate = (await gates({ board: "b", storyId: "S1", action: "approve" }, { paseo })) as { ok: boolean };
+
+    // Assert: the refusal names the current state, the line went to the injected file, and the bell RPC answers.
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /implementing/);
+    assert.deepEqual(result.state, { storyId: "S1", status: "implementing", blockKind: "" });
+    assert.equal(JSON.parse(readFileSync(controlActivityFile, "utf8").trim()).action, "retry");
+    assert.equal(gate.ok, false);
+  } finally {
+    stop();
+  }
+});
+
+test("orchestration.control.badge arms the loop, starts the Control Room once on the temp state file, counts the board, and cleanup stops it", async () => {
+  // Arrange: a repo with one plan waiting and one story implementing; state and activity files in temp folders (never ~/.orchestrator).
+  const root = mkdtempSync(join(tmpdir(), "control-badge-"));
+  const phase = join(root, ".harness", "initiatives", "demo", "phases", "1-meter");
+  mkdirSync(join(phase, "stories"), { recursive: true });
+  writeFileSync(join(root, ".harness", "initiatives", "demo", "initiative.md"), "---\nloop: on\n---\n# Initiative: Demo\n", "utf8");
+  writeFileSync(join(phase, "phase.md"), "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
+  writeFileSync(join(phase, "stories", "01-plan.md"), "---\nid: S1\ntitle: Plan me\nstatus: awaiting-approval\n---\n", "utf8");
+  writeFileSync(join(phase, "stories", "02-run.md"), "---\nid: S2\ntitle: Run me\nstatus: implementing\nagent: a2\nstep: implement\nround: 1\n---\n", "utf8");
+  const stateDir = mkdtempSync(join(tmpdir(), "control-room-"));
+  const controlRoomFile = join(stateDir, "control-room.json");
+  const { handlers, stop } = wired([], true, undefined, undefined, undefined, {
+    controlRoomFile,
+    controlActivityFile: join(stateDir, "activity.jsonl"),
+    controlPort: 0,
+    controlRepos: async () => [root],
+  });
+  let stopped = false;
+  try {
+    const badge = handlers.get("orchestration.control.badge");
+    assert.ok(badge, "controlBadge is handled");
+    const paseo = { projects: { list: async () => [] }, agents: { ref: () => ({ refresh: async () => null }), list: noSessions } };
+    assert.equal(existsSync(controlRoomFile), false, "nothing starts before the badge is asked");
+
+    // Act: ask twice.
+    const first = (await badge({}, { paseo })) as { url: string; needsYou: number; running: number; connected: boolean };
+    const second = (await badge({}, { paseo })) as { url: string };
+
+    // Assert: counts come from the board, the Paseo handle made it connected, the same server answered both calls.
+    assert.deepEqual({ needsYou: first.needsYou, running: first.running, connected: first.connected }, { needsYou: 1, running: 1, connected: true });
+    assert.equal(second.url, first.url);
+    const token = JSON.parse(readFileSync(controlRoomFile, "utf8")).token as string;
+    assert.ok(first.url.includes(token), "the url carries the token from the temp state file");
+    const board = await fetch(`${first.url.replace(/\/?$/, "/")}api/board`, { headers: { Host: new URL(first.url).host } });
+    assert.equal(board.status, 200);
+
+    // Act: cleanup.
+    stop();
+    stopped = true;
+
+    // Assert: the server no longer answers.
+    await assert.rejects(fetch(`${first.url.replace(/\/?$/, "/")}api/board`));
+  } finally {
+    if (!stopped) stop();
+  }
+});

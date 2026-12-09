@@ -1,4 +1,5 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { contributeControlRoom } from "./client/control-room-badge";
 import { CURSOR_THEMES } from "./client/cursor-themes";
 import { OrchestrationDashboard } from "./client/orchestration-dashboard";
 import { PromotePanel } from "./client/promote-panel";
@@ -108,6 +109,7 @@ export default function contribute(client: PluginClientContext) {
   });
   const offPills = contributeSessionRolePills(client, voice);
   const offSultiSidebar = contributeSultiSidebar(client);
+  const offControlRoom = contributeControlRoom(client);
   const offThemes = CURSOR_THEMES.map((theme) => client.addTheme(theme));
   // Promote: a slash command and a composer pill that open the same form, which starts a Story on a
   // scratch ticket. The screen takes the title (from /promote args) and the workspace via its params.
@@ -120,6 +122,7 @@ export default function contribute(client: PluginClientContext) {
       offAttach(),
       offPills(),
       offSultiSidebar(),
+      offControlRoom(),
       offPromote(),
       offPromoteScreen(),
       offSultiPanel(),

@@ -76,6 +76,30 @@ test("launchStep marks the step running, starts the agent with its labels and pr
   assert.match(created[0].prompt, /Demo story/);
 });
 
+test("launchStep records when the step started, as the injected now, beside step and round", async () => {
+  // Arrange: a fixed clock, so the Control Room can show how long a step has been running.
+  const { worktree, storyFile, ctx } = bare();
+  // Act
+  await launchStep({
+    api: { config: { get: async () => ({}) } },
+    storyFile,
+    worktree,
+    ctx,
+    step: "implement",
+    round: 2,
+    labels,
+    now: () => new Date("2026-03-04T05:06:07.000Z"),
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    create: async () => ({ id: "agent-7" }),
+  });
+  // Assert: the start time is written in ISO form next to the step and round it belongs to.
+  const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.step, "implement");
+  assert.equal(meta.round, "2");
+  assert.equal(meta.step_started_at, "2026-03-04T05:06:07.000Z");
+});
+
 test("launchStep leaves the story untouched when the agent fails to start", async () => {
   // Arrange
   const { worktree, storyFile, ctx } = bare();

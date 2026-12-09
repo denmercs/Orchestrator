@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { loadControlRoomState, savePort } from "./control-room-state";
+
+function tempFile() {
+  const dir = mkdtempSync(join(tmpdir(), "control-room-state-"));
+  return { file: join(dir, "nested", "control-room.json"), done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test("first load creates a 48-hex token, port 47615 and the defaults; the second load returns the same", () => {
+  const { file, done } = tempFile();
+  try {
+    const first = loadControlRoomState(file);
+    assert.match(first.token, /^[0-9a-f]{48}$/);
+    assert.equal(first.port, 47615);
+    assert.deepEqual(first.autoConfirm, { cap: false, round: false, parallel: false });
+    assert.equal(first.parallel, null);
+    assert.deepEqual(loadControlRoomState(file), first);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+  } finally {
+    done();
+  }
+});
+
+test("savePort keeps the token and stores the new port", () => {
+  const { file, done } = tempFile();
+  try {
+    const first = loadControlRoomState(file);
+    savePort(file, 51000);
+    assert.deepEqual(loadControlRoomState(file), { ...first, port: 51000 });
+  } finally {
+    done();
+  }
+});
+
+test("a corrupt or wrong-version file is replaced with a fresh state", () => {
+  const { file, done } = tempFile();
+  try {
+    const first = loadControlRoomState(file);
+    writeFileSync(file, "{not json", "utf8");
+    const second = loadControlRoomState(file);
+    assert.match(second.token, /^[0-9a-f]{48}$/);
+    assert.notEqual(second.token, first.token);
+    writeFileSync(file, JSON.stringify({ ...second, version: 99, port: 1234 }), "utf8");
+    const third = loadControlRoomState(file);
+    assert.notEqual(third.token, second.token);
+    assert.equal(third.port, 47615);
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 1);
+  } finally {
+    done();
+  }
+});
+
+test("nothing but the documented keys is written, even when the file held others", () => {
+  const { file, done } = tempFile();
+  try {
+    const first = loadControlRoomState(file);
+    writeFileSync(file, JSON.stringify({ ...first, secret: "x", autoConfirm: { ...first.autoConfirm, extra: true } }), "utf8");
+    savePort(file, 50000);
+    const written = JSON.parse(readFileSync(file, "utf8"));
+    assert.deepEqual(Object.keys(written).sort(), ["autoConfirm", "parallel", "port", "token", "version"]);
+    assert.deepEqual(Object.keys(written.autoConfirm).sort(), ["cap", "parallel", "round"]);
+    assert.equal(written.token, first.token);
+  } finally {
+    done();
+  }
+});

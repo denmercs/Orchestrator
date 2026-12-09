@@ -1,0 +1,285 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, afterEach, beforeEach, test } from "node:test";
+import type { BoardView } from "../shared/control-room";
+import { startConsoleServer } from "./console-server";
+import { MAX_BODY_BYTES } from "./console-security";
+import { loadControlRoomState } from "./control-room-state";
+import { dispatch } from "./control-actions";
+import type { GatePort } from "./gate-actions";
+
+const temp: string[] = [];
+const stoppers: Array<() => Promise<void> | void> = [];
+let dir: string;
+let stateFile: string;
+let webDir: string;
+let storyFile: string;
+let acted: unknown[];
+
+const board = { initiatives: [], phases: [], cards: [], running: [], live: null } as unknown as BoardView;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "console-server-"));
+  temp.push(dir);
+  stateFile = join(dir, "control-room.json");
+  webDir = join(dir, "web");
+  mkdirSync(webDir);
+  writeFileSync(join(webDir, "index.html"), "<!doctype html><title>Orchestrator</title>");
+  writeFileSync(join(webDir, "app.js"), "export const page = 1;\n");
+  writeFileSync(join(webDir, "secret.json"), '{"secret":true}');
+  writeFileSync(join(dir, "package.json"), '{"name":"outside"}');
+  storyFile = join(dir, "V1.md");
+  writeFileSync(storyFile, "---\nstatus: blocked\n---\n");
+  acted = [];
+});
+
+afterEach(async () => {
+  while (stoppers.length) await stoppers.pop()!();
+});
+
+after(() => {
+  for (const d of temp) rmSync(d, { recursive: true, force: true });
+});
+
+async function start(port = 0) {
+  const server = await startConsoleServer({
+    port,
+    stateFile,
+    webDir,
+    board: async () => board,
+    act: async (input) => {
+      acted.push(input);
+      return { ok: true, error: null, state: null, agentId: null, undo: null };
+    },
+  });
+  stoppers.push(() => server.stop());
+  return server;
+}
+
+type Reply = { status: number; headers: Record<string, string | string[] | undefined>; body: string };
+
+// Raw http so the test can set Host and Origin and keep `..` in the path.
+function send(
+  server: { port: number },
+  path: string,
+  opts: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port: server.port,
+        path,
+        method: opts.method ?? "GET",
+        headers: { host: `127.0.0.1:${server.port}`, ...opts.headers },
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (body += c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      },
+    );
+    req.on("error", reject);
+    req.end(opts.body);
+  });
+}
+
+const tokenOf = () => loadControlRoomState(stateFile).token;
+
+test("the token root and a story deep link serve index.html", async () => {
+  // Arrange
+  const server = await start();
+  const token = tokenOf();
+  // Act
+  const root = await send(server, `/${token}/`);
+  const deep = await send(server, `/${token}/story/V1`);
+  // Assert
+  for (const reply of [root, deep]) {
+    assert.equal(reply.status, 200);
+    assert.match(String(reply.headers["content-type"]), /text\/html/);
+    assert.match(reply.body, /<title>Orchestrator<\/title>/);
+    assert.match(String(reply.headers["content-security-policy"]), /default-src 'self'/);
+    assert.equal(reply.headers["x-content-type-options"], "nosniff");
+  }
+  assert.equal(server.url, `http://127.0.0.1:${server.port}/${token}/`);
+});
+
+test("web files are served only for allowed extensions inside the web folder", async () => {
+  // Arrange
+  const server = await start();
+  const token = tokenOf();
+  // Act
+  const app = await send(server, `/${token}/web/app.js`);
+  const json = await send(server, `/${token}/web/secret.json`);
+  const escape = await send(server, `/${token}/web/../package.json`);
+  const encoded = await send(server, `/${token}/web/..%2Fpackage.json`);
+  const missing = await send(server, `/${token}/web/nope.js`);
+  // Assert
+  assert.equal(app.status, 200);
+  assert.match(String(app.headers["content-type"]), /javascript/);
+  assert.equal(app.body, readFileSync(join(webDir, "app.js"), "utf8"));
+  for (const refused of [json, escape, encoded, missing]) {
+    assert.equal(refused.status, 404);
+    assert.equal(refused.body, "");
+    assert.doesNotMatch(refused.body, /secret|outside/);
+  }
+});
+
+test("api/board answers JSON that is never cached", async () => {
+  // Arrange
+  const server = await start();
+  // Act
+  const reply = await send(server, `/${tokenOf()}/api/board`);
+  // Assert
+  assert.equal(reply.status, 200);
+  assert.match(String(reply.headers["content-type"]), /application\/json/);
+  assert.equal(reply.headers["cache-control"], "no-store");
+  assert.deepEqual(JSON.parse(reply.body), board);
+});
+
+test("a wrong token, Host, Origin, content type or an oversized body is refused and nothing changes", async () => {
+  // Arrange
+  const server = await start();
+  const token = tokenOf();
+  const before = readFileSync(storyFile, "utf8");
+  const origin = `http://127.0.0.1:${server.port}`;
+  const json = { "content-type": "application/json", origin };
+  const body = JSON.stringify({ repo: dir, initiative: "i", storyId: "V1" });
+  // Act
+  const replies = {
+    wrongToken: await send(server, `/${"0".repeat(48)}/api/board`),
+    wrongHost: await send(server, `/${token}/api/board`, { headers: { host: "evil.example" } }),
+    foreignOrigin: await send(server, `/${token}/api/act/retry`, {
+      method: "POST",
+      headers: { ...json, origin: "http://evil.example" },
+      body,
+    }),
+    noOrigin: await send(server, `/${token}/api/act/retry`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    }),
+    form: await send(server, `/${token}/api/act/retry`, {
+      method: "POST",
+      headers: { ...json, "content-type": "application/x-www-form-urlencoded" },
+      body,
+    }),
+    big: await send(server, `/${token}/api/act/retry`, {
+      method: "POST",
+      headers: json,
+      body: "x".repeat(MAX_BODY_BYTES + 1),
+    }),
+    options: await send(server, `/${token}/api/board`, { method: "OPTIONS" }),
+  };
+  // Assert
+  for (const [name, reply] of Object.entries(replies)) {
+    assert.ok([403, 404, 413, 415].includes(reply.status), `${name} answered ${reply.status}`);
+    assert.doesNotMatch(reply.body, /status|cards/, name);
+  }
+  assert.equal(replies.wrongToken.status, 404);
+  assert.equal(replies.wrongHost.status, 404);
+  assert.deepEqual(acted, []);
+  assert.equal(readFileSync(storyFile, "utf8"), before);
+});
+
+test("no response carries an access-control header", async () => {
+  // Arrange
+  const server = await start();
+  const token = tokenOf();
+  const origin = `http://127.0.0.1:${server.port}`;
+  // Act
+  const replies = [
+    await send(server, `/${token}/api/board`, { headers: { origin } }),
+    await send(server, `/${token}/`),
+    await send(server, `/${token}/web/app.js`),
+    await send(server, `/${"0".repeat(48)}/`),
+    await send(server, `/${token}/api/board`, { method: "OPTIONS", headers: { origin } }),
+  ];
+  // Assert
+  assert.equal(replies[0].status, 200);
+  for (const reply of replies) {
+    assert.deepEqual(Object.keys(reply.headers).filter((h) => h.startsWith("access-control-")), []);
+  }
+});
+
+test("a taken preferred port moves the server elsewhere and remembers it; a restart keeps the URL", async () => {
+  // Arrange: occupy a port on loopback
+  const blocker: Server = createServer();
+  await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+  stoppers.push(() => new Promise((resolve) => blocker.close(() => resolve())));
+  const taken = (blocker.address() as { port: number }).port;
+  // Act
+  const first = await start(taken);
+  const saved = loadControlRoomState(stateFile).port;
+  await first.stop();
+  const second = await start(saved);
+  // Assert
+  assert.notEqual(first.port, taken);
+  assert.equal(saved, first.port);
+  assert.equal(second.url, first.url);
+  assert.equal((await send(second, `/${tokenOf()}/api/board`)).status, 200);
+});
+
+test("stop() closes the port", async () => {
+  // Arrange
+  const server = await start();
+  const url = `/${tokenOf()}/api/board`;
+  assert.equal((await send(server, url)).status, 200);
+  // Act
+  await server.stop();
+  // Assert
+  await assert.rejects(send(server, url), /ECONNREFUSED/);
+});
+
+test("retry through POST api/act and through the RPC's dispatch call give the same ActResult, and a refusal carries the state", async () => {
+  // Arrange: an implementing story behind a fake port, wired the way the RPC handler wires dispatch.
+  const calls: string[] = [];
+  const port = {
+    story: async () => ({ status: "implementing", agent: "a1", waitingOn: null }),
+    session: async () => "open",
+    send: async () => void calls.push("send"),
+    startFresh: async () => ({ ok: true, error: null, agentId: "a2" }),
+    reopen: async () => void calls.push("reopen"),
+    retryStep: async () => ({ ok: true, error: null, agentId: "a2" }),
+    closedPr: async () => null,
+    raiseCap: async () => void calls.push("raiseCap"),
+    leaveStopped: async () => void calls.push("leave"),
+    stepRunning: async () => false,
+  } as unknown as GatePort;
+  const ctx = { port, connected: async () => true, activityFile: join(dir, "activity.jsonl") };
+  const ref = { repo: dir, initiative: "i", storyId: "V1" };
+  const server = await startConsoleServer({
+    port: 0,
+    stateFile,
+    webDir,
+    board: async () => board,
+    act: (input) => dispatch(input, ctx),
+  });
+  stoppers.push(() => server.stop());
+  const token = tokenOf();
+  const post = (name: string, body: string) =>
+    send(server, `/${token}/api/act/${name}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: `http://127.0.0.1:${server.port}` },
+      body,
+    });
+  // Act
+  const viaRoute = await post("retry", JSON.stringify(ref));
+  const viaRpc = await dispatch({ action: "retry", ...ref }, ctx);
+  const unknown = await post("explode", JSON.stringify(ref));
+  const malformed = await post("retry", "{not json");
+  // Assert
+  assert.equal(viaRoute.status, 200);
+  assert.deepEqual(JSON.parse(viaRoute.body), viaRpc);
+  assert.equal(viaRpc.ok, false);
+  assert.match(viaRpc.error ?? "", /implementing/);
+  assert.deepEqual(viaRpc.state, { storyId: "V1", status: "implementing", blockKind: "" });
+  assert.equal(unknown.status, 404);
+  assert.equal(malformed.status, 400);
+  assert.deepEqual(calls, []);
+});

@@ -1,0 +1,188 @@
+// The Control Room page: render only. Every sentence, label and ordering comes from the server's board.
+import { html, render, useEffect, useRef, useState } from "./vendor/htm-preact-standalone.module.js";
+
+// Every request goes under the page's own token: the first path segment, whatever deep link the page was opened at.
+const BASE = `/${location.pathname.split("/")[1]}/`;
+
+const STATE_MARK = { done: "✓", active: "▶", held: "⚑", todo: "" };
+
+const SHORTCUTS = [
+  ["/", "Search"],
+  ["g n", "Go to Needs you"],
+  ["g r", "Go to Running"],
+  ["j / k", "Move between cards or rows"],
+  ["Enter", "Primary action on the focused card"],
+  ["?", "Show the shortcut list"],
+];
+
+// An external link; the server sends none today, so this only draws a button's own address.
+const ExternalLink = ({ href, children }) =>
+  html`<a href=${href} target="_blank" rel="noreferrer noopener">${children}</a>`;
+
+const age = (since) => {
+  if (!since) return "";
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 60000));
+  return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+};
+
+// Posts one action; the answer is an ActResult, or a plain refusal when the request itself fails.
+const post = async (button) => {
+  try {
+    const response = await fetch(`${BASE}api/act/${button.action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(button.input),
+    });
+    return response.ok ? await response.json() : { ok: false, error: "The Control Room refused the request." };
+  } catch {
+    return { ok: false, error: "The Control Room could not be reached." };
+  }
+};
+
+const addressOf = (button) => (typeof button.input?.url === "string" && /^https:/.test(button.input.url) ? button.input.url : null);
+
+const Button = ({ button, onAct }) => {
+  const address = addressOf(button);
+  if (address) return html`<${ExternalLink} href=${address}>${button.label}<//>`;
+  return html`<button class=${button.primary ? "btn primary" : "btn"} disabled=${button.disabled !== null} title=${button.disabled ?? ""} onClick=${() => onAct(button)}>${button.label}</button>`;
+};
+
+const Card = ({ card, focused, result, onAct }) => html`
+  <article class=${focused ? "card focused" : "card"} tabindex="-1" data-key=${card.key}>
+    <header>
+      <strong>${card.kindLabel}${card.story ? ` · ${card.story.storyId} ${card.story.title}` : ""}</strong>
+      <span class="meta">${card.story ? `${card.story.phase} · ` : ""}${age(card.since)}</span>
+    </header>
+    <p>${card.sentence}</p>
+    <div class="actions">${card.buttons.map((b) => html`<${Button} key=${b.label} button=${b} onAct=${onAct} />`)}</div>
+    ${result ? html`<p class=${result.ok ? "result" : "result refused"} role="status">${result.ok ? "Done." : result.error}</p>` : ""}
+  </article>`;
+
+const NeedsYou = ({ board, focusKey, results, onAct }) => html`
+  <section aria-label="Needs you">
+    <h2>Needs you</h2>
+    ${board.needsYou.length === 0 ? html`<p class="empty">Nothing needs you.</p>` : board.needsYou.map((c) => html`<${Card} key=${c.key} card=${c} focused=${focusKey === c.key} result=${results[c.key]} onAct=${(b) => onAct(c, b)} />`)}
+  </section>`;
+
+const runKey = (r) => `run:${r.story.storyId}`;
+
+const Running = ({ board, focusKey }) => html`
+  <section aria-label="Running">
+    <h2>Running</h2>
+    ${board.running.length === 0 ? html`<p class="empty">Nothing is running.</p>` : board.running.map((r) => html`
+      <article class=${focusKey === runKey(r) ? "card focused" : "card"} tabindex="-1" data-key=${runKey(r)} key=${runKey(r)}>
+        <header>
+          <strong>${r.story.storyId} ${r.story.title}</strong>
+          <span class="meta">${r.step} · round ${r.round}</span>
+        </header>
+        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}</p>
+      </article>`)}
+  </section>`;
+
+const Shortcuts = ({ onClose }) => html`
+  <div class="overlay" onClick=${onClose}>
+    <div class="dialog" role="dialog" aria-label="Keyboard shortcuts" onClick=${(e) => e.stopPropagation()}>
+      <h2>Keyboard shortcuts</h2>
+      <dl>${SHORTCUTS.map(([key, what]) => html`<dt key=${key}><kbd>${key}</kbd></dt><dd>${what}</dd>`)}</dl>
+    </div>
+  </div>`;
+
+const App = () => {
+  const [board, setBoard] = useState(null);
+  const [section, setSection] = useState("needs-you");
+  const [focusKey, setFocusKey] = useState(null);
+  const [results, setResults] = useState({});
+  const [help, setHelp] = useState(false);
+  const search = useRef(null);
+  const keys = useRef(null);
+
+  useEffect(() => {
+    let closed = false;
+    // Load once, then follow the live stream.
+    fetch(`${BASE}api/board`).then((r) => (r.ok ? r.json() : null)).then((b) => { if (b && !closed) setBoard(b); }).catch(() => {});
+    const events = new EventSource(`${BASE}api/events`);
+    events.addEventListener("board", (e) => setBoard(JSON.parse(e.data)));
+    return () => { closed = true; events.close(); };
+  }, []);
+
+  const count = board ? board.needsYou.length : 0;
+  useEffect(() => {
+    document.title = count > 0 ? `(${count}) Orchestrator` : "Orchestrator";
+  }, [count]);
+
+  const act = async (card, button) => {
+    const result = await post(button);
+    setResults((r) => ({ ...r, [card.key]: result }));
+  };
+
+  // The keys act on what is on screen now; the handler is rebuilt each render and called through a ref.
+  const items = board ? (section === "running" ? board.running.map(runKey) : board.needsYou.map((c) => c.key)) : [];
+  keys.current = (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const typing = event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
+    if (event.key === "Escape") {
+      if (help) setHelp(false);
+      else if (typing) event.target.blur();
+      return;
+    }
+    if (typing) return;
+    const pending = keys.current.pending;
+    keys.current.pending = false;
+    if (pending && event.key === "n") return setSection("needs-you");
+    if (pending && event.key === "r") return setSection("running");
+    if (event.key === "g") { keys.current.pending = true; return; }
+    if (event.key === "?") return setHelp((h) => !h);
+    if (event.key === "/") { event.preventDefault(); search.current?.focus(); return; }
+    if (event.key === "j" || event.key === "k") {
+      if (items.length === 0) return;
+      const at = items.indexOf(focusKey);
+      const next = event.key === "j" ? Math.min(items.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1);
+      setFocusKey(items[next]);
+      return;
+    }
+    if (event.key === "Enter" && section === "needs-you") {
+      const card = board?.needsYou.find((c) => c.key === focusKey);
+      // Enter on a button or link keeps its own meaning.
+      if (!card || (event.target instanceof HTMLElement && /^(BUTTON|A)$/.test(event.target.tagName))) return;
+      const primary = card.buttons.find((b) => b.primary && !addressOf(b));
+      if (primary && primary.disabled === null) { event.preventDefault(); void act(card, primary); }
+    }
+  };
+  useEffect(() => {
+    const onKey = (e) => keys.current(e);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  // The focus ring is real DOM focus, so the page scrolls to it and screen readers follow.
+  useEffect(() => {
+    if (focusKey) document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus();
+  }, [focusKey, section]);
+
+  if (!board) return html`<p class="empty">Loading…</p>`;
+  const nav = (id, label, n) => html`
+    <button aria-current=${section === id ? "page" : undefined} onClick=${() => setSection(id)}>
+      <span>${label}</span><span>${n}</span>
+    </button>`;
+  return html`
+    <div class="topbar">
+      <h1>Orchestrator</h1>
+      <input ref=${search} type="search" role="searchbox" aria-label="Search" placeholder="Search ( / )" />
+    </div>
+    ${board.connected ? "" : html`<p class="banner" role="status">Not connected — open from Paseo</p>`}
+    <div class="layout">
+      <nav class="rail" aria-label="Sections">
+        ${nav("needs-you", "Needs you", board.needsYou.length)}
+        ${nav("running", "Running", board.running.length)}
+        <h2>Phases</h2>
+        ${board.phases.map((p) => html`
+          <div class="phase" key=${`${p.repo}/${p.initiative}/${p.id}`}>
+            <span>${p.id} ${STATE_MARK[p.state]}</span><span>${p.state === "active" ? `${p.merged}/${p.total}` : p.state === "held" ? "held" : ""}</span>
+          </div>`)}
+      </nav>
+      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} />` : html`<${NeedsYou} board=${board} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+    </div>
+    ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}`;
+};
+
+render(html`<${App} />`, document.getElementById("app"));
