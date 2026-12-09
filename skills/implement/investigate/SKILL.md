@@ -14,12 +14,12 @@ Go from a production symptom to one confirmed cause and a failing test, then han
 ## Steps
 
 1. **Record the symptom exactly** as given: the URL, the status or message, the log line or stack trace, the time and who saw it. Paste it verbatim. Do not tidy it or fill gaps.
-2. **Reproduce it read-only.** Request the URL with GET or HEAD, and read the logs or traces the repo's docs name, using the log tool the repo's docs name. Note what you saw and when.
+2. **Reproduce it read-only.** Request the URL with GET or HEAD, and read the logs or traces with the log tool the repo's docs name. Note what you saw and when. If you cannot reach them, follow When you cannot see.
 3. **State up to three hypotheses**, each with the evidence that would rule it out. Fewer is fine. Do not pad.
 4. **Check them one at a time**, cheapest first. Say what you looked at and what it showed. Drop a hypothesis the moment its rule-out evidence appears.
 5. **Stop at one confirmed cause**, with the evidence quoted: the log line, the response, the code line. If two causes still fit, keep checking.
 6. **Write the failing test** locally at the closest real seam to the cause. Run it and confirm it fails for that cause. If no seam reproduces the cause, say so and skip the test; do not write a shallow one.
-7. **Hand off to `bugfix`** with the symptom, the confirmed cause, the quoted evidence and the failing test. The fix is its job, not yours.
+7. **Hand off to `bugfix`** with the symptom, the confirmed cause, the quoted evidence and the failing test, or why there is none. The fix is its job, not yours.
 
 ## Never change production
 
@@ -46,4 +46,4 @@ node .claude/skills/run-the-app/scripts/run-the-app.mjs --url <failing-url> --sl
 
 Fallback when the skill is installed globally: `~/.claude/skills/run-the-app/scripts/run-the-app.mjs`.
 
-Read-only means no --journey: a journey that clicks or submits anything can write to production. Quote the evidence file in step 5.
+Read-only means no `--journey`: a journey that clicks or submits anything can write to production. Quote the evidence file in step 5.

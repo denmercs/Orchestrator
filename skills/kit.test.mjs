@@ -1053,20 +1053,19 @@ test("investigate names its production triggers in the description", () => {
   assert.match(description, /stack trace/i);
 });
 
-
 test("investigate holds the seven steps in order", () => {
   const text = readOwnSkill(["implement", "investigate"]);
   const steps = [
     /record the symptom exactly/i,
-    /reproduce it read-only/i,
+    /reproduce it read-only[^\n]*follow When you cannot see/i,
     /up to three hypotheses[^\n]*rule/i,
     /one at a time/i,
     /one confirmed cause[^\n]*quote/i,
     /failing test/i,
-    /hand off to `bugfix`/i,
+    /hand off to `bugfix`[^\n]*or why there is none/i,
   ];
+  assert.ok(text.includes("## Steps"), "investigate has no ## Steps section");
   const body = text.slice(text.indexOf("## Steps"));
-  assert.ok(body.length > 0 && text.includes("## Steps"), "investigate has no ## Steps section");
   let from = 0;
   steps.forEach((step, i) => {
     const found = body.slice(from).match(new RegExp(String.raw`^${i + 1}\. .*${step.source}`, step.flags + "m"));
@@ -1089,5 +1088,5 @@ test("investigate is read-only, reports blind spots and reproduces web symptoms 
   const web = section("Web symptoms");
   assert.match(web, /\.claude\/skills\/run-the-app\/scripts\/run-the-app\.mjs/);
   assert.match(web, /~\/\.claude\/skills\/run-the-app\/scripts\/run-the-app\.mjs/);
-  assert.match(web, /no --journey/i);
+  assert.match(web, /no `?--journey/i);
 });
