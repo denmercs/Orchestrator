@@ -23,7 +23,9 @@ The package bundles no runner. It uses the one your repo has, and these are opti
 - `@playwright/test` 1.40 or later
 - `fast-check` 3 or later, for property tests
 
-Install the ones your repo uses; the rest can stay out. Maestro flows need the `maestro` CLI on your path.
+Install the ones your repo uses; the rest can stay out.
+
+Coverage and Playwright runs load helper files that import `vitest` and `@playwright/test` by name, so they need this package installed in the repo as a dev dependency (`npm install --save-dev @denmercs/test-orchestrator`, then `npx testorch coverage`). Under `npx -p` the package runs from npx's cache, where those imports cannot find your runner. Maestro flows need the `maestro` CLI on your path.
 
 ## MCP server
 
