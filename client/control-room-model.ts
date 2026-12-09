@@ -24,3 +24,9 @@ export function onceOpener(open: (url: string) => void): (url: string | null) =>
     open(url);
   };
 }
+
+// The harness repo (and so its workspace) is only known once settings have loaded; handing the URL to the
+// opener earlier would open it in the system browser even when Paseo's browser is available.
+export function urlWhenReady(url: string | null, settingsLoading: boolean): string | null {
+  return settingsLoading ? null : url;
+}

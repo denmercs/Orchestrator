@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { onceOpener, openControlRoom } from "./control-room-model";
+import { onceOpener, openControlRoom, urlWhenReady } from "./control-room-model";
 
 const URL = "http://127.0.0.1:4321/?t=abc";
 
@@ -41,4 +41,20 @@ test("the screen opens the page once, when the URL first arrives, and not again 
   opener("http://127.0.0.1:1/other");
 
   assert.deepEqual(opened, [URL]);
+});
+
+test("nothing opens until both the URL and the settings are ready", () => {
+  const opened: string[] = [];
+  const opener = onceOpener((url) => void opened.push(url));
+
+  // Arrange: the badge answers while settings are still loading.
+  opener(urlWhenReady(URL, true));
+  assert.deepEqual(opened, []);
+
+  // Act: settings finish; the once-guard was not spent on the early call.
+  opener(urlWhenReady(URL, false));
+  opener(urlWhenReady(URL, false));
+
+  assert.deepEqual(opened, [URL]);
+  assert.equal(urlWhenReady(null, false), null);
 });

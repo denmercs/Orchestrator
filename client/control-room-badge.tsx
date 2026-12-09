@@ -6,7 +6,7 @@ import { copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import { badgeLabel, controlBadge } from "../shared/control-room";
 import { harnessSettings } from "../shared/settings";
 import { SULTI_STRIP_POLL_MS } from "../shared/timing";
-import { onceOpener, openControlRoom } from "./control-room-model";
+import { onceOpener, openControlRoom, urlWhenReady } from "./control-room-model";
 
 export const CONTROL_ROOM_SCREEN = "control-room";
 
@@ -91,7 +91,7 @@ export function ControlRoomScreen({ theme, navigation }: PluginScreenProps) {
   const latestOpen = useRef(openUrl);
   latestOpen.current = openUrl;
   const opener = useRef(onceOpener((url) => void latestOpen.current(url)));
-  useEffect(() => opener.current(badge ? badge.url : null), [badge]);
+  useEffect(() => opener.current(urlWhenReady(badge ? badge.url : null, settings.status === "loading")), [badge, settings.status]);
 
   async function copy() {
     if (!badge) return;
