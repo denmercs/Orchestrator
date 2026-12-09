@@ -20,21 +20,23 @@ the user which skill or playbook you will follow. Then follow it yourself, one s
 
 ## Sort the task
 
-1. A defect, regression or "it used to work": **bug**.
-2. A screen, flow or visible behavior: **ui-feature**.
-3. New or changed behavior with no screen: **logic**.
-4. Same behavior, cleaner code: **refactor**.
-5. Needs a plan before code: **plan-story** (one story) or **plan-epic** (many stories, releases).
-6. Someone else's PR: **review-pr**. Your own branch: **review-own**.
-7. Attack surface, secrets, auth: **security**.
-8. Code is done and needs to go out: **ship**.
-9. "Can this even work?" about a design choice: **prototype**.
-10. Built UI must match a design: **design-parity**.
-11. Show that a feature works: **evidence**.
-12. An initiative, phase or story loop: **loop**.
+1. Something is broken in production, starting from a failing URL, a production error, a log line or a pasted stack trace: **production**.
+2. A defect, regression or "it used to work": **bug**.
+3. A screen, flow or visible behavior: **ui-feature**.
+4. New or changed behavior with no screen: **logic**.
+5. Same behavior, cleaner code: **refactor**.
+6. Needs a plan before code: **plan-story** (one story) or **plan-epic** (many stories, releases).
+7. Someone else's PR: **review-pr**. Your own branch: **review-own**.
+8. Attack surface, secrets, auth: **security**.
+9. Code is done and needs to go out: **ship**.
+10. "Can this even work?" about a design choice: **prototype**.
+11. Built UI must match a design: **design-parity**.
+12. Show that a feature works: **evidence**.
+13. An initiative, phase or story loop: **loop**.
 
 ## Playbooks
 
+- production: `investigate` → `bugfix` → `tdd` → `run-the-app`
 - bug: `bugfix` → `tdd` → `run-the-app`
 - ui-feature: `grill-tdd` → `tdd` → `run-the-app`
 - logic: `grill-tdd` → `tdd` → the repo's gate
@@ -63,6 +65,7 @@ Each kit skill appears once, so every one is reachable from here.
 | `feature-video-evidence` | Recording a video of a feature working in the browser. |
 | `grill-me` | A plan has hard-to-reverse decisions to settle first. |
 | `grill-tdd` | An agreed scope needs test contracts and ordered cycles. |
+| `investigate` | Starting from a failing URL, production error, log line or stack trace. |
 | `jira-close-story` | A merged story's Jira issues need closing. |
 | `jira-write-ticket` | Writing a Jira bug, story or task in the team's style. |
 | `major-feature-roadmap` | Planning an initiative that spans epics and releases. |
