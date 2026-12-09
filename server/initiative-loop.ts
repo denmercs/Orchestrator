@@ -46,6 +46,9 @@ import {
   STEP_LABELS,
   afterImplement,
   afterReview,
+  reviewLimit,
+  readFindings,
+  roundLimitBlock,
   commitSubject,
   finishedCycles,
   implementStart,
@@ -313,6 +316,34 @@ export function createInitiativeLoop(
     chain = run.catch(() => undefined);
     return run;
   };
+
+  // The body of raiseCapTo, run on the chain by its callers.
+  async function raiseCapTo(input: StoryRef, capUsd: number): Promise<{ error: string | null }> {
+    const found = locateStory(input);
+    const story = found?.story;
+    const kind = story?.meta.block_kind;
+    if (!found || !story || !readCost || story.meta.status !== "blocked" || (kind !== "cost-cap" && kind !== "cost-cap-left")) {
+      return { error: `${input.storyId} isn't blocked on a cost cap.` };
+    }
+    if (!story.meta.blocked_from) return { error: `${story.id} has no step to go back to.` };
+    if (await adopted(found.init, story)) return { error: FACTORY_OWNS(story) };
+    const spent = storyCost(await readCost.rows(), { initiative: found.init.slug, story: story.id }) ?? 0;
+    if (!(capUsd > spent)) return { error: `${story.id}'s cap must be above its spend of ${spent.toFixed(2)}.` };
+    writeFrontmatter(story.path, {
+      cost_cap_usd: capUsd,
+      status: story.meta.blocked_from,
+      blocked_reason: null,
+      blocked_from: null,
+      blocked_at: null,
+      block_kind: null,
+      waiting_on: null,
+      stalled: null,
+      paused_until: null,
+      paused_for: null,
+      retries: null,
+    });
+    return { error: null };
+  }
 
   // One owner per story: a story a factory slice names belongs to the factory tick, and the loop never acts on it.
   // A factory that can't be read adopts nothing, so it can't fail a sweep.
@@ -620,7 +651,7 @@ export function createInitiativeLoop(
     } else if (step === "review") {
       if (marker === MARKERS.reviewDone || marker === MARKERS.reviewFailed) {
         // The checklist under ## Review findings decides, not the marker (afterReview).
-        const after = afterReview(state, marker, round, config.reviewRounds);
+        const after = afterReview(state, marker, round, reviewLimit(config.reviewRounds, meta.extra_rounds));
         if (after.kind !== "pr") {
           recordOutcome(story, { kind: "review-failed", round, findings: readSection(state, "Review findings").split("\n") });
         }
@@ -1266,9 +1297,11 @@ export function createInitiativeLoop(
           status: story.meta.status ?? "",
           agent: story.meta.agent || null,
           waitingOn: story.meta.waiting_on || null,
+          title: story.meta.title || null,
           blockKind: (story.meta.block_kind || null) as BlockKind | null,
           stuckSignal: (story.meta.stuck_signal || null) as StuckSignal | null,
           pausedUntil: story.meta.paused_until || null,
+          blockedReason: story.meta.blocked_reason || null,
         };
       });
     },
@@ -1335,26 +1368,64 @@ export function createInitiativeLoop(
     // the caller decides whether anything needs waking. Any other block is refused and left alone.
     raiseCap(input: StoryRef): Promise<void> {
       return serial(async () => {
-        const found = locateStory(input);
-        const story = found?.story;
-        const kind = story?.meta.block_kind;
-        if (!found || !story || !readCost || story.meta.status !== "blocked" || (kind !== "cost-cap" && kind !== "cost-cap-left")) return;
-        if (!story.meta.blocked_from) return;
-        if (await adopted(found.init, story)) return;
+        const story = locateStory(input)?.story;
+        if (!story || !readCost) return;
         const base = await readCost.cap();
-        writeFrontmatter(story.path, {
-          cost_cap_usd: storyCap(story.meta, base) + base,
-          status: story.meta.blocked_from,
-          blocked_reason: null,
-          blocked_from: null,
-          blocked_at: null,
-          block_kind: null,
-          waiting_on: null,
-          stalled: null,
-          paused_until: null,
-          paused_for: null,
-          retries: null,
-        });
+        await raiseCapTo(input, storyCap(story.meta, base) + base);
+      });
+    },
+
+    // Raise the story's cap to the chosen figure and reopen it. A cap at or below what the story has spent
+    // (storyCost over the telemetry rows, as the cap check reads it) and a story not blocked on a cost cap
+    // are refused and left alone.
+    raiseCapTo(input: StoryRef, capUsd: number): Promise<{ error: string | null }> {
+      return serial(() => raiseCapTo(input, capUsd));
+    },
+
+    // The story's cap and the base cap, for the confirm; null when the story or the cost reads are missing.
+    async capInfo(input: StoryRef): Promise<{ capUsd: number; baseUsd: number } | null> {
+      const story = locateStory(input)?.story;
+      if (!story || !readCost) return null;
+      const baseUsd = await readCost.cap();
+      return { capUsd: storyCap(story.meta, baseUsd), baseUsd };
+    },
+
+    // The story's round, its limit with any granted rounds, and its open blocking findings, for the confirm.
+    async roundInfo(input: StoryRef): Promise<{ round: number; limit: number; findings: string[] } | null> {
+      const story = locateStory(input)?.story;
+      if (!story) return null;
+      const { meta, meta: { worktree } } = story;
+      const state = worktree ? readText(stateFile(worktree)) : "";
+      const findings = readFindings(state)
+        .filter((finding) => !finding.done && finding.severity === "blocking")
+        .map((finding) => finding.text);
+      return { round: Number(meta.round) || 1, limit: reviewLimit((await readConfig()).reviewRounds, meta.extra_rounds), findings };
+    },
+
+    // Grant one more review round: only a story blocked at the round limit (a step block on Review whose reason
+    // is afterReview's round-limit wording). Writes extra_rounds + 1, then starts Implement for the next round;
+    // startStep clears the block, and the prompt for a later round works from ## Review findings.
+    grantRound(loopHost: LoopHost, input: StoryRef): Promise<{ error: string | null }> {
+      host = loopHost;
+      return serial(async () => {
+        const found = locateStory(input);
+        if (!found) return { error: `${input.storyId} isn't on that board.` };
+        const { init, phaseDir, story } = found;
+        const { meta } = story;
+        if (meta.status !== "blocked" || meta.block_kind !== "step" || meta.step !== "review" || !roundLimitBlock(meta.blocked_reason ?? "")) {
+          return { error: `${story.id} isn't blocked at the review round limit.` };
+        }
+        if (await adopted(init, story)) return { error: FACTORY_OWNS(story) };
+        try {
+          const granted = (Math.floor(Number(meta.extra_rounds)) || 0) + 1;
+          const round = (Number(meta.round) || 1) + 1;
+          writeFrontmatter(story.path, { extra_rounds: granted });
+          const agentId = await startStep(loopHost, await readConfig(), init, phaseDir, story, "implement", round);
+          if (!agentId) return { error: `${story.id}'s Implement is already starting.` };
+          return { error: null };
+        } catch (cause) {
+          return { error: cause instanceof Error ? cause.message : String(cause) };
+        }
       });
     },
 
@@ -1376,7 +1447,7 @@ export function createInitiativeLoop(
     retryStep(
       loopHost: LoopHost,
       input: StoryRef,
-      options: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean } = {},
+      options: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean; capUsd?: number } = {},
     ): Promise<{ ok: boolean; error: string | null; agentId: string | null }> {
       host = loopHost;
       return serial(async () => {
@@ -1398,7 +1469,11 @@ export function createInitiativeLoop(
         // A cost-cap block raises its cap first, so the fresh step isn't blocked again on its first turn end.
         if (readCost && (meta.block_kind === "cost-cap" || meta.block_kind === "cost-cap-left")) {
           const base = await readCost.cap();
-          writeFrontmatter(story.path, { cost_cap_usd: storyCap(story.meta, base) + base });
+          const spent = storyCost(await readCost.rows(), { initiative: init.slug, story: story.id }) ?? 0;
+          if (options.capUsd !== undefined && !(options.capUsd > spent)) {
+            return { ok: false, error: `${story.id}'s cap must be above its spend of ${spent.toFixed(2)}.`, agentId: null };
+          }
+          writeFrontmatter(story.path, { cost_cap_usd: options.capUsd ?? storyCap(story.meta, base) + base });
         }
         try {
           const state = meta.worktree ? readText(stateFile(meta.worktree)) : "";

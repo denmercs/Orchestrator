@@ -25,11 +25,14 @@ export type GateStory = {
   status: string;
   agent: string | null;
   waitingOn: string | null;
+  title?: string | null;
   blockKind?: BlockKind | null;
   // The stuck signal that blocked the story, when it was a stuck block that recorded one.
   stuckSignal?: StuckSignal | null;
   // The usage pause's reset time, while the story carries one.
   pausedUntil?: string | null;
+  // Why the story is blocked, as written to its block reason.
+  blockedReason?: string | null;
 };
 
 export type StoryRef = { board: string; storyId: string };
@@ -51,15 +54,25 @@ export type GatePort = {
   reopen(ref: StoryRef): Promise<void>;
   // The loop starts the story's step again in a fresh session; `agentId` in the result is that session.
   // `stuckAck` carries an acknowledged stuck signal onto the new step; `paused` lets it start a story whose usage pause has passed.
-  retryStep(ref: StoryRef, options?: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean }): Promise<GateResult>;
+  // `capUsd` is the cap a cost-cap block takes on, instead of "+ base cap".
+  retryStep(
+    ref: StoryRef,
+    options?: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean; capUsd?: number },
+  ): Promise<GateResult>;
   // Resume agent on a stuck block: reopens it and acknowledges the signal that blocked it.
   resumeStuck(ref: StoryRef): Promise<{ error: string | null; signal: StuckSignal | null }>;
   // Resume now: clears a usage pause whose reset has passed.
   clearPause(ref: StoryRef): Promise<{ error: string | null }>;
   // The story's PR number while that PR is closed; null when it isn't closed, or there is none.
   closedPr(ref: StoryRef): Promise<number | null>;
-  // Continue on a cost-cap block: the story's cap goes up by the base cap and it reopens.
-  raiseCap(ref: StoryRef): Promise<void>;
+  // Raise a cost-cap block's cap to `usd` and reopen it; refuses a cap at or below spend and a story off a cost cap.
+  raiseCapTo(ref: StoryRef, usd: number): Promise<{ error: string | null }>;
+  // The story's cap and the base cap; null when the story or the cost reads are missing.
+  capInfo(ref: StoryRef): Promise<{ capUsd: number; baseUsd: number } | null>;
+  // A story at the review round limit: its round, the limit now and its open blocking findings; null when the story is missing.
+  roundInfo(ref: StoryRef): Promise<{ round: number; limit: number; findings: string[] } | null>;
+  // Grant one more review round: the loop starts Implement for the next one. Refuses a story not at the limit.
+  grantRound(ref: StoryRef): Promise<{ error: string | null }>;
   // Leave stopped: the block becomes cost-cap-left, so it leaves Needs you.
   leaveStopped(ref: StoryRef): Promise<void>;
   // Whether the story's step marker in state.md is still `<step>-running`.
@@ -116,12 +129,13 @@ export function createGateActions(port: GatePort) {
 
   // Raise the cap, then wake the agent only if its step never finished: a message to an open session,
   // the loop's fresh step for an ended one. A marker that is already done is left for the tick to act on.
-  async function continueCapped(ref: StoryRef, story: GateStory): Promise<GateResult> {
+  async function continueCapped(ref: StoryRef, story: GateStory, usd: number): Promise<GateResult> {
     const running = await port.stepRunning(ref);
     // An ended session starts a fresh step, and retryStep raises the cap itself: raiseCap would reopen the
     // story and leave retryStep nothing blocked to start.
-    if (running && story.agent && (await port.session(story.agent)) !== "open") return port.retryStep(ref);
-    await port.raiseCap(ref);
+    if (running && story.agent && (await port.session(story.agent)) !== "open") return port.retryStep(ref, { capUsd: usd });
+    const raised = await port.raiseCapTo(ref, usd);
+    if (raised.error) return refuse(raised.error);
     if (!running || !story.agent) return { ok: true, error: null, agentId: null };
     try {
       await port.send(story.agent, CONTINUE_MESSAGE);
@@ -133,6 +147,7 @@ export function createGateActions(port: GatePort) {
   }
 
   return {
+    continueCapped,
     async act({ board, storyId, action }: StoryRef & { action: GateAction }): Promise<GateResult> {
       const story = await port.story({ board, storyId });
       if (!story) return refuse(`${storyId} is not on that board.`);
@@ -148,7 +163,9 @@ export function createGateActions(port: GatePort) {
           await port.leaveStopped(ref);
           return { ok: true, error: null, agentId: null };
         }
-        return continueCapped(ref, story);
+        const info = await port.capInfo(ref);
+        if (!info) return refuse(`${storyId} is not blocked on a cost cap.`);
+        return continueCapped(ref, story, info.capUsd + info.baseUsd);
       }
       if (action === "retry") return retry(ref, story);
       if (story.waitingOn === "permission") {
@@ -190,12 +207,15 @@ type LoopFiles = {
   retryStep(
     host: LoopHost,
     ref: { repo: string; initiative: string; storyId: string },
-    options?: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean },
+    options?: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean; capUsd?: number },
   ): Promise<GateResult>;
   resumeStuck(ref: { repo: string; initiative: string; storyId: string }): Promise<{ error: string | null; signal: StuckSignal | null }>;
   clearPause(ref: { repo: string; initiative: string; storyId: string }): Promise<{ error: string | null }>;
   closedPr(ref: { repo: string; initiative: string; storyId: string }): Promise<number | null>;
-  raiseCap(ref: { repo: string; initiative: string; storyId: string }): Promise<void>;
+  raiseCapTo(ref: { repo: string; initiative: string; storyId: string }, usd: number): Promise<{ error: string | null }>;
+  capInfo(ref: { repo: string; initiative: string; storyId: string }): Promise<{ capUsd: number; baseUsd: number } | null>;
+  roundInfo(ref: { repo: string; initiative: string; storyId: string }): Promise<{ round: number; limit: number; findings: string[] } | null>;
+  grantRound(host: LoopHost, ref: { repo: string; initiative: string; storyId: string }): Promise<{ error: string | null }>;
   leaveStopped(ref: { repo: string; initiative: string; storyId: string }): Promise<void>;
   stepRunning(ref: { repo: string; initiative: string; storyId: string }): Promise<boolean>;
   adopted(ref: { repo: string; initiative: string; storyId: string }): Promise<boolean>;
@@ -260,9 +280,21 @@ export function loopGatePort(loop: LoopFiles, paseo: PaseoApi, contextWatch: Fre
       const split = splitBoard(board);
       return split ? loop.closedPr({ ...split, storyId }) : null;
     },
-    async raiseCap({ board, storyId }) {
+    async raiseCapTo({ board, storyId }, usd) {
       const split = splitBoard(board);
-      if (split) await loop.raiseCap({ ...split, storyId });
+      return split ? loop.raiseCapTo({ ...split, storyId }, usd) : { error: `${storyId} is not on that board.` };
+    },
+    async capInfo({ board, storyId }) {
+      const split = splitBoard(board);
+      return split ? loop.capInfo({ ...split, storyId }) : null;
+    },
+    async roundInfo({ board, storyId }) {
+      const split = splitBoard(board);
+      return split ? loop.roundInfo({ ...split, storyId }) : null;
+    },
+    async grantRound({ board, storyId }) {
+      const split = splitBoard(board);
+      return split ? loop.grantRound(paseoLoopHost(paseo), { ...split, storyId }) : { error: `${storyId} is not on that board.` };
     },
     async leaveStopped({ board, storyId }) {
       const split = splitBoard(board);

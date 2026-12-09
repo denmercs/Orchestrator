@@ -22,6 +22,7 @@ import {
   MARKERS,
   afterImplement,
   afterReview,
+  reviewLimit,
   commitSubject,
   readCycles,
   readMarker,
@@ -189,7 +190,7 @@ export async function advancePipeline(
     else await start(phase("review"), round);
   } else if (phaseId === "review" && (marker === MARKERS.reviewDone || marker === MARKERS.reviewFailed)) {
     // Open findings go back to a fresh Implement agent, up to the round limit; then blocking ones wait for you.
-    const after = afterReview(state, marker, round, config.reviewRounds);
+    const after = afterReview(state, marker, round, reviewLimit(config.reviewRounds, labels["extra-rounds"]));
     if (after.kind === "fix") await start(phase("implement"), round + 1);
     else if (after.kind === "blocked") setMarker(cwd, `review-blocked\n${after.reason}`);
     else await openPr(cwd, ticket, commitSubject(state, "Commit remaining changes"), after.unfixed);

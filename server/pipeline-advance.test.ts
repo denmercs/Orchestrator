@@ -284,6 +284,23 @@ test("a Story pipeline phase start copies the repo's kit rules into the worktree
   }
 });
 
+test("pipeline review at the limit with an extra-rounds label of 1 starts Implement one round later and carries the label", async () => {
+  // Arrange: a round-limit review with a blocking finding, on a pipeline that was granted one more round.
+  const { cwd, labels } = fixture();
+  const granted = { ...labels, round: String(config.reviewRounds), "extra-rounds": "1" };
+  const { api, created } = fakePaseo([{ id: "r1", cwd, workspaceId: "ws1", labels: granted }]);
+  reviewed(cwd, "- [ ] blocking: a.ts:1 — off by one — use <=");
+
+  // Act
+  await advancePipeline(api, { agent: { id: "r1", cwd, workspaceId: "ws1" }, outcome: { kind: "completed" } } as never, readConfig, readAgentConfig);
+
+  // Assert: Implement starts at the next round (not review-blocked), and the grant is kept for the phases after it.
+  assert.deepEqual(created.map((agent) => [agent.labels.phase, agent.labels.round, agent.labels["extra-rounds"]]), [
+    ["implement", String(config.reviewRounds + 1), "1"],
+  ]);
+  assert.doesNotMatch(status(cwd), /review-blocked/);
+});
+
 test("a Story pipeline Implement round for a plan with a Feature card tells the agent to update its feature map row", async () => {
   // Arrange: review-done with an open finding and a Plan holding one Feature card
   const { cwd, labels } = fixture();

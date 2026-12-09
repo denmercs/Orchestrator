@@ -1803,6 +1803,42 @@ test("review-done with only a non-blocking finding open starts a fix round; at t
   );
 });
 
+test("a story granted one extra round gets a fix round at the base limit and blocks only after the extended one", async () => {
+  // Arrange: round 3 (the base limit) ends with a blocking finding, but the story carries extra_rounds: 1.
+  const { story, worktree, labels } = fixture("a1");
+  const base = DEFAULT_LOOP_CONFIG.reviewRounds;
+  const reviewLabels = { ...labels, "loop-step": "review", "loop-round": String(base) };
+  writeFrontmatter(story, { status: "reviewing", step: "review", round: base, extra_rounds: 1 });
+  writeFileSync(
+    join(worktree, ".harness", "state.md"),
+    "# S1 — Demo story\n\n## Status\nreview-done\n\n## Review findings\n- [ ] blocking: a.ts:1 — still off by one — use <=\n",
+    "utf8",
+  );
+  const { api, created } = fakePaseo([{ id: "a1", labels: reviewLabels }]);
+  const initiative = loop();
+
+  // Act
+  await initiative.onTurnEnded(api, { agentId: "a1", outcome: { kind: "completed" } } as never);
+
+  // Assert: a fix round starts instead of the block.
+  assert.deepEqual(created.map((agent) => [agent.labels["loop-step"], agent.labels["loop-round"]]), [["implement", String(base + 1)]]);
+  assert.notEqual(storyMeta(story).status, "blocked");
+
+  // Act: the extended round ends with the finding still open (the new step cleared the marker).
+  writeFileSync(
+    join(worktree, ".harness", "state.md"),
+    "# S1 — Demo story\n\n## Status\nreview-done\n\n## Review findings\n- [ ] blocking: a.ts:1 — still off by one — use <=\n",
+    "utf8",
+  );
+  writeFrontmatter(story, { status: "reviewing", step: "review", round: base + 1, agent: "a2" });
+  const { api: later } = fakePaseo([{ id: "a2", labels: { ...reviewLabels, "loop-round": String(base + 1) } }]);
+  await initiative.onTurnEnded(later, { agentId: "a2", outcome: { kind: "completed" } } as never);
+
+  // Assert: now the extended limit is reached and the story blocks.
+  assert.equal(storyMeta(story).status, "blocked");
+  assert.match(storyMeta(story).blocked_reason ?? "", new RegExp("after " + (base + 1) + " rounds"));
+});
+
 test("an open PR's failing head gets one Fix CI agent; a new failing head gets the next; past maxFixes it blocks", async (t) => {
   t.after(() => ghPr(null));
   const { story, labels } = fixture("a1");
@@ -2361,8 +2397,8 @@ test("gateStory finds a story in any phase by its id, and is null when it isn't 
   assert.deepEqual(
     [await initiative.gateStory(ref("S1")), await initiative.gateStory(ref("S2"))],
     [
-      { status: "implementing", agent: "a1", waitingOn: null, blockKind: null, stuckSignal: null, pausedUntil: null },
-      { status: "blocked", agent: null, waitingOn: "permission", blockKind: "ci", stuckSignal: null, pausedUntil: null },
+      { status: "implementing", agent: "a1", waitingOn: null, title: "Demo story", blockKind: null, blockedReason: null, stuckSignal: null, pausedUntil: null },
+      { status: "blocked", agent: null, waitingOn: "permission", title: "Wait", blockKind: "ci", blockedReason: null, stuckSignal: null, pausedUntil: null },
     ],
   );
   assert.deepEqual([await initiative.gateStory(ref("S9")), await initiative.gateStory(ref("S1", "nope"))], [null, null]);
@@ -2812,7 +2848,7 @@ test("a turn ending on a story that is already blocked keeps its block, even ove
 });
 
 // Continue and Leave stopped on a cost-cap block.
-function capBlocked(kind: string, extra: Record<string, unknown> = {}) {
+function capBlocked(kind: string, extra: Record<string, unknown> = {}, spent = 0) {
   const fx = fixture("a1");
   const marker = "implement-done";
   const state = join(fx.worktree, ".harness", "state.md");
@@ -2824,12 +2860,15 @@ function capBlocked(kind: string, extra: Record<string, unknown> = {}) {
     blocked_reason: "cost cap ($5.12 of $5)",
     ...extra,
   });
+  const rows = (
+    spent ? [{ at: "2026-10-01T10:00:00.000Z", agentId: "p0", step: "plan", event: "turn", initiative: "demo", story: "S1", costUsd: spent }] : []
+  ) as unknown as TelemetryRow[];
   const initiative = createInitiativeLoop(
     async () => DEFAULT_LOOP_CONFIG,
     async () => FALLBACK_AGENT_CONFIG,
     noExtras,
     async () => null,
-    { cap: async () => 5, rows: async () => [] },
+    { cap: async () => 5, rows: async () => rows },
   );
   return { ...fx, state, initiative, ref: { repo: fx.root, initiative: "demo", storyId: "S1" } };
 }
@@ -2880,6 +2919,46 @@ test("retryStep on a cost-cap block raises the cap, so the fresh step isn't bloc
   assert.equal(created.length, 1);
   const meta = storyMeta(fx.story);
   assert.deepEqual([meta.status, Number(meta.cost_cap_usd), meta.block_kind], ["implementing", 10, undefined]);
+});
+
+test("raiseCapTo writes the chosen cap and reopens; it refuses a cap at or below spend and a story not blocked on a cost cap", async () => {
+  // Arrange: a story blocked on its cost cap with $6 spent.
+  const fx = capBlocked("cost-cap", {}, 6);
+  const before = readFileSync(fx.story, "utf8");
+
+  // Act and assert: a cap at or below spend is refused and the story is left alone.
+  assert.notEqual((await fx.initiative.raiseCapTo(fx.ref, 6)).error, null);
+  assert.notEqual((await fx.initiative.raiseCapTo(fx.ref, 4)).error, null);
+  assert.equal(readFileSync(fx.story, "utf8"), before);
+
+  // Act and assert: a cap above spend is written as chosen (not base + cap) and the story reopens.
+  assert.deepEqual(await fx.initiative.raiseCapTo(fx.ref, 7.5), { error: null });
+  const meta = storyMeta(fx.story);
+  assert.deepEqual([meta.status, Number(meta.cost_cap_usd), meta.block_kind], ["implementing", 7.5, undefined]);
+
+  // A story blocked on something else is refused and left alone.
+  const other = capBlocked("ci", {}, 1);
+  const otherBefore = readFileSync(other.story, "utf8");
+  assert.notEqual((await other.initiative.raiseCapTo(other.ref, 50)).error, null);
+  assert.equal(readFileSync(other.story, "utf8"), otherBefore);
+});
+
+test("retryStep with capUsd gives an ended session the chosen cap rather than base + cap", async () => {
+  const fx = capBlocked("cost-cap", { step: "implement", round: 1 });
+  const { api, created } = fakePaseo([{ id: "a1", labels: fx.labels, status: "closed" }]);
+  const result = await fx.initiative.retryStep(api, fx.ref, { capUsd: 8 });
+  assert.equal(result.ok, true);
+  assert.equal(created.length, 1);
+  assert.equal(Number(storyMeta(fx.story).cost_cap_usd), 8);
+});
+
+test("retryStep with a capUsd at or below spend is refused and starts nothing", async () => {
+  const fx = capBlocked("cost-cap", { step: "implement", round: 1 }, 6);
+  const { api, created } = fakePaseo([{ id: "a1", labels: fx.labels, status: "closed" }]);
+  const result = await fx.initiative.retryStep(api, fx.ref, { capUsd: 6 });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /above its spend/);
+  assert.equal(created.length, 0);
 });
 
 // Writes one brief log of a failing test run into the worktree, as the brief wrapper would.
@@ -4004,4 +4083,86 @@ test("retryStep with paused starts a fresh step for a non-blocked story whose pa
   assert.deepEqual(created.map((agent) => agent.labels["loop-step"]), ["implement"]);
   const meta = storyMeta(story);
   assert.deepEqual([meta.status, meta.agent, meta.paused_until], ["implementing", "n1", undefined]);
+});
+
+// A story blocked at the review round limit: Review has run `round` rounds and a blocking finding is open.
+function roundBlocked(extra: Record<string, unknown> = {}, reason?: string) {
+  const fx = fixture("a1");
+  writeFileSync(
+    join(fx.worktree, ".harness", "state.md"),
+    "# S1 — Demo story\n\n## Status\nreview-done\n\n## Review findings\n- [ ] blocking: handle the empty list\n- [x] blocking: fixed one\n- [ ] non-blocking: rename a helper\n",
+    "utf8",
+  );
+  writeFrontmatter(fx.story, {
+    status: "blocked",
+    block_kind: "step",
+    step: "review",
+    round: 3,
+    blocked_reason:
+      reason ?? `Review still has 1 blocking finding after ${DEFAULT_LOOP_CONFIG.reviewRounds} rounds; see ## Review findings in the worktree.`,
+    ...extra,
+  });
+  const initiative = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    noExtras,
+    async () => null,
+    { cap: async () => 5, rows: async () => [] },
+  );
+  return { ...fx, initiative, ref: { repo: fx.root, initiative: "demo", storyId: "S1" } };
+}
+
+test("grantRound refuses a story that isn't blocked at the round limit and leaves it alone", async () => {
+  // Arrange: a cost-cap block, a review block for another reason, and a story that isn't blocked.
+  const { host, created } = fakePaseo([]);
+  const cases = [
+    capBlocked("cost-cap"),
+    roundBlocked({}, "Review agent ended without a verdict."),
+    roundBlocked({ status: "implementing", block_kind: null, blocked_reason: null }),
+  ];
+  for (const fx of cases) {
+    const before = readFileSync(fx.story, "utf8");
+    // Act and assert: refused with an error, nothing written, no agent started.
+    assert.notEqual((await fx.initiative.grantRound(host, fx.ref)).error, null);
+    assert.equal(readFileSync(fx.story, "utf8"), before);
+  }
+  assert.equal(created.length, 0);
+});
+
+test("grantRound at the limit writes extra_rounds and starts Implement for the next round", async () => {
+  // Arrange: blocked after round 3, nothing granted yet.
+  const fx = roundBlocked({ round: 3 });
+  const { host, created } = fakePaseo([]);
+
+  // Act
+  const result = await fx.initiative.grantRound(host, fx.ref);
+
+  // Assert: one more round is granted, the block is gone, and Implement round 4 started.
+  assert.equal(result.error, null);
+  const meta = storyMeta(fx.story);
+  assert.deepEqual([Number(meta.extra_rounds), meta.block_kind, meta.status === "blocked"], [1, undefined, false]);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].labels?.["loop-step"], "implement");
+  assert.equal(created[0].labels?.["loop-round"], "4");
+
+  // A second grant on the same story adds to what was granted.
+  const again = roundBlocked({ round: 4, extra_rounds: 1 });
+  await again.initiative.grantRound(fakePaseo([]).host, again.ref);
+  assert.equal(Number(storyMeta(again.story).extra_rounds), 2);
+});
+
+test("capInfo and roundInfo return the facts the confirm needs, and null for an unknown story", async () => {
+  // Arrange
+  const capped = capBlocked("cost-cap", { cost_cap_usd: 10 });
+  const rounds = roundBlocked({ round: 3, extra_rounds: 1 });
+
+  // Assert: the story's cap and the base cap; the round, its limit with the grant, and open blocking findings.
+  assert.deepEqual(await capped.initiative.capInfo(capped.ref), { capUsd: 10, baseUsd: 5 });
+  assert.deepEqual(await rounds.initiative.roundInfo(rounds.ref), {
+    round: 3,
+    limit: DEFAULT_LOOP_CONFIG.reviewRounds + 1,
+    findings: ["handle the empty list"],
+  });
+  assert.equal(await capped.initiative.capInfo({ ...capped.ref, storyId: "S9" }), null);
+  assert.equal(await rounds.initiative.roundInfo({ ...rounds.ref, storyId: "S9" }), null);
 });

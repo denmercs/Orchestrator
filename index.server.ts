@@ -44,6 +44,7 @@ import { controlAct, controlBadge } from "./shared/control-room";
 import { startConsoleServer, type ConsoleServer } from "./server/console-server";
 import { boardSignature, buildBoard } from "./server/control-room-board";
 import { controlRoomFile as defaultControlRoomFile, PREFERRED_PORT } from "./server/control-room-state";
+import { withBoardSettings, withControlRoomSettings } from "./server/control-room-wiring";
 import { pluginWebDir } from "./server/plugin-dir";
 import { dispatch } from "./server/control-actions";
 import { inHoldWindow } from "./server/usage-limit";
@@ -507,14 +508,21 @@ export default function contribute(
       active: inHoldWindow(config.holdFrom, config.holdUntil, new Date()),
     };
   };
+  const roomFile = deps.controlRoomFile ?? defaultControlRoomFile();
   server.handle(controlAct, async (input, { paseo }) => {
     connection.rememberPaseo(paseo);
-    return dispatch(input, {
-      port: loopGatePort(initiativeLoop, paseo, contextWatch),
-      connected: connection.connected,
-      activityFile: deps.controlActivityFile,
-      holdWindow: await holdWindowNow(),
-    });
+    return dispatch(
+      input,
+      withControlRoomSettings(
+        {
+          port: loopGatePort(initiativeLoop, paseo, contextWatch),
+          connected: connection.connected,
+          activityFile: deps.controlActivityFile,
+          holdWindow: await holdWindowNow(),
+        },
+        roomFile,
+      ),
+    );
   });
   // The Control Room: one loopback server, started the first time the badge asks, stopped by the cleanup below.
   let projectRoots: { at: number; roots: string[] } | null = null;
@@ -543,7 +551,7 @@ export default function contribute(
     const connected = await connection.connected();
     // Rebuild only when a story, phase or worktree file, the connection or the minute changed.
     const signature = boardSignature(repos, connected);
-    if (lastBoard?.signature === signature) return lastBoard.board;
+    if (lastBoard?.signature === signature) return withBoardSettings(lastBoard.board, roomFile);
     const { repo } = await readHarness();
     const named = repo ? await namedStories(repo) : new Set<string>();
     const repoUrls: Record<string, string> = {};
@@ -559,13 +567,13 @@ export default function contribute(
       now: new Date(),
     });
     lastBoard = { signature, board };
-    return board;
+    return withBoardSettings(board, roomFile);
   };
   let consoleServer: Promise<ConsoleServer> | null = null;
   const ensureConsoleServer = () => {
     consoleServer ??= startConsoleServer({
       port: deps.controlPort ?? PREFERRED_PORT,
-      stateFile: deps.controlRoomFile ?? defaultControlRoomFile(),
+      stateFile: roomFile,
       // Paseo's CJS bundle has __dirname; the ES-module test run starts from the repo folder.
       webDir: pluginWebDir(typeof __dirname === "string" ? __dirname : process.cwd()),
       board: controlBoard,
@@ -573,12 +581,18 @@ export default function contribute(
         // The server only starts from a handler that remembered a handle, so this is a guard.
         const paseo = connection.paseo();
         if (!paseo) return { ok: false, error: "Not connected — open the Control Room from Paseo", state: null, agentId: null, undo: null, confirm: null };
-        return dispatch(input, {
-          port: loopGatePort(initiativeLoop, paseo, contextWatch),
-          connected: connection.connected,
-          activityFile: deps.controlActivityFile,
-          holdWindow: await holdWindowNow(),
-        });
+        return dispatch(
+          input,
+          withControlRoomSettings(
+            {
+              port: loopGatePort(initiativeLoop, paseo, contextWatch),
+              connected: connection.connected,
+              activityFile: deps.controlActivityFile,
+              holdWindow: await holdWindowNow(),
+            },
+            roomFile,
+          ),
+        );
       },
     });
     consoleServer.catch(() => {

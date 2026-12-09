@@ -58,7 +58,7 @@ async function serve(isConnected, options = {}) {
     port: 0,
     stateFile: join(dir, "control-room.json"),
     webDir,
-    board: async () => buildBoard({ repos: [root], connected: isConnected, rows: [], baseCap: 10, adopted: () => false, repoUrls: { [root]: "https://github.com/o/r" }, holdWindow: options.holdWindow }),
+    board: async () => buildBoard({ repos: [root], connected: isConnected, rows: [], baseCap: 10, adopted: () => false, repoUrls: { [root]: "https://github.com/o/r" }, holdWindow: options.holdWindow, autoConfirm: options.autoConfirm }),
     act: (input) => {
       posted.push(input);
       if (options.act) return options.act(input);
@@ -298,4 +298,139 @@ test("the banner asks once for the whole batch inside the hold window and the to
   await page.getByRole("status").filter({ hasText: "Resumed V6, V7; V8: V8 is now blocked, not paused." }).waitFor();
   assert.equal(posted.filter((p) => p.confirmed).length, 2, "both held stories reposted with confirmed");
   assert.equal(await page.getByRole("dialog", { name: "Confirm" }).count(), 0, "asked only once");
+});
+
+// A repo with a capped story (cap $10, so Raise offers $20) and a story stopped at the review round limit with two open findings.
+function stoppedRepo() {
+  const root = mkdtempSync(join(tmpdir(), "page-e2e-stopped-"));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const worktree = join(root, "wt");
+  mkdirSync(join(worktree, ".harness"), { recursive: true });
+  writeFileSync(join(worktree, ".harness", "state.md"), "## Review findings\n- [ ] blocking: Missing guard\n- [ ] blocking: Wrong total\n");
+  story("1-first", "C1", { status: "blocked", block_kind: "cost-cap", blocked_at: "2026-12-01T09:00:00.000Z", cost_cap_usd: "10" }, root);
+  story("1-first", "R1", { status: "blocked", block_kind: "step", step: "review", worktree, blocked_at: "2026-12-01T10:00:00.000Z", blocked_reason: "Review still has 2 blocking findings after 3 rounds; see ## Review findings in the worktree." }, root);
+  return root;
+}
+
+const CAP_CONFIRM = { kind: "cap", story: { storyId: "C1", title: "Title of C1" }, fromUsd: 10, toUsd: 15 };
+const ROUND_CONFIRM = { kind: "round", story: { storyId: "R1", title: "Title of R1" }, findings: ["Missing guard", "Wrong total"], round: 3, limit: 3 };
+const askFirst = async (input) => {
+  if (input.confirmed || input.action === "set-auto-confirm") return OK;
+  return { ...OK, ok: false, error: "confirm", confirm: input.action === "raise-cap" ? CAP_CONFIRM : ROUND_CONFIRM };
+};
+const sentActions = () => posted.map((p) => [p.action, p.storyId, p.confirmed ?? false, p.capUsd ?? "", p.kind ?? "", p.on ?? ""].join(":"));
+
+test("Raise cap asks with the cap change and an editable field; Confirm posts the typed cap, and Don't ask again turns auto-confirm on", async (t) => {
+  const opened = await open(t, true, "", { repo: stoppedRepo(), act: askFirst });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  // Act 1: the first post comes back as a cap confirm.
+  await page.getByRole("button", { name: "Raise cap to $20…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm" });
+  await dialog.getByText("C1 Title of C1").waitFor();
+
+  // Assert: the change is shown in dollars, the field starts at the proposed cap, and no spend estimate appears.
+  await dialog.getByText("Cap: $10 → $15").waitFor();
+  const field = dialog.getByRole("spinbutton", { name: "New cap in dollars" });
+  assert.equal(await field.inputValue(), "15");
+  assert.equal(await dialog.getByText(/estimate/i).count(), 0);
+
+  // Act 2: type another cap, tick Don't ask again, confirm.
+  await field.fill("17");
+  await dialog.getByRole("checkbox", { name: "Don't ask again for this kind of action" }).check();
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+
+  await page.getByRole("status").filter({ hasText: "Done." }).waitFor();
+  assert.deepEqual(sentActions(), ["raise-cap:C1:false:20::", "raise-cap:C1:true:17::", "set-auto-confirm::false::cap:true"]);
+});
+
+test("Set custom cap opens the dialog from the card without posting, focuses the field, and Confirm posts confirmed with the typed cap", async (t) => {
+  const opened = await open(t, true, "", { repo: stoppedRepo(), act: askFirst });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  await page.getByRole("button", { name: "Set custom cap…" }).click();
+
+  // Assert: opened from the card (nothing posted yet), field focused and showing the card's next cap.
+  const dialog = page.getByRole("dialog", { name: "Confirm" });
+  await dialog.getByText("Cap: $10 → $20").waitFor();
+  const field = dialog.getByRole("spinbutton", { name: "New cap in dollars" });
+  assert.equal(await field.evaluate((el) => el === document.activeElement), true);
+  assert.deepEqual(posted, []);
+
+  await field.fill("12");
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await page.getByRole("status").filter({ hasText: "Done." }).waitFor();
+  assert.deepEqual(sentActions(), ["raise-cap:C1:true:12::"]);
+});
+
+test("Grant one more round lists the findings and the next round with no money; Cancel posts nothing more", async (t) => {
+  const opened = await open(t, true, "", { repo: stoppedRepo(), act: askFirst });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  await page.getByRole("button", { name: "Grant one more round…" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Confirm" });
+  await dialog.getByText("R1 Title of R1").waitFor();
+  await dialog.getByText("Round 4 (limit 3 + 1)").waitFor();
+  await dialog.getByText("Missing guard").waitFor();
+  await dialog.getByText("Wrong total").waitFor();
+  assert.equal(await dialog.getByText(/\$/).count(), 0, "no money figures");
+  assert.equal(await dialog.getByRole("spinbutton").count(), 0);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(sentActions(), ["grant-round:R1:false:::"]);
+
+  // Confirm without the box ticked posts confirmed and no setting.
+  await page.getByRole("button", { name: "Grant one more round…" }).click();
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await page.getByRole("status").filter({ hasText: "Done." }).waitFor();
+  assert.deepEqual(sentActions(), ["grant-round:R1:false:::", "grant-round:R1:false:::", "grant-round:R1:true:::"]);
+});
+
+test("Read findings shows and hides the findings on the card; Leave blocked hides the card until the page is reloaded", async (t) => {
+  const opened = await open(t, true, "", { repo: stoppedRepo(), act: askFirst });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+  const card = page.getByRole("article").filter({ hasText: "Review still has 2 blocking findings" });
+
+  await card.getByRole("button", { name: "Read findings" }).click();
+  await card.getByText("Missing guard").waitFor();
+  await card.getByRole("button", { name: "Read findings" }).click();
+  await card.getByText("Missing guard").waitFor({ state: "detached" });
+
+  await card.getByRole("button", { name: "Leave blocked" }).click();
+  await card.waitFor({ state: "detached" });
+  assert.deepEqual(posted, [], "client-side only");
+  await page.reload();
+  await page.getByRole("article").filter({ hasText: "Review still has 2 blocking findings" }).waitFor();
+});
+
+test("the Loop menu holds the cap and round auto-confirm switches, shows the board's setting, and posts a change", async (t) => {
+  const opened = await open(t, true, "", { repo: stoppedRepo(), autoConfirm: { cap: true, round: false, parallel: false }, act: askFirst });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  await page.getByRole("button", { name: "Loop" }).click();
+
+  const cap = page.getByRole("checkbox", { name: "Auto-confirm cost cap raises" });
+  const round = page.getByRole("checkbox", { name: "Auto-confirm extra review rounds" });
+  assert.equal(await cap.isChecked(), true);
+  assert.equal(await round.isChecked(), false);
+  const sent = page.waitForRequest((r) => r.method() === "POST");
+  await round.check();
+  await sent;
+  assert.deepEqual(sentActions(), ["set-auto-confirm::false::round:true"]);
 });
