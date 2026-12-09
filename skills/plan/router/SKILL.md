@@ -39,10 +39,10 @@ the user which skill or playbook you will follow. Then follow it yourself, one s
 - ui-feature: `grill-tdd` → `tdd` → `run-the-app`
 - logic: `grill-tdd` → `tdd` → the repo's gate
 - refactor: `tdd` → the repo's gate
-- plan-story: `story-plan` → `grill-me` → `grill-tdd` → `stacked-prs`
+- plan-story: `grill-me` → `grill-tdd` → `stacked-prs`
 - plan-epic: `major-feature-roadmap` → `jira-write-ticket`
 - review-pr: `peer-review`
-- review-own: `story-review` → `code-handoff`
+- review-own: `peer-review` → `code-handoff`
 - security: `security-plan`
 - ship: `submit-github-pr` → `jira-close-story`
 - prototype: `prototype`
@@ -67,7 +67,7 @@ Each kit skill appears once, so every one is reachable from here.
 | `jira-write-ticket` | Writing a Jira bug, story or task in the team's style. |
 | `major-feature-roadmap` | Planning an initiative that spans epics and releases. |
 | `orbit` | Running an initiative through the story loop (suggest only). |
-| `peer-review` | Reviewing someone else's pull request. |
+| `peer-review` | Reviewing someone else's pull request, or your own branch (Own branch mode). |
 | `plan-html` | Rendering a plan as a living HTML page. |
 | `prototype` | Throwaway code is the fastest way to answer one design question. |
 | `rea-capture` | Writing the facts files of an evidence pack. |

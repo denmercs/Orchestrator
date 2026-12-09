@@ -922,13 +922,31 @@ function kitSkillNames(root) {
     .map((full) => basename(dirname(full)));
 }
 
+const ROUTER = "skills/plan/router/SKILL.md";
+
+// The router's text, or "" when the router file is missing.
+function readRouter(root) {
+  const file = join(root, ROUTER);
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+}
+
 // Kit skills (the router itself excepted) that the router does not name as a backticked token.
 // Backticks keep `tdd` from matching inside `grill-tdd`.
 export function checkRouterCoverage(root) {
-  const file = join(root, "skills", "plan", "router", "SKILL.md");
-  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const text = readRouter(root);
   return kitSkillNames(root)
     .filter((name) => name !== "router" && !text.includes(`\`${name}\``))
+    .sort();
+}
+
+// Names in the first column of the router's "## Every skill" table that are not kit skills.
+export function checkRouterStaleRows(root) {
+  const section = readRouter(root).match(/^## Every skill\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? "";
+  const known = new Set(kitSkillNames(root));
+  return section
+    .split(/\r?\n/)
+    .map((line) => line.match(/^\|\s*`([^`]+)`\s*\|/)?.[1])
+    .filter((name) => name && !known.has(name))
     .sort();
 }
 
@@ -938,9 +956,7 @@ const VERIFIERS = ["run-the-app", "feature-video-evidence", "visual-parity-check
 // Playbook lines (`- <kind>: `a` → `b``, under ## Playbooks) that hold a code-changing skill
 // but whose last step is neither a verification skill nor "the repo's gate".
 export function checkPlaybooks(root) {
-  const file = join(root, "skills", "plan", "router", "SKILL.md");
-  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-  const section = text.match(/^## Playbooks\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? "";
+  const section = readRouter(root).match(/^## Playbooks\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? "";
   return section
     .split(/\r?\n/)
     .filter((line) => line.startsWith("- "))
@@ -953,13 +969,24 @@ export function checkPlaybooks(root) {
     });
 }
 
-const ROUTER = "skills/plan/router/SKILL.md";
 const skillDoc = (name) => `---\nname: ${name}\ndescription: A ${name} skill\n---\n`;
 
 test("a kit skill the router does not name is reported", () => {
   withRoot({ "skills/a/x/SKILL.md": skillDoc("x"), [ROUTER]: `${skillDoc("router")}Use \`y\` first.\n` }, (root) => {
     assert.deepEqual(checkRouterCoverage(root), ["x"]);
   });
+});
+
+test("a kit skill is reported when the router file is missing", () => {
+  withRoot({ "skills/a/x/SKILL.md": skillDoc("x") }, (root) => {
+    assert.deepEqual(checkRouterCoverage(root), ["x"]);
+  });
+});
+
+test("a router table row for a skill that does not exist is reported", () => {
+  const table = "## Every skill\n\n| Skill | Use when |\n| --- | --- |\n| `x` | when x |\n| `gone` | when gone |\n";
+  const files = { "skills/a/x/SKILL.md": skillDoc("x"), [ROUTER]: `${skillDoc("router")}\n${table}` };
+  withRoot(files, (root) => assert.deepEqual(checkRouterStaleRows(root), ["gone"]));
 });
 
 test("grill-tdd named in the router does not cover tdd", () => {
@@ -1005,8 +1032,11 @@ test("playbook lines outside the Playbooks section are ignored", () => {
 
 test("the router names every kit skill and every code-changing playbook ends in proof", () => {
   assert.deepEqual(checkRouterCoverage(REPO_ROOT), []);
+  assert.deepEqual(checkRouterStaleRows(REPO_ROOT), []);
   assert.deepEqual(checkPlaybooks(REPO_ROOT), []);
   const text = readOwnSkill(["plan", "router"]);
   assert.match(text, /^- bug: `bugfix` → `tdd` → `run-the-app`$/m);
+  assert.match(text, /^- plan-story: `grill-me` → `grill-tdd` → `stacked-prs`$/m);
+  assert.match(text, /^- review-own: `peer-review` → `code-handoff`$/m);
   assert.match(text, /^- ui-feature: `grill-tdd` → `tdd` → `run-the-app`$/m);
 });
