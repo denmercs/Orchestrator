@@ -283,3 +283,20 @@ test("a Story pipeline phase start copies the repo's kit rules into the worktree
     for (const folder of [kit, pluginHome, dirname(cwd)]) rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test("a Story pipeline Implement round for a plan with a Feature card tells the agent to update its feature map row", async () => {
+  // Arrange: review-done with an open finding and a Plan holding one Feature card
+  const { cwd, labels } = fixture();
+  // startPhase remembers what it started per workspace, so use a workspace id no other test uses.
+  const workspaceId = `ws-${randomUUID()}`;
+  const { api, created } = fakePaseo([{ id: "r1", cwd, workspaceId, labels }]);
+  writeFileSync(
+    join(cwd, ".harness", "state.md"),
+    "# ABC-1 — Demo\n\n## Status\nreview-done\n\n## Plan\nDo it.\n\n**Feature:** `login`\n\n## Review findings\n- [ ] non-blocking: b.ts:2 — unclear name — rename\n",
+    "utf8",
+  );
+  // Act
+  await advancePipeline(api, { agent: { id: "r1", cwd, workspaceId }, outcome: { kind: "completed" } } as never, readConfig, readAgentConfig);
+  // Assert
+  assert.match(created[0].prompt ?? "", /Feature map: add or update rows in `docs\/feature-map\.md` for `login`/);
+});

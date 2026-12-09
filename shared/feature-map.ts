@@ -10,8 +10,9 @@ export type FeatureRow = {
 
 /** The spec file a proof names: a path, or the part before ` > ` of a test id. Runtime proofs have none. */
 export function specFileOf(proof: string): string | undefined {
-  if (/^runtime:/i.test(proof.trim())) return undefined;
-  const file = proof.split(" > ")[0].trim();
+  const bare = proof.trim().replace(/^`+|`+$/g, "").trim();
+  if (/^runtime:/i.test(bare)) return undefined;
+  const file = bare.split(" > ")[0].replace(/^`+|`+$/g, "").trim();
   return file || undefined;
 }
 
@@ -29,7 +30,10 @@ export function parseFeatureMap(text: string): FeatureRow[] {
   const rows: FeatureRow[] = [];
   let inTable = false;
   for (const line of text.split(/\r?\n/)) {
-    if (!line.trim().startsWith("|")) continue;
+    if (!line.trim().startsWith("|")) {
+      if (inTable) break; // the map table ended; later tables are not rows
+      continue;
+    }
     const c = cells(line);
     if (!inTable) {
       inTable = c[0]?.toLowerCase() === "id" && c[1]?.toLowerCase() === "behavior" && c[2]?.toLowerCase() === "proof";
@@ -47,9 +51,10 @@ export function parseFeatureMap(text: string): FeatureRow[] {
   return rows;
 }
 
-/** The ids of every `**Feature:** `<id>`` line in the `## Plan` section of a state.md text. */
+/** The ids of every card line (`**Feature:** `<id>``, or `**Feature**: `<id>``) in the `## Plan` section of a state.md text. */
 export function planFeatureIds(state: string): string[] {
-  return [...planSection(state).matchAll(/\*\*Feature:\*\*\s*`([^`]+)`/g)].map((m) => m[1].trim());
+  const card = /^[ \t]*(?:[-*][ \t]+)?\*\*Feature(?::\*\*|\*\*:)[ \t]*`([^`\s|]+)`/gm;
+  return [...planSection(state).matchAll(card)].map((m) => m[1]);
 }
 
 // Local copy of the `## Plan` reader: story-method.ts pulls in the plugin runtime, which a pure parser must not load.

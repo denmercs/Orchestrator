@@ -14,7 +14,7 @@ The output is a set of contracts in the story plan, and an order to work them in
 A behavior is something a user or a caller can observe. Write one card for each:
 
 - **Name**: what the thing does, in plain words.
-- **Feature**: `**Feature:** \`<id>\``, the id of this behavior in the repo's feature map (`docs/feature-map.md` by default). Open the map first: if the behavior already has a row, reuse that row's id; only invent a new id for a new behavior. An id is free text with no spaces or `|`, for example `checkout-empty-form`. Write the line in exactly this format, because the plugin finds the cards by it.
+- **Feature**: `` **Feature:** `<id>` ``, the id of this behavior in the repo's feature map (`docs/feature-map.md` by default). Open the map first: if the behavior already has a row, reuse that row's id; only invent a new id for a new behavior. An id is free text with no spaces or `|`, for example `checkout-empty-form`. Write the line in exactly this format, because the plugin finds the cards by it.
 - **Expectation**: `step > step > assertion`, for example `submit empty form > see error > submit stays disabled`.
 - **Red**: why the test fails today (missing function, wrong output, no handler).
 - **Layer**: unit, integration or end to end, and why that layer is enough.

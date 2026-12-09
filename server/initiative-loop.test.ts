@@ -3810,3 +3810,14 @@ test("an open PR GitHub is still computing (UNKNOWN) stays pr-open", async (t) =
 
   assert.deepEqual([storyMeta(story).status, storyMeta(story).ci], ["pr-open", "green"]);
 });
+
+test("resumePrompt for a Review whose plan has a Feature card with no map row carries the blocking line", async () => {
+  // Arrange: a Review step on a story whose plan has the card `login` and no map file
+  const { worktree, story, labels } = fixture();
+  writeFileSync(join(worktree, ".harness", "state.md"), "# S1\n\n## Status\nimplement-done\n\n## Plan\nDo it.\n\n**Feature:** `login`\n\n## Cycles\n", "utf8");
+  writeFrontmatter(story, { step: "review" });
+  // Act
+  const prompt = await loop().resumePrompt({ ...labels, "loop-step": "review" });
+  // Assert
+  assert.match(prompt ?? "", /`blocking:` line[^\n]*feature map[^\n]*login/i);
+});

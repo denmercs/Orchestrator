@@ -229,7 +229,7 @@ Work only this cycle; a fresh agent takes the next one. Then set \`## Status\` t
 If you cannot go on (a missing decision, broken tooling, a dependency that isn't there), set it to
 \`${MARKERS.implementBlocked}\` and put the reason on the next line.`;
 
-const implementParent = (testingSkill: string | undefined, runApp: boolean | undefined) => `## This step: run the cycles in subagents
+const implementParent = (testingSkill: string | undefined, runApp: boolean | undefined, featureMap: string) => `## This step: run the cycles in subagents
 The cycles to run are under \`## Cycles to run\` below the story head, in order, with the plan pasted there.
 1. Work the cycles one at a time, in order, never in parallel. For each, start a subagent and give it the
    \`## Cycle brief\` below plus that cycle's line. Run it in the foreground (\`run_in_background: false\`) and
@@ -239,7 +239,7 @@ The cycles to run are under \`## Cycles to run\` below the story head, in order,
 3. If a subagent cannot go on, stop: set \`## Status\` to \`${MARKERS.implementBlocked}\` and put its reason on the
    next line.
 If you can't start subagents, work the cycles yourself, one at a time, in the same order, following the brief.
-When every cycle is ticked, ${runApp ? `${runAppLine()} Then ` : ""}set \`## Status\` to ${DONE}.
+When every cycle is ticked, ${featureMap ? `${featureMap} Then ` : ""}${runApp ? `${runAppLine()} Then ` : ""}set \`## Status\` to ${DONE}.
 
 ## Cycle brief
 Work the one cycle you were given, from \`## Plan\` in ${STATE}. The worktree may hold a half-finished cycle
@@ -417,12 +417,12 @@ The bug's Jira ticket is under \`## Bug\` below the story head.
 If you cannot reproduce the bug or find its cause, set it to \`${MARKERS.diagnoseBlocked}\` and put the reason on
 the next line.`,
 
-  implement: ({ round, cycle, cycles, testingSkill, runApp }) => {
+  implement: ({ round, cycle, cycles, testingSkill, runApp, featureMap }) => {
     if (cycle) {
       return IMPLEMENT_CYCLE;
     }
     if (cycles?.length && round === 1) {
-      return implementParent(testingSkill, runApp);
+      return implementParent(testingSkill, runApp, featureMapImplementLine(featureMap));
     }
     if (round > 1) {
       return `## This step: fix the review findings

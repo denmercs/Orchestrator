@@ -728,7 +728,7 @@ test("review names the runtime evidence verdict: fail is blocking with the reaso
   }
 });
 
-test("implement names the feature ids and map path, and says to create the map with its header; the subagent parent and no featureMap get none", () => {
+test("implement names the feature ids and map path, and says to create the map with its header; no featureMap gets none; the subagent parent gets it in its closing step", () => {
   // Arrange
   const featureMap = { path: "docs/feature-map.md", ids: ["checkout-empty-form", "search-by-title"] };
   const cycle = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser"))[0];
@@ -742,9 +742,11 @@ test("implement names the feature ids and map path, and says to create the map w
   assert.match(withMap, /add or update[^\n]*rows/i);
   assert.match(withMap, /create the file[^\n]*\| ID \| Behavior \| Proof \|/);
   assert.doesNotMatch(without, /feature map/i);
-  // The subagent parent does not get the line, and a map with no ids adds nothing
+  // The subagent parent gets the line in its closing instruction, and a map with no ids adds nothing
   const cycles = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser\n- [ ] Cycle 2 — Rank: test order → sort"));
-  assert.doesNotMatch(stepPrompt("implement", story, { round: 1, cycles, featureMap }), /checkout-empty-form/);
+  const parent = stepPrompt("implement", story, { round: 1, cycles, featureMap });
+  assert.match(parent, /When every cycle is ticked, Feature map: add or update rows in `docs\/feature-map\.md` for `checkout-empty-form`/);
+  assert.doesNotMatch(stepPrompt("implement", story, { round: 1, cycles }), /feature map/i);
   assert.equal(stepPrompt("implement", story, { round: 1, cycle, featureMap: { path: "docs/feature-map.md", ids: [] } }), without);
 });
 

@@ -12,6 +12,7 @@ test("parseFeatureMap: reads id, behavior, proof and spec file or runtime per ro
   assert.deepEqual(rows, [
     { id: "login", behavior: "A user can sign in with a password", proof: "server/login.test.ts", specFile: "server/login.test.ts" },
     { id: "cart-total", behavior: "The cart total includes tax", proof: "shared/cart.test.ts > total includes tax", specFile: "shared/cart.test.ts" },
+    { id: "signup", behavior: "A visitor can create an account", proof: "`server/signup.test.ts`", specFile: "server/signup.test.ts" },
     {
       id: "checkout-page",
       behavior: "The checkout page shows the order summary",
@@ -19,6 +20,39 @@ test("parseFeatureMap: reads id, behavior, proof and spec file or runtime per ro
       runtime: true,
     },
   ]);
+});
+
+test("parseFeatureMap: backticked proofs are read as paths and runtime proofs", () => {
+  // Arrange: the style the Implement line itself uses
+  const rows = parseFeatureMap(
+    "| ID | Behavior | Proof |\n|---|---|---|\n| a | A | `server/a.test.ts` |\n| b | B | `server/b.test.ts > b works` |\n| c | C | `runtime: home (UI only)` |\n",
+  );
+  // Assert
+  assert.equal(rows[0].specFile, "server/a.test.ts");
+  assert.equal(rows[1].specFile, "server/b.test.ts");
+  assert.equal(rows[2].specFile, undefined);
+  assert.equal(rows[2].runtime, true);
+});
+
+test("parseFeatureMap: a later table in the file is not read as rows", () => {
+  // Arrange: a legend table after the map
+  const text =
+    "| ID | Behavior | Proof |\n|---|---|---|\n| a | A | server/a.test.ts |\n\n## Legend\n\n| Term | Meaning | Example |\n|---|---|---|\n| x | y | z |\n";
+  // Act + Assert
+  assert.deepEqual(parseFeatureMap(text).map((r) => r.id), ["a"]);
+});
+
+test("planFeatureIds: prose mentioning the field is not a card; both bold styles are", () => {
+  // Arrange
+  const state = [
+    "## Plan",
+    "- grill-tdd gives each card a `**Feature:** `<id>`` line in `## Plan`, so the code finds the cards.",
+    "- **Feature**: `colon-outside`",
+    "**Feature:** `colon-inside`",
+    "## Cycles",
+  ].join("\n");
+  // Act + Assert
+  assert.deepEqual(planFeatureIds(state), ["colon-outside", "colon-inside"]);
 });
 
 test("parseFeatureMap: text without the header row has no rows", () => {
@@ -83,7 +117,7 @@ test("checkFeatureMap: a card id with no row fails and names the id", () => {
 test("checkFeatureMap: every row's spec file is checked, not just the card's, and the missing path is named", () => {
   // Arrange: the card is login, but another row points at a deleted spec
   const rows = parseFeatureMap(fixture);
-  const present = new Set(["server/login.test.ts"]);
+  const present = new Set(["server/login.test.ts", "server/signup.test.ts"]);
   // Act
   const verdict = checkFeatureMap(rows, ["login"], { exists: (f) => present.has(f), ui: true });
   // Assert
