@@ -69,7 +69,7 @@ const NeedsYou = ({ board, focusKey, results, onAct }) => html`
 
 const runKey = (r) => `run:${r.story.storyId}`;
 
-const Running = ({ board, focusKey }) => html`
+const Running = ({ board, focusKey, onRun }) => html`
   <section aria-label="Running">
     <h2>Running</h2>
     ${board.running.length === 0 ? html`<p class="empty">Nothing is running.</p>` : board.running.map((r) => html`
@@ -78,7 +78,8 @@ const Running = ({ board, focusKey }) => html`
           <strong>${r.story.storyId} ${r.story.title}</strong>
           <span class="meta">${r.step} · round ${r.round}</span>
         </header>
-        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}</p>
+        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}${r.pauseAfterStep ? ` · pauses after ${r.step[0].toUpperCase()}${r.step.slice(1)}` : ""}</p>
+        <div class="actions"><button class="btn" onClick=${() => onRun({ action: "pause-after-step", input: { repo: r.story.repo, initiative: r.story.initiative, storyId: r.story.storyId, on: !r.pauseAfterStep } })}>${r.pauseAfterStep ? "Don't pause" : "Pause after step"}</button></div>
       </article>`)}
   </section>`;
 
@@ -91,10 +92,11 @@ const Shortcuts = ({ onClose }) => html`
   </div>`;
 
 // Asks the person to confirm what the server said needs confirming.
-const Confirm = ({ message, onAnswer }) => html`
+const Confirm = ({ message, stories = [], onAnswer }) => html`
   <div class="overlay">
     <div class="dialog" role="dialog" aria-label="Confirm">
       <p>${message}</p>
+      ${stories.length > 0 ? html`<ul>${stories.map((s) => html`<li key=${s}>${s}</li>`)}</ul>` : ""}
       <div class="actions">
         <button class="btn primary" onClick=${() => onAnswer(true)}>Confirm</button>
         <button class="btn" onClick=${() => onAnswer(false)}>Cancel</button>
@@ -102,7 +104,24 @@ const Confirm = ({ message, onAnswer }) => html`
     </div>
   </div>`;
 
-const Toast = ({ text }) => html`<div class="toast" role="status">${text}</div>`;
+const Toast = ({ text, onUndo }) => html`<div class="toast" role="status">${text}${onUndo ? html` <button class="btn" onClick=${onUndo}>Undo</button>` : ""}</div>`;
+
+// The Loop menu: parallel slots and the override, then Pause or Resume for each initiative.
+const LoopMenu = ({ board, onRun }) => {
+  const { loop } = board;
+  const setTo = (n) => onRun({ action: "set-parallel", input: { n, from: loop.parallel } });
+  return html`<section class="loop-menu" role="region" aria-label="Loop menu">
+    <p>Parallel: ${loop.inFlight} of ${loop.parallel} slots used · ${loop.ready} ready</p>
+    <p>${loop.parallelOverride === null ? `Using the Paseo setting (${loop.parallelSetting})` : `Set here; overrides the Paseo setting (${loop.parallelSetting})`}</p>
+    <div class="actions">
+      <button class="btn" aria-label="Fewer parallel" disabled=${loop.parallel <= 1} onClick=${() => setTo(loop.parallel - 1)}>−</button>
+      <button class="btn" aria-label="More parallel" disabled=${loop.parallel >= 4} onClick=${() => setTo(loop.parallel + 1)}>+</button>
+      ${loop.parallelOverride === null ? "" : html`<button class="btn" onClick=${() => setTo(null)}>Use the Paseo setting</button>`}
+    </div>
+    ${board.initiatives.filter((i) => i.loop !== "done").map((i) => html`
+      <p key=${`${i.repo}/${i.slug}`}><button class="btn" onClick=${() => onRun({ action: i.loop === "on" ? "pause-loop" : "resume-loop", input: { repo: i.repo, initiative: i.slug } })}>${i.loop === "on" ? "Pause" : "Resume"} ${i.title}</button></p>`)}
+  </section>`;
+};
 
 // The loop-wide usage pause: Resume now posts `resume-paused` for each story whose reset has passed.
 const UsageBanner = ({ loop, onResume }) => {
@@ -119,6 +138,7 @@ const App = () => {
   const [help, setHelp] = useState(false);
   const [ask, setAsk] = useState(null);
   const [toast, setToast] = useState(null);
+  const [menu, setMenu] = useState(false);
   const toastTimer = useRef(null);
   const search = useRef(null);
   const keys = useRef(null);
@@ -145,10 +165,10 @@ const App = () => {
     document.title = count > 0 ? `(${count}) Orchestrator` : "Orchestrator";
   }, [count]);
 
-  const say = (text) => {
+  const say = (text, token = null) => {
     clearTimeout(toastTimer.current);
-    setToast(text);
-    toastTimer.current = setTimeout(() => setToast(null), 4000);
+    setToast({ text, token });
+    toastTimer.current = setTimeout(() => setToast(null), token ? 5000 : 4000);
   };
 
   // Posts a button; a confirm answer opens the dialog and, if confirmed, reposts with `confirmed: true`.
@@ -156,13 +176,18 @@ const App = () => {
   const run = async (button) => {
     let result = await post(button);
     if (!result.ok && result.error === "confirm" && result.confirm) {
-      const yes = await new Promise((resolve) => setAsk({ message: result.confirm.message, resolve }));
+      const yes = await new Promise((resolve) => setAsk({ message: result.confirm.message, stories: result.confirm.stories, resolve }));
       setAsk(null);
       if (!yes) return null;
       result = await post({ ...button, input: { ...button.input, confirmed: true } });
     }
-    if (result.ok) say(/^resume-/.test(button.action) && button.input?.storyId ? `Resumed ${button.input.storyId}.` : "Done.");
+    if (result.ok) say(/^resume-/.test(button.action) && button.input?.storyId ? `Resumed ${button.input.storyId}.` : "Done.", result.undo?.token);
     return result;
+  };
+
+  const undo = async (token) => {
+    const result = await post({ action: "undo", input: { token } });
+    say(result.ok ? "Undone." : result.error);
   };
 
   const act = async (card, button) => {
@@ -250,8 +275,11 @@ const App = () => {
   return html`
     <div class="topbar">
       <h1>Orchestrator</h1>
+      <span>Loop: ${board.loop.paused ? "paused" : "running"}</span>
+      <button class="btn" aria-expanded=${menu} onClick=${() => setMenu((m) => !m)}>Loop</button>
       <input ref=${search} type="search" role="searchbox" aria-label="Search" placeholder="Search ( / )" />
     </div>
+    ${menu ? html`<${LoopMenu} board=${board} onRun=${run} />` : ""}
     ${lost ? html`<p class="banner" role="status">Reconnecting…</p>` : ""}
     ${board.loop.usagePausedUntil ? html`<${UsageBanner} loop=${board.loop} onResume=${resumeAll} />` : ""}
     ${board.connected ? "" : html`<p class="banner" role="status">Not connected — open from Paseo</p>`}
@@ -263,13 +291,14 @@ const App = () => {
         ${board.phases.map((p) => html`
           <div class="phase" key=${`${p.repo}/${p.initiative}/${p.id}`}>
             <span>${p.id} ${STATE_MARK[p.state]}</span><span>${p.state === "active" ? `${p.merged}/${p.total}` : p.state === "held" ? "held" : ""}</span>
+            ${p.state === "done" ? "" : html`<button onClick=${() => run({ action: p.state === "held" ? "release-phase" : "hold-phase", input: { repo: p.repo, initiative: p.initiative, phase: p.dir } })}>${p.state === "held" ? "Release phase…" : "Hold phase"}</button>`}
           </div>`)}
       </nav>
-      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} />` : html`<${NeedsYou} board=${board} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} />` : html`<${NeedsYou} board=${board} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
     ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}
-    ${ask ? html`<${Confirm} message=${ask.message} onAnswer=${(yes) => ask.resolve(yes)} />` : ""}
-    ${toast ? html`<${Toast} text=${toast} />` : ""}`;
+    ${ask ? html`<${Confirm} message=${ask.message} stories=${ask.stories} onAnswer=${(yes) => ask.resolve(yes)} />` : ""}
+    ${toast ? html`<${Toast} text=${toast.text} onUndo=${toast.token ? () => undo(toast.token) : null} />` : ""}`;
 };
 
 render(html`<${App} />`, document.getElementById("app"));

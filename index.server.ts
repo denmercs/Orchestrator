@@ -43,7 +43,12 @@ import { gateAct } from "./shared/gates";
 import { controlAct, controlBadge } from "./shared/control-room";
 import { startConsoleServer, type ConsoleServer } from "./server/console-server";
 import { boardSignature, buildBoard } from "./server/control-room-board";
-import { controlRoomFile as defaultControlRoomFile, PREFERRED_PORT } from "./server/control-room-state";
+import {
+  controlRoomFile as defaultControlRoomFile,
+  loadControlRoomState,
+  PREFERRED_PORT,
+  withParallelOverride,
+} from "./server/control-room-state";
 import { pluginWebDir } from "./server/plugin-dir";
 import { dispatch } from "./server/control-actions";
 import { inHoldWindow } from "./server/usage-limit";
@@ -321,10 +326,17 @@ export default function contribute(
   // neither would be lost, so `voiceNudgeLive` is what lets a nudge count as delivered.
   let lastAwakeMacPoll = 0;
   const loopSettings = server.registerSettings(initiativeLoopSettings);
-  const readLoopConfig = async () => {
+  // The Paseo setting alone, before the Control Room's own override is applied.
+  const readLoopSetting = async () => {
     const state = await loopSettings.read();
     return state.status === "ready" ? state.values : DEFAULT_LOOP_CONFIG;
   };
+  // What the loop, the factory and the board read: the Control Room's parallel override wins over the setting.
+  const readLoopConfig = async () =>
+    withParallelOverride(
+      await readLoopSetting(),
+      loadControlRoomState(deps.controlRoomFile ?? defaultControlRoomFile()).parallel,
+    );
   // Loop steps load the drawer's extras whether or not the Story pipeline is switched on (d2).
   const readLoopPipeline = async () => {
     const values = await readPipelineValues();
@@ -511,6 +523,10 @@ export default function contribute(
     connection.rememberPaseo(paseo);
     return dispatch(input, {
       port: loopGatePort(initiativeLoop, paseo, contextWatch),
+      loop: initiativeLoop,
+      stateFile: deps.controlRoomFile ?? defaultControlRoomFile(),
+      parallelSetting: async () => (await readLoopSetting()).parallel,
+      loopHost: paseoLoopHost(paseo),
       connected: connection.connected,
       activityFile: deps.controlActivityFile,
       holdWindow: await holdWindowNow(),
@@ -542,7 +558,10 @@ export default function contribute(
     const repos = await controlRepos();
     const connected = await connection.connected();
     // Rebuild only when a story, phase or worktree file, the connection or the minute changed.
-    const signature = boardSignature(repos, connected);
+    // The parallel override and the setting change the loop view without touching a story file.
+    const controlState = loadControlRoomState(deps.controlRoomFile ?? defaultControlRoomFile());
+    const parallelSetting = (await readLoopSetting()).parallel;
+    const signature = `${boardSignature(repos, connected)}|${parallelSetting}|${controlState.parallel}|${JSON.stringify(controlState.autoConfirm)}`;
     if (lastBoard?.signature === signature) return lastBoard.board;
     const { repo } = await readHarness();
     const named = repo ? await namedStories(repo) : new Set<string>();
@@ -556,6 +575,9 @@ export default function contribute(
       baseCap: await readCost.cap(),
       adopted: (path) => named.has(storyKey(path)),
       holdWindow: await holdWindowView(),
+      parallelSetting,
+      parallelOverride: controlState.parallel,
+      autoConfirm: controlState.autoConfirm,
       now: new Date(),
     });
     lastBoard = { signature, board };
@@ -575,6 +597,10 @@ export default function contribute(
         if (!paseo) return { ok: false, error: "Not connected — open the Control Room from Paseo", state: null, agentId: null, undo: null, confirm: null };
         return dispatch(input, {
           port: loopGatePort(initiativeLoop, paseo, contextWatch),
+          loop: initiativeLoop,
+          stateFile: deps.controlRoomFile ?? defaultControlRoomFile(),
+          parallelSetting: async () => (await readLoopSetting()).parallel,
+          loopHost: paseoLoopHost(paseo),
           connected: connection.connected,
           activityFile: deps.controlActivityFile,
           holdWindow: await holdWindowNow(),

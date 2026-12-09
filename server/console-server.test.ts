@@ -11,6 +11,7 @@ import { MAX_BODY_BYTES } from "./console-security";
 import { loadControlRoomState } from "./control-room-state";
 import { dispatch } from "./control-actions";
 import type { GatePort } from "./gate-actions";
+import type { LoopControlPort } from "./loop-control-actions";
 
 const temp: string[] = [];
 const stoppers: Array<() => Promise<void> | void> = [];
@@ -270,7 +271,7 @@ test("retry through POST api/act and through the RPC's dispatch call give the sa
     leaveStopped: async () => void calls.push("leave"),
     stepRunning: async () => false,
   } as unknown as GatePort;
-  const ctx = { port, connected: async () => true, activityFile: join(dir, "activity.jsonl") };
+  const ctx = { port, loop: {} as LoopControlPort, connected: async () => true, activityFile: join(dir, "activity.jsonl") };
   const ref = { repo: dir, initiative: "i", storyId: "V1" };
   const server = await startConsoleServer({
     port: 0,
@@ -310,7 +311,7 @@ test("resume-paused through POST api/act answers the hold-window confirm, then r
     story: async () => ({ status: "todo", agent: null, waitingOn: null, pausedUntil: new Date(Date.now() - 60_000).toISOString() }),
     clearPause: async () => (calls.push("clearPause"), { error: null }),
   } as unknown as GatePort;
-  const ctx = { port, connected: async () => true, holdWindow: true, activityFile: join(dir, "activity.jsonl") };
+  const ctx = { port, loop: {} as LoopControlPort, connected: async () => true, holdWindow: true, activityFile: join(dir, "activity.jsonl") };
   const ref = { repo: dir, initiative: "i", storyId: "V1" };
   const server = await startConsoleServer({ port: 0, stateFile, webDir, board: async () => board, act: (input) => dispatch(input, ctx) });
   stoppers.push(() => server.stop());
@@ -327,7 +328,7 @@ test("resume-paused through POST api/act answers the hold-window confirm, then r
   // Assert
   assert.equal(asked.status, 200);
   assert.equal(JSON.parse(asked.body).error, "confirm");
-  assert.deepEqual(JSON.parse(asked.body).confirm, { kind: "hold", message: "This overrides the hold window for this story only." });
+  assert.deepEqual(JSON.parse(asked.body).confirm, { kind: "hold", message: "This overrides the hold window for this story only.", stories: [] });
   assert.equal(JSON.parse(confirmed.body).ok, true);
   assert.deepEqual(calls, ["clearPause"]);
 });

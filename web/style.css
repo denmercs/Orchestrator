@@ -50,3 +50,7 @@ main h2 { margin: 0 0 12px; font-size: 12px; font-weight: 600; text-transform: u
 .banner .btn { margin-left: 10px; }
 .toast { position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; background: var(--raised); color: var(--text); border: 1px solid var(--green); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
 kbd { font: 12px ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; }
+.loop-menu { padding: 10px 20px; background: var(--raised); border-bottom: 1px solid var(--border); }
+.loop-menu p { margin: 0 0 8px; }
+.rail .phase { flex-wrap: wrap; }
+.dialog ul { margin: 0 0 14px; padding-left: 20px; }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { boardKey } from "../shared/gates";
 import { dispatch } from "./control-actions";
 import type { GatePort, GateStory } from "./gate-actions";
+import type { LoopControlPort } from "./loop-control-actions";
 
 const BOARD = boardKey({ repo: "/r", initiative: "init" });
 const ref = { repo: "/r", initiative: "init", storyId: "V1" };
@@ -34,7 +35,7 @@ function setup(story: GateStory | null, connected = true) {
     stepRunning: async () => false,
   } as unknown as GatePort;
   const activityFile = join(dir, "activity.jsonl");
-  const ctx = { port, connected: async () => connected, activityFile, now: () => new Date("2026-01-02T03:04:05.000Z") };
+  const ctx = { port, loop: {} as LoopControlPort, connected: async () => connected, activityFile, now: () => new Date("2026-01-02T03:04:05.000Z") };
   const lines = () => readFileSync(activityFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   return { ctx, calls, boards, lines };
 }

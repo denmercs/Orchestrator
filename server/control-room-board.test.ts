@@ -90,7 +90,7 @@ test("each card has exactly one primary button, chosen by kind", () => {
   assert.equal(byStory(cards, "S3").buttons[0].input.pr, 7);
 });
 
-test("the Stuck card offers Resume agent, Restart step and a disabled Pause story, and says why the agent stopped", () => {
+test("the Stuck card offers Resume agent, Restart step and an enabled Pause story, and says why the agent stopped", () => {
   fixture();
 
   const card = byStory(build(), "S4");
@@ -101,7 +101,7 @@ test("the Stuck card offers Resume agent, Restart step and a disabled Pause stor
     [
       ["resume-stuck", "Resume agent", true, null],
       ["restart", "Restart step", false, null],
-      ["pause-story", "Pause story", false, "comes with loop controls"],
+      ["pause-story", "Pause story", false, null],
     ],
   );
   assert.deepEqual(card.buttons[0].input, { repo, initiative: "init", storyId: "S4" });
@@ -184,8 +184,43 @@ test("not connected disables the buttons that need Paseo, not the ones that don'
   assert.deepEqual(disabled("S4"), [
     ["resume-stuck", "Not connected"],
     ["restart", "Not connected"],
-    ["pause-story", "comes with loop controls"],
+    ["pause-story", null],
   ]);
+});
+
+test("a manager-pause story makes a Paused card with Resume primary and no Restart", () => {
+  // Arrange: a story the person paused after a step.
+  story("1-first", "P1", blocked("manager-pause", "2026-12-01T10:00:00.000Z", { blocked_from: "implementing" }));
+
+  // Act
+  const card = byStory(build(), "P1");
+  const offline = byStory(build({ connected: false }), "P1");
+
+  // Assert
+  assert.equal(card.kind, "paused");
+  assert.equal(card.kindLabel, "Paused");
+  assert.deepEqual(card.buttons.map((b) => [b.action, b.label, b.primary, b.disabled]), [["resume-manager-pause", "Resume", true, null]]);
+  assert.deepEqual(card.buttons[0].input, { repo, initiative: "init", storyId: "P1" });
+  assert.equal(offline.buttons[0].disabled, "Not connected");
+});
+
+test("a Paused card sorts after the other kinds", () => {
+  fixture();
+  story("1-first", "P1", blocked("manager-pause", "2026-11-01T10:00:00.000Z"));
+
+  const kinds = build().map((c) => c.kind);
+
+  assert.equal(kinds.at(-1), "paused");
+});
+
+test("a running row's pauseAfterStep reads from the story's pause_after_step", () => {
+  story("1-first", "A1", { status: "implementing", pause_after_step: "true" });
+  story("1-first", "A2", { status: "implementing" });
+
+  const [a1, a2] = buildRunning(inputs());
+
+  assert.equal(a1.pauseAfterStep, true);
+  assert.equal(a2.pauseAfterStep, false);
 });
 
 // Running rows and the board.
@@ -303,4 +338,75 @@ test("usage pause: a story whose reset passed gets a Resume now card; before the
   assert.equal(off.needsYou.find((c) => c.story?.storyId === "U1")!.buttons[0].disabled, "Not connected");
   assert.equal(off.needsYou.find((c) => c.story?.storyId === "U3")!.buttons[0].disabled, null);
   assert.equal(off.loop.holdWindow, null);
+});
+
+test("a todo story filed by a review makes a New story card with Keep primary and Hold story; seen or held hides it", () => {
+  // Arrange: V16 was filed by V14's review; V17 was already kept, V18 is held, V19 was not filed by a review.
+  story("1-first", "V16", { status: "todo", discovered_from: "V14", title: "Handle empty input" });
+  story("1-first", "V17", { status: "todo", discovered_from: "V14", discovered_seen: "true" });
+  story("1-first", "V18", { status: "todo", discovered_from: "V14", hold: "true" });
+  story("1-first", "V19", { status: "todo" });
+
+  // Act
+  const cards = build().filter((c) => c.kind === "new-story");
+
+  // Assert
+  assert.deepEqual(cards.map((c) => c.story?.storyId), ["V16"]);
+  assert.equal(cards[0].sentence, "Review of V14 filed V16: Handle empty input.");
+  assert.deepEqual(cards[0].buttons.map((b) => [b.action, b.label, b.primary, b.disabled]), [
+    ["keep-story", "Keep", true, null],
+    ["hold-story", "Hold story", false, null],
+  ]);
+  assert.deepEqual(cards[0].buttons[0].input, { repo, initiative: "init", storyId: "V16" });
+});
+
+test("a phase with hold: true is held; a phase whose every todo story has blocked_by is legacy held; others are not", () => {
+  // Arrange
+  const phasesDir = join(repo, ".harness", "initiatives", "init", "phases");
+  story("1-flagged", "F1", { status: "todo" });
+  writeFileSync(join(phasesDir, "1-flagged", "phase.md"), "---\nphase: 1\nhold: true\n---\n");
+  story("2-legacy", "L1", { status: "todo", blocked_by: "hold" });
+  story("3-open", "O1", { status: "todo" });
+  story("3-open", "O2", { status: "todo", blocked_by: "hold" });
+  story("4-done", "D1", { status: "merged" });
+
+  // Act
+  const phases = buildBoard(inputs()).phases;
+
+  // Assert
+  assert.deepEqual(phases.map((p) => [p.state, p.dir, p.legacyHold]), [
+    ["held", "1-flagged", false],
+    ["held", "2-legacy", true],
+    ["todo", "3-open", false],
+    ["done", "4-done", false],
+  ]);
+});
+
+test("the loop view reports parallel (override wins over the setting), both sources, ready stories, paused, and autoConfirm.parallel", () => {
+  // Arrange: loop off; one ready story and one blocked by a dependency; one in flight
+  const initDir = join(repo, ".harness", "initiatives", "init");
+  story("1-first", "R1", { status: "todo" });
+  story("1-first", "R2", { status: "todo", depends_on: "R9" });
+  story("1-first", "R3", { status: "implementing" });
+  writeFileSync(join(initDir, "initiative.md"), "---\nloop: off\n---\n");
+
+  // Act
+  const off = buildBoard({ ...inputs(), parallelSetting: 2, parallelOverride: 3, autoConfirm: { cap: false, round: false, parallel: true } });
+
+  // Assert: off counts as paused, and ready is still counted
+  assert.equal(off.loop.parallel, 3);
+  assert.equal(off.loop.parallelSetting, 2);
+  assert.equal(off.loop.parallelOverride, 3);
+  assert.equal(off.loop.ready, 1);
+  assert.equal(off.loop.paused, true);
+  assert.equal(off.autoConfirm.parallel, true);
+
+  // Act: loop on, no override
+  writeFileSync(join(initDir, "initiative.md"), "---\nloop: on\n---\n");
+  const on = buildBoard({ ...inputs(), parallelSetting: 2, parallelOverride: null });
+
+  // Assert
+  assert.equal(on.loop.parallel, 2);
+  assert.equal(on.loop.parallelOverride, null);
+  assert.equal(on.loop.paused, false);
 });
