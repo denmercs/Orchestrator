@@ -14,3 +14,13 @@ export async function openControlRoom({ url, workspaceId, openBrowser, openExter
   }
   await openExternal(url);
 }
+
+// The screen opens the page itself the first time the URL is known; later badge polls must not reopen it.
+export function onceOpener(open: (url: string) => void): (url: string | null) => void {
+  let done = false;
+  return (url) => {
+    if (done || !url) return;
+    done = true;
+    open(url);
+  };
+}

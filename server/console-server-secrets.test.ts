@@ -8,7 +8,6 @@ import { startConsoleServer } from "./console-server";
 import { buildBoard } from "./control-room-board";
 import { loadControlRoomState } from "./control-room-state";
 
-const SETTINGS_MARKER = "SECRET-SETTINGS-7f3a91";
 const FIELD_MARKER = "SECRET-FRONTMATTER-b42c08";
 const REASON_MARKER = "SECRET-BLOCKED-REASON-d1e5aa";
 
@@ -74,15 +73,15 @@ const filesUnder = (dir: string, prefix = ""): string[] =>
     e.isDirectory() ? filesUnder(dir, join(prefix, e.name)) : [join(prefix, e.name).replaceAll("\\", "/")],
   );
 
-test("no marker from settings, a non-allow-listed story field or a free-text reason reaches any served response", async () => {
-  // Arrange: a settings reader holding secrets next to the cap the board is allowed to use.
-  const settings = { costCapUsd: 10, apiKey: SETTINGS_MARKER, harnessToken: SETTINGS_MARKER };
+test("no marker from a non-allow-listed story field or a free-text reason reaches any served response", async () => {
+  // Arrange: stories holding markers in fields and reasons the board does not allow-list. (Settings never reach this
+  // server; index.server.test.ts checks the real wiring.)
   const server = await startConsoleServer({
     port: 0,
     stateFile,
     webDir,
     board: async () =>
-      buildBoard({ repos: [repo], connected: true, rows: [], baseCap: settings.costCapUsd, adopted: () => false }),
+      buildBoard({ repos: [repo], connected: true, rows: [], baseCap: 10, adopted: () => false }),
     act: async () => ({ ok: true, error: null, state: null, agentId: null, undo: null }),
   });
   stoppers.push(() => server.stop());
@@ -102,7 +101,7 @@ test("no marker from settings, a non-allow-listed story field or a free-text rea
   assert.match(responses.events, /Title of S1/);
   assert.ok(Object.keys(responses).length >= 8, "root, board, events and every web file were fetched");
   for (const [name, body] of Object.entries(responses)) {
-    for (const marker of [SETTINGS_MARKER, FIELD_MARKER, REASON_MARKER]) {
+    for (const marker of [FIELD_MARKER, REASON_MARKER]) {
       assert.ok(!body.includes(marker), `${name} leaked ${marker}`);
     }
   }

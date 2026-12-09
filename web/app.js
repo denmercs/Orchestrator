@@ -75,7 +75,7 @@ const Running = ({ board, focusKey }) => html`
           <strong>${r.story.storyId} ${r.story.title}</strong>
           <span class="meta">${r.step} · round ${r.round}</span>
         </header>
-        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}</p>
+        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}</p>
       </article>`)}
   </section>`;
 
@@ -95,14 +95,22 @@ const App = () => {
   const [help, setHelp] = useState(false);
   const search = useRef(null);
   const keys = useRef(null);
+  // The `g` of a two-key shortcut waits here, so a board update between the keys does not drop it.
+  const pendingG = useRef(false);
+  const [lost, setLost] = useState(false);
 
   useEffect(() => {
     let closed = false;
     // Load once, then follow the live stream.
     fetch(`${BASE}api/board`).then((r) => (r.ok ? r.json() : null)).then((b) => { if (b && !closed) setBoard(b); }).catch(() => {});
     const events = new EventSource(`${BASE}api/events`);
-    events.addEventListener("board", (e) => setBoard(JSON.parse(e.data)));
-    return () => { closed = true; events.close(); };
+    // The stream is "lost" after 10 s without a connection; the browser keeps retrying on its own.
+    let dropTimer = null;
+    const alive = () => { clearTimeout(dropTimer); dropTimer = null; setLost(false); };
+    events.addEventListener("open", alive);
+    events.addEventListener("board", (e) => { alive(); setBoard(JSON.parse(e.data)); });
+    events.addEventListener("error", () => { dropTimer ??= setTimeout(() => setLost(true), 10000); });
+    return () => { closed = true; clearTimeout(dropTimer); events.close(); };
   }, []);
 
   const count = board ? board.needsYou.length : 0;
@@ -126,11 +134,11 @@ const App = () => {
       return;
     }
     if (typing) return;
-    const pending = keys.current.pending;
-    keys.current.pending = false;
+    const pending = pendingG.current;
+    pendingG.current = false;
     if (pending && event.key === "n") return setSection("needs-you");
     if (pending && event.key === "r") return setSection("running");
-    if (event.key === "g") { keys.current.pending = true; return; }
+    if (event.key === "g") { pendingG.current = true; return; }
     if (event.key === "?") return setHelp((h) => !h);
     if (event.key === "/") { event.preventDefault(); search.current?.focus(); return; }
     if (event.key === "j" || event.key === "k") {
@@ -169,6 +177,7 @@ const App = () => {
       <h1>Orchestrator</h1>
       <input ref=${search} type="search" role="searchbox" aria-label="Search" placeholder="Search ( / )" />
     </div>
+    ${lost ? html`<p class="banner" role="status">Reconnecting…</p>` : ""}
     ${board.connected ? "" : html`<p class="banner" role="status">Not connected — open from Paseo</p>`}
     <div class="layout">
       <nav class="rail" aria-label="Sections">

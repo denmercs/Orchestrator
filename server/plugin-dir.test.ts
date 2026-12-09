@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { installedPluginDir } from "./kit-source";
 import { findPluginDir, pluginWebDir } from "./plugin-dir";
 
 function tree() {
@@ -31,8 +32,24 @@ test("findPluginDir answers null when no folder above holds the manifest, and pl
   try {
     // Act + Assert
     assert.equal(findPluginDir(root), null);
-    assert.equal(pluginWebDir(root), join(root, "web"));
+    assert.equal(pluginWebDir(root, () => null), join(root, "web"));
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("pluginWebDir falls back to the installed plugin folder under PASEO_HOME when the start is outside the checkout", () => {
+  // Arrange: a Paseo home with one install, and a start folder far from it (the daemon's own folder).
+  const home = mkdtempSync(join(tmpdir(), "plugin-home-"));
+  const checkout = join(home, "plugins", "orchestrator", "abc123", "checkout");
+  mkdirSync(checkout, { recursive: true });
+  const elsewhere = mkdtempSync(join(tmpdir(), "plugin-dir-elsewhere-"));
+  try {
+    // Act + Assert
+    assert.equal(installedPluginDir(home), checkout);
+    assert.equal(pluginWebDir(elsewhere, () => installedPluginDir(home)), join(checkout, "web"));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(elsewhere, { recursive: true, force: true });
   }
 });

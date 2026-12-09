@@ -187,6 +187,25 @@ test("a wrong token, Host, Origin, content type or an oversized body is refused 
   assert.equal(readFileSync(storyFile, "utf8"), before);
 });
 
+test("api/ errors are never cached either: an oversized body and an unknown api route", async () => {
+  // Arrange
+  const server = await start();
+  const token = tokenOf();
+  const origin = `http://127.0.0.1:${server.port}`;
+  // Act
+  const big = await send(server, `/${token}/api/act/retry`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: "x".repeat(MAX_BODY_BYTES + 1),
+  });
+  const unknown = await send(server, `/${token}/api/nothing`);
+  // Assert
+  assert.equal(big.status, 413);
+  assert.equal(big.headers["cache-control"], "no-store");
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.headers["cache-control"], "no-store");
+});
+
 test("no response carries an access-control header", async () => {
   // Arrange
   const server = await start();

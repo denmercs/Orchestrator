@@ -51,6 +51,7 @@ const build = (over: Partial<Parameters<typeof buildCards>[0]> = {}) =>
     rows: [row("S2", 4), row("S2", 10.02)],
     baseCap: 10,
     adopted: () => false,
+    repoUrls: { [repo]: "https://github.com/o/r" },
     ...over,
   });
 const byStory = (cards: CardView[], id: string) => cards.find((c) => c.story?.storyId === id)!;
@@ -217,4 +218,15 @@ test("the board lists initiatives and phases with merged counts, a phase title, 
   assert.equal(board.phases[0].total, 3);
   assert.equal(board.needsYou[0].story?.phase, "First phase");
   assert.equal(board.running.length, 0);
+});
+
+test("the ready-to-merge and ci-gave-up PR buttons carry the PR link; no repo link disables them", () => {
+  fixture();
+
+  const linked = build();
+  const unlinked = build({ repoUrls: {} });
+
+  assert.equal(byStory(linked, "S3").buttons[0].input.url, "https://github.com/o/r/pull/7");
+  assert.equal(byStory(linked, "S6").buttons[1].input.url, "https://github.com/o/r/pull/9");
+  assert.equal(byStory(unlinked, "S3").buttons[0].disabled, "No GitHub link for this PR");
 });

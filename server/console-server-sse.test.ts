@@ -34,13 +34,14 @@ after(() => {
   for (const d of temp) rmSync(d, { recursive: true, force: true });
 });
 
-async function start() {
+async function start(extra: { pingMs?: number } = {}) {
   const dir = join(stateFile, "..");
   const server = await startConsoleServer({
     port: 0,
     stateFile,
     webDir: join(dir, "web"),
     pollMs: POLL_MS,
+    ...extra,
     board: async () => {
       builds += 1;
       return { initiatives: [], phases: [], cards: [], running: [], live: null, generation } as unknown as BoardView;
@@ -143,4 +144,17 @@ test("the board builder stops running once the last client has gone", async () =
   await sleep(POLL_MS * 3);
   // Assert
   assert.equal(builds, after);
+});
+
+test("an idle stream gets a ping comment", async () => {
+  // Arrange
+  const server = await start({ pingMs: 50 });
+  const token = loadControlRoomState(stateFile).token;
+  const events = connect(server.port, `/${token}/api/events`);
+  // Act
+  await events.head;
+  const text = await events.until((t) => t.includes(": ping\n\n"));
+  events.close();
+  // Assert
+  assert.match(text, /: ping\n\n/);
 });

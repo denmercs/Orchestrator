@@ -14,7 +14,7 @@ import {
   moveIssueToColumn,
   readIssueStatuses,
 } from "./server/jira";
-import { deleteInitiative, loadHarnessBoards } from "./server/harness-board";
+import { deleteInitiative, githubUrl, loadHarnessBoards } from "./server/harness-board";
 import { loadRunnerConfig, loadStepConfig } from "./server/agent-runner";
 import { startPhaseArchitect } from "./server/harness-architect";
 import { openPhasePlan, refreshPhasePlan } from "./server/phase-plan";
@@ -42,7 +42,7 @@ import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
 import { gateAct } from "./shared/gates";
 import { controlAct, controlBadge } from "./shared/control-room";
 import { startConsoleServer, type ConsoleServer } from "./server/console-server";
-import { buildBoard } from "./server/control-room-board";
+import { boardSignature, buildBoard } from "./server/control-room-board";
 import { controlRoomFile as defaultControlRoomFile, PREFERRED_PORT } from "./server/control-room-state";
 import { pluginWebDir } from "./server/plugin-dir";
 import { dispatch } from "./server/control-actions";
@@ -500,31 +500,47 @@ export default function contribute(
     });
   });
   // The Control Room: one loopback server, started the first time the badge asks, stopped by the cleanup below.
+  let projectRoots: { at: number; roots: string[] } | null = null;
+  let lastBoard: { signature: string; board: Awaited<ReturnType<typeof buildBoard>> } | null = null;
   const controlRepos = async () => {
     if (deps.controlRepos) return deps.controlRepos();
     const roots = new Set<string>(readRegistry(deps.initiativeLoopsFile ?? initiativeLoopsFile()));
     const { repo } = await readHarness();
     if (repo) roots.add(repo);
+    // Paseo's project roots change rarely: ask at most once every 30 s, like the connection probe.
     if (await connection.connected()) {
-      try {
-        const listed = (await connection.paseo()?.projects.list()) as { projects?: { projectRootPath: string }[] } | undefined;
-        for (const project of listed?.projects ?? []) roots.add(project.projectRootPath);
-      } catch {
-        // The registry and the harness repo still list.
+      if (!projectRoots || Date.now() - projectRoots.at > 30_000) {
+        try {
+          const listed = (await connection.paseo()?.projects.list()) as { projects?: { projectRootPath: string }[] } | undefined;
+          projectRoots = { at: Date.now(), roots: (listed?.projects ?? []).map((project) => project.projectRootPath) };
+        } catch {
+          // The registry and the harness repo still list.
+        }
       }
+      for (const root of projectRoots?.roots ?? []) roots.add(root);
     }
     return [...roots].filter((root) => existsSync(initiativesDir(root)));
   };
   const controlBoard = async () => {
+    const repos = await controlRepos();
+    const connected = await connection.connected();
+    // Rebuild only when a story, phase or worktree file, the connection or the minute changed.
+    const signature = boardSignature(repos, connected);
+    if (lastBoard?.signature === signature) return lastBoard.board;
     const { repo } = await readHarness();
     const named = repo ? await namedStories(repo) : new Set<string>();
-    return buildBoard({
-      repos: await controlRepos(),
-      connected: await connection.connected(),
+    const repoUrls: Record<string, string> = {};
+    for (const root of repos) repoUrls[root] = await githubUrl(root);
+    const board = buildBoard({
+      repos,
+      connected,
+      repoUrls,
       rows: await readTelemetry(),
       baseCap: await readCost.cap(),
       adopted: (path) => named.has(storyKey(path)),
     });
+    lastBoard = { signature, board };
+    return board;
   };
   let consoleServer: Promise<ConsoleServer> | null = null;
   const ensureConsoleServer = () => {

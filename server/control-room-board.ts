@@ -10,6 +10,7 @@ import { storyCap } from "./initiative-loop";
 
 export const OWNED_BY_FACTORY = "Owned by the factory; ask the manager.";
 export const NOT_CONNECTED_REASON = "Not connected";
+export const NO_PR_LINK = "No GitHub link for this PR";
 
 export type BoardInputs = {
   // Repo roots that hold `.harness/initiatives/`.
@@ -20,6 +21,8 @@ export type BoardInputs = {
   baseCap: number;
   // Whether a factory slice names the story file (by its path).
   adopted: (storyPath: string) => boolean;
+  // The GitHub URL of each repo root, for PR links; a repo missing here gets a disabled link.
+  repoUrls?: Record<string, string>;
   // The clock for `quiet`; tests inject one.
   now?: Date;
 };
@@ -89,6 +92,8 @@ export function buildCards(inputs: BoardInputs): CardView[] {
           const ref: StoryRef = { repo, initiative, storyId: file.id };
           const pr = Number(meta.pr) > 0 ? Number(meta.pr) : null;
           const owned = inputs.adopted(file.path);
+          const base = inputs.repoUrls?.[repo];
+          const prUrl = pr !== null && base ? `${base.replace(/\/+$/, "")}/pull/${pr}` : null;
           let sentence: string;
           let cap: CardView["cap"] = null;
           let buttons: ButtonView[];
@@ -103,7 +108,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             buttons = [button(ref, "leave", "Leave stopped", true)];
           } else if (kind === "ready-to-merge") {
             sentence = pr === null ? "The PR is green on the latest commit." : `PR #${pr} is green on the latest commit.`;
-            buttons = [button(ref, "open-pr", "Review & merge", true, { pr })];
+            buttons = [button(ref, "open-pr", "Review & merge", true, { pr, url: prUrl })];
           } else if (kind === "stuck") {
             sentence = "The agent stopped and is waiting.";
             buttons = [button(ref, "restart", "Restart from handoff", true), button(ref, "nudge", "Nudge", false)];
@@ -112,11 +117,17 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             buttons = [button(ref, "retry", "Retry", true), button(ref, "nudge", "Nudge", false)];
           } else {
             sentence = pr === null ? "CI gave up on the pull request." : `CI gave up on PR #${pr}.`;
-            buttons = [button(ref, "retry", "Retry", true), button(ref, "open-pr", "Open PR", false, { pr })];
+            buttons = [button(ref, "retry", "Retry", true), button(ref, "open-pr", "Open PR", false, { pr, url: prUrl })];
           }
           buttons = buttons.map((b) => ({
             ...b,
-            disabled: owned ? OWNED_BY_FACTORY : !inputs.connected && NEEDS_PASEO.has(b.action) ? NOT_CONNECTED_REASON : null,
+            disabled: owned
+              ? OWNED_BY_FACTORY
+              : !inputs.connected && NEEDS_PASEO.has(b.action)
+                ? NOT_CONNECTED_REASON
+                : b.action === "open-pr" && !b.input.url
+                  ? NO_PR_LINK
+                  : null,
           }));
           const at = meta.blocked_at || "";
           found.push({
@@ -254,4 +265,25 @@ export function buildBoard(inputs: BoardInputs): BoardView {
     live: null,
     autoConfirm: { cap: false, round: false, parallel: false },
   };
+}
+
+// A cheap fingerprint of what the board is built from: every initiative, phase and story file's mtime, plus each
+// running story's worktree files, the connection and the minute (quiet and ages move with the clock). When it is
+// unchanged the last board is still right, so the server skips the rebuild and its telemetry read.
+export function boardSignature(repos: string[], connected: boolean, now: Date = new Date()): string {
+  const parts: string[] = [connected ? "on" : "off", String(Math.floor(now.getTime() / 60_000))];
+  for (const repo of repos) {
+    const root = initiativesDir(repo);
+    for (const initiative of dirsIn(root)) {
+      parts.push(`${join(root, initiative)}:${mtimeMs(join(root, initiative, "initiative.md"))}`);
+      const phasesRoot = join(root, initiative, PHASES_DIR);
+      for (const phaseDir of dirsIn(phasesRoot)) {
+        parts.push(`${phaseDir}:${mtimeMs(join(phasesRoot, phaseDir, PHASE_FILE))}`);
+        for (const file of readStoryFiles(join(phasesRoot, phaseDir))) {
+          parts.push(`${file.path}:${mtimeMs(file.path)}:${lastActivity(file.path, file.meta.worktree || "") ?? 0}`);
+        }
+      }
+    }
+  }
+  return parts.join("|");
 }

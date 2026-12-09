@@ -1544,11 +1544,20 @@ for (const [name, rpc, input] of [
   ["orchestration.epic-boards", "getEpicBoards", { repos: [] }],
   ["orchestration.gates.act", "gateAct", { board: "b", storyId: "S1", action: "approve" }],
   ["orchestration.context.act", "contextAct", { agentId: "a1", action: "compact" }],
+  ["orchestration.control.act", "controlAct", { action: "retry", repo: "/nowhere", initiative: "i", storyId: "S1" }],
+  ["orchestration.control.badge", "controlBadge", {}],
 ] as const) {
   test(`${rpc} remembers the Paseo handle, so a start file waiting for one runs`, async () => {
     // Arrange: a replay start file that waits while no handler or event has given the plugin a Paseo handle.
     const file = join(mkdtempSync(join(tmpdir(), "remember-paseo-")), "replay-start.json");
-    const { handlers, fake, stop } = wired([], true, { file, everyMs: 5 });
+    // The badge starts the Control Room; keep its files in a temp folder and on a free port (never ~/.orchestrator).
+    const stateDir = mkdtempSync(join(tmpdir(), "remember-control-"));
+    const { handlers, fake, stop } = wired([], true, { file, everyMs: 5 }, undefined, undefined, {
+      controlRoomFile: join(stateDir, "control-room.json"),
+      controlActivityFile: join(stateDir, "activity.jsonl"),
+      controlPort: 0,
+      controlRepos: async () => [],
+    });
     try {
       const root = repoWithCorpus([row("S1", "failed")]);
       writeFileSync(file, JSON.stringify({ root, controls: 0 }));
@@ -1651,5 +1660,79 @@ test("orchestration.control.badge arms the loop, starts the Control Room once on
     await assert.rejects(fetch(`${first.url.replace(/\/?$/, "/")}api/board`));
   } finally {
     if (!stopped) stop();
+  }
+});
+
+// A repo with one implementing story (so a retry is refused) and the Control Room's files in temp folders.
+function controlFixture() {
+  const root = mkdtempSync(join(tmpdir(), "control-both-"));
+  const phase = join(root, ".harness", "initiatives", "demo", "phases", "1-meter");
+  mkdirSync(join(phase, "stories"), { recursive: true });
+  writeFileSync(join(root, ".harness", "initiatives", "demo", "initiative.md"), "---\nloop: on\n---\n# Initiative: Demo\n", "utf8");
+  writeFileSync(join(phase, "phase.md"), "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
+  writeFileSync(join(phase, "stories", "01-run.md"), "---\nid: S1\ntitle: Run me\nstatus: implementing\nagent: a1\napi_token: SECRET-FIELD-91ac\n---\n", "utf8");
+  const stateDir = mkdtempSync(join(tmpdir(), "control-both-state-"));
+  return { root, stateDir, controlRoomFile: join(stateDir, "control-room.json"), controlActivityFile: join(stateDir, "activity.jsonl") };
+}
+
+test("retry through the registered controlAct handler and through POST api/act/retry gives the same result on a fixture story", async () => {
+  // Arrange: the badge starts the real Control Room server over the fixture repo.
+  const { root, stateDir, ...files } = controlFixture();
+  const { handlers, stop } = wired([], true, undefined, undefined, undefined, { ...files, controlPort: 0, controlRepos: async () => [root] });
+  try {
+    const paseo = { projects: { list: async () => [] }, agents: { ref: () => ({ refresh: async () => null }), list: noSessions } };
+    const badge = (await handlers.get("orchestration.control.badge")!({}, { paseo })) as { url: string };
+    const base = badge.url.replace(/\/?$/, "/");
+    const host = new URL(badge.url).host;
+    const input = { repo: root, initiative: "demo", storyId: "S1" };
+
+    // Act
+    const viaRpc = await handlers.get("orchestration.control.act")!({ action: "retry", ...input }, { paseo });
+    const response = await fetch(`${base}api/act/retry`, {
+      method: "POST",
+      headers: { Host: host, Origin: `http://${host}`, "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const viaHttp = await response.json();
+
+    // Assert: the same refusal, carrying the story's current state, by both routes.
+    assert.equal(response.status, 200);
+    assert.deepEqual(viaHttp, viaRpc);
+    assert.equal((viaHttp as { ok: boolean }).ok, false);
+    assert.deepEqual((viaHttp as { state: unknown }).state, { storyId: "S1", status: "implementing", blockKind: "" });
+
+    // And no field the board does not allow-list reaches the page (the real wiring, not a stand-in).
+    const board = await (await fetch(`${base}api/board`, { headers: { Host: host } })).text();
+    assert.match(board, /Run me/);
+    assert.doesNotMatch(board, /SECRET-FIELD-91ac/);
+  } finally {
+    stop();
+  }
+});
+
+test("the Control Room board asks Paseo for project roots once per 30 s, however often the page polls", async () => {
+  // Arrange: no controlRepos override, so the real root lookup runs; count Paseo's project listings.
+  const { root, stateDir, ...files } = controlFixture();
+  let listed = 0;
+  const loops = join(stateDir, "loops.json");
+  const { handlers, stop } = wired([], true, undefined, undefined, undefined, { ...files, controlPort: 0, initiativeLoopsFile: loops });
+  try {
+    const paseo = {
+      projects: { list: async () => (listed += 1, { projects: [{ projectRootPath: root }] }) },
+      agents: { ref: () => ({ refresh: async () => null }), list: noSessions },
+    };
+    const badge = handlers.get("orchestration.control.badge")!;
+    const first = (await badge({}, { paseo })) as { running: number };
+    const afterFirst = listed;
+
+    // Act
+    await badge({}, { paseo });
+    await badge({}, { paseo });
+
+    // Assert: the roots were found (the story shows), and later polls did not list again.
+    assert.equal(first.running, 1);
+    assert.equal(listed, afterFirst);
+  } finally {
+    stop();
   }
 });

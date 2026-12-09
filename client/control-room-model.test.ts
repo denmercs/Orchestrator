@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openControlRoom } from "./control-room-model";
+import { onceOpener, openControlRoom } from "./control-room-model";
 
 const URL = "http://127.0.0.1:4321/?t=abc";
 
@@ -29,4 +29,16 @@ test("falls back to the system browser without a harness workspace", async () =>
   const f = fakes();
   await openControlRoom({ url: URL, workspaceId: null, openBrowser: f.openBrowser, openExternal: f.openExternal });
   assert.deepEqual(f.calls, [`external ${URL}`]);
+});
+
+test("the screen opens the page once, when the URL first arrives, and not again on later polls", () => {
+  const opened: string[] = [];
+  const opener = onceOpener((url) => void opened.push(url));
+
+  opener(null);
+  opener(URL);
+  opener(URL);
+  opener("http://127.0.0.1:1/other");
+
+  assert.deepEqual(opened, [URL]);
 });

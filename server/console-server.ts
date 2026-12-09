@@ -15,6 +15,8 @@ export type ConsoleServerOptions = {
   act: (input: unknown) => Promise<ActResult>;
   /** How often the board is rebuilt while an event stream is open. Default 2000. */
   pollMs?: number;
+  // How often an idle event stream gets a ": ping" comment; tests inject a short one.
+  pingMs?: number;
 };
 
 export type ConsoleServer = { url: string; port: number; stop(): Promise<void> };
@@ -96,6 +98,7 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
   let timer: NodeJS.Timeout | null = null;
   let lastSent: string | null = null;
   let polling = false;
+  let pinger: NodeJS.Timeout | null = null;
   const pollBoard = async () => {
     if (polling || clients.size === 0) return;
     polling = true;
@@ -113,6 +116,8 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
   const stopPolling = () => {
     if (timer) clearInterval(timer);
     timer = null;
+    if (pinger) clearInterval(pinger);
+    pinger = null;
     lastSent = null;
   };
 
@@ -124,6 +129,8 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
       return reply(res, verdict.status);
     }
     const rest = (req.url ?? "").split(/[?#]/)[0].slice(token.length + 2);
+    // Every api/ answer, errors included, is uncacheable.
+    if (rest.startsWith("api/")) res.setHeader("cache-control", "no-store");
     if (req.method === "POST") {
       const name = rest.startsWith("api/act/") ? rest.slice("api/act/".length) : "";
       if (!(CONTROL_ACTIONS as readonly string[]).includes(name)) {
@@ -166,6 +173,8 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
         if (clients.size === 0) stopPolling();
       });
       if (!timer) timer = setInterval(() => void pollBoard(), options.pollMs ?? 2000);
+      // A comment line keeps idle connections open through proxies and tells the page the stream is alive.
+      pinger ??= setInterval(() => { for (const client of clients) client.write(": ping\n\n"); }, options.pingMs ?? 25_000);
       try {
         const data = JSON.stringify(await options.board());
         // The first board goes to this client alone; later changes go to everyone.

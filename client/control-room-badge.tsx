@@ -6,7 +6,7 @@ import { copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import { badgeLabel, controlBadge } from "../shared/control-room";
 import { harnessSettings } from "../shared/settings";
 import { SULTI_STRIP_POLL_MS } from "../shared/timing";
-import { openControlRoom } from "./control-room-model";
+import { onceOpener, openControlRoom } from "./control-room-model";
 
 export const CONTROL_ROOM_SCREEN = "control-room";
 
@@ -72,12 +72,11 @@ export function ControlRoomScreen({ theme, navigation }: PluginScreenProps) {
     [c],
   );
 
-  async function open() {
-    if (!badge) return;
+  async function openUrl(url: string) {
     try {
       const workspace = harnessRepo ? await paseo.workspaces.open({ cwd: harnessRepo }) : null;
       await openControlRoom({
-        url: badge.url,
+        url,
         workspaceId: workspace ? workspace.id : null,
         openBrowser: navigation?.openBrowser,
         openExternal: openExternalUrl,
@@ -86,6 +85,13 @@ export function ControlRoomScreen({ theme, navigation }: PluginScreenProps) {
       toast.error(cause instanceof Error ? cause.message : "Could not open the Control Room.");
     }
   }
+
+  const open = () => (badge ? openUrl(badge.url) : undefined);
+  // Opening the screen opens the page, once; the 10 s badge poll must not reopen it.
+  const latestOpen = useRef(openUrl);
+  latestOpen.current = openUrl;
+  const opener = useRef(onceOpener((url) => void latestOpen.current(url)));
+  useEffect(() => opener.current(badge ? badge.url : null), [badge]);
 
   async function copy() {
     if (!badge) return;
@@ -116,11 +122,9 @@ export function ControlRoomScreen({ theme, navigation }: PluginScreenProps) {
         >
           <Text style={styles.buttonText}>Open in system browser</Text>
         </Pressable>
-        {navigation?.openBrowser ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Open in Paseo" disabled={!badge} onPress={() => void open()} style={styles.button}>
-            <Text style={styles.buttonText}>Open in Paseo</Text>
-          </Pressable>
-        ) : null}
+        <Pressable accessibilityRole="button" accessibilityLabel="Open in Paseo" disabled={!badge} onPress={() => void open()} style={styles.button}>
+          <Text style={styles.buttonText}>Open in Paseo</Text>
+        </Pressable>
       </View>
     </View>
   );
