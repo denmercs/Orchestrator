@@ -20,3 +20,6 @@ scripts/paseo-nudger/config.darwin.json
 # The test orchestrator package build and packed tarballs
 test-orchestrator/dist/
 test-orchestrator/*.tgz
+
+# Left by the MCP launcher when a build fails, so later starts skip the retry
+test-orchestrator/.testorch-prepare-failed

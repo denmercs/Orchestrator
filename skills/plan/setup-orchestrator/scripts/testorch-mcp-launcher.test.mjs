@@ -32,6 +32,7 @@ function install(home, id, ageSeconds) {
   return checkout;
 }
 
+// Arrange: two installs, the older with an older mtime. Act: resolve. Assert: the newest id wins.
 test("resolveCheckout picks the newest install id, so a plugin update is followed", () => {
   withHome((home) => {
     const old = install(home, "aaa", 600);
@@ -41,6 +42,7 @@ test("resolveCheckout picks the newest install id, so a plugin update is followe
   });
 });
 
+// Arrange: an install plus a config.json path. Act: resolve. Assert: the configured path wins.
 test("resolveCheckout prefers config.json plugins.orchestrator.path over the install folders", () => {
   withHome((home) => {
     install(home, "bbb", 5);
@@ -51,6 +53,7 @@ test("resolveCheckout prefers config.json plugins.orchestrator.path over the ins
   });
 });
 
+// Arrange: an install. Act: resolve with --kit. Assert: --kit wins.
 test("resolveCheckout lets an explicit --kit beat config.json and the installs", () => {
   withHome((home) => {
     install(home, "bbb", 5);
@@ -59,6 +62,7 @@ test("resolveCheckout lets an explicit --kit beat config.json and the installs",
   });
 });
 
+// Arrange: an empty PASEO_HOME. Act: resolve. Assert: null.
 test("resolveCheckout returns null when nothing is installed", () => {
   withHome((home) => assert.equal(resolveCheckout({ argv: [], env: { PASEO_HOME: home } }), null));
 });
@@ -83,6 +87,7 @@ const recorder = () => {
   return { started, start: async (entry) => (started.push(entry), 0) };
 };
 
+// Arrange: a checkout with the bin and mcp.ts. Act: pick. Assert: the bin, no warning.
 test("pickEntry uses the built bin and stays quiet", () => {
   withHome((home) => {
     const checkout = fakeCheckout(home, { [BIN]: "", "mcp.ts": "" });
@@ -92,6 +97,7 @@ test("pickEntry uses the built bin and stays quiet", () => {
   });
 });
 
+// Arrange: only mcp.ts. Act: pick. Assert: mcp.ts and one warning naming the missing bin.
 test("pickEntry falls back to mcp.ts with a warning when the bin is missing", () => {
   withHome((home) => {
     const checkout = fakeCheckout(home, { "mcp.ts": "" });
@@ -102,6 +108,7 @@ test("pickEntry falls back to mcp.ts with a warning when the bin is missing", ()
   });
 });
 
+// Arrange: no entry files. Act: pick. Assert: null.
 test("pickEntry returns null when neither entry exists", () => {
   withHome((home) => assert.equal(pickEntry(fakeCheckout(home, {}), {}), null));
 });
@@ -119,6 +126,7 @@ test("main runs the built bin of the resolved checkout and passes its exit code 
   });
 });
 
+// Arrange: no checkout, then a checkout with no entry. Act: main. Assert: exit 1 and a clear message each time.
 test("main with no checkout, or a checkout with no entry, exits non-zero with a clear message", async () => {
   await withHome(async (home) => {
     const first = collect();
@@ -131,6 +139,7 @@ test("main with no checkout, or a checkout with no entry, exits non-zero with a 
   });
 });
 
+// Arrange: a checkout with build.mjs and no bin. Act: prepare with a recording run. Assert: npm install then node build.mjs in test-orchestrator/.
 test("prepare runs npm install, then node build.mjs, inside test-orchestrator/", () => {
   withHome((home) => {
     const checkout = fakeCheckout(home, { "build.mjs": "" });
@@ -142,6 +151,7 @@ test("prepare runs npm install, then node build.mjs, inside test-orchestrator/",
   });
 });
 
+// Arrange: a checkout that already has the bin. Act: prepare. Assert: no command ran.
 test("prepare does nothing when the bin already exists", () => {
   withHome((home) => {
     const checkout = fakeCheckout(home, { [BIN]: "", "build.mjs": "" });
@@ -151,6 +161,7 @@ test("prepare does nothing when the bin already exists", () => {
   });
 });
 
+// Arrange: no bin, and a fake build that writes it. Act: main. Assert: the built bin runs, with no fallback warning.
 test("main builds a checkout without the bin, then runs the bin the build made", async () => {
   await withHome(async (home) => {
     const checkout = fakeCheckout(home, { "build.mjs": "", "mcp.ts": "" });
@@ -187,6 +198,7 @@ test("after a failed build, the next start does not run the build again", async 
   });
 });
 
+// Arrange: no bin and a failing build. Act: main. Assert: mcp.ts runs, with the failed and missing warnings.
 test("main falls back to mcp.ts when the build fails", async () => {
   await withHome(async (home) => {
     const checkout = fakeCheckout(home, { "build.mjs": "", "mcp.ts": "" });
@@ -199,6 +211,7 @@ test("main falls back to mcp.ts when the build fails", async () => {
   });
 });
 
+// Arrange: a fake bin that prints and exits 3. Act: run the launcher as a real process. Assert: exit code 3 and the stdout come through.
 test("the real launcher process runs a fake built bin and passes its exit code and stdout through", async () => {
   withHome((home) => {
     fakeCheckout(home, { [BIN]: "console.log('marker-from-bin'); process.exit(3);" });

@@ -327,6 +327,7 @@ function fakePlugin(id = "abc123") {
   return { paseoHome, checkout, cleanup: () => rmSync(paseoHome, { recursive: true, force: true }) };
 }
 
+// Arrange: a fake plugin install. Act: setup with no --kit. Assert: it is the kit and the entry is unpinned.
 test("no --kit: the installed plugin checkout is the kit, and the launcher is not pinned to it", async () => {
   const plugin = fakePlugin();
   try {
@@ -343,6 +344,7 @@ test("no --kit: the installed plugin checkout is the kit, and the launcher is no
   }
 });
 
+// Arrange: a fake plugin install. Act: setup with --kit. Assert: --kit is the kit and the entry is pinned to it.
 test("--kit overrides the installed plugin checkout", async () => {
   const plugin = fakePlugin();
   try {
@@ -357,6 +359,7 @@ test("--kit overrides the installed plugin checkout", async () => {
   }
 });
 
+// Arrange: no plugin. Act: setup with no --kit. Assert: the script's own checkout is the kit and the entry is pinned.
 test("with no --kit and no plugin, the run falls back to the checkout the script sits in", async () => {
   await withRepo(null, async (repo) => {
     let linked;
@@ -368,6 +371,7 @@ test("with no --kit and no plugin, the run falls back to the checkout the script
   });
 });
 
+// Arrange: a selfKit directory that is no kit. Act: setup. Assert: exit 1 with the --kit hint and nothing written.
 test("a script copied into a repo that is no kit does not count as the kit: exit 1, nothing written", async () => {
   await withRepo(null, async (notAKit) => {
     await withRepo(null, async (repo) => {
@@ -379,6 +383,7 @@ test("a script copied into a repo that is no kit does not count as the kit: exit
   });
 });
 
+// Arrange: no plugin and no selfKit. Act: setup. Assert: exit 1, an error naming --kit and the plugin path, nothing written.
 test("no kit anywhere exits 1 with an error naming --kit and the plugin path, and writes nothing", async () => {
   await withRepo(null, async (repo) => {
     const result = await setup({ repo, host: "claude" }, { ...quiet, selfKit: null });
@@ -389,6 +394,7 @@ test("no kit anywhere exits 1 with an error naming --kit and the plugin path, an
   });
 });
 
+// Arrange: a temp home. Act: setup twice. Assert: the copy matches the source, then the rerun is unchanged.
 test("the mcp step copies the launcher to <home>/.orchestrator/testorch-mcp.mjs, and a rerun leaves it byte-identical", async () => {
   await withRepo(null, async (repo) => {
     const home = mkdtempSync(join(tmpdir(), "setup-home-"));
@@ -406,6 +412,7 @@ test("the mcp step copies the launcher to <home>/.orchestrator/testorch-mcp.mjs,
   });
 });
 
+// Arrange: an old launcher at the fixed path. Act: setup. Assert: the step is done and the copy is replaced.
 test("a stale launcher copy is refreshed", async () => {
   await withRepo(null, async (repo) => {
     const home = mkdtempSync(join(tmpdir(), "setup-home-"));
@@ -421,6 +428,7 @@ test("a stale launcher copy is refreshed", async () => {
   });
 });
 
+// Arrange: a recording prepare. Act: setup with no host, then with a host. Assert: it builds only in the second run, once.
 test("the mcp step builds the kit once, up front, and an unknown host builds nothing", async () => {
   await withRepo(null, async (repo) => {
     const prepared = [];
@@ -432,6 +440,7 @@ test("the mcp step builds the kit once, up front, and an unknown host builds not
   });
 });
 
+// Arrange: read SKILL.md and the README. Act: scan them. Assert: no npx, no publish instruction, npm pack and the launcher stay.
 test("the docs register the server through the launcher: no npx -y, no publish step, npm pack stays", () => {
   const skill = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
   const readme = readFileSync(new URL("../../../../test-orchestrator/README.md", import.meta.url), "utf8");
@@ -442,4 +451,11 @@ test("the docs register the server through the launcher: no npx -y, no publish s
   }
   assert.match(readme, /npm pack/);
   assert.match(readme, /testorch-mcp\.mjs/);
+});
+
+// Arrange: the marker path the launcher writes inside an Orchestrator checkout. Act: ask git. Assert: it is ignored, so a failed build never leaves an untracked file.
+test("the launcher's failed-build marker is gitignored in this repo", () => {
+  const marker = "test-orchestrator/.testorch-prepare-failed";
+  const out = spawnSync("git", ["check-ignore", "-q", marker], { cwd: ROOT });
+  assert.equal(out.status, 0, `${marker} is not covered by .gitignore`);
 });
