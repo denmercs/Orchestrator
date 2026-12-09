@@ -121,20 +121,18 @@ ${cliRun.stdout}`);
 
 // --- README: the install line and the MCP config people copy ---
 
-test("the README gives the npx line and MCP config for Claude Code and Cursor", () => {
+test("the README gives the local run line and the launcher MCP config, with no registry install", () => {
   // Arrange
   const readme = readFileSync(join(here, "README.md"), "utf8");
 
-  // Assert: the npx line names the package and the bin.
-  assert.match(readme, /npx -p @denmercs\/test-orchestrator testorch test/);
-  // Assert: a Claude Code block (command and .mcp.json) and a Cursor block, each naming the MCP bin.
-  const section = (heading: RegExp) => readme.split(/^#{2,3} /m).find((part) => heading.test(part.split("\n")[0]!)) ?? "";
-  const claude = section(/Claude Code/);
-  assert.match(claude, /claude mcp add .*testorch-mcp/);
-  assert.match(claude, /\.mcp\.json/);
-  const cursor = section(/Cursor/);
-  assert.match(cursor, /\.cursor\/mcp\.json/);
-  assert.match(cursor, /"args": \[[^\]]*testorch-mcp/);
+  // Assert: the run line points at a built checkout, and nothing installs from a registry.
+  assert.match(readme, /node <Orchestrator checkout>\/test-orchestrator\/dist\/bin\/testorch\.js test/);
+  assert.doesNotMatch(readme, /npx -[yp]/);
+  // Assert: the MCP section names the setup skill, the launcher and both host files.
+  assert.match(readme, /setup-orchestrator/);
+  assert.match(readme, /"args": \["<home>\/\.orchestrator\/testorch-mcp\.mjs"\]/);
+  assert.match(readme, /\.mcp\.json/);
+  assert.match(readme, /\.cursor\/mcp\.json/);
   // Assert: helpers that import a runner by name need the package installed in the repo, and the README says so.
   assert.match(readme, /dev dependency/);
   // Assert: the peer runners are listed.

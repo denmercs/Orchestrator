@@ -26,14 +26,14 @@ The script never prompts. Ask the human only what it cannot detect, then pass th
 node .claude/skills/setup-orchestrator/scripts/setup.mjs --profile plan=<profile> --profile review=<profile>
 ```
 
-   Fallback when the skill is installed globally: `node ~/.claude/skills/setup-orchestrator/scripts/setup.mjs`. If the run says `skipped: pass --kit <Orchestrator checkout>`, the skill was copied without the kit around it; pass `--kit` with the checkout path. `--home D` changes where links go.
+   Fallback when the skill is installed globally: `node ~/.claude/skills/setup-orchestrator/scripts/setup.mjs`. With no `--kit`, the kit is the installed Orchestrator plugin checkout, then the checkout the skill sits in. If the run fails with `no Orchestrator kit found`, install the plugin or pass `--kit` with a checkout path. `--home D` changes where links go.
 
 ## The five steps
 
 Each prints one line: `done`, `unchanged`, `skipped <why>` or `missing <what>`.
 
 1. **kit**: links the kit's skills and rules into the home folder with the kit's own link script. It does not reimplement linking.
-2. **mcp**: adds a `test-orchestrator` server to `.mcp.json` (Claude Code) or `.cursor/mcp.json` (Cursor), keeping other servers. A key already there, with any value, is left alone. Broken JSON is skipped and untouched. The entry holds this machine's kit path, so tell the human before they commit it.
+2. **mcp**: builds the kit's `test-orchestrator` once if it has no `dist/` (`npm install`, then `node build.mjs`; needs registry access for its dependencies only), copies a small launcher to `<home>/.orchestrator/testorch-mcp.mjs`, and adds a `test-orchestrator` server running it to `.mcp.json` (Claude Code) or `.cursor/mcp.json` (Cursor), keeping other servers. The launcher finds the installed plugin checkout on every start, so the entry survives `paseo plugin update`; with `--kit` the entry is pinned to that checkout. A key already there, with any value (such as an older `mcp.ts` entry), is left alone: delete it and rerun to replace it. Broken JSON is skipped and untouched. The entry holds this machine's home path, so tell the human before they commit it.
 3. **models**: the `--profile` answers, written as `phases.<id>.profile` in the starter pipeline. When a `pipeline.json` already exists the lines are printed to add by hand; the file is never edited.
 4. **pipeline**: writes a starter `.orchestrator/pipeline.json` only when none exists: rules picked from `package.json`, the testing skill on, and the default UI globs.
 5. **tools**: checks Chrome DevTools MCP, Playwright, agent-device or Maestro, and `fast-check`. Each missing one prints what it is for and how to install it. Nothing is installed, and these lines never count as a change.
