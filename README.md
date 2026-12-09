@@ -144,6 +144,8 @@ npm install && npm run typecheck && paseo plugin install /path/to/Orchestrator
 
 Open it from ⌘K → **Open orchestration dashboard**.
 
+The test orchestrator also installs on its own, without the plugin: see [test-orchestrator/README.md](test-orchestrator/README.md).
+
 ## Develop
 
 ```bash

@@ -7,7 +7,7 @@ import { defaultControls } from "./controls.ts";
 import { fitsCommandLine } from "./shell-args.ts";
 import { replay, root } from "./fixtures/replay.ts";
 import type { RunRequest } from "./types.ts";
-import { vitestAdapter } from "./vitest.ts";
+import { setupFileFor, vitestAdapter } from "./vitest.ts";
 
 const cartTest = "cart.spec.js > cart applies a ten percent discount";
 
@@ -207,4 +207,21 @@ test("a short file:line list keeps file:line positional on the npx command and a
   assert.equal(args[0], "vitest");
   assert.notEqual(node, true);
   assert.ok(!/^const filters/m.test(config));
+});
+
+// --- The setup file follows the build: .ts from source, .js from the compiled package ---
+
+test("the setup file has the extension of the loaded vitest module, so the built package points at vitest-setup.js", async () => {
+  // Arrange: where the module may load from, source or the compiled package.
+  const fromSource = "file:///pkg/vitest.ts";
+  const fromBuild = "file:///pkg/dist/vitest.js";
+
+  // Act + Assert: the name follows the module's own extension.
+  assert.equal(setupFileFor(fromSource), "file:///pkg/vitest-setup.ts");
+  assert.equal(setupFileFor(fromBuild), "file:///pkg/dist/vitest-setup.js");
+
+  // Assert: a real run points the wrapper at the setup file that sits next to this (source) module.
+  const { config } = await spawnedWith({ tests: [] });
+  const ours = JSON.parse(/^const ours = (.*);$/m.exec(config)![1]!) as string[];
+  assert.deepEqual(ours.map((file) => file.split("/").pop()), ["vitest-setup.ts"]);
 });

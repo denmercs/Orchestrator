@@ -1,0 +1,8 @@
+{
+  "name": "vitest",
+  "version": "3.2.4",
+  "private": true,
+  "type": "module",
+  "description": "Test stand-in for Vitest: its bin writes a recorded report, so the packed-install test needs no real Vitest",
+  "bin": { "vitest": "vitest.mjs" }
+}

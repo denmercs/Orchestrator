@@ -17,6 +17,7 @@
     "test": "node --import ./test-support/register.mjs --test --test-concurrency=2 --test-timeout=120000",
     "typecheck": "tsc --noEmit",
     "testorch": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test-orchestrator/cli.ts",
+    "testorch:build": "node test-orchestrator/build.mjs",
     "testorch:mcp": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test-orchestrator/mcp.ts",
     "test:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test test-orchestrator/vitest.live.ts test-orchestrator/jest.live.ts test-orchestrator/playwright.live.ts test-orchestrator/maestro.live.ts test-orchestrator/maestro-tv.live.ts skills/implement/run-the-app/scripts/run-on-device.live.mjs",
     "harness:push": "node scripts/harness-sync.mjs push",
