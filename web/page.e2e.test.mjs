@@ -447,11 +447,15 @@ test("a refused auto-confirm change puts the Loop menu switch back", async (t) =
   const round = page.getByRole("checkbox", { name: "Auto-confirm extra review rounds" });
 
   // Act
-  const sent = page.waitForRequest((r) => r.method() === "POST");
+  const answered = page.waitForResponse((r) => r.request().method() === "POST");
   await round.click();
-  await sent;
+  await answered;
+  // The switch goes back after the response is handled, so wait for it rather than reading once.
 
   // Assert: the post went out and the switch shows the board's unchanged setting.
   assert.deepEqual(sentActions(), ["set-auto-confirm::false::round:true"]);
+  await round.waitFor();
+  const deadline = Date.now() + 5000;
+  while (await round.isChecked() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
   assert.equal(await round.isChecked(), false);
 });
