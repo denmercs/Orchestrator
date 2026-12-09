@@ -303,7 +303,7 @@ test("no app-map or wayfinder skill folder exists", () => {
   }
 });
 
-export const IMPLEMENT_SKILLS = ["bugfix", "feature-video-evidence", "story-impl", "visual-parity-check"];
+export const IMPLEMENT_SKILLS = ["bugfix", "feature-video-evidence", "investigate", "story-impl", "visual-parity-check"];
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -751,6 +751,7 @@ export const OWN_SKILLS = [
   ["implement", "tdd"],
   ["plan", "prototype"],
   ["plan", "router"],
+  ["implement", "investigate"],
 ];
 
 const OWN_SKILL_BANNED = ["pocock", "mattpocock", "github.com/", ".harness/", "harness-reset", "tdd-audit", "re-break"];
@@ -1036,7 +1037,57 @@ test("the router names every kit skill and every code-changing playbook ends in 
   assert.deepEqual(checkPlaybooks(REPO_ROOT), []);
   const text = readOwnSkill(["plan", "router"]);
   assert.match(text, /^- bug: `bugfix` → `tdd` → `run-the-app`$/m);
+  assert.match(text, /^\d+\. .*failing URL.*\*\*production\*\*\.$/m);
+  assert.match(text, /^- production: `investigate` → `bugfix` → `tdd` → `run-the-app`$/m);
   assert.match(text, /^- plan-story: `grill-me` → `grill-tdd` → `stacked-prs`$/m);
   assert.match(text, /^- review-own: `peer-review` → `code-handoff`$/m);
   assert.match(text, /^- ui-feature: `grill-tdd` → `tdd` → `run-the-app`$/m);
+});
+
+test("investigate names its production triggers in the description", () => {
+  const text = readOwnSkill(["implement", "investigate"]);
+  const description = text.match(/^description:\s*([\s\S]*?)\r?\n---/m)?.[1] ?? "";
+  assert.match(description, /failing URL/i);
+  assert.match(description, /production error/i);
+  assert.match(description, /log line/i);
+  assert.match(description, /stack trace/i);
+});
+
+
+test("investigate holds the seven steps in order", () => {
+  const text = readOwnSkill(["implement", "investigate"]);
+  const steps = [
+    /record the symptom exactly/i,
+    /reproduce it read-only/i,
+    /up to three hypotheses[^\n]*rule/i,
+    /one at a time/i,
+    /one confirmed cause[^\n]*quote/i,
+    /failing test/i,
+    /hand off to `bugfix`/i,
+  ];
+  const body = text.slice(text.indexOf("## Steps"));
+  assert.ok(body.length > 0 && text.includes("## Steps"), "investigate has no ## Steps section");
+  let from = 0;
+  steps.forEach((step, i) => {
+    const found = body.slice(from).match(new RegExp(String.raw`^${i + 1}\. .*${step.source}`, step.flags + "m"));
+    assert.ok(found, `step ${i + 1} (${step}) is missing or out of order`);
+    from += found.index + found[0].length;
+  });
+});
+
+test("investigate is read-only, reports blind spots and reproduces web symptoms with run-the-app", () => {
+  const text = readOwnSkill(["implement", "investigate"]);
+  const section = (heading) => text.match(new RegExp(String.raw`^## ${heading}\r?\n([\s\S]*?)(?=^## |(?![\s\S]))`, "m"))?.[1] ?? "";
+  const safety = section("Never change production");
+  assert.match(safety, /never change production data or config/i);
+  assert.match(safety, /never run a write request against a production host/i);
+  assert.match(safety, /only way to reproduce is a write[^\n]*stop and say so/i);
+  const blind = section("When you cannot see");
+  assert.match(blind, /what you could not see/i);
+  assert.match(blind, /next (thing|check) a human/i);
+  assert.match(blind, /never guess a cause/i);
+  const web = section("Web symptoms");
+  assert.match(web, /\.claude\/skills\/run-the-app\/scripts\/run-the-app\.mjs/);
+  assert.match(web, /~\/\.claude\/skills\/run-the-app\/scripts\/run-the-app\.mjs/);
+  assert.match(web, /no --journey/i);
 });
