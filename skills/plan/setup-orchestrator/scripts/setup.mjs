@@ -2,9 +2,11 @@
 //   node setup.mjs [--repo D] [--host claude|cursor|both] [--profile phase=profile]... [--kit D] [--home D]
 // Never prompts: the agent asks the human (see SKILL.md) and passes the answers as flags.
 // Prints one line per step: done, unchanged, skipped <why> or missing <what>.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { prepare as prepareCheckout, resolveCheckout } from "./testorch-mcp-launcher.mjs";
 
 // Mirrors DEFAULT_UI_GLOBS in shared/runtime-evidence.ts (a test keeps them equal; this file stays self-contained).
 const UI_GLOBS = [
@@ -17,6 +19,7 @@ const UI_GLOBS = [
 
 // <kit>/skills/plan/setup-orchestrator/scripts/setup.mjs -> <kit>, following symlinks from a linked skill.
 const KIT_DEFAULT = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..", "..", "..", "..");
+const SCRIPTS = dirname(fileURLToPath(import.meta.url));
 const PIPELINE_FILE = join(".orchestrator", "pipeline.json");
 
 function readJson(file) {
@@ -91,15 +94,36 @@ function detectHost(host, env) {
   return [];
 }
 
-function mcpStep(ctx) {
+// --kit, then the installed plugin checkout (config.json or the newest install, as the launcher resolves it), then the
+// checkout this script sits in. selfKit null turns that last one off. Returns null when none is found.
+export function findKit(opts, env = process.env, selfKit = KIT_DEFAULT) {
+  if (opts.kit) return resolve(opts.kit);
+  return resolveCheckout({ argv: [], env }) ?? (selfKit ? resolve(selfKit) : null);
+}
+
+// Copies the launcher to <home>/.orchestrator/testorch-mcp.mjs, a path setup owns, only when its bytes differ.
+function installLauncher(home) {
+  const source = join(SCRIPTS, "testorch-mcp-launcher.mjs");
+  const target = join(home, ".orchestrator", "testorch-mcp.mjs");
+  if (existsSync(target) && readFileSync(target).equals(readFileSync(source))) return { target, changed: false };
+  mkdirSync(dirname(target), { recursive: true });
+  copyFileSync(source, target);
+  return { target, changed: true };
+}
+
+async function mcpStep(ctx) {
   if (ctx.host && !["claude", "cursor", "both"].includes(ctx.host)) return { status: "skipped", text: `unknown host "${ctx.host}", ${HOST_HINT}` };
   const hosts = detectHost(ctx.host, ctx.deps.env ?? process.env);
   if (!hosts.length) return { status: "skipped", text: `host unknown, ${HOST_HINT}` };
   const mcpScript = join(ctx.kit, "test-orchestrator", "mcp.ts");
   if (!existsSync(mcpScript)) return { status: "skipped", text: `no test-orchestrator/mcp.ts under ${ctx.kit}, pass --kit <Orchestrator checkout>` };
-  const entry = { command: "node", args: ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", mcpScript] };
-  const notes = [];
-  let status = "unchanged";
+  // The installed plugin has no node_modules and no dist/: build it now, so the first MCP start is fast.
+  await (ctx.deps.prepare ?? ((kit) => prepareCheckout(kit, { warn: console.error })))(ctx.kit);
+  const launcher = installLauncher(ctx.home ?? ctx.deps.home ?? homedir());
+  // Without --kit the launcher resolves the installed checkout itself on every start; with it, it is pinned.
+  const entry = { command: "node", args: [launcher.target, ...(ctx.pinned ? ["--kit", ctx.kit] : [])] };
+  const notes = launcher.changed ? [`installed ${launcher.target}`] : [];
+  let status = launcher.changed ? "done" : "unchanged";
   for (const host of hosts) {
     const rel = MCP_FILES[host];
     const file = join(ctx.repo, rel);
@@ -168,12 +192,18 @@ function toolsStep(ctx) {
   return tools.map(([ok, name, purpose, install]) => (ok ? { status: "ok", text: `${name} found` } : { status: "missing", text: `${name}: ${purpose}. Install: ${install}` }));
 }
 
-// opts: { repo }. deps: { env, which, link, log }. Returns { lines, changed, exitCode }.
+// opts: { repo }. deps: { env, which, link, prepare, home, selfKit, log }. Returns { lines, changed, exitCode }.
 export async function setup(opts, deps = {}) {
   const parsed = parseProfiles(opts.profiles);
   if (parsed.error) return { lines: [], changed: false, exitCode: 1, error: parsed.error };
-  const ctx = { ...opts, profiles: parsed.profiles, repo: resolve(opts.repo ?? process.cwd()), kit: resolve(opts.kit ?? KIT_DEFAULT), deps };
-  const lines = [{ step: "kit", ...(await kitStep(ctx)) }, { step: "mcp", ...mcpStep(ctx) }, { step: "models", ...modelsStep(ctx) }, { step: "pipeline", ...pipelineStep(ctx) }, ...toolsStep(ctx).map((l) => ({ step: "tools", ...l }))];
+  const env = deps.env ?? process.env;
+  const kit = findKit(opts, env, "selfKit" in deps ? deps.selfKit : KIT_DEFAULT);
+  if (!kit) {
+    const plugin = join(env.PASEO_HOME ?? join(homedir(), ".paseo"), "plugins", "orchestrator");
+    return { lines: [], changed: false, exitCode: 1, error: `no Orchestrator kit found. Install the plugin (expected under ${plugin}) or pass --kit <Orchestrator checkout>.` };
+  }
+  const ctx = { ...opts, profiles: parsed.profiles, repo: resolve(opts.repo ?? process.cwd()), kit, pinned: Boolean(opts.kit), deps };
+  const lines = [{ step: "kit", ...(await kitStep(ctx)) }, { step: "mcp", ...(await mcpStep(ctx)) }, { step: "models", ...modelsStep(ctx) }, { step: "pipeline", ...pipelineStep(ctx) }, ...toolsStep(ctx).map((l) => ({ step: "tools", ...l }))];
   const changed = lines.some((l) => l.status === "done");
   return { lines, changed, exitCode: 0 };
 }

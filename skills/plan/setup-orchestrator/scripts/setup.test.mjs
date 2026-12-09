@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, existsSync, utimesSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -21,8 +21,13 @@ async function withRepo(packageJson, fn) {
 }
 
 const PIPELINE = ".orchestrator/pipeline.json";
-// quiet: no host env, no tools on PATH, and a linker that links nothing, so a test sees only the step it targets.
-const quiet = { env: {}, which: () => null, link: () => [] };
+// quiet: no host env, no plugin under PASEO_HOME, no tools on PATH, a linker that links nothing, no build, and a temp
+// home for the launcher, so a test sees only the step it targets and never touches the real home or plugin.
+const SCRATCH = mkdtempSync(join(tmpdir(), "setup-scratch-"));
+process.on("exit", () => rmSync(SCRATCH, { recursive: true, force: true }));
+const NO_PLUGIN = join(SCRATCH, "no-plugin");
+const quiet = { env: { PASEO_HOME: NO_PLUGIN }, which: () => null, link: () => [], prepare: () => {}, home: join(SCRATCH, "home") };
+const launcherPath = (home) => join(home, ".orchestrator", "testorch-mcp.mjs");
 const lineFor = (result, step) => result.lines.find((l) => l.step === step);
 
 test("a react + typescript repo gets a starter pipeline.json the loop accepts", async () => {
@@ -61,9 +66,10 @@ test("a second run reports the pipeline step unchanged", async () => {
 });
 
 // The real checkout is the kit: the MCP step only writes an entry when <kit>/test-orchestrator/mcp.ts exists.
+// --kit pins the launcher to that kit; the launcher itself sits at a fixed path in the home folder.
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const KIT = ROOT;
-const entryFor = (kit) => ({ command: "node", args: ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", join(kit, "test-orchestrator", "mcp.ts")] });
+const entryFor = (kit, home = quiet.home) => ({ command: "node", args: [launcherPath(home), "--kit", resolve(kit)] });
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 
 test("Claude Code host (from env) adds the server to .mcp.json and keeps other servers", async () => {
@@ -309,4 +315,118 @@ test("a full CLI run twice: the second run changes nothing and says so", async (
       rmSync(kit, { recursive: true, force: true });
     }
   });
+});
+
+// A fake installed plugin: <PASEO_HOME>/plugins/orchestrator/<id>/checkout/{skills,test-orchestrator/mcp.ts}.
+function fakePlugin(id = "abc123") {
+  const paseoHome = mkdtempSync(join(tmpdir(), "setup-paseo-"));
+  const checkout = join(paseoHome, "plugins", "orchestrator", id, "checkout");
+  mkdirSync(join(checkout, "skills"), { recursive: true });
+  mkdirSync(join(checkout, "test-orchestrator"), { recursive: true });
+  writeFileSync(join(checkout, "test-orchestrator", "mcp.ts"), "");
+  return { paseoHome, checkout, cleanup: () => rmSync(paseoHome, { recursive: true, force: true }) };
+}
+
+test("no --kit: the installed plugin checkout is the kit, and the launcher is not pinned to it", async () => {
+  const plugin = fakePlugin();
+  try {
+    await withRepo(null, async (repo) => {
+      let linked;
+      const result = await setup({ repo, host: "claude" }, { ...quiet, env: { PASEO_HOME: plugin.paseoHome }, link: (argv) => (linked = argv) });
+      assert.equal(result.exitCode, 0);
+      assert.equal(linked[1], plugin.checkout);
+      // No --kit in the entry: the launcher finds the checkout itself on each start, so a plugin update does not break it.
+      assert.deepEqual(readJson(join(repo, ".mcp.json")).mcpServers["test-orchestrator"], { command: "node", args: [launcherPath(quiet.home)] });
+    });
+  } finally {
+    plugin.cleanup();
+  }
+});
+
+test("--kit overrides the installed plugin checkout", async () => {
+  const plugin = fakePlugin();
+  try {
+    await withRepo(null, async (repo) => {
+      let linked;
+      await setup({ repo, kit: ROOT, host: "claude" }, { ...quiet, env: { PASEO_HOME: plugin.paseoHome }, link: (argv) => (linked = argv) });
+      assert.equal(linked[1], resolve(ROOT));
+      assert.deepEqual(readJson(join(repo, ".mcp.json")).mcpServers["test-orchestrator"], entryFor(resolve(ROOT)));
+    });
+  } finally {
+    plugin.cleanup();
+  }
+});
+
+test("with no --kit and no plugin, the run falls back to the checkout the script sits in", async () => {
+  await withRepo(null, async (repo) => {
+    let linked;
+    const result = await setup({ repo }, { ...quiet, link: (argv) => (linked = argv) });
+    assert.equal(result.exitCode, 0);
+    assert.equal(linked[1], resolve(ROOT));
+  });
+});
+
+test("no kit anywhere exits 1 with an error naming --kit and the plugin path, and writes nothing", async () => {
+  await withRepo(null, async (repo) => {
+    const result = await setup({ repo, host: "claude" }, { ...quiet, selfKit: null });
+    assert.equal(result.exitCode, 1);
+    assert.match(result.error, /--kit/);
+    assert.ok(result.error.includes(join(NO_PLUGIN, "plugins", "orchestrator")), result.error);
+    assert.deepEqual(readdirSync(repo), []);
+  });
+});
+
+test("the mcp step copies the launcher to <home>/.orchestrator/testorch-mcp.mjs, and a rerun leaves it byte-identical", async () => {
+  await withRepo(null, async (repo) => {
+    const home = mkdtempSync(join(tmpdir(), "setup-home-"));
+    try {
+      const first = await setup({ repo, kit: KIT, host: "claude", home }, quiet);
+      const copy = readFileSync(launcherPath(home), "utf8");
+      assert.equal(copy, readFileSync(new URL("./testorch-mcp-launcher.mjs", import.meta.url), "utf8"));
+      assert.equal(lineFor(first, "mcp").status, "done");
+      const second = await setup({ repo, kit: KIT, host: "claude", home }, quiet);
+      assert.equal(lineFor(second, "mcp").status, "unchanged");
+      assert.equal(readFileSync(launcherPath(home), "utf8"), copy);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+test("a stale launcher copy is refreshed", async () => {
+  await withRepo(null, async (repo) => {
+    const home = mkdtempSync(join(tmpdir(), "setup-home-"));
+    try {
+      mkdirSync(join(home, ".orchestrator"));
+      writeFileSync(launcherPath(home), "// old");
+      const result = await setup({ repo, kit: KIT, host: "claude", home }, quiet);
+      assert.equal(lineFor(result, "mcp").status, "done");
+      assert.notEqual(readFileSync(launcherPath(home), "utf8"), "// old");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+test("the mcp step builds the kit once, up front, and an unknown host builds nothing", async () => {
+  await withRepo(null, async (repo) => {
+    const prepared = [];
+    const prepare = (kit) => prepared.push(kit);
+    await setup({ repo, kit: KIT }, { ...quiet, prepare });
+    assert.deepEqual(prepared, []);
+    await setup({ repo, kit: KIT, host: "claude" }, { ...quiet, prepare });
+    assert.deepEqual(prepared, [resolve(KIT)]);
+  });
+});
+
+test("the docs register the server through the launcher: no npx -y, no publish step, npm pack stays", () => {
+  const skill = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
+  const readme = readFileSync(new URL("../../../../test-orchestrator/README.md", import.meta.url), "utf8");
+  for (const [name, text] of [["SKILL.md", skill], ["README.md", readme]]) {
+    assert.doesNotMatch(text, /npx -y/, `${name} must not use npx -y`);
+    assert.doesNotMatch(text, /npx -p/, `${name} must not install from the registry`);
+    assert.doesNotMatch(text, /publish(?!ed to a registry)/i, `${name} must not tell anyone to publish`);
+  }
+  assert.match(readme, /npm pack/);
+  assert.match(readme, /testorch-mcp\.mjs/);
 });
