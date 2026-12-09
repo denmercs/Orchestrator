@@ -26,7 +26,7 @@ test("globMatch: * stays inside one folder, ? is one character", () => {
 });
 
 test("isUiStory: a UI path makes the story a UI story, non-UI paths do not", () => {
-  assert.deepEqual(DEFAULT_UI_GLOBS, ["**/*.{tsx,jsx,css,scss,html,vue,svelte}"]);
+  assert.equal(DEFAULT_UI_GLOBS[0], "**/*.{tsx,jsx,css,scss,html,vue,svelte}");
   assert.equal(isUiStory(["server/a.ts", "web/Button.tsx"], DEFAULT_UI_GLOBS), true);
   assert.equal(isUiStory(["server/a.ts", "docs/readme.md"], DEFAULT_UI_GLOBS), false);
   assert.equal(isUiStory([], DEFAULT_UI_GLOBS), false);
@@ -108,4 +108,53 @@ test("checkEvidence: a file that is not valid JSON fails outright, even next to 
   // Assert
   assert.equal(result.status, "fail");
   assert.match(result.reason ?? "", /run-bad\.json is not valid JSON/);
+});
+
+test("checkEvidence: evidence that says no device is not-run, never pass", () => {
+  // Arrange: the device script writes ok:false, reason "no device" when nothing is booted
+  const files = [{ file: "run-home.json", sha: "head-sha", ok: false, reason: "no device", platform: "android" }];
+  // Act
+  const result = checkEvidence(files, head);
+  // Assert: the reason says why, and it is not a pass or a fail
+  assert.equal(result.status, "not-run");
+  assert.match(result.reason ?? "", /no device/);
+});
+
+test("checkEvidence: no device next to a real failure at head still fails with the real reason", () => {
+  // Arrange
+  const files = [
+    { file: "run-a.json", sha: "head-sha", ok: false, reason: "no device", platform: "ios" },
+    { file: "run-b.json", sha: "head-sha", ok: false, reason: "login page blank" },
+  ];
+  // Act
+  const result = checkEvidence(files, head);
+  // Assert
+  assert.equal(result.status, "fail");
+  assert.match(result.reason ?? "", /login page blank/);
+});
+
+test("checkEvidence: no device next to a passing file is not-run, and an ok:false file without a reason is still a fail", () => {
+  const noDevice = { file: "run-a.json", sha: "head-sha", ok: false, reason: "no device" };
+  // A passing file does not turn the device gap into a pass
+  assert.equal(checkEvidence([noDevice, { file: "run-b.json", sha: "head-sha", ok: true }], head).status, "not-run");
+  // Only the exact reason counts as no device
+  assert.equal(checkEvidence([noDevice, { file: "run-c.json", sha: "head-sha", ok: false, reason: null }], head).status, "fail");
+  assert.equal(checkEvidence([{ ...noDevice, reason: "no device found" }], head).status, "fail");
+});
+
+test("isUiStory: React Native screens and native UI resources count as UI, native code does not", () => {
+  const ui = [
+    "app/Home.ios.tsx",
+    "src/Camera.android.ts",
+    "src/Button.native.js",
+    "ios/App/Main.storyboard",
+    "ios/App/Cell.xib",
+    "ios/App/Images.xcassets/icon.imageset/Contents.json",
+    "android/app/src/main/res/layout/main.xml",
+    "android/app/src/main/res/values/colors.xml",
+  ];
+  for (const path of ui) assert.equal(isUiStory([path], DEFAULT_UI_GLOBS), true, path);
+  for (const path of ["ios/App/AppDelegate.swift", "ios/App/Bridge.m", "android/app/src/main/java/Main.kt", "android/app/src/main/java/Main.java", "src/util.ts"]) {
+    assert.equal(isUiStory([path], DEFAULT_UI_GLOBS), false, path);
+  }
 });

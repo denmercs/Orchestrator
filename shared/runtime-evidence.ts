@@ -1,4 +1,10 @@
-export const DEFAULT_UI_GLOBS = ["**/*.{tsx,jsx,css,scss,html,vue,svelte}"];
+export const DEFAULT_UI_GLOBS = [
+  "**/*.{tsx,jsx,css,scss,html,vue,svelte}",
+  "**/*.{ios,android,native}.{js,jsx,ts,tsx}",
+  "ios/**/*.{storyboard,xib}",
+  "ios/**/*.xcassets/**",
+  "android/app/src/main/res/**",
+];
 
 function expandBraces(glob: string): string[] {
   const open = glob.indexOf("{");
@@ -48,6 +54,7 @@ export type EvidenceFile = {
   tree?: string;
   ok?: boolean;
   reason?: string | null;
+  platform?: string;
   consoleErrors?: unknown[];
   pageErrors?: unknown[];
   failedRequests?: unknown[];
@@ -77,7 +84,12 @@ export function checkEvidence(files: EvidenceFile[], head: EvidenceHead): Eviden
   if (atHead.length === 0) {
     return { status: "fail", reason: "runtime evidence is stale: it was not taken at the current head" };
   }
-  const bad = atHead.find((f) => f.ok !== true);
+  const failing = atHead.filter((f) => f.ok !== true);
+  // No booted device means the app was not run: not a pass, and not a fail unless another file really failed.
+  if (failing.length > 0 && failing.every((f) => f.reason === "no device")) {
+    return { status: "not-run", reason: "no device: no booted simulator or emulator, so the app was not run" };
+  }
+  const bad = failing.find((f) => f.reason !== "no device");
   if (bad) return { status: "fail", reason: bad.reason || notOkReason(bad) };
   return { status: "pass" };
 }

@@ -1,0 +1,15 @@
+--------- beginning of main
+12-08 10:15:01.100  4321  4321 I ActivityManager: Start proc 4321:com.example.app/u0a123 for activity com.example.app/.MainActivity
+12-08 10:15:02.210  4321  4388 I ReactNativeJS: Running "ExampleApp" with {"rootTag":1}
+12-08 10:15:02.450  4321  4388 W ReactNativeJS: Warning: componentWillReceiveProps has been renamed
+12-08 10:15:03.020  4321  4388 E ReactNativeJS: Failed to load profile: Network request failed
+12-08 10:15:03.300  4321  4388 E ReactNativeJS: Warning: Each child in a list should have a unique "key" prop. (LogBox)
+12-08 10:15:03.900  4321  4388 E ReactNativeJS: Unhandled JS Exception: TypeError: undefined is not an object (evaluating 'user.name')
+12-08 10:15:04.100  4321  4388 E ReactNative: RedBox: Invariant Violation: Text strings must be rendered within a <Text> component
+12-08 10:15:04.500  9876  9876 E OtherApp: Failed to sync: timeout
+12-08 10:15:04.600  9876  9901 E ReactNativeJS_Other: not ours
+12-08 10:15:05.000  4321  4388 I ReactNativeJS: 'tapped save'
+12-08 10:15:05.500  4321  4388 E AndroidRuntime: FATAL EXCEPTION: mqt_native_modules
+12-08 10:15:05.500  4321  4388 E AndroidRuntime: Process: com.example.app, PID: 4321
+12-08 10:15:05.500  4321  4388 E AndroidRuntime: com.facebook.react.common.JavascriptException: ReferenceError: Property 'cart' doesn't exist
+12-08 10:15:05.500  4321  4388 E AndroidRuntime: 	at com.facebook.react.modules.core.ExceptionsManagerModule.reportException(ExceptionsManagerModule.java:70)
