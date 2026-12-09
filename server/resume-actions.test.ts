@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { dispatch } from "./control-actions";
-import type { AgentSession, GatePort, GateStory } from "./gate-actions";
+import type { StuckSignal } from "../shared/stuck";
+import type { AgentSession, GatePort, GateStory, StoryRef } from "./gate-actions";
 
 const ref = { repo: "/r", initiative: "init", storyId: "V8" };
 
@@ -12,7 +13,7 @@ let dir: string;
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "resume-actions-"))));
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const stuck: GateStory & { stuckSignal: string | null } = {
+const stuck: GateStory = {
   status: "blocked",
   agent: "a1",
   waitingOn: null,
@@ -21,9 +22,9 @@ const stuck: GateStory & { stuckSignal: string | null } = {
 };
 
 // A fake GatePort over one story; every call is recorded so a test can say what ran.
-function setup(story: (GateStory & { stuckSignal?: string | null }) | null, session: AgentSession = "open", connected = true) {
+function setup(story: GateStory | null, session: AgentSession = "open", connected = true) {
   const calls: string[] = [];
-  const port = {
+  const fake = {
     story: async () => story,
     session: async () => session,
     send: async (id: string, text: string) => void calls.push(`send:${id}:${text}`),
@@ -31,11 +32,12 @@ function setup(story: (GateStory & { stuckSignal?: string | null }) | null, sess
       calls.push("resumeStuck");
       return { error: null, signal: story?.stuckSignal ?? null };
     },
-    retryStep: async (_r: unknown, options: unknown) => {
+    retryStep: async (_r: StoryRef, options?: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean }) => {
       calls.push(`retryStep:${JSON.stringify(options)}`);
       return { ok: true, error: null, agentId: "a2" };
     },
-  } as unknown as GatePort;
+  } satisfies Partial<GatePort>;
+  const port = fake as Partial<GatePort> as GatePort;
   const ctx = { port, connected: async () => connected, activityFile: join(dir, "activity.jsonl") };
   return { ctx, calls };
 }
@@ -56,14 +58,14 @@ test("resume-stuck on an ended session starts a fresh step that carries the ackn
   const result = await dispatch({ action: "resume-stuck", ...ref }, ctx);
   assert.equal(result.ok, true);
   assert.equal(result.agentId, "a2");
-  assert.deepEqual(calls, [`retryStep:${JSON.stringify({ stuckAck: "fail-tests" })}`]);
+  assert.deepEqual(calls, [`retryStep:${JSON.stringify({ stuckOnly: true })}`]);
 });
 
 test("resume-stuck refuses a story that is no longer blocked, saying what it is now", async () => {
   const { ctx, calls } = setup({ status: "implementing", agent: "a1", waitingOn: null });
   const result = await dispatch({ action: "resume-stuck", ...ref }, ctx);
   assert.equal(result.ok, false);
-  assert.equal(result.error, "V8 is now implementing, not blocked");
+  assert.equal(result.error, "V8 is now implementing, not blocked.");
   assert.deepEqual(result.state, { storyId: "V8", status: "implementing", blockKind: "" });
   assert.deepEqual(calls, []);
 });
@@ -128,7 +130,7 @@ test("resume-paused before the reset refuses and changes nothing", async () => {
   const { ctx, calls } = setupPaused({ ...paused, pausedUntil: future });
   const result = await dispatch({ action: "resume-paused", ...ref }, ctx);
   assert.equal(result.ok, false);
-  assert.match(result.error ?? "", /hasn't reset yet/);
+  assert.equal(result.error, "V8 is implementing, and its usage pause hasn't reset yet.");
   assert.deepEqual(result.state, { storyId: "V8", status: "implementing", blockKind: "" });
   assert.deepEqual(calls, []);
 });
@@ -137,7 +139,7 @@ test("resume-paused on a story that is not paused refuses", async () => {
   const { ctx, calls } = setupPaused({ ...paused, pausedUntil: null });
   const result = await dispatch({ action: "resume-paused", ...ref }, ctx);
   assert.equal(result.ok, false);
-  assert.match(result.error ?? "", /isn't paused/);
+  assert.equal(result.error, "V8 is implementing and isn't paused.");
   assert.deepEqual(calls, []);
 });
 
@@ -145,7 +147,7 @@ test("resume-paused while the agent's session is running a turn refuses", async 
   const { ctx, calls } = setupPaused(paused, "open", { running: true });
   const result = await dispatch({ action: "resume-paused", ...ref }, ctx);
   assert.equal(result.ok, false);
-  assert.equal(result.error, "V8 is running");
+  assert.equal(result.error, "V8 is implementing and its agent is running a turn.");
   assert.deepEqual(calls, []);
 });
 
@@ -179,4 +181,49 @@ test("resume-stuck when Paseo is not connected refuses and changes nothing", asy
   assert.equal(result.error, "Not connected — open the Control Room from Paseo");
   assert.deepEqual(result.state, { storyId: "V8", status: "blocked", blockKind: "stuck" });
   assert.deepEqual(calls, []);
+});
+
+test("resume-paused refuses a story the loop has since blocked or merged, even with the reset passed", async () => {
+  for (const status of ["blocked", "merged"]) {
+    const { ctx, calls } = setupPaused({ ...paused, status }, "ended");
+    const result = await dispatch({ action: "resume-paused", ...ref }, ctx);
+    assert.equal(result.ok, false);
+    assert.equal(result.error, `V8 is now ${status}, not paused.`);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("resume-paused says so when the story changed under it and the pause can't be cleared", async () => {
+  const { ctx, calls } = setupPaused(paused);
+  Object.assign(ctx.port, { clearPause: async () => ({ error: "V8's usage pause hasn't reset yet." }) });
+  const result = await dispatch({ action: "resume-paused", ...ref }, ctx);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "V8's usage pause hasn't reset yet.");
+  assert.deepEqual(calls, []);
+});
+
+test("resume-paused reports a resumed story whose session didn't get the message", async () => {
+  const { ctx } = setupPaused(paused);
+  Object.assign(ctx.port, { send: async () => { throw new Error("socket closed"); } });
+  const result = await dispatch({ action: "resume-paused", ...ref }, ctx);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "V8 is resumed, but its session didn't get the message: socket closed");
+  assert.equal(result.agentId, "a1");
+});
+
+test("resume-stuck says so when the block changed under it and the story can't be resumed", async () => {
+  const { ctx, calls } = setup(stuck);
+  Object.assign(ctx.port, { resumeStuck: async () => ({ error: "V8 is now implementing, not blocked.", signal: null }) });
+  const result = await dispatch({ action: "resume-stuck", ...ref }, ctx);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "V8 is now implementing, not blocked.");
+  assert.deepEqual(calls, []);
+});
+
+test("resume-stuck reports a resumed story whose session didn't get the message", async () => {
+  const { ctx } = setup(stuck);
+  Object.assign(ctx.port, { send: async () => { throw new Error("socket closed"); } });
+  const result = await dispatch({ action: "resume-stuck", ...ref }, ctx);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "V8 is resumed, but its session didn't get the message: socket closed");
 });

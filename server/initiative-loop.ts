@@ -1376,7 +1376,7 @@ export function createInitiativeLoop(
     retryStep(
       loopHost: LoopHost,
       input: StoryRef,
-      options: { stuckAck?: StuckSignal | null; paused?: boolean } = {},
+      options: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean } = {},
     ): Promise<{ ok: boolean; error: string | null; agentId: string | null }> {
       host = loopHost;
       return serial(async () => {
@@ -1387,6 +1387,10 @@ export function createInitiativeLoop(
         if (await adopted(init, story)) return { ok: false, error: FACTORY_OWNS(story), agentId: null };
         const pauseOver = options.paused && Date.parse(meta.paused_until ?? "") <= Date.now();
         if (meta.status !== "blocked" && !pauseOver) return { ok: false, error: `${story.id} isn't blocked.`, agentId: null };
+        if (options.stuckOnly && meta.block_kind !== "stuck") {
+          return { ok: false, error: `${story.id} is blocked on ${meta.block_kind || "something else"}, not stuck.`, agentId: null };
+        }
+        const stuckAck = options.stuckOnly ? ((meta.stuck_signal || null) as StuckSignal | null) : (options.stuckAck ?? null);
         const step = meta.step as LoopStep | undefined;
         if (!step || !SUPERVISED_STEPS.has(step)) {
           return { ok: false, error: `${story.id} has no step to start again.`, agentId: null };
@@ -1406,7 +1410,7 @@ export function createInitiativeLoop(
             retry: new Date().toISOString(),
           });
           if (!agentId) return { ok: false, error: `${story.id}'s ${STEP_LABELS[step]} is already starting.`, agentId: null };
-          if (options.stuckAck) writeFrontmatter(story.path, { stuck_ack: options.stuckAck });
+          if (stuckAck) writeFrontmatter(story.path, { stuck_ack: stuckAck });
           return { ok: true, error: null, agentId };
         } catch (cause) {
           return { ok: false, error: cause instanceof Error ? cause.message : String(cause), agentId: null };

@@ -3949,6 +3949,24 @@ test("retryStep with stuckAck keeps the acknowledgement on the fresh step", asyn
   assert.deepEqual([meta.status, meta.stuck_ack, meta.stuck_signal], ["implementing", "idle", undefined]);
 });
 
+test("retryStep with stuckOnly takes the ack from the story's stuck signal, and refuses a block that is no longer stuck", async () => {
+  const { root, story, labels } = fixture("a1");
+  const ref = { repo: root, initiative: "demo", storyId: "S1" };
+  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "ci", stuck_signal: "idle" });
+  const { api } = fakePaseo([{ id: "a1", labels, status: "closed" }]);
+  const before = readFileSync(story, "utf8");
+
+  const refused = await loop().retryStep(api, ref, { stuckOnly: true });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error ?? "", /S1 is blocked on ci, not stuck/);
+  assert.equal(readFileSync(story, "utf8"), before);
+
+  writeFrontmatter(story, { block_kind: "stuck" });
+  const result = await loop().retryStep(api, ref, { stuckOnly: true });
+  assert.equal(result.ok, true);
+  assert.equal(storyMeta(story).stuck_ack, "idle");
+});
+
 test("clearPause clears a pause whose reset has passed, and refuses before the reset or when there is none", async () => {
   const { root, story } = fixture("a1");
   const ref = { repo: root, initiative: "demo", storyId: "S1" };

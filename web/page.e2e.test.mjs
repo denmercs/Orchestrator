@@ -256,12 +256,12 @@ test("the banner's Resume now posts resume-paused once per resumable story, and 
   assert.ok((await banner.textContent()).includes(`Loop paused until ${clock(until)} (usage limit).`));
   await banner.getByRole("button", { name: "Resume now" }).click();
 
-  await page.getByRole("status").filter({ hasText: "Resumed V8." }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Resumed V7, V8." }).waitFor();
   assert.deepEqual(posted.map((p) => `${p.action}:${p.storyId}`).sort(), ["resume-paused:V7", "resume-paused:V8"]);
 
   await page.keyboard.press("g");
   await page.keyboard.press("r");
-  await page.locator("article", { hasText: "V9" }).getByText(`paused until ${clock(until)}`).waitFor();
+  await page.getByRole("article", { name: "Running V9" }).getByText(`paused until ${clock(until)}`).waitFor();
 });
 
 test("the banner's Resume now is disabled with the reset time when no pause has passed", async (t) => {
@@ -275,4 +275,27 @@ test("the banner's Resume now is disabled with the reset time when no pause has 
   const resume = banner.getByRole("button", { name: "Resume now" });
   assert.equal(await resume.isDisabled(), true);
   assert.equal(await resume.getAttribute("title"), `resets ${clock(until)}`);
+});
+
+test("the banner asks once for the whole batch inside the hold window and the toast names a refusal", async (t) => {
+  const until = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  const answer = (input) => {
+    if (input.storyId === "V8") return { ...OK, ok: false, error: "V8 is now blocked, not paused." };
+    return holdAnswer(input);
+  };
+  const opened = await open(t, true, "", { repo: pausedRepo({ passed: ["V7", "V8", "V6"], ahead: [["V9", until]] }), holdWindow: HOLD, act: async (input) => answer(input) });
+  if (!opened) return;
+  const { page } = opened;
+  const banner = page.getByRole("status").filter({ hasText: "Loop paused until" });
+  await banner.waitFor();
+  posted.length = 0;
+
+  await banner.getByRole("button", { name: "Resume now" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm" });
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+
+  await page.getByRole("status").filter({ hasText: "Resumed V6, V7; V8: V8 is now blocked, not paused." }).waitFor();
+  assert.equal(posted.filter((p) => p.confirmed).length, 2, "both held stories reposted with confirmed");
+  assert.equal(await page.getByRole("dialog", { name: "Confirm" }).count(), 0, "asked only once");
 });

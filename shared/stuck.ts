@@ -49,6 +49,16 @@ const FAIL_RUNS = 3;
 // (`mid-idle`, `mid-fail`, `long-run`).
 export type StuckSignal = "idle" | "fail-tests" | "ceremony" | "mid-idle" | "mid-fail" | "long-run";
 
+// What the person would call each signal, for the Stuck card and the message to the agent.
+export const PLAIN_SIGNAL: Record<StuckSignal, string> = {
+  idle: "no edits for a while",
+  "fail-tests": "repeated failing test runs",
+  ceremony: "turns that edited only .harness files",
+  "mid-idle": "no edits mid-turn",
+  "mid-fail": "repeated failing test runs mid-turn",
+  "long-run": "a command that ran over an hour",
+};
+
 // An acknowledged signal covers its family: the turn-end and mid-turn names of a test failure, or of
 // no edits. Ceremony and a long run cover only themselves.
 const FAMILY: Record<StuckSignal, StuckSignal[]> = {

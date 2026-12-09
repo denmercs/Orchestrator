@@ -1,18 +1,8 @@
-import type { StuckSignal } from "../shared/stuck";
+import { PLAIN_SIGNAL, type StuckSignal } from "../shared/stuck";
 import type { GatePort, GateResult, StoryRef } from "./gate-actions";
 
 // Resume actions (see CONTEXT.md, "Resume agent"): carry on a story the stuck check blocked, from
 // outside its session. Everything outside this file reaches it through GatePort.
-
-// What the person would call each signal, for the message to the agent.
-export const PLAIN_SIGNAL: Record<StuckSignal, string> = {
-  idle: "no edits for a while",
-  "fail-tests": "repeated failing test runs",
-  ceremony: "a run of ceremony commands",
-  "mid-idle": "no edits mid-turn",
-  "mid-fail": "repeated failing test runs mid-turn",
-  "long-run": "a command that ran over an hour",
-};
 
 export const RESUME_STUCK_MESSAGE = (signal: StuckSignal | null) =>
   `The stuck check fired on normal test iteration${signal ? ` (${PLAIN_SIGNAL[signal]})` : ""}, not a real block. ` +
@@ -37,9 +27,10 @@ export function createResumeActions(port: GatePort) {
       const story = await port.story(ref);
       if (!story) return refused(`${ref.storyId} is not on that board.`);
       if (await port.adopted?.(ref)) return refused(`${ref.storyId} belongs to a factory slice; ask the manager.`);
+      if (story.status === "blocked" || story.status === "merged") return refused(`${ref.storyId} is now ${story.status}, not paused.`);
       const until = Date.parse(story.pausedUntil ?? "");
-      if (Number.isNaN(until)) return refused(`${ref.storyId} isn't paused.`);
-      if (Date.now() < until) return refused(`${ref.storyId}'s usage pause hasn't reset yet.`);
+      if (Number.isNaN(until)) return refused(`${ref.storyId} is ${story.status} and isn't paused.`);
+      if (Date.now() < until) return refused(`${ref.storyId} is ${story.status}, and its usage pause hasn't reset yet.`);
       if (options.holdWindow && !options.confirmed) return { ...refuse("confirm"), confirm: true };
       if (story.status === "todo") {
         const cleared = await port.clearPause(ref);
@@ -50,7 +41,7 @@ export function createResumeActions(port: GatePort) {
       if (!agent || (await port.session(agent)) !== "open") {
         return { ...(await port.retryStep(ref, { paused: true })), confirm: false };
       }
-      if (await port.running?.(agent)) return refused(`${ref.storyId} is running`);
+      if (await port.running?.(agent)) return refused(`${ref.storyId} is ${story.status} and its agent is running a turn.`);
       const cleared = await port.clearPause(ref);
       if (cleared.error) return refused(cleared.error);
       try {
@@ -66,12 +57,12 @@ export function createResumeActions(port: GatePort) {
     async resumeStuck(ref: StoryRef): Promise<GateResult> {
       const story = await port.story(ref);
       if (!story) return refuse(`${ref.storyId} is not on that board.`);
-      if (story.status !== "blocked") return refuse(`${ref.storyId} is now ${story.status}, not blocked`);
-      if (story.blockKind !== "stuck") return refuse(`${ref.storyId} is blocked on ${story.blockKind || "something else"}, not stuck`);
+      if (story.status !== "blocked") return refuse(`${ref.storyId} is now ${story.status}, not blocked.`);
+      if (story.blockKind !== "stuck") return refuse(`${ref.storyId} is blocked on ${story.blockKind || "something else"}, not stuck.`);
       if (await port.adopted?.(ref)) return refuse(`${ref.storyId} belongs to a factory slice; ask the manager.`);
       const agent = story.agent;
       if (!agent || (await port.session(agent)) !== "open") {
-        return port.retryStep(ref, { stuckAck: story.stuckSignal ?? null });
+        return port.retryStep(ref, { stuckOnly: true });
       }
       const resumed = await port.resumeStuck(ref);
       if (resumed.error) return refuse(resumed.error);

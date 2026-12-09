@@ -5,7 +5,7 @@ import { cardKey, type BoardView, type ButtonView, type CardKind, type CardView,
 import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, initiativeTitle, PHASE_FILE, PHASES_DIR, readStoryFiles } from "./harness-layout";
 import { storyCap } from "./initiative-loop";
-import { PLAIN_SIGNAL } from "./resume-actions";
+import { PLAIN_SIGNAL } from "../shared/stuck";
 
 // The Control Room's board view (see CONTEXT.md, "Control Room"): pure over story files plus injected readers.
 // Only the story fields read below reach a view; raw frontmatter is never passed through.
@@ -229,7 +229,7 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
         for (const file of readStoryFiles(join(phasesRoot, phaseDir))) {
           const meta = file.meta;
           const running = RUNNING.has(meta.status) || (meta.status === "pr-open" && meta.ci !== "green");
-          if (!running) continue;
+          if (!running || pauseOver(meta, now)) continue;
           const last = lastActivity(file.path, meta.worktree || "");
           out.push({
             story: { repo, initiative, storyId: file.id, title: meta.title || file.id, phase },

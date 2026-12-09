@@ -73,7 +73,7 @@ const Running = ({ board, focusKey }) => html`
   <section aria-label="Running">
     <h2>Running</h2>
     ${board.running.length === 0 ? html`<p class="empty">Nothing is running.</p>` : board.running.map((r) => html`
-      <article class=${focusKey === runKey(r) ? "card focused" : "card"} tabindex="-1" data-key=${runKey(r)} key=${runKey(r)}>
+      <article class=${focusKey === runKey(r) ? "card focused" : "card"} aria-label=${`Running ${r.story.storyId}`} tabindex="-1" data-key=${runKey(r)} key=${runKey(r)}>
         <header>
           <strong>${r.story.storyId} ${r.story.title}</strong>
           <span class="meta">${r.step} · round ${r.round}</span>
@@ -170,8 +170,32 @@ const App = () => {
     setResults((r) => ({ ...r, [card.key]: result }));
   };
 
+  // Resume now on the banner: every resumable story is posted once; the ones inside the hold window are
+  // asked about together, and the toast names what resumed and what was refused.
   const resumeAll = async () => {
-    for (const ref of board.loop.usageResumable) await run({ action: "resume-paused", input: { ...ref } });
+    const done = [];
+    const failed = [];
+    const held = [];
+    for (const ref of board.loop.usageResumable) {
+      const button = { action: "resume-paused", input: { ...ref } };
+      const result = await post(button);
+      if (result.ok) done.push(ref.storyId);
+      else if (result.error === "confirm" && result.confirm) held.push({ button, message: result.confirm.message });
+      else failed.push(`${ref.storyId}: ${result.error}`);
+    }
+    if (held.length > 0) {
+      const yes = await new Promise((resolve) => setAsk({ message: held[0].message, resolve }));
+      setAsk(null);
+      if (yes) {
+        for (const { button } of held) {
+          const result = await post({ ...button, input: { ...button.input, confirmed: true } });
+          if (result.ok) done.push(button.input.storyId);
+          else failed.push(`${button.input.storyId}: ${result.error}`);
+        }
+      }
+    }
+    const parts = [...(done.length > 0 ? [`Resumed ${done.join(", ")}`] : []), ...failed];
+    if (parts.length > 0) say(`${parts.join("; ")}${failed.length === 0 ? "." : ""}`);
   };
 
   // The keys act on what is on screen now; the handler is rebuilt each render and called through a ref.

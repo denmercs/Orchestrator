@@ -287,7 +287,8 @@ test("usage pause: a story whose reset passed gets a Resume now card; before the
   assert.equal(board.needsYou.some((c) => c.story?.storyId === "U2" || c.story?.storyId === "U5"), false);
   const u2 = board.running.find((r) => r.story.storyId === "U2");
   assert.equal(u2?.pausedUntil, future.toISOString());
-  assert.equal(board.running.find((r) => r.story.storyId === "U1")?.pausedUntil, null);
+  // Once its reset passed the story is a card, not also a Running row.
+  assert.equal(board.running.some((r) => r.story.storyId === "U1"), false);
 
   assert.equal(board.loop.usagePausedUntil, future.toISOString());
   assert.equal(board.loop.holdWindow, "9 pm to 6 am");

@@ -51,7 +51,7 @@ export type GatePort = {
   reopen(ref: StoryRef): Promise<void>;
   // The loop starts the story's step again in a fresh session; `agentId` in the result is that session.
   // `stuckAck` carries an acknowledged stuck signal onto the new step; `paused` lets it start a story whose usage pause has passed.
-  retryStep(ref: StoryRef, options?: { stuckAck?: StuckSignal | null; paused?: boolean }): Promise<GateResult>;
+  retryStep(ref: StoryRef, options?: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean }): Promise<GateResult>;
   // Resume agent on a stuck block: reopens it and acknowledges the signal that blocked it.
   resumeStuck(ref: StoryRef): Promise<{ error: string | null; signal: StuckSignal | null }>;
   // Resume now: clears a usage pause whose reset has passed.
@@ -190,7 +190,7 @@ type LoopFiles = {
   retryStep(
     host: LoopHost,
     ref: { repo: string; initiative: string; storyId: string },
-    options?: { stuckAck?: StuckSignal | null; paused?: boolean },
+    options?: { stuckAck?: StuckSignal | null; stuckOnly?: boolean; paused?: boolean },
   ): Promise<GateResult>;
   resumeStuck(ref: { repo: string; initiative: string; storyId: string }): Promise<{ error: string | null; signal: StuckSignal | null }>;
   clearPause(ref: { repo: string; initiative: string; storyId: string }): Promise<{ error: string | null }>;
