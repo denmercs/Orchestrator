@@ -19,3 +19,9 @@ When editing React UI:
 - Prefer **accessible semantics** first: correct roles/labels, keyboard paths, focus management for dialogs.
 - Use **stable keys** for lists; avoid `key={index}` for dynamic/reorderable lists.
 - Reach for **`useMemo` / `useCallback`** only when profiling or a stable reference is required (subscriptions, memoized children).
+
+## Performance
+
+- No **request waterfalls**: start independent fetches together, and start a child's data in the parent (or its loader) when the parent already knows what to ask for.
+- Fetch client data through the repo's **data library** (for example its query client) or the **framework loader**, never a bare `useEffect` + `fetch`.
+- Keep the **bundle** small: import only what you use (no whole-library imports), **lazy-load** heavy routes and widgets, and don't add a dependency for one helper.
