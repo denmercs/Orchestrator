@@ -379,6 +379,7 @@ export const SCRIPT_HELP = [
   ["review", "review-patterns", "mine-review-patterns.cjs"],
   ["review", "security-plan", "security-audit.cjs"],
   ["review", "security-plan", "security-assess.cjs"],
+  ["plan", "setup-orchestrator", "setup.mjs"],
 ];
 
 for (const [phase, name, file] of SCRIPT_HELP) {
