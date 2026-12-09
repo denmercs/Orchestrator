@@ -93,7 +93,7 @@ Then walk the journey with the driver: open the screen, tap, type, and wait on v
 node .claude/skills/run-the-app/scripts/run-the-app.mjs --platform android --slug checkout-banner
 ```
 
-Use `--platform ios` for a simulator. `--begin` writes `.harness/evidence/run-<slug>.begin.json` with the device clock. The finish call reads the device log since that mark and writes `run-<slug>.json` and `run-<slug>.png`. It exits 0 when `ok`, else 1. Finish without a begin call fails with `step: "begin"`.
+Use `--platform ios` for a simulator. `--begin` writes `.harness/evidence/begin-<slug>.json` with the device clock. The finish call reads the device log since that mark and writes `run-<slug>.json` and `run-<slug>.png`. It exits 0 when `ok`, else 1. Finish without a begin call fails with `step: "begin"`.
 
 ### Read the device evidence
 

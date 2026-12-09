@@ -220,7 +220,7 @@ async function capture(chromium, opts, root, evidence) {
 	}
 }
 
-export async function main(argv) {
+export async function main(argv, device = {}) {
 	const opts = parseArgs(argv);
 	if (opts.help) {
 		console.log(USAGE);
@@ -241,7 +241,7 @@ export async function main(argv) {
 	if (opts.platform) {
 		const root = resolve(opts.root);
 		const evidence = newEvidence(opts, root);
-		await runOnDevice(opts, root, evidence);
+		await runOnDevice(opts, root, evidence, device.probe, device.runner);
 		if (opts.begin && !evidence.reason) return 0;
 		return finish(root, opts.slug, evidence);
 	}

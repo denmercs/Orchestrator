@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const ANDROID_TAGS = new Set(['ReactNativeJS', 'ReactNative', 'AndroidRuntime']);
 const ANDROID_LINE = /^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+([A-Z]) (\S+?):\s?(.*)$/;
-const IOS_LINE = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ (\w\w) \S+\[[^\]]*\] \[com\.facebook\.react\.log:[^\]]*\] (.*)$/;
+const IOS_LINE = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ ([A-Za-z]{1,2})\s+\S+\[[^\]]*\] \[com\.facebook\.react\.log:[^\]]*\] (.*)$/;
 const PAGE_ERROR = /^(Unhandled JS Exception|Fatal|Uncaught)|RedBox|LogBox/;
 
 // A red-box, LogBox, uncaught or fatal message is a page error; any other error line is a console error.
@@ -29,7 +29,7 @@ export function parseDeviceLog(platform, text) {
 			}
 		} else {
 			const m = IOS_LINE.exec(line);
-			if (!m || (m[1] !== 'Er' && m[1] !== 'Fa')) continue;
+			if (!m || !['E', 'Er', 'F', 'Fa'].includes(m[1])) continue;
 			classify(m[2], out);
 		}
 	}
@@ -53,22 +53,37 @@ export async function pickDevice(platform, env, probe) {
 	}
 }
 
+// Output of a command; a non-zero exit (or a missing tool) throws so a failed read is never mistaken for a clean log.
 const run = (cmd, args) => {
 	const out = spawnSync(cmd, args, { encoding: 'utf8' });
-	return out.status === 0 ? out.stdout : '';
+	if (out.error || out.status !== 0) throw new Error(`${cmd} failed`);
+	return out.stdout;
+};
+// Same, for probes and best-effort lookups: a failure is an empty answer.
+const tryRun = (cmd, args) => {
+	try {
+		return run(cmd, args);
+	} catch {
+		return '';
+	}
 };
 
-const realProbe = { adb: () => run('adb', ['devices']), simctl: () => run('xcrun', ['simctl', 'list', 'devices', 'booted', '-j']), host: process.platform };
+const realProbe = { adb: () => tryRun('adb', ['devices']), simctl: () => tryRun('xcrun', ['simctl', 'list', 'devices', 'booted', '-j']), host: process.platform };
 
 const tool = (platform, device, args) =>
-	platform === 'android' ? run('adb', ['-s', device, ...args]) : run('xcrun', ['simctl', ...args]);
+	platform === 'android' ? tryRun('adb', ['-s', device, ...args]) : tryRun('xcrun', ['simctl', ...args]);
 
-// The device clock, in the format its log tool takes for "since".
-const clock = async (platform, device) =>
-	(platform === 'android'
-		? run('adb', ['-s', device, 'shell', 'date', '+%m-%d %H:%M:%S.000'])
-		: run('xcrun', ['simctl', 'spawn', device, 'date', '+%Y-%m-%d %H:%M:%S'])
-	).trim();
+const pad = (n) => String(n).padStart(2, '0');
+
+// The device clock, in the format its log tool takes for "since". The simulator shares the host clock.
+const clock = async (platform, device) => {
+	if (platform === 'ios') {
+		const d = new Date();
+		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+	}
+	// One quoted string: adb joins shell args with spaces, which would split the date format.
+	return run('adb', ['-s', device, 'shell', "date '+%m-%d %H:%M:%S.000'"]).trim();
+};
 
 // Device log since the begin mark: React tags only on Android, the React log subsystem on iOS.
 export async function logSince(platform, device, mark) {
@@ -82,6 +97,7 @@ export async function logSince(platform, device, mark) {
 export async function screenshot(platform, device, path) {
 	if (platform === 'ios') {
 		run('xcrun', ['simctl', 'io', device, 'screenshot', path]);
+		if (!existsSync(path)) throw new Error('simctl screenshot wrote no file');
 		return;
 	}
 	const shot = spawnSync('adb', ['-s', device, 'exec-out', 'screencap', '-p']);
@@ -91,7 +107,7 @@ export async function screenshot(platform, device, path) {
 
 const environment = async (platform, device) =>
 	platform === 'android'
-		? { os: `Android ${run('adb', ['-s', device, 'shell', 'getprop', 'ro.build.version.release']).trim()}`, model: run('adb', ['-s', device, 'shell', 'getprop', 'ro.product.model']).trim() }
+		? { os: `Android ${tryRun('adb', ['-s', device, 'shell', 'getprop', 'ro.build.version.release']).trim()}`, model: tryRun('adb', ['-s', device, 'shell', 'getprop', 'ro.product.model']).trim() }
 		: { os: `iOS ${tool(platform, device, ['getenv', device, 'SIMULATOR_RUNTIME_VERSION']).trim()}`, model: tool(platform, device, ['getenv', device, 'SIMULATOR_MODEL_IDENTIFIER']).trim() };
 
 const realRunner = { clock, logSince, screenshot, environment };
@@ -106,10 +122,17 @@ export async function runOnDevice(opts, root, evidence, probe = realProbe, runne
 		return;
 	}
 	const dir = join(root, '.harness', 'evidence');
-	const beginFile = join(dir, `run-${opts.slug}.begin.json`);
+	const beginFile = join(dir, `begin-${opts.slug}.json`);
 	if (opts.begin) {
-		mkdirSync(dir, { recursive: true });
-		writeFileSync(beginFile, JSON.stringify({ platform: opts.platform, begin: await runner.clock(opts.platform, device) }) + '\n');
+		try {
+			const begin = await runner.clock(opts.platform, device);
+			if (!begin) throw new Error('the device returned no clock');
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(beginFile, JSON.stringify({ platform: opts.platform, begin }) + '\n');
+		} catch (error) {
+			evidence.step = 'begin';
+			evidence.reason = `begin: ${error.message}`;
+		}
 		return;
 	}
 	if (!existsSync(beginFile)) {
@@ -118,9 +141,20 @@ export async function runOnDevice(opts, root, evidence, probe = realProbe, runne
 		return;
 	}
 	const { begin } = JSON.parse(readFileSync(beginFile, 'utf8'));
-	Object.assign(evidence, parseDeviceLog(opts.platform, await runner.logSince(opts.platform, device, begin)));
+	try {
+		Object.assign(evidence, parseDeviceLog(opts.platform, await runner.logSince(opts.platform, device, begin)));
+	} catch (error) {
+		evidence.step = 'log';
+		evidence.reason = `log: ${error.message}`;
+		return;
+	}
 	mkdirSync(dir, { recursive: true });
-	await runner.screenshot(opts.platform, device, join(dir, `run-${opts.slug}.png`));
-	evidence.screenshot = `.harness/evidence/run-${opts.slug}.png`;
+	try {
+		await runner.screenshot(opts.platform, device, join(dir, `run-${opts.slug}.png`));
+		evidence.screenshot = `.harness/evidence/run-${opts.slug}.png`;
+	} catch (error) {
+		evidence.step = 'screenshot';
+		evidence.reason = `screenshot: ${error.message}`;
+	}
 	evidence.environment = { platform: opts.platform, ...(await runner.environment(opts.platform, device)) };
 }
