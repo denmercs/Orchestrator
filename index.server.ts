@@ -22,6 +22,7 @@ import { stopPlanServer } from "./server/plan-server";
 import { createHarnessEpic, listHarness } from "./server/harness-layout";
 import { advancePipeline, closeMergedStories, startStory, watchPipelinePrs } from "./server/pipeline-advance";
 import { createLoopAdvance } from "./server/loop-advance";
+import { pollTick } from "./server/poll-tick";
 import { factorySeatTurnEnded } from "./server/factory-slice-stuck";
 import { createInitiativeLoop, type ReadCost } from "./server/initiative-loop";
 import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLoopHost } from "./server/loop-host-paseo";
@@ -796,19 +797,20 @@ export default function contribute(
   });
   void loop.seedMergedPrs();
   const timer = setInterval(() => {
-    void loop.pollMergedPrs();
-    void initiativeLoop.tick();
+    void pollTick(loop, initiativeLoop);
     const paseo = pipelinePaseo;
     if (paseo) {
       void watchPipelinePrs(paseo, readPipeline, readAgentConfig).catch((error) => {
         console.warn("orchestrator: pipeline CI watch failed", error);
       });
-      void readHarness().then(({ repo }) => {
-        if (!repo) return;
-        return runFactoryTick(repo, factoryPorts(repo, paseo)).catch((error) => {
+      void readHarness()
+        .then(({ repo }) => {
+          if (!repo) return;
+          return runFactoryTick(repo, factoryPorts(repo, paseo));
+        })
+        .catch((error) => {
           console.warn("orchestrator: factory tick failed", error);
         });
-      });
     }
   }, deps.prPollMs ?? PR_POLL_MS);
   timer.unref?.();
