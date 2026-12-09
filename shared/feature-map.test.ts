@@ -144,3 +144,12 @@ test("checkFeatureMap: all cards have rows and all spec files exist passes", () 
   const rows = parseFeatureMap(fixture);
   assert.deepEqual(checkFeatureMap(rows, ["login", "cart-total"], { exists: () => true, ui: false }), { status: "pass", reasons: [] });
 });
+
+test("planFeatureIds: the card line the grill-tdd skill shows is read as a card", () => {
+  // Arrange: take the field line verbatim from the skill and put a real id in it, as a planner following it would
+  const skill = readFileSync("skills/plan/grill-tdd/SKILL.md", "utf8");
+  const field = /^- \*\*Feature\*\*: `<id>`/m.exec(skill)?.[0];
+  assert.ok(field, "the skill shows the Feature field as `- **Feature**: `<id>``");
+  // Act + Assert
+  assert.deepEqual(planFeatureIds(`## Plan\n${field.replace("<id>", "login")}\n## Cycles\n`), ["login"]);
+});

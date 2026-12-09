@@ -106,9 +106,9 @@ _Avoid_: run proof, smoke result.
 A per-repo table of what the product does and where each behavior is proven: `docs/feature-map.md` by default, or the repo path in the `featureMap` key of `.orchestrator/pipeline.json`. One markdown table with the header `| ID | Behavior | Proof |`. Proof is a spec file, a test id (`file > test name`), or `runtime: <journey> (UI only)` for runtime evidence alone. Code: `checkFeatureMap` in `shared/feature-map.ts`; `prepareFeatureMap` (`server/feature-map.ts`) gathers the inputs.
 
 - It is not the orchestrator's Test map (`test-orchestrator/`, `.test-orchestrator/test-map.json`), which stays a separate file.
-- A story's behavior cards are recognised by a `**Feature:** \`<id>\`` line in `## Plan` (written by the grill-tdd skill, reusing an existing row id when the behavior already exists). No such line means no cards and no check.
+- A story's behavior cards are recognised by a ``**Feature**: `<id>` `` or ``**Feature:** `<id>` `` line in `## Plan` (written by the grill-tdd skill, reusing an existing row id when the behavior already exists). No such line means no cards and no check.
 - With cards, the check fails when the map file is missing, a card id has no row, any row's spec file does not exist in the worktree, or a card's row is runtime-only and the story is not a UI story. Only the file is checked, not the test name inside it.
-- Implement gets one line (`featureMapImplementLine`) naming the ids and the map path, to add or update rows and create the file if missing; the subagent parent and Fix CI do not. Review gets a `blocking:` line (`featureMapReviewLine`) on fail, and nothing on pass or with no cards.
+- Implement gets one line (`featureMapImplementLine`) naming the ids and the map path, to add or update rows and create the file if missing; the subagent parent gets it in its closing instruction, once every cycle is ticked; only Fix CI does not. Review gets a `blocking:` line (`featureMapReviewLine`) on fail, and nothing on pass or with no cards.
 - `launchStep`, `resumePrompt` (initiative loop) and the Story pipeline's phase start all call `prepareFeatureMap`.
 
 _Avoid_: behavior list, test map.
