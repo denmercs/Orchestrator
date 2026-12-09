@@ -16,3 +16,7 @@ scripts/paseo-nudger/config.darwin.json
 .claude/worktrees/
 
 .test-orchestrator/
+
+# The test orchestrator package build and packed tarballs
+test-orchestrator/dist/
+test-orchestrator/*.tgz

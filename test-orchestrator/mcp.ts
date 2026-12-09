@@ -21,6 +21,8 @@ export function createMcpServer(orchestrator: Orchestrator): McpServer {
 }
 
 // Entry point: serve over stdio, rooted at the repo in the current directory. stdout carries only protocol.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+export async function main(): Promise<void> {
   await createMcpServer(createOrchestrator({ root: process.cwd() })).connect(new StdioServerTransport());
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

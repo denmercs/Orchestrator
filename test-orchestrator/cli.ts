@@ -24,6 +24,9 @@ export async function runCli(
   return result.exitCode;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Runs the CLI in the current directory; the bin file and the direct-run check below both call it.
+export async function main(): Promise<void> {
   process.exitCode = await runCli(process.argv.slice(2), { orchestrator: createOrchestrator({ root: process.cwd() }), write: (t) => process.stdout.write(t) });
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

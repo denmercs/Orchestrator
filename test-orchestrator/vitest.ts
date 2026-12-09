@@ -11,7 +11,9 @@ import type { Controls, RunRequest, RunnerAdapter, TestCoverage } from "./types.
 // `coverage` is set when the request asked for it.
 export type VitestSpawn = (request: RunRequest) => Promise<{ report: string; coverage?: TestCoverage[] }>;
 
-const setupFile = posix(fileURLToPath(new URL("./vitest-setup.ts", import.meta.url)));
+// The setup file sits next to this module and shares its extension: .ts in the repo, .js in the compiled package.
+export const setupFileFor = (moduleUrl: string): string => new URL(`./vitest-setup${moduleUrl.slice(moduleUrl.lastIndexOf("."))}`, moduleUrl).href;
+const setupFile = posix(fileURLToPath(setupFileFor(import.meta.url)));
 // Added only when the request asks for coverage: records, per test, the named repo functions it ran.
 const coverageSetupFile = posix(fileURLToPath(new URL("./vitest-coverage-setup.mjs", import.meta.url)));
 
