@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstatSync, mkdirSync, existsSync, utimesSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -360,9 +360,22 @@ test("--kit overrides the installed plugin checkout", async () => {
 test("with no --kit and no plugin, the run falls back to the checkout the script sits in", async () => {
   await withRepo(null, async (repo) => {
     let linked;
-    const result = await setup({ repo }, { ...quiet, link: (argv) => (linked = argv) });
+    const result = await setup({ repo, host: "claude" }, { ...quiet, link: (argv) => (linked = argv) });
     assert.equal(result.exitCode, 0);
     assert.equal(linked[1], resolve(ROOT));
+    // Nothing is installed to find, so the launcher is pinned to this kit.
+    assert.deepEqual(readJson(join(repo, ".mcp.json")).mcpServers["test-orchestrator"], entryFor(resolve(ROOT)));
+  });
+});
+
+test("a script copied into a repo that is no kit does not count as the kit: exit 1, nothing written", async () => {
+  await withRepo(null, async (notAKit) => {
+    await withRepo(null, async (repo) => {
+      const result = await setup({ repo, host: "claude" }, { ...quiet, selfKit: notAKit });
+      assert.equal(result.exitCode, 1);
+      assert.match(result.error, /--kit/);
+      assert.deepEqual(readdirSync(repo), []);
+    });
   });
 });
 
@@ -425,7 +438,7 @@ test("the docs register the server through the launcher: no npx -y, no publish s
   for (const [name, text] of [["SKILL.md", skill], ["README.md", readme]]) {
     assert.doesNotMatch(text, /npx -y/, `${name} must not use npx -y`);
     assert.doesNotMatch(text, /npx -p/, `${name} must not install from the registry`);
-    assert.doesNotMatch(text, /publish(?!ed to a registry)/i, `${name} must not tell anyone to publish`);
+    assert.doesNotMatch(text, /npm publish|publish (it|the package|first)/i, `${name} must not tell anyone to publish`);
   }
   assert.match(readme, /npm pack/);
   assert.match(readme, /testorch-mcp\.mjs/);

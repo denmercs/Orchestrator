@@ -98,7 +98,11 @@ function detectHost(host, env) {
 // checkout this script sits in. selfKit null turns that last one off. Returns null when none is found.
 export function findKit(opts, env = process.env, selfKit = KIT_DEFAULT) {
   if (opts.kit) return resolve(opts.kit);
-  return resolveCheckout({ argv: [], env }) ?? (selfKit ? resolve(selfKit) : null);
+  const installed = resolveCheckout({ argv: [], env });
+  if (installed) return installed;
+  // A copied skill sits inside the target repo, which is no kit: only a checkout holding the kit counts.
+  const self = selfKit ? resolve(selfKit) : null;
+  return self && existsSync(join(self, "skills")) && existsSync(join(self, "test-orchestrator", "mcp.ts")) ? self : null;
 }
 
 // Copies the launcher to <home>/.orchestrator/testorch-mcp.mjs, a path setup owns, only when its bytes differ.
@@ -202,7 +206,7 @@ export async function setup(opts, deps = {}) {
     const plugin = join(env.PASEO_HOME ?? join(homedir(), ".paseo"), "plugins", "orchestrator");
     return { lines: [], changed: false, exitCode: 1, error: `no Orchestrator kit found. Install the plugin (expected under ${plugin}) or pass --kit <Orchestrator checkout>.` };
   }
-  const ctx = { ...opts, profiles: parsed.profiles, repo: resolve(opts.repo ?? process.cwd()), kit, pinned: Boolean(opts.kit), deps };
+  const ctx = { ...opts, profiles: parsed.profiles, repo: resolve(opts.repo ?? process.cwd()), kit, pinned: Boolean(opts.kit) || !resolveCheckout({ argv: [], env }), deps };
   const lines = [{ step: "kit", ...(await kitStep(ctx)) }, { step: "mcp", ...(await mcpStep(ctx)) }, { step: "models", ...modelsStep(ctx) }, { step: "pipeline", ...pipelineStep(ctx) }, ...toolsStep(ctx).map((l) => ({ step: "tools", ...l }))];
   const changed = lines.some((l) => l.status === "done");
   return { lines, changed, exitCode: 0 };

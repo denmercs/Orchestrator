@@ -5,7 +5,7 @@
 // Self-contained on purpose: it is copied out of the skill, so it imports nothing from the kit. stdout belongs to the
 // MCP protocol, so every message goes to stderr.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -47,14 +47,25 @@ function runToStderr(command, args, cwd) {
   return spawnSync(command, args, { cwd, stdio: ["ignore", 2, 2], shell: process.platform === "win32" && command === "npm" }).status ?? 1;
 }
 
-// An installed checkout has no node_modules and no dist/. Builds it once; a failure only warns, and the caller falls back.
+const failedMarker = (checkout) => join(pkgDir(checkout), ".testorch-prepare-failed");
+
+// An installed checkout has no node_modules and no dist/. Builds it once; a failure only warns, leaves a marker so the
+// next start skips the slow retry, and the caller falls back. Delete the marker to retry.
+// Known risk: two hosts starting together after an update both build, and build.mjs clears dist/ first.
 export function prepare(checkout, { run = runToStderr, warn = () => {} } = {}) {
   if (existsSync(builtBin(checkout)) || !existsSync(join(pkgDir(checkout), "build.mjs"))) return true;
+  if (existsSync(failedMarker(checkout))) {
+    warn(`testorch-mcp: an earlier build in ${pkgDir(checkout)} failed, not retrying (delete ${failedMarker(checkout)} to retry)`);
+    return false;
+  }
   warn(`testorch-mcp: first start of this install, building ${pkgDir(checkout)} (npm install, then build)`);
   const steps = [["npm", ["install"]], [process.execPath, ["build.mjs"]]];
   for (const [command, args] of steps) {
     if (run(command, args, pkgDir(checkout)) !== 0) {
       warn(`testorch-mcp: \`${[command === process.execPath ? "node" : command, ...args].join(" ")}\` failed in ${pkgDir(checkout)}`);
+      try {
+        writeFileSync(failedMarker(checkout), "");
+      } catch {}
       return false;
     }
   }

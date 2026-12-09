@@ -3,15 +3,24 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { main, pickEntry, prepare, resolveCheckout } from "./testorch-mcp-launcher.mjs";
 
 function withHome(fn) {
   const home = mkdtempSync(join(tmpdir(), "launcher-"));
+  const cleanup = () => rmSync(home, { recursive: true, force: true });
+  let result;
   try {
-    return fn(home);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
+    result = fn(home);
+  } catch (error) {
+    cleanup();
+    throw error;
   }
+  // An async body must finish before its temp dir goes away.
+  if (result && typeof result.then === "function") return result.finally(cleanup);
+  cleanup();
+  return result;
 }
 
 // A fake installed plugin checkout: <home>/plugins/orchestrator/<id>/checkout/skills, stamped with an age in seconds.
@@ -99,9 +108,12 @@ test("pickEntry returns null when neither entry exists", () => {
 
 test("main runs the built bin of the resolved checkout and passes its exit code through", async () => {
   await withHome(async (home) => {
+    // Arrange: a checkout with a built bin, and a start that reports exit code 7.
     const checkout = fakeCheckout(home, { [BIN]: "" });
-    const { started } = recorder();
+    const started = [];
+    // Act
     const code = await main([], { env: { PASEO_HOME: home }, warn: () => {}, start: async (entry) => (started.push(entry), 7) });
+    // Assert
     assert.equal(code, 7);
     assert.equal(started[0].file, join(checkout, "test-orchestrator", BIN));
   });
@@ -158,6 +170,23 @@ test("main builds a checkout without the bin, then runs the bin the build made",
   });
 });
 
+test("after a failed build, the next start does not run the build again", async () => {
+  await withHome(async (home) => {
+    // Arrange: a checkout with no bin whose build always fails.
+    fakeCheckout(home, { "build.mjs": "", "mcp.ts": "" });
+    const calls = [];
+    const run = (...a) => (calls.push(a), 1);
+    const { start } = recorder();
+    // Act: start twice.
+    await main([], { env: { PASEO_HOME: home }, warn: () => {}, run, start });
+    const afterFirst = calls.length;
+    await main([], { env: { PASEO_HOME: home }, warn: () => {}, run, start });
+    // Assert: the second start only falls back.
+    assert.ok(afterFirst > 0);
+    assert.equal(calls.length, afterFirst);
+  });
+});
+
 test("main falls back to mcp.ts when the build fails", async () => {
   await withHome(async (home) => {
     const checkout = fakeCheckout(home, { "build.mjs": "", "mcp.ts": "" });
@@ -171,11 +200,10 @@ test("main falls back to mcp.ts when the build fails", async () => {
 });
 
 test("the real launcher process runs a fake built bin and passes its exit code and stdout through", async () => {
-  const { spawnSync } = await import("node:child_process");
   withHome((home) => {
     fakeCheckout(home, { [BIN]: "console.log('marker-from-bin'); process.exit(3);" });
-    const script = new URL("./testorch-mcp-launcher.mjs", import.meta.url);
-    const out = spawnSync(process.execPath, [script.pathname.replace(/^\/([A-Za-z]:)/, "$1")], { env: { ...process.env, PASEO_HOME: home }, encoding: "utf8", timeout: 20000 });
+    const script = fileURLToPath(new URL("./testorch-mcp-launcher.mjs", import.meta.url));
+    const out = spawnSync(process.execPath, [script], { env: { ...process.env, PASEO_HOME: home }, encoding: "utf8", timeout: 20000 });
     assert.equal(out.status, 3, out.stderr);
     assert.match(out.stdout, /marker-from-bin/);
   });
