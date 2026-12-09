@@ -750,6 +750,7 @@ export const OWN_SKILLS = [
   ["plan", "grill-tdd"],
   ["implement", "tdd"],
   ["plan", "prototype"],
+  ["plan", "router"],
 ];
 
 const OWN_SKILL_BANNED = ["pocock", "mattpocock", "github.com/", ".harness/", "harness-reset", "tdd-audit", "re-break"];
@@ -912,4 +913,100 @@ test("list-prs fails loudly when a set GH_BIN cannot start, instead of using the
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Kit skill folder names, from skills/<phase>/<name>/SKILL.md.
+function kitSkillNames(root) {
+  return listFiles(root)
+    .filter((full) => basename(full) === "SKILL.md" && dirname(dirname(dirname(full))) === join(root, "skills"))
+    .map((full) => basename(dirname(full)));
+}
+
+// Kit skills (the router itself excepted) that the router does not name as a backticked token.
+// Backticks keep `tdd` from matching inside `grill-tdd`.
+export function checkRouterCoverage(root) {
+  const file = join(root, "skills", "plan", "router", "SKILL.md");
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  return kitSkillNames(root)
+    .filter((name) => name !== "router" && !text.includes(`\`${name}\``))
+    .sort();
+}
+
+const CODE_SKILLS = ["tdd", "bugfix", "story-impl"];
+const VERIFIERS = ["run-the-app", "feature-video-evidence", "visual-parity-check"];
+
+// Playbook lines (`- <kind>: `a` → `b``, under ## Playbooks) that hold a code-changing skill
+// but whose last step is neither a verification skill nor "the repo's gate".
+export function checkPlaybooks(root) {
+  const file = join(root, "skills", "plan", "router", "SKILL.md");
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const section = text.match(/^## Playbooks\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? "";
+  return section
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("- "))
+    .filter((line) => {
+      const steps = line.slice(line.indexOf(":") + 1).split("→").map((s) => s.trim());
+      const changesCode = steps.some((s) => CODE_SKILLS.some((name) => s.includes(`\`${name}\``)));
+      const last = steps[steps.length - 1];
+      const proven = last === "the repo's gate" || VERIFIERS.some((name) => last.includes(`\`${name}\``));
+      return changesCode && !proven;
+    });
+}
+
+const ROUTER = "skills/plan/router/SKILL.md";
+const skillDoc = (name) => `---\nname: ${name}\ndescription: A ${name} skill\n---\n`;
+
+test("a kit skill the router does not name is reported", () => {
+  withRoot({ "skills/a/x/SKILL.md": skillDoc("x"), [ROUTER]: `${skillDoc("router")}Use \`y\` first.\n` }, (root) => {
+    assert.deepEqual(checkRouterCoverage(root), ["x"]);
+  });
+});
+
+test("grill-tdd named in the router does not cover tdd", () => {
+  const files = {
+    "skills/plan/grill-tdd/SKILL.md": skillDoc("grill-tdd"),
+    "skills/implement/tdd/SKILL.md": skillDoc("tdd"),
+    [ROUTER]: `${skillDoc("router")}Start with \`grill-tdd\`; plain tdd is not backticked.\n`,
+  };
+  withRoot(files, (root) => assert.deepEqual(checkRouterCoverage(root), ["tdd"]));
+});
+
+test("a router naming every kit skill has no coverage gaps", () => {
+  const files = {
+    "skills/a/x/SKILL.md": skillDoc("x"),
+    "skills/b/y/SKILL.md": skillDoc("y"),
+    [ROUTER]: `${skillDoc("router")}| \`x\` | when x |\n| \`y\` | when y |\n`,
+  };
+  withRoot(files, (root) => assert.deepEqual(checkRouterCoverage(root), []));
+});
+
+const withPlaybooks = (lines) => `${skillDoc("router")}\n## Playbooks\n\n${lines.join("\n")}\n`;
+
+test("a code-changing playbook that ends without proof is reported", () => {
+  const files = { [ROUTER]: withPlaybooks(["- bug: `bugfix` → `tdd`"]) };
+  withRoot(files, (root) => assert.deepEqual(checkPlaybooks(root), ["- bug: `bugfix` → `tdd`"]));
+});
+
+test("a code-changing playbook ending in a verifier or the repo's gate passes", () => {
+  const lines = ["- bug: `bugfix` → `tdd` → `run-the-app`", "- logic: `tdd` → the repo's gate"];
+  withRoot({ [ROUTER]: withPlaybooks(lines) }, (root) => assert.deepEqual(checkPlaybooks(root), []));
+});
+
+test("a playbook with no code change needs no proof", () => {
+  withRoot({ [ROUTER]: withPlaybooks(["- plan: `grill-me` → `grill-tdd`"]) }, (root) => {
+    assert.deepEqual(checkPlaybooks(root), []);
+  });
+});
+
+test("playbook lines outside the Playbooks section are ignored", () => {
+  const body = `${skillDoc("router")}\n## Notes\n\n- bug: \`bugfix\` → \`tdd\`\n`;
+  withRoot({ [ROUTER]: body }, (root) => assert.deepEqual(checkPlaybooks(root), []));
+});
+
+test("the router names every kit skill and every code-changing playbook ends in proof", () => {
+  assert.deepEqual(checkRouterCoverage(REPO_ROOT), []);
+  assert.deepEqual(checkPlaybooks(REPO_ROOT), []);
+  const text = readOwnSkill(["plan", "router"]);
+  assert.match(text, /^- bug: `bugfix` → `tdd` → `run-the-app`$/m);
+  assert.match(text, /^- ui-feature: `grill-tdd` → `tdd` → `run-the-app`$/m);
 });
