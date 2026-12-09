@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_FEATURE_MAP } from "./feature-map";
 import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
 import { PHASE_IDS, REVIEW_MODES, THEN_CHOICES, THEN_VALUES, type Phase, type PipelineConfig, type ReviewMode } from "./pipeline";
 
@@ -50,6 +51,8 @@ export const repoPipelineFile = z.object({
   // Which changed paths make a story a UI story (shared/runtime-evidence.ts). A non-empty glob list replaces the
   // default list, false turns the runtime-evidence check off, true or absent keeps the default.
   uiGlobs: z.union([z.boolean(), z.array(z.string().min(1)).min(1)]).optional(),
+  // Repo-relative path of the feature map (shared/feature-map.ts). Absent keeps the default.
+  featureMap: z.string().trim().min(1).refine(isRepoPath, REPO_PATH_MESSAGE).optional(),
   // Where an already-running app can be reached; counts as a way to start the app for run-the-app.
   appUrl: z.string().trim().min(1).optional(),
 });
@@ -75,6 +78,11 @@ export function uiGlobsOf(override: RepoPipeline | null): string[] | false {
   const value = override?.uiGlobs;
   if (value === false) return false;
   return Array.isArray(value) ? value : DEFAULT_UI_GLOBS;
+}
+
+// A repo-only setting: where the repo keeps its feature map.
+export function featureMapOf(override: RepoPipeline | null): string {
+  return override?.featureMap ?? DEFAULT_FEATURE_MAP;
 }
 
 // Parsed file text, or the reason it can't be used. Empty text is no override.

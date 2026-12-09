@@ -29,6 +29,7 @@ import { withMcpScope } from "./mcp-scope";
 import { missingPaths, planPaths } from "./plan-paths";
 import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
 import { installSkills, skillPaths } from "./skill-sources";
+import { featureMapFailure, prepareFeatureMap } from "./feature-map";
 import { prepareStepRuntime } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
 
@@ -174,6 +175,12 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     console.warn("orchestrator: runtime evidence", ctx.id, reason(error));
     return {};
   });
+  // Stories with Feature cards: Implement is told where the map is, Review gets the feature map verdict.
+  const featureMap = await prepareFeatureMap(worktree, step, { base: ctx.base, state }).catch((error) => {
+    warnings.push(`feature map: ${reason(error)}`);
+    console.warn("orchestrator: feature map", ctx.id, reason(error));
+    return featureMapFailure(step, error);
+  });
   // The kit rules the repo lists in `.orchestrator/pipeline.json`, copied in for every step of the story.
   const rules = await prepareRules(worktree).catch((error) => ({ written: [], warnings: [`rules: ${reason(error)}`] }));
   for (const warning of rules.warnings) {
@@ -190,6 +197,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     skills,
     testingSkill: testing.path,
     ...runtime,
+    ...featureMap,
     ...(reviewMode === "light" ? { light: true } : {}),
   });
   // Story steps work from the story file and the worktree; none of them needs an MCP server.

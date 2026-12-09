@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { DEFAULT_FEATURE_MAP, checkFeatureMap, parseFeatureMap, planFeatureIds, specFileOf } from "./feature-map";
+
+const fixture = readFileSync("test-support/fixtures/feature-map.md", "utf8");
+
+test("parseFeatureMap: reads id, behavior, proof and spec file or runtime per row", () => {
+  // Arrange + Act: the fixture has a path row, a `file > name` row and a runtime row
+  const rows = parseFeatureMap(fixture);
+  // Assert: separator and header are skipped, extra columns ignored
+  assert.deepEqual(rows, [
+    { id: "login", behavior: "A user can sign in with a password", proof: "server/login.test.ts", specFile: "server/login.test.ts" },
+    { id: "cart-total", behavior: "The cart total includes tax", proof: "shared/cart.test.ts > total includes tax", specFile: "shared/cart.test.ts" },
+    {
+      id: "checkout-page",
+      behavior: "The checkout page shows the order summary",
+      proof: "runtime: open checkout and read the summary (UI only)",
+      runtime: true,
+    },
+  ]);
+});
+
+test("parseFeatureMap: text without the header row has no rows", () => {
+  assert.deepEqual(parseFeatureMap("| login | Sign in | server/login.test.ts |\n"), []);
+  assert.deepEqual(parseFeatureMap(""), []);
+});
+
+test("specFileOf: path, test id and runtime proofs", () => {
+  assert.equal(specFileOf("server/a.test.ts"), "server/a.test.ts");
+  assert.equal(specFileOf("server/a.test.ts > does a thing"), "server/a.test.ts");
+  assert.equal(specFileOf("runtime: home page (UI only)"), undefined);
+});
+
+test("DEFAULT_FEATURE_MAP is docs/feature-map.md", () => {
+  assert.equal(DEFAULT_FEATURE_MAP, "docs/feature-map.md");
+});
+
+test("planFeatureIds: reads every Feature line in the Plan section only", () => {
+  // Arrange: Feature lines also appear in Status and Open decisions, which must be ignored
+  const state = [
+    "## Status",
+    "**Feature:** `status-id`",
+    "## Plan",
+    "- **Feature:** `login`",
+    "  text",
+    "**Feature:** `cart-total`",
+    "## Open decisions",
+    "**Feature:** `other-id`",
+  ].join("\n");
+  // Act + Assert
+  assert.deepEqual(planFeatureIds(state), ["login", "cart-total"]);
+});
+
+test("planFeatureIds: a plan without Feature lines has no ids", () => {
+  assert.deepEqual(planFeatureIds("## Plan\nJust prose, no cards.\n## Cycles\n"), []);
+  assert.deepEqual(planFeatureIds("no sections at all"), []);
+});
+
+test("checkFeatureMap: no card ids gives no verdict, even when the map file is missing", () => {
+  assert.equal(checkFeatureMap(null, [], { exists: () => false, ui: false }), undefined);
+});
+
+test("checkFeatureMap: a missing map file fails", () => {
+  // Act
+  const verdict = checkFeatureMap(null, ["login"], { exists: () => true, ui: true });
+  // Assert
+  assert.equal(verdict?.status, "fail");
+  assert.match(verdict?.reasons.join("\n") ?? "", /map file is missing/);
+});
+
+test("checkFeatureMap: a card id with no row fails and names the id", () => {
+  // Arrange: the map has login and cart-total, the card asks for refund
+  const rows = parseFeatureMap(fixture);
+  // Act
+  const verdict = checkFeatureMap(rows, ["login", "refund"], { exists: () => true, ui: true });
+  // Assert: only the missing id is named
+  assert.equal(verdict?.status, "fail");
+  assert.equal(verdict?.reasons.length, 1);
+  assert.match(verdict?.reasons[0] ?? "", /refund/);
+});
+
+test("checkFeatureMap: every row's spec file is checked, not just the card's, and the missing path is named", () => {
+  // Arrange: the card is login, but another row points at a deleted spec
+  const rows = parseFeatureMap(fixture);
+  const present = new Set(["server/login.test.ts"]);
+  // Act
+  const verdict = checkFeatureMap(rows, ["login"], { exists: (f) => present.has(f), ui: true });
+  // Assert
+  assert.equal(verdict?.status, "fail");
+  assert.equal(verdict?.reasons.length, 1);
+  assert.match(verdict?.reasons[0] ?? "", /shared\/cart\.test\.ts/);
+  assert.match(verdict?.reasons[0] ?? "", /cart-total/);
+});
+
+test("checkFeatureMap: a runtime-only card row fails on a non-UI story and passes on a UI story", () => {
+  // Arrange
+  const rows = parseFeatureMap(fixture);
+  const exists = () => true;
+  // Act
+  const nonUi = checkFeatureMap(rows, ["checkout-page"], { exists, ui: false });
+  const ui = checkFeatureMap(rows, ["checkout-page"], { exists, ui: true });
+  // Assert
+  assert.equal(nonUi?.status, "fail");
+  assert.match(nonUi?.reasons.join("\n") ?? "", /checkout-page/);
+  assert.deepEqual(ui, { status: "pass", reasons: [] });
+});
+
+test("checkFeatureMap: all cards have rows and all spec files exist passes", () => {
+  const rows = parseFeatureMap(fixture);
+  assert.deepEqual(checkFeatureMap(rows, ["login", "cart-total"], { exists: () => true, ui: false }), { status: "pass", reasons: [] });
+});

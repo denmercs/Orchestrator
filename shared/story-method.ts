@@ -12,6 +12,7 @@
 import { LOOP_STEPS, STEP_LABELS, type LoopStep } from "./initiative-loop";
 import { cleanSubject, prTitle } from "./naming";
 import { testingLine } from "./testing-skill";
+import { featureMapImplementLine, featureMapReviewLine, type FeatureVerdict } from "./feature-map";
 import { evidenceLine, runAppLine, type EvidenceVerdict } from "./runtime-evidence";
 
 export { LOOP_STEPS, STEP_LABELS, type LoopStep };
@@ -79,6 +80,10 @@ export type StepExtra = {
   runApp?: boolean;
   // Review: the plugin's runtime evidence verdict. Ignored by a findings-only review.
   evidence?: EvidenceVerdict;
+  // Implement: the plan's feature card ids and the map file to update (shared/feature-map.ts). Not for the subagent parent.
+  featureMap?: { path: string; ids: string[] };
+  // Review: the code's feature map verdict. Ignored by a findings-only review.
+  featureCheck?: FeatureVerdict;
 };
 
 export type StepSkill = { name: string; path?: string };
@@ -202,7 +207,9 @@ export function stepPrompt(step: LoopStep, story: StoryContext, extra: StepExtra
   const testing = isParent(step, extra) ? "" : testingLine(step, extra.testingSkill);
   const runApp = step === "implement" && extra.runApp && !isParent(step, extra) ? runAppLine() : "";
   const evidence = step === "review" && !extra.findingsOnly ? evidenceLine(extra.evidence) : "";
-  return [FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, "", head, skills, "", data, "", context(story, extra.missing)]
+  const mapImplement = step === "implement" && !isParent(step, extra) ? featureMapImplementLine(extra.featureMap) : "";
+  const mapReview = step === "review" && !extra.findingsOnly ? featureMapReviewLine(extra.featureCheck) : "";
+  return [FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, mapImplement, mapReview, "", head, skills, "", data, "", context(story, extra.missing)]
     .filter((line, i, all) => line !== "" || all[i - 1] !== "")
     .join("\n");
 }

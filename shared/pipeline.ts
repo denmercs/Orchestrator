@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { LoopStep } from "./initiative-loop";
 import { readMarker, stepPrompt, type Cycle, type StoryContext } from "./story-method";
 import type { EvidenceVerdict } from "./runtime-evidence";
+import type { FeatureVerdict } from "./feature-map";
 
 // Story pipeline: a Jira story run through the same steps as the initiative loop (shared/story-method.ts).
 // Plan, each Implement cycle and Review run in fresh agents. A step ends by writing a marker under
@@ -355,6 +356,9 @@ export type PhasePromptOptions = {
   // Implement: tell the agent to run the app (UI story). Review: the runtime evidence verdict. Both come from the plugin.
   runApp?: boolean;
   evidence?: EvidenceVerdict;
+  // Implement: the feature ids and map path to update. Review: the feature map verdict. Both come from the plugin.
+  featureMap?: { path: string; ids: string[] };
+  featureCheck?: FeatureVerdict;
 };
 
 export const DONE_DESCRIPTION =
@@ -381,6 +385,8 @@ export function phasePrompt(phase: Phase, ticket: Ticket, options: PhasePromptOp
       testingSkill: options.testingSkill,
       runApp: options.runApp,
       evidence: options.evidence,
+      featureMap: options.featureMap,
+      featureCheck: options.featureCheck,
       ...(light ? { light: true } : {}),
     }),
   ];

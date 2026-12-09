@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
 import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
-import { applyRepoPipeline, parseRepoPipeline, reviewModeOf, rulesOf, uiGlobsOf } from "./repo-pipeline";
+import { DEFAULT_FEATURE_MAP } from "./feature-map";
+import { applyRepoPipeline, featureMapOf, parseRepoPipeline, reviewModeOf, rulesOf, uiGlobsOf } from "./repo-pipeline";
 
 const host: PipelineConfig = {
   enabled: true,
@@ -130,4 +131,24 @@ test("appUrl is read from the file", () => {
   const { override, error } = parseRepoPipeline(JSON.stringify({ appUrl: "http://localhost:4321" }));
   assert.equal(error, null);
   assert.equal(override?.appUrl, "http://localhost:4321");
+});
+
+test("featureMap takes a path inside the repo, and no key means the default map", () => {
+  const parse = (file: object) => parseRepoPipeline(JSON.stringify(file));
+  // Arrange and act: a repo that names its own map
+  const custom = parse({ featureMap: "docs/behaviors.md" });
+  // Assert: the override is accepted and returned
+  assert.equal(custom.error, null);
+  assert.equal(featureMapOf(custom.override), "docs/behaviors.md");
+  // Assert: no file, or a file without the key, keeps the default
+  assert.equal(featureMapOf(null), DEFAULT_FEATURE_MAP);
+  assert.equal(featureMapOf(parse({ reviewRounds: 2 }).override), DEFAULT_FEATURE_MAP);
+});
+
+test("featureMap rejects paths outside the repo", () => {
+  for (const value of ["../x.md", "/x.md"]) {
+    const { override, error } = parseRepoPipeline(JSON.stringify({ featureMap: value }));
+    assert.equal(override, null);
+    assert.match(error ?? "", /featureMap/);
+  }
 });
