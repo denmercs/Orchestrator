@@ -131,3 +131,22 @@ test("the orchestrator setup file runs in every Vitest project, inline or string
   // Assert: both ran and passed; they fail when the setup file did not reach their project.
   assert.deepEqual(run.results.map((r) => `${r.name}:${r.status}`).sort(), ["a project vitest clock is pinned:passed", "b project vitest clock is pinned:passed"]);
 });
+
+const propertyRoot = resolve(import.meta.dirname, "fixtures", "property-app");
+const propertyInstalled = existsSync(join(propertyRoot, "node_modules", "fast-check")) && existsSync(join(propertyRoot, "node_modules", "vitest"));
+const skipProperty = propertyInstalled ? false : "property app has no node_modules; run `npm install` in test-orchestrator/fixtures/property-app";
+
+test("two runs with seed 7 report the same counterexample and seed 7", { skip: skipProperty }, async () => {
+  // Act: run the failing property twice with the same seed.
+  const controls = { ...defaultControls, seed: 7 };
+  const run = () => vitestAdapter().run({ root: propertyRoot, tests: ["property.spec.js"], env: { ...process.env }, controls });
+  const [first, second] = [await run(), await run()];
+
+  // Assert: the property fails both times with the same generated input, and fast-check reports the run's seed.
+  const [a, b] = [first.results[0]?.message ?? "", second.results[0]?.message ?? ""];
+  assert.deepEqual([first.results[0]?.status, second.results[0]?.status], ["failed", "failed"]);
+  assert.match(a, /seed: 7,/);
+  const counterexample = /Counterexample: \[\d+\]/;
+  assert.match(a, counterexample);
+  assert.equal(a.match(counterexample)?.[0], b.match(counterexample)?.[0]);
+});

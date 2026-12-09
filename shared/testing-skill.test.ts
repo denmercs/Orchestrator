@@ -135,3 +135,17 @@ test("the Story pipeline passes it to Implement and Review, and Fix CI ignores i
   assert.doesNotMatch(phasePrompt(phase("plan"), ticket, { testingSkill: PATH }), /testing guidelines/);
   assert.doesNotMatch(fixPrompt(phase("implement"), ticket, { failing: "lint", testingSkill: PATH }), /testing guidelines/);
 });
+
+test("the JavaScript half has a Property-based tests section and the core checklist has a property-test line", () => {
+  // Arrange: the section, cut from its heading to the next one.
+  const section = /## Property-based tests\n([\s\S]*?)(?=\n## )/.exec(TESTING_JS)?.[1] ?? "";
+
+  // Assert: it names fast-check, the inputs it suits, a plain-words property and keeping the shrunk case as an example test.
+  assert.match(section, /fast-check/);
+  for (const kind of ["parsers", "formatters", "reducers", "money", "date"]) assert.match(section, new RegExp(kind));
+  assert.match(section, /plain words/);
+  assert.match(section, /shrunk/);
+  assert.match(section, /example test/);
+  const checklist = /## Checklist[\s\S]*?(?=\n## )/.exec(TESTING_SKILL)?.[0] ?? "";
+  assert.match(checklist, /- \[ \] .*property-based/i);
+});

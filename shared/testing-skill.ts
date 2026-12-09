@@ -89,6 +89,7 @@ Aim for tests that are **user-centric** (behavior, not implementation), **mainta
 - [ ] Arrange-Act-Assert with short comments; clear, behavior-named tests
 - [ ] Success, error, validation and edge cases covered
 - [ ] Appropriate Jest matchers
+- [ ] Pure logic with a wide input space (parsers, formatters, reducers, money and date math) has a property-based test; its shrunk failing case is kept as an example test
 
 ## JavaScript and TypeScript
 
@@ -135,6 +136,13 @@ Read with SKILL.md in this folder. Its core rules and checklist still apply.
 - **Data stores:** build a fresh registry per test (\`createRegistry()\` + \`registerStore\`) in \`beforeEach\`, dispatch actions and assert selectors, so no state leaks between tests.
 - **Hooks from \`@wordpress/data\`:** \`jest.mock('@wordpress/data', () => ({ useSelect: jest.fn(), useDispatch: jest.fn() }))\`, then type the mock with \`jest.MockedFunction\`.
 - **REST calls:** \`jest.mock('@wordpress/api-fetch')\`, resolve it with a realistic response shape (e.g. \`title: { rendered }\`), assert the rendered result **and** the request (\`expect(apiFetch).toHaveBeenCalledWith({ path: '/wp/v2/posts' })\`).
+
+## Property-based tests
+
+- **Use \`fast-check\` for pure logic with a wide input space:** parsers, formatters, reducers, money and date math. Example tests only check the inputs someone thought of; a property checks the rule over many generated inputs.
+- **State the property in plain words** in the test name, for example "parsing a formatted price gives back the same amount", "the reducer never makes the cart total negative". If you cannot say it in a sentence, it is not a property yet.
+- **Keep the shrunk failing case as a normal example test.** When a property fails, fast-check shrinks it to a small counterexample; add that as an \`it(...)\` example test so the bug stays covered whatever the random inputs are.
+- Not for UI rendering or anything that needs a real browser; keep those as example tests.
 
 ## References
 
