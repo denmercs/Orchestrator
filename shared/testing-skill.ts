@@ -31,7 +31,7 @@ export function testingLine(step: string, path: string | undefined): string {
 
 export const TESTING_SKILL = `---
 name: testing-guidelines
-description: How to write and review tests - behavior over implementation, no false positives, accessible Testing Library queries, userEvent, correct async waits, typed ES-module mocks, clean setup and teardown. Use when writing tests in Implement or judging them in Review.
+description: How to write and review tests - behavior over implementation, no false positives, accessible Testing Library queries (web and React Native), userEvent, correct async waits, typed ES-module mocks, clean setup and teardown. Use when writing tests in Implement or judging them in Review.
 ---
 
 # Testing guidelines
@@ -59,7 +59,7 @@ Aim for tests that are **user-centric** (behavior, not implementation), **mainta
    expect(screen.getByRole('dialog')).toBeInTheDocument();
    \`\`\`
 
-3. **No \`data-testid\`.** Query the way a user finds things (\`getByRole('button', { name: /submit/i })\`). If nothing accessible exists, add proper ARIA (a label, a role) rather than a test id.
+3. **No \`data-testid\`** (React Native: no \`testID\`). Query the way a user finds things (\`getByRole('button', { name: /submit/i })\`). If nothing accessible exists, add proper ARIA (a label, a role) rather than a test id.
 
 4. **No false positives: a test must fail when the feature breaks.** Prove it: revert the production change and watch the test fail. Avoid assertions that can't fail or don't test the behavior:
    - \`expect(mockFn).toBeDefined()\`, or only checking that an element exists when the story is about what it does.
@@ -93,7 +93,7 @@ Aim for tests that are **user-centric** (behavior, not implementation), **mainta
 
 ## JavaScript and TypeScript
 
-Writing or judging tests with Jest, Vitest, Testing Library or WordPress packages? Also read \`javascript.md\` next to this file: queries, async waits, matchers, mocks, timers and store setup. Other stacks skip it.
+Writing or judging tests with Jest, Vitest, Testing Library, React Native or WordPress packages? Also read \`javascript.md\` next to this file: queries, async waits, matchers, mocks, timers and store setup. Other stacks skip it.
 `;
 
 // The stack-specific half of the testing guidelines, written next to TESTING_SKILL_PATH as TESTING_JS_PATH.
@@ -137,6 +137,14 @@ Read with SKILL.md in this folder. Its core rules and checklist still apply.
 - **Hooks from \`@wordpress/data\`:** \`jest.mock('@wordpress/data', () => ({ useSelect: jest.fn(), useDispatch: jest.fn() }))\`, then type the mock with \`jest.MockedFunction\`.
 - **REST calls:** \`jest.mock('@wordpress/api-fetch')\`, resolve it with a realistic response shape (e.g. \`title: { rendered }\`), assert the rendered result **and** the request (\`expect(apiFetch).toHaveBeenCalledWith({ path: '/wp/v2/posts' })\`).
 
+## React Native
+
+- **Use \`@testing-library/react-native\`** with \`screen\` and \`userEvent\`: \`render(<Cart />)\`, then \`const user = userEvent.setup()\`, \`await user.press(screen.getByRole('button', { name: /pay/i }))\` and \`await user.type(screen.getByLabelText(/email/i), 'a@b.co')\`. Not \`fireEvent\`, not \`react-test-renderer\`.
+- **Query like a user:** \`getByRole\` with \`name\`, \`getByLabelText\` (matches \`accessibilityLabel\`), then \`getByText\`. Assert presence with \`toBeOnTheScreen()\` (not \`toBeInTheDocument()\`) and absence with \`queryBy*\`.
+- **No \`testID\`** unless nothing accessible exists. First add \`accessibilityRole\` or \`accessibilityLabel\` to the component, then query that.
+- **Mock native modules at the boundary:** mock the library package (\`jest.mock('react-native-device-info')\`) or the app's own wrapper around \`NativeModules\`, and prefer the mock the library ships (via an ES import in the factory or the repo's jest setup file). Never mock React Native internals or the component under test.
+- **\`act\` and fake timers with animations:** \`jest.useFakeTimers()\` in \`beforeEach\`, \`userEvent.setup({ advanceTimers: jest.advanceTimersByTime })\`, and advance timers inside \`act(() => { jest.advanceTimersByTime(300) })\` to finish an \`Animated\` transition before asserting. \`jest.useRealTimers()\` in \`afterEach\`. Reanimated or Expo: use the library's own jest mock, nothing custom.
+
 ## Property-based tests
 
 - **Use \`fast-check\` for pure logic with a wide input space:** parsers, formatters, reducers, money and date math. Example tests only check the inputs someone thought of; a property checks the rule over many generated inputs.
@@ -147,6 +155,7 @@ Read with SKILL.md in this folder. Its core rules and checklist still apply.
 ## References
 
 - Testing Library: https://testing-library.com/docs/react-testing-library/intro/
+- React Native Testing Library: https://callstack.github.io/react-native-testing-library/
 - Jest: https://jestjs.io/docs/getting-started
 - Common mistakes with React Testing Library: https://kentcdodds.com/blog/common-mistakes-with-react-testing-library
 - Testing implementation details: https://kentcdodds.com/blog/testing-implementation-details
