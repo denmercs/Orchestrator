@@ -22,18 +22,40 @@ export function briefTestFailures(output: string): string[] | null {
 // `not ok N - <name>` lines and the `✖ failing tests:` block that `pickLines` keeps. A failing run
 // exits non-zero, which Claude reports as a failed tool call with the output on `error.content`.
 export function testRuns(items: readonly ToolItem[]): string[][] {
-  const runs: string[][] = [];
+  return testRunsWithEdits(items).map((run) => run.failures);
+}
+
+// One brief test run with the kinds of file edited since the previous run (or the turn's start): `code` is a
+// product-code file, `test` a test file or anything under `.harness/`.
+// `testFile` is the narrower flag for a test file alone (not `.harness/`), which marks a fail-first run.
+export type TestRun = { failures: string[]; code: boolean; test: boolean; testFile?: boolean };
+
+// `testRuns` with edit flags: edit and write steps are read in item order, so each run carries what changed
+// since the one before it.
+export function testRunsWithEdits(items: readonly ToolItem[]): TestRun[] {
+  const runs: TestRun[] = [];
+  let since = { code: false, test: false, testFile: false };
   for (const item of items) {
-    const detail = item.detail;
-    if (item.type !== "tool_call" || (item.status !== "completed" && item.status !== "failed") || detail?.type !== "shell") continue;
-    const command = detail.command;
-    const error = item.error as { content?: unknown } | null | undefined;
-    const output = typeof detail.output === "string" ? detail.output : error?.content;
-    if (typeof command !== "string" || typeof output !== "string" || !command.includes(".harness/bin/brief")) continue;
-    const names = briefTestFailures(output);
-    if (names) runs.push(names);
+    const failures = briefRunFailures(item);
+    if (failures) {
+      runs.push({ failures, ...since });
+      since = { code: false, test: false, testFile: false };
+    } else {
+      const touched = editedFiles([item]);
+      since = { code: since.code || touched.code, test: since.test || touched.test || touched.harness, testFile: since.testFile || touched.test };
+    }
   }
   return runs;
+}
+
+function briefRunFailures(item: ToolItem): string[] | null {
+  const detail = item.detail;
+  if (item.type !== "tool_call" || (item.status !== "completed" && item.status !== "failed") || detail?.type !== "shell") return null;
+  const command = detail.command;
+  const error = item.error as { content?: unknown } | null | undefined;
+  const output = typeof detail.output === "string" ? detail.output : error?.content;
+  if (typeof command !== "string" || typeof output !== "string" || !command.includes(".harness/bin/brief")) return null;
+  return briefTestFailures(output);
 }
 
 // What the turns of a failing-test streak edited: "code" once any turn edited a file that is neither a test nor under
@@ -72,43 +94,59 @@ const FAMILY: Record<StuckSignal, StuckSignal[]> = {
 const acked = (ack: StuckSignal | null | undefined, signal: StuckSignal) => ack != null && FAMILY[ack].includes(signal);
 
 // The shared-failure streak: each run's failing names fold into the carried streak. A pass resets it;
-// a run sharing no name with the streak restarts it. `restarted` is true when either happened during the fold,
-// so the streak left standing began inside these runs rather than carrying on from before.
+// a run sharing no name with the streak, or one after a code edit, restarts it at that run. `restarted` is true
+// when either happened during the fold, so the streak left standing began inside these runs rather than carrying
+// on from before. `fail_edits` is what was edited between the streak's runs (after its first), so a code edit
+// shows only when carried in.
 function foldRuns(
-  streak: { fail_tests: string[]; fail_runs: number },
-  runs: readonly string[][],
-): { fail_tests: string[]; fail_runs: number; restarted: boolean } {
+  streak: { fail_tests: string[]; fail_runs: number; fail_edits?: FailEdits },
+  runs: readonly TestRun[],
+): { fail_tests: string[]; fail_runs: number; fail_edits: FailEdits; restarted: boolean } {
   let { fail_tests, fail_runs } = streak;
+  let fail_edits: FailEdits = fail_runs === 0 ? "none" : streak.fail_edits ?? "none";
   let restarted = false;
-  for (const names of runs) {
+  for (const run of runs) {
+    const names = run.failures;
     if (names.length === 0) {
       fail_tests = [];
       fail_runs = 0;
+      fail_edits = "none";
       restarted = true;
       continue;
     }
-    const shared = fail_runs === 0 ? names : fail_tests.filter((name) => names.includes(name));
-    if (shared.length === 0) {
+    // A streak at 0 with names is pending (a fail-first run held them): shared names count from there.
+    const pending = fail_runs === 0 && fail_tests.length > 0;
+    const shared = (fail_runs === 0 && !pending) || run.code ? [] : fail_tests.filter((name) => names.includes(name));
+    if (shared.length === 0 && run.testFile && !run.code) {
+      // Fail-first: a test file changed, no code did, and the names are new. Hold them without counting.
+      fail_tests = names;
+      fail_runs = 0;
+      fail_edits = "none";
+      restarted = true;
+    } else if (shared.length === 0) {
       fail_tests = names;
       fail_runs = 1;
+      fail_edits = "none";
       restarted = true;
     } else {
       fail_tests = shared;
       fail_runs += 1;
+      if (run.test && RANK[fail_edits] < RANK.tests) fail_edits = "tests";
     }
   }
-  return { fail_tests, fail_runs, restarted };
+  return { fail_tests, fail_runs, fail_edits, restarted };
 }
 
 function failEvidence(fail_tests: string[], fail_runs: number, fail_edits: FailEdits = "code"): string | null {
   if (fail_runs < FAIL_RUNS || fail_tests.length === 0) return null;
   const more = fail_tests.length > 1 ? ` (+${fail_tests.length - 1} more)` : "";
-  const checks = fail_edits === "tests" ? ", and every turn edited only tests or .harness files, not the code under test" : "";
-  return `${fail_tests[0]} failed ${FAIL_RUNS} test runs in a row${more}${checks}`;
+  const head = `${fail_tests[0]} failed ${fail_runs} test runs in a row`;
+  if (fail_edits === "tests") return `${head}${more}, and only tests or .harness files changed between them, not the code under test`;
+  return `${head} with no code change between them${more}`;
 }
 
-const inHarness = (path: string) => path.split(/[\\/]/).includes(".harness");
-const isTestFile = (path: string) => /\.(test|spec)\.[^\\/]+$/.test(path) || /(^|[\\/])(test|__tests__)[\\/]/.test(path);
+export const inHarness = (path: string) => path.split(/[\\/]/).includes(".harness");
+export const isTestFile = (path: string) => /\.(test|spec)\.[^\\/]+$/.test(path) || /(^|[\\/])(test|__tests__)[\\/]/.test(path);
 
 // Which kinds of file a turn's edits and writes touched: product code (neither a test nor under
 // `.harness/`), a test file, or a file under `.harness/`.
@@ -123,6 +161,31 @@ function editedFiles(items: readonly ToolItem[]): { code: boolean; test: boolean
     }
   }
   return touched;
+}
+
+// The disk version of `testRunsWithEdits` (`.harness/` edits are not in `files`, so mid-turn `test` never reflects them): each log run (failing names, log mtime) gets the kinds of file edited in
+// the interval after the previous run's mtime (`sinceMs` for the first) up to its own. `files` are the changed
+// paths outside `.harness/` with their latest mtime; a test file sets `test` and `testFile`, any other `code`.
+export function runEdits(
+  runs: readonly { failures: string[]; mtimeMs: number }[],
+  files: readonly { path: string; mtimeMs: number }[],
+  sinceMs: number,
+): TestRun[] {
+  let from = sinceMs;
+  return runs.map((run) => {
+    const lo = from;
+    from = run.mtimeMs;
+    const inRun = files.filter((file) => file.mtimeMs > lo && file.mtimeMs <= run.mtimeMs);
+    const testFile = inRun.some((file) => isTestFile(file.path));
+    return { failures: run.failures, code: inRun.some((file) => !isTestFile(file.path)), test: testFile, testFile };
+  });
+}
+
+// Whether a product-code file changed after `ms` (the last run's time). `runEdits` only sees a file's latest
+// mtime, so an edit made after the last run is not in any run's interval; it restarts the streak, which
+// `midTurnCheck` takes as `codeSinceLastRun`.
+export function codeEditedAfter(files: readonly { path: string; mtimeMs: number }[], ms: number): boolean {
+  return files.some((file) => file.mtimeMs > ms && !isTestFile(file.path));
 }
 
 const RANK: Record<FailEdits, number> = { none: 0, tests: 1, code: 2 };
@@ -147,13 +210,7 @@ export function stuckCheck(
     idle_turns = exploration(toolSteps(items), { step }).edited ? 0 : idle_turns + 1;
   }
   const edited = editedFiles(items);
-  const streakBefore = fail_runs;
-  const folded = foldRuns({ fail_tests, fail_runs }, testRuns(items));
-  ({ fail_tests, fail_runs } = folded);
-  // A streak that began or restarted this turn starts from this turn's edits; a longer one keeps the larger of the two.
-  const turnEdits: FailEdits = edited.code ? "code" : edited.test || edited.harness ? "tests" : "none";
-  const fresh = streakBefore === 0 || folded.restarted;
-  fail_edits = fail_runs === 0 ? "none" : fresh || RANK[turnEdits] > RANK[fail_edits] ? turnEdits : fail_edits;
+  ({ fail_tests, fail_runs, fail_edits } = foldRuns({ fail_tests, fail_runs, fail_edits }, testRunsWithEdits(items)));
   if (edited.code || edited.test) ceremony_turns = 0;
   else if (edited.harness) ceremony_turns += 1;
   let evidence = acked(ack, "fail-tests") ? null : failEvidence(fail_tests, fail_runs, fail_edits);
@@ -202,8 +259,9 @@ export type MidTurn = { fingerprint: string | null; changed: string | null };
 // (`toolRunningSinceMs`, null = unknown) isn't idle, and the last finished run (`lastRunMs`, pass or
 // fail) restarts the idle clock. A call past the cap is stuck inside it, where a steer can't land, so
 // it skips the nudge (`interrupt`).
-export function midTurnCheck({ runs, fingerprint, now, mid, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack }: {
-  runs: readonly string[][];
+export function midTurnCheck({ runs, codeSinceLastRun, fingerprint, now, mid, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack }: {
+  runs: readonly (string[] | TestRun)[];
+  codeSinceLastRun?: boolean;
   fingerprint: string | null;
   now: number;
   mid: MidTurn;
@@ -214,8 +272,11 @@ export function midTurnCheck({ runs, fingerprint, now, mid, step, subagents, tes
   toolRunningSinceMs: number | null;
   ack?: StuckSignal | null;
 }): { mid: MidTurn; evidence: string | null; signal: StuckSignal | null; progressed: boolean; interrupt: boolean } {
-  const streak = foldRuns({ fail_tests: [], fail_runs: 0 }, runs);
-  let progressed = runs.length > 0 && runs[runs.length - 1].length === 0;
+  const folded = runs.map((run): TestRun => (Array.isArray(run) ? { failures: run, code: false, test: false } : run));
+  const folded0 = foldRuns({ fail_tests: [], fail_runs: 0 }, folded);
+  // A code edit after the last run restarts the streak, as it would at the next red.
+  const streak = codeSinceLastRun ? { fail_tests: [], fail_runs: 0, fail_edits: "none" as FailEdits } : folded0;
+  let progressed = folded.length > 0 && folded[folded.length - 1].failures.length === 0;
   let next = mid;
   if (fingerprint !== null && fingerprint !== mid.fingerprint) {
     next = { fingerprint, changed: new Date(now).toISOString() };
@@ -226,7 +287,7 @@ export function midTurnCheck({ runs, fingerprint, now, mid, step, subagents, tes
     return { mid: next, evidence: `one command running over ${RUN_CAP_MS / 60_000} minutes`, signal: "long-run", progressed: false, interrupt: true };
   }
   const running = testRunning || toolRunningSinceMs !== null;
-  let evidence = acked(ack, "mid-fail") ? null : failEvidence(streak.fail_tests, streak.fail_runs);
+  let evidence = acked(ack, "mid-fail") ? null : failEvidence(streak.fail_tests, streak.fail_runs, streak.fail_edits);
   let signal: StuckSignal | null = evidence === null ? null : "mid-fail";
   const activeMs = Math.max(Date.parse(next.changed ?? ""), lastRunMs ?? -Infinity);
   if (evidence === null && !acked(ack, "mid-idle") && fingerprint !== null && idleWatch && next.changed !== null

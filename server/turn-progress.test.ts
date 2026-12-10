@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BRIEF_RUN_CAP_MS, activeBriefRuns, briefRuns, worktreeFingerprint } from "./turn-progress";
+import { BRIEF_RUN_CAP_MS, activeBriefRuns, briefRuns, changedFiles, worktreeFingerprint } from "./turn-progress";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, stdio: "pipe" });
@@ -121,4 +121,41 @@ test("activeBriefRuns keeps the step's markers with a live pid under the cap, an
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("changedFiles lists changed files outside .harness/ with their mtime", () => {
+  // Arrange: a modified tracked file, a nested untracked file, a deleted file, and a .harness/ file
+  const dir = repo();
+  try {
+    writeFileSync(join(dir, "gone.txt"), "x\n");
+    git(dir, "add", "gone.txt");
+    git(dir, "commit", "-q", "-m", "two");
+    writeFileSync(join(dir, "a.txt"), "changed\n");
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src", "new.ts"), "x");
+    rmSync(join(dir, "gone.txt"));
+    mkdirSync(join(dir, ".harness"));
+    writeFileSync(join(dir, ".harness", "state.md"), "x");
+    utimesSync(join(dir, "a.txt"), new Date(5_000_000), new Date(5_000_000));
+
+    // Act
+    const files = changedFiles(dir);
+
+    // Assert: relative paths with real mtimes; the deleted and .harness/ files are not listed
+    assert.deepEqual(files.map((file) => file.path).sort(), ["a.txt", "src/new.ts"]);
+    assert.equal(files.find((file) => file.path === "a.txt")?.mtimeMs, 5_000_000);
+    assert.equal(files.find((file) => file.path === "src/new.ts")?.mtimeMs, statSync(join(dir, "src", "new.ts")).mtimeMs);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("changedFiles is empty for a clean worktree and when git fails", () => {
+  const dir = repo();
+  try {
+    assert.deepEqual(changedFiles(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.deepEqual(changedFiles(join(tmpdir(), "turn-progress-missing-dir")), []);
 });

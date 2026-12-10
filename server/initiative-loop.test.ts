@@ -1318,7 +1318,7 @@ test("three brief runs failing the same test in one turn send one stuck nudge na
   await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, edit, failingRun, failingRun, failingRun]));
   await initiative.tick();
 
-  assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("You look stuck: parses a turn failed 3 test runs in a row.") }]);
+  assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("You look stuck: parses a turn failed 3 test runs in a row with no code change between them.") }]);
   const meta = storyMeta(story);
   assert.equal(meta.stuck_nudged, "1");
   assert.equal(meta.fail_runs, "3");

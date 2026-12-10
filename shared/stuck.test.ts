@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MID_TURN_IDLE_MS, RUN_CAP_MS, briefTestFailures, midTurnCheck, stuckCheck, testRuns, toolRunningSince, type StuckCounters } from "./stuck";
+import { MID_TURN_IDLE_MS, RUN_CAP_MS, briefTestFailures, codeEditedAfter, midTurnCheck, runEdits, stuckCheck, testRuns, testRunsWithEdits, toolRunningSince, type StuckCounters, type TestRun } from "./stuck";
 import type { ToolItem } from "./exploration";
 
 const shell = (command: string, output: string): ToolItem => ({ type: "tool_call", status: "completed", detail: { type: "shell", command, output } });
@@ -48,6 +48,27 @@ test("testRuns skips non-brief commands and brief runs with no test summary", ()
 const edit = (filePath: string): ToolItem => ({ type: "tool_call", status: "completed", detail: { type: "edit", filePath, newString: "x" } });
 const read: ToolItem = { type: "tool_call", status: "completed", detail: { type: "read", filePath: "a.ts", content: "abc" } };
 const fail = (...names: string[]) => brief([...names.map((n, i) => `not ok ${i + 1} - ${n}`), "# tests 5", "# fail 1"].join("\n"));
+
+test("testRunsWithEdits flags each run with the code and test-side edits since the previous run", () => {
+  // Arrange: three runs with edits between them.
+  const pass = brief("# tests 5\n# pass 5\n# fail 0");
+  const items = [
+    edit("src/a.test.ts"), // before run 1: test edit
+    fail("one"),
+    edit("src/a.ts"), // between runs 1 and 2: code edit
+    edit(".harness/state.md"), // .harness counts as test-side
+    fail("one"),
+    read,
+    pass, // nothing edited since run 2
+  ];
+  // Act + Assert: each run carries only the edits since the one before it.
+  assert.deepEqual(testRunsWithEdits(items), [
+    { failures: ["one"], code: false, test: true, testFile: true },
+    { failures: ["one"], code: true, test: true, testFile: false },
+    { failures: [], code: false, test: false, testFile: false },
+  ]);
+  assert.deepEqual(testRuns(items), [["one"], ["one"], []]);
+});
 const pass = brief("# tests 5\n# pass 5\n# fail 0");
 const zero: StuckCounters = { idle_turns: 0, fail_tests: [], fail_runs: 0, ceremony_turns: 0, fail_edits: "none" };
 const opts = { step: "implement", subagents: false, stuckTurns: 3 };
@@ -80,7 +101,7 @@ test("stuckCheck intersects failing names across runs and reaches evidence at 3"
   const r = stuckCheck(zero, [fail("a", "b"), fail("a"), fail("a", "c")], { ...opts, step: "plan" });
   assert.deepEqual(r.counters.fail_tests, ["a"]);
   assert.equal(r.counters.fail_runs, 3);
-  assert.equal(r.evidence, "a failed 3 test runs in a row");
+  assert.equal(r.evidence, "a failed 3 test runs in a row with no code change between them");
 });
 
 test("stuckCheck carries the streak across turns and names +N more", () => {
@@ -88,7 +109,7 @@ test("stuckCheck carries the streak across turns and names +N more", () => {
   assert.equal(first.counters.fail_runs, 2);
   assert.equal(first.evidence, null);
   const second = stuckCheck(first.counters, [fail("b", "a")], { ...opts, step: "plan" });
-  assert.equal(second.evidence, "a failed 3 test runs in a row (+1 more)");
+  assert.equal(second.evidence, "a failed 3 test runs in a row with no code change between them (+1 more)");
 });
 
 test("stuckCheck restarts the streak on disjoint failures and resets on a pass", () => {
@@ -101,7 +122,7 @@ test("stuckCheck restarts the streak on disjoint failures and resets on a pass",
 
 test("stuckCheck names the failing test when both signals hold", () => {
   const r = stuckCheck({ ...zero, idle_turns: 2, fail_tests: ["a"], fail_runs: 2 }, [fail("a")], opts);
-  assert.equal(r.evidence, "a failed 3 test runs in a row");
+  assert.equal(r.evidence, "a failed 3 test runs in a row with no code change between them");
 });
 
 test("stuckCheck names ceremony turns before idle turns when a .harness-only turn trips both on Implement", () => {
@@ -136,39 +157,80 @@ test("stuckCheck ceremony fires on review, implement and a seat off the loop's s
   for (const step of ["plan", "diagnose"]) assert.equal(stuckCheck(carried, [state], { ...opts, step }).evidence, null, step);
 });
 
-test("stuckCheck names a failing streak whose every turn edited only tests or .harness files", () => {
-  let r = stuckCheck(zero, [edit("src/a.test.ts"), fail("a")], opts);
+test("stuckCheck names a failing streak whose runs saw only tests or .harness files change", () => {
+  let r = stuckCheck(zero, [fail("a")], opts);
   r = stuckCheck(r.counters, [edit("/w/.harness/state.md"), fail("a")], opts);
   assert.equal(r.counters.fail_edits, "tests");
   r = stuckCheck(r.counters, [edit("test/helper.ts"), fail("a")], opts);
-  assert.equal(r.evidence, "a failed 3 test runs in a row, and every turn edited only tests or .harness files, not the code under test");
+  assert.equal(r.evidence, "a failed 3 test runs in a row, and only tests or .harness files changed between them, not the code under test");
 });
 
-test("stuckCheck keeps a failing streak plain when any turn edited the code under test", () => {
-  let r = stuckCheck(zero, [edit("src/a.test.ts"), fail("a")], opts);
-  r = stuckCheck(r.counters, [edit("src/a.ts"), fail("a")], opts);
-  r = stuckCheck(r.counters, [edit("src/a.test.ts"), fail("a")], opts);
-  assert.equal(r.counters.fail_edits, "code");
-  assert.equal(r.evidence, "a failed 3 test runs in a row");
+test("stuckCheck restarts the failing streak on a code edit, so red, code edit, red, red is not stuck", () => {
+  const r = stuckCheck(zero, [fail("a"), edit("src/a.ts"), fail("a"), fail("a")], opts);
+  assert.equal(r.counters.fail_runs, 2);
+  assert.equal(r.counters.fail_edits, "none");
+  assert.equal(r.evidence, null);
+  // Across turns: a code edit before the first run of a turn restarts the carried streak too.
+  let t = stuckCheck(zero, [fail("a"), fail("a")], opts);
+  t = stuckCheck(t.counters, [edit("src/a.ts"), fail("a")], opts);
+  assert.equal(t.counters.fail_runs, 1);
+  assert.equal(t.evidence, null);
+});
+
+test("stuckCheck still names a streak of red runs with only test or .harness edits between them", () => {
+  // Within one turn: red, test edit, red, harness edit, red.
+  const r = stuckCheck(zero, [fail("a"), edit("src/a.test.ts"), fail("a"), edit(".harness/state.md"), fail("a")], opts);
+  assert.equal(r.counters.fail_runs, 3);
+  assert.equal(r.counters.fail_edits, "tests");
+  assert.equal(r.evidence, "a failed 3 test runs in a row, and only tests or .harness files changed between them, not the code under test");
+  // Across turns: the carried streak keeps the test-edit record, and a test edit before the next run adds to it.
+  let t = stuckCheck(zero, [fail("a"), edit("src/a.test.ts"), fail("a")], opts);
+  assert.equal(t.evidence, null);
+  t = stuckCheck(t.counters, [edit("src/a.test.ts"), fail("a")], opts);
+  assert.equal(t.counters.fail_runs, 3);
+  assert.equal(t.counters.fail_edits, "tests");
+  assert.equal(t.evidence, "a failed 3 test runs in a row, and only tests or .harness files changed between them, not the code under test");
+});
+
+test("stuckCheck does not count a fail-first run: test edit, red (new test), red, red is not stuck, one more red is", () => {
+  // The first red follows a test file edit and shares no name with any streak: it holds the names but counts for nothing.
+  const r = stuckCheck(zero, [edit("src/a.test.ts"), fail("a"), fail("a"), fail("a")], opts);
+  assert.equal(r.counters.fail_runs, 2);
+  assert.equal(r.evidence, null);
+  // Across turns the pending names carry, and the next red still counts from there.
+  const t = stuckCheck(r.counters, [fail("a")], opts);
+  assert.equal(t.counters.fail_runs, 3);
+  assert.equal(t.evidence, "a failed 3 test runs in a row with no code change between them");
+  // A .harness edit alone is not a test file: that first red counts, so three reds are stuck.
+  assert.equal(stuckCheck(zero, [edit(".harness/state.md"), fail("a"), fail("a"), fail("a")], opts).counters.fail_runs, 3);
+  // A code edit alongside the test edit makes it an ordinary first run.
+  assert.equal(stuckCheck(zero, [edit("src/a.test.ts"), edit("src/a.ts"), fail("a"), fail("a")], opts).counters.fail_runs, 2);
+});
+
+test("stuckCheck names red three times with no edits between the runs", () => {
+  const r = stuckCheck(zero, [fail("a"), read, fail("a"), fail("a")], opts);
+  assert.equal(r.counters.fail_runs, 3);
+  assert.equal(r.counters.fail_edits, "none");
+  assert.equal(r.evidence, "a failed 3 test runs in a row with no code change between them");
 });
 
 test("stuckCheck keeps a streak with no edits plain, restarts the edit record with the streak, and clears it on a pass", () => {
   const plain = stuckCheck(zero, [fail("a"), fail("a"), fail("a")], opts);
-  assert.equal(plain.evidence, "a failed 3 test runs in a row");
+  assert.equal(plain.evidence, "a failed 3 test runs in a row with no code change between them");
   const coded = { ...zero, fail_tests: ["a"], fail_runs: 2, fail_edits: "code" as const };
-  assert.equal(stuckCheck(coded, [edit("src/a.test.ts"), fail("z")], opts).counters.fail_edits, "tests");
+  assert.equal(stuckCheck(coded, [edit("src/a.test.ts"), fail("z")], opts).counters.fail_edits, "none");
   assert.equal(stuckCheck(coded, [pass], opts).counters.fail_edits, "none");
 });
 
 test("stuckCheck restarts the edit record when the streak restarts inside one turn, even past its old length", () => {
   const coded = { ...zero, fail_tests: ["a"], fail_runs: 2, fail_edits: "code" as const };
-  // A new failing name run three times after a test-only edit is a longer streak than the carried one, but not the same one.
-  const renamed = stuckCheck(coded, [edit("src/a.test.ts"), fail("z"), fail("z"), fail("z")], opts);
+  // A new failing name run three times is a longer streak than the carried one, but not the same one: the carried code edit is dropped.
+  const renamed = stuckCheck(coded, [fail("z"), edit("src/a.test.ts"), fail("z"), edit("src/a.test.ts"), fail("z")], opts);
   assert.equal(renamed.counters.fail_runs, 3);
   assert.equal(renamed.counters.fail_edits, "tests");
-  assert.equal(renamed.evidence, "z failed 3 test runs in a row, and every turn edited only tests or .harness files, not the code under test");
+  assert.equal(renamed.evidence, "z failed 3 test runs in a row, and only tests or .harness files changed between them, not the code under test");
   // A pass in the middle ends the old streak the same way.
-  const passed = stuckCheck(coded, [edit("src/a.test.ts"), fail("a"), pass, fail("a"), fail("a"), fail("a")], opts);
+  const passed = stuckCheck(coded, [fail("a"), pass, fail("a"), edit("src/a.test.ts"), fail("a"), fail("a")], opts);
   assert.equal(passed.counters.fail_runs, 3);
   assert.equal(passed.counters.fail_edits, "tests");
   // A streak that carries on keeps the code edit from an earlier turn.
@@ -181,10 +243,10 @@ const midOpts = { now: NOW, mid: { fingerprint: "f1", changed: iso(NOW - 60_000)
 
 test("midTurnCheck names a test failing in 3 runs, with +N more, and a passing last run is progress", () => {
   const r = midTurnCheck({ ...midOpts, runs: [["a", "b"], ["a"], ["b", "a"]], fingerprint: "f1" });
-  assert.equal(r.evidence, "a failed 3 test runs in a row");
+  assert.equal(r.evidence, "a failed 3 test runs in a row with no code change between them");
   assert.equal(r.progressed, false);
   const more = midTurnCheck({ ...midOpts, runs: [["a", "b"], ["a", "b"], ["b", "a"]], fingerprint: "f1" });
-  assert.equal(more.evidence, "a failed 3 test runs in a row (+1 more)");
+  assert.equal(more.evidence, "a failed 3 test runs in a row with no code change between them (+1 more)");
   const two = midTurnCheck({ ...midOpts, runs: [["a"], ["a"]], fingerprint: "f1" });
   assert.equal(two.evidence, null);
   const passed = midTurnCheck({ ...midOpts, runs: [["a"], ["a"], ["a"], []], fingerprint: "f1" });
@@ -219,13 +281,13 @@ test("midTurnCheck flags no edits after 20 minutes on Implement only, not for su
 test("midTurnCheck names the failing test before idleness", () => {
   const old = { fingerprint: "f1", changed: iso(NOW - 2 * MID_TURN_IDLE_MS) };
   const r = midTurnCheck({ ...midOpts, runs: [["a"], ["a"], ["a"]], fingerprint: "f1", mid: old });
-  assert.equal(r.evidence, "a failed 3 test runs in a row");
+  assert.equal(r.evidence, "a failed 3 test runs in a row with no code change between them");
 });
 
 test("midTurnCheck keeps a failing streak as evidence when the worktree also changed", () => {
   const old = { fingerprint: "f1", changed: iso(NOW - 60_000) };
   const r = midTurnCheck({ ...midOpts, runs: [["a"], ["a"], ["a"]], fingerprint: "f2", mid: old });
-  assert.equal(r.evidence, "a failed 3 test runs in a row");
+  assert.equal(r.evidence, "a failed 3 test runs in a row with no code change between them");
   assert.equal(r.progressed, false);
   assert.deepEqual(r.mid, { fingerprint: "f2", changed: iso(NOW) });
 });
@@ -271,7 +333,7 @@ test("midTurnCheck isn't idle while any tool call runs under the cap, and null l
   assert.deepEqual([unknown.evidence, unknown.interrupt], ["no file edits in 20 minutes", false]);
   // A running call doesn't hide a test that keeps failing.
   const failing = midTurnCheck({ ...midOpts, runs: [["a"], ["a"], ["a"]], fingerprint: "f1", mid: old, toolRunningSinceMs: NOW - 60_000 });
-  assert.deepEqual([failing.evidence, failing.interrupt], ["a failed 3 test runs in a row", false]);
+  assert.deepEqual([failing.evidence, failing.interrupt], ["a failed 3 test runs in a row with no code change between them", false]);
 });
 
 test("midTurnCheck interrupts a call running past the cap, skipping the nudge, on Implement only", () => {
@@ -331,4 +393,126 @@ test("midTurnCheck returns the signal that fired and ack skips its family", () =
   assert.equal(midTurnCheck({ ...over, ack: "idle" }).signal, "long-run");
   const capAcked = midTurnCheck({ ...over, ack: "long-run" });
   assert.deepEqual([capAcked.signal, capAcked.evidence, capAcked.interrupt], [null, null, false]);
+});
+
+test("stuckCheck evidence names the real run count, not the threshold", () => {
+  // Arrange + Act: a streak already at 3 fails a fourth time.
+  const four = stuckCheck({ ...zero, fail_tests: ["a"], fail_runs: 3 }, [fail("a")], opts);
+  assert.equal(four.counters.fail_runs, 4);
+  assert.equal(four.evidence, "a failed 4 test runs in a row with no code change between them");
+  // The tests-only wording keeps the real count too.
+  const tests = stuckCheck({ ...zero, fail_tests: ["a"], fail_runs: 3, fail_edits: "tests" }, [fail("a")], opts);
+  assert.equal(tests.evidence, "a failed 4 test runs in a row, and only tests or .harness files changed between them, not the code under test");
+});
+
+test("midTurnCheck replays H6 through the disk path: fail-first, code, revert check and retries are not stuck", () => {
+  // Arrange: logs as the brief wrapper writes them (red = failing names), and the changed files as
+  // `changedFiles` returns them: one latest mtime per path, so the code file's earlier edits are gone.
+  const logs = [
+    { failures: ["a"], mtimeMs: 100 }, { failures: [], mtimeMs: 200 }, { failures: ["a"], mtimeMs: 300 },
+    { failures: [], mtimeMs: 400 }, { failures: ["a"], mtimeMs: 500 }, { failures: ["a"], mtimeMs: 600 }, { failures: [], mtimeMs: 700 },
+  ];
+  const files = [{ path: "src/a.test.ts", mtimeMs: 50 }, { path: "src/a.ts", mtimeMs: 650 }];
+  const check = (n: number) => {
+    const runs = logs.slice(0, n);
+    const lastRunMs = runs[runs.length - 1].mtimeMs;
+    return midTurnCheck({ ...midOpts, runs: runEdits(runs, files, 0), codeSinceLastRun: codeEditedAfter(files, lastRunMs), lastRunMs, fingerprint: "f1" });
+  };
+  // Act + Assert: the last green is progress, and the red before it is not stuck.
+  const green = check(7);
+  assert.equal(green.evidence, null);
+  assert.equal(green.progressed, true);
+  const red = check(6);
+  assert.equal(red.evidence, null);
+  assert.equal(red.progressed, false);
+});
+
+test("midTurnCheck replays the H6 block shape: fail-first red, then two retries after code edits in one file", () => {
+  // Arrange: a test edit at 50, then reds at 100/200/300 with src/a.ts edited before the retries (150, 250) and
+  // once more at 350. `changedFiles` keeps only 350, so no run interval holds a code edit; only the pending
+  // edit after the last run tells the loop the agent is iterating.
+  const logs = [{ failures: ["a"], mtimeMs: 100 }, { failures: ["a"], mtimeMs: 200 }, { failures: ["a"], mtimeMs: 300 }];
+  const files = [{ path: "src/a.test.ts", mtimeMs: 50 }, { path: "src/a.ts", mtimeMs: 350 }];
+  // Act
+  const r = midTurnCheck({ ...midOpts, runs: runEdits(logs, files, 0), codeSinceLastRun: codeEditedAfter(files, 300), lastRunMs: 300, fingerprint: "f1" });
+  // Assert: three reds in a row, but not stuck: the first is a fail-first run and the pending code edit restarts the streak.
+  assert.equal(r.evidence, null);
+  // Without the code file the fail-first red holds at 0, so two counted reds are still under the threshold.
+  const noEdit = midTurnCheck({ ...midOpts, runs: runEdits(logs, files.slice(0, 1), 0), lastRunMs: 300, fingerprint: "f1" });
+  assert.equal(noEdit.evidence, null);
+  // One more red with no edit after it reaches the threshold and blocks.
+  const four = [...logs, { failures: ["a"], mtimeMs: 400 }];
+  const blocked = midTurnCheck({ ...midOpts, runs: runEdits(four, files.slice(0, 1), 0), lastRunMs: 400, fingerprint: "f1" });
+  assert.equal(blocked.evidence, "a failed 3 test runs in a row with no code change between them");
+});
+
+test("midTurnCheck: edits to one file before each red don't block, even though only its latest mtime survives", () => {
+  // Arrange: src/a.ts edited at 100/300/500 before reds at 200/400/600, then once more at 700 before the tick.
+  // `changedFiles` keeps only 700, so no earlier run interval holds it.
+  const logs = [{ failures: ["a"], mtimeMs: 200 }, { failures: ["a"], mtimeMs: 400 }, { failures: ["a"], mtimeMs: 600 }];
+  const files = [{ path: "src/a.ts", mtimeMs: 700 }];
+  // Act
+  const r = midTurnCheck({ ...midOpts, runs: runEdits(logs, files, 0), codeSinceLastRun: codeEditedAfter(files, 600), lastRunMs: 600, fingerprint: "f1" });
+  // Assert: the pending code edit restarts the streak; with no edit after the last run it still blocks.
+  assert.equal(r.evidence, null);
+  const still = midTurnCheck({ ...midOpts, runs: runEdits(logs, [], 0), codeSinceLastRun: codeEditedAfter([], 600), lastRunMs: 600, fingerprint: "f1" });
+  assert.equal(still.evidence, "a failed 3 test runs in a row with no code change between them");
+});
+
+test("codeEditedAfter is true only for a non-test file changed after the given time", () => {
+  // Arrange
+  const files = [{ path: "src/a.test.ts", mtimeMs: 900 }, { path: "src/a.ts", mtimeMs: 500 }];
+  // Act + Assert
+  assert.equal(codeEditedAfter(files, 600), false);
+  assert.equal(codeEditedAfter(files, 400), true);
+  assert.equal(codeEditedAfter([], 0), false);
+});
+
+test("midTurnCheck gives the same evidence as stuckCheck for the same sequences, only the signal name differs", () => {
+  // Arrange: the same sequences as tool items (turn end) and as run flags (mid-turn).
+  const code: TestRun = { failures: ["a"], code: true, test: false };
+  const tests: TestRun = { failures: ["a"], code: false, test: true, testFile: true };
+  const bare: TestRun = { failures: ["a"], code: false, test: false };
+  const cases: { items: ToolItem[]; runs: (TestRun | string[])[]; evidence: string | null }[] = [
+    { items: [fail("a"), edit("src/a.ts"), fail("a"), fail("a")], runs: [bare, code, bare], evidence: null },
+    { items: [fail("a"), fail("a"), fail("a")], runs: [["a"], ["a"], ["a"]], evidence: "a failed 3 test runs in a row with no code change between them" },
+    {
+      items: [fail("a"), edit("src/a.test.ts"), fail("a"), edit("src/a.test.ts"), fail("a")],
+      runs: [bare, tests, tests],
+      evidence: "a failed 3 test runs in a row, and only tests or .harness files changed between them, not the code under test",
+    },
+    { items: [edit("src/a.test.ts"), fail("a"), fail("a"), fail("a")], runs: [tests, bare, bare], evidence: null },
+    { items: [edit("src/a.test.ts"), fail("a"), fail("a"), fail("a"), fail("a")], runs: [tests, bare, bare, bare], evidence: "a failed 3 test runs in a row with no code change between them" },
+  ];
+  // Act + Assert: both checks give the same evidence.
+  for (const { items, runs, evidence } of cases) {
+    const turnEnd = stuckCheck(zero, items, opts);
+    const mid = midTurnCheck({ ...midOpts, runs, fingerprint: "f1" });
+    assert.equal(turnEnd.evidence, evidence);
+    assert.equal(mid.evidence, evidence);
+    assert.equal(mid.signal, evidence === null ? null : "mid-fail");
+  }
+});
+
+test("runEdits gives each run the edits whose mtime falls after the previous run and up to this one", () => {
+  // Arrange: three runs and files edited around them.
+  const runs = [{ failures: ["a"], mtimeMs: 200 }, { failures: [], mtimeMs: 300 }, { failures: ["a"], mtimeMs: 400 }];
+  const files = [
+    { path: "src/a.test.ts", mtimeMs: 150 },
+    { path: "src/a.ts", mtimeMs: 250 },
+    { path: "src/b.ts", mtimeMs: 300 },
+    { path: "old.ts", mtimeMs: 100 },
+    { path: "late.ts", mtimeMs: 500 },
+  ];
+  // Act + Assert: each run gets the files in its own interval.
+  assert.deepEqual(runEdits(runs, files, 100), [
+    { failures: ["a"], code: false, test: true, testFile: true },
+    { failures: [], code: true, test: false, testFile: false },
+    { failures: ["a"], code: false, test: false, testFile: false },
+  ]);
+  // A file at the window start is before the window, one at a run's own mtime belongs to that run.
+  assert.deepEqual(runEdits([{ failures: ["a"], mtimeMs: 200 }], [{ path: "x.ts", mtimeMs: 100 }, { path: "y.ts", mtimeMs: 200 }], 100), [
+    { failures: ["a"], code: true, test: false, testFile: false },
+  ]);
+  assert.deepEqual(runEdits([], files, 0), []);
 });

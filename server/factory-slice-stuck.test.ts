@@ -138,10 +138,12 @@ test("a slice seat's turn that edits product code, or turns a failing test green
 
   writeFrontmatter(story, { fail_tests: '["parses a turn"]', fail_runs: 2, fail_edits: "tests" });
   await sliceTurn(initiative, api, codeEdit, failingRun);
-  assert.equal(storyMeta(story).fail_edits, "code");
+  // A code edit before the red run restarts the streak at 1, so there is no nudge and no block.
+  const restarted = storyMeta(story);
+  assert.deepEqual([restarted.fail_runs, restarted.fail_edits], ["1", undefined]);
   assert.equal(storyMeta(state).ready, undefined);
   assert.deepEqual(steers, []);
-  assert.equal(sent.length, 1, "only the plain failing streak got a nudge, and no block");
+  assert.deepEqual(sent, [], "a restarted streak gets no nudge and no block");
 });
 
 test("a slice seat that only edits tests while one test keeps failing is blocked as checks instead of a fix", async () => {
@@ -149,17 +151,18 @@ test("a slice seat that only edits tests while one test keeps failing is blocked
   const { api, sent } = fakePaseo([{ id: "a1", labels }]);
   const { initiative, steers } = sliceStuckLoop(root);
 
-  await sliceTurn(initiative, api, testEdit, failingRun);
-  await sliceTurn(initiative, api, testEdit, failingRun);
+  // The first red after a new test is the fail-first run and doesn't count, so the streak reaches 3 on turn 4.
+  for (let turn = 0; turn < 3; turn++) await sliceTurn(initiative, api, testEdit, failingRun);
+  assert.equal(sent.length, 0, "three runs, one of them fail-first, is not yet a streak");
   await sliceTurn(initiative, api, testEdit, failingRun);
   assert.equal(
     sent[0].text,
-    nudgePrompt("You look stuck: parses a turn failed 3 test runs in a row, and every turn edited only tests or .harness files, not the code under test."),
+    nudgePrompt("You look stuck: parses a turn failed 3 test runs in a row, and only tests or .harness files changed between them, not the code under test."),
   );
   await sliceTurn(initiative, api, testEdit, failingRun);
   assert.equal(storyMeta(state).ready, "blocked");
   assert.equal(steers.length, 1);
-  assert.match(steers[0], /^Slice s1 is blocked: stuck: parses a turn failed 3 test runs in a row, and every turn edited only tests/);
+  assert.match(steers[0], /^Slice s1 is blocked: stuck: parses a turn failed 4 test runs in a row, and only tests or .harness files changed/);
   assert.equal(storyMeta(story).fail_runs, undefined);
 });
 
