@@ -23,7 +23,7 @@ import {
 } from "./factory-manager";
 import { repoAutoMerge, repoMaxFixes, repoReviewMode } from "./repo-pipeline";
 import type { ToolItem } from "../shared/exploration";
-import { midTurnCheck, toolRunningSince, type StuckSignal, type TimelineEntry } from "../shared/stuck";
+import { midTurnCheck, runEdits, toolRunningSince, type StuckSignal, type TimelineEntry } from "../shared/stuck";
 import { appendOutcome, type OutcomeEvent } from "../shared/story-outcome";
 import {
   PHASES_DIR,
@@ -74,7 +74,7 @@ import { featureMapFailure, prepareFeatureMap } from "./feature-map";
 import { prepareStepRuntime, runtimeFailure } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
 import { commitStory, failureText, openStoryPr, pushStoryFix, uniqueBranch } from "./story-git";
-import { activeBriefRuns, briefRuns, worktreeFingerprint } from "./turn-progress";
+import { activeBriefRuns, briefRuns, changedFiles, worktreeFingerprint } from "./turn-progress";
 import { clockTime, providerName } from "../shared/plan-usage";
 import type { LoopHost, LoopSession, LoopPermissionRequested, LoopPermissionResolved, LoopTurnEnded } from "../shared/loop-host";
 import { inHoldWindow, limitNotice, planLimitUntil, usageLimitResumeAt } from "./usage-limit";
@@ -106,7 +106,10 @@ const SUBAGENT_WAIT_MS = 30 * 60_000;
 //                    A permission request blocks the story until it's answered.
 //                    A turn you cancel is left alone.
 //                    Stuck evidence is read from each completed turn: no file edits for stuckTurns turns, or the
-//                    same test failing 3 brief test runs in a row. The first time, one nudge names it (no
+//                    same test failing 3 brief test runs in a row with no code change between them (a code
+//                    edit, not a test and not under .harness/, restarts the streak; a fail-first run, a new
+//                    test's first red, doesn't count; tests-only edits between runs still count and are named).
+//                    The first time, one nudge names it (no
 //                    retry counted); if it still holds on a later turn the story blocks as `stuck`. Progress
 //                    resets it; a new step or a reopen starts clean.
 //                    The tick also reads a running turn from disk: 3 failing brief logs in a row, or (Implement
@@ -1084,7 +1087,8 @@ export function createInitiativeLoop(
     const nudgedMs = carried ? Date.parse(meta.mid_nudged ?? "") : Number.NaN;
     const since = Number.isNaN(nudgedMs) ? turnStart : Math.max(turnStart, nudgedMs);
     const logged = briefRuns(meta.worktree, step, since);
-    const runs = logged.map((run) => run.failures);
+    // Each run carries whether code or tests changed on disk since the run before it (or the window start).
+    const runs = runEdits(logged, logged.length > 0 ? changedFiles(meta.worktree) : [], since);
     const subagents = meta.cycles === "subagents";
     const now = Date.now();
     // Only Implement judges idleness, so only it pays for the git work.
