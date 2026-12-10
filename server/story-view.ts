@@ -27,6 +27,8 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
   const findings = outcome.entries.filter((entry) => /^Review round/.test(entry.title)).flatMap((entry) => [entry.title, ...entry.lines]);
   const firstAt = (pattern: RegExp) =>
     input.activity.filter((e) => e.story === story.id && pattern.test(e.text)).map((e) => e.at).sort()[0] ?? null;
+  const lastAt = (pattern: RegExp) =>
+    input.activity.filter((e) => e.story === story.id && pattern.test(e.text)).map((e) => e.at).sort().pop() ?? null;
   const ciFailed = blocked && meta.block_kind === "ci";
 
   const node = (index: number, key: TrailNode["key"], label: string, time: string | null, detail: string | null, withRound = false): TrailNode => ({
@@ -41,11 +43,11 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
   const mergedAt = meta.merged_at || null;
   const live = input.live === "live";
   return [
-    node(0, "planned", "Planned", firstAt(/approved/), plan || null),
-    node(1, "implemented", "Implemented", meta.step === "implement" ? meta.step_started_at || null : null, null, true),
-    node(2, "reviewed", "Reviewed", meta.step === "review" ? meta.step_started_at || null : null, findings.join("\n") || null, true),
+    node(0, "planned", "Planned", firstAt(/approved/) ?? lastAt(/^Plan started/), plan || null),
+    node(1, "implemented", "Implemented", meta.step === "implement" && meta.step_started_at ? meta.step_started_at : lastAt(/^Implement started/), null, true),
+    node(2, "reviewed", "Reviewed", meta.step === "review" && meta.step_started_at ? meta.step_started_at : lastAt(/^Review started/), findings.join("\n") || null, true),
     node(3, "pr", "PR", firstAt(/opened PR/), meta.pr ? `PR #${meta.pr}` : null),
-    node(4, "ci", "CI", ciFailed ? meta.blocked_at || null : null, meta.ci ? `CI ${meta.ci}` : null),
+    node(4, "ci", "CI", ciFailed ? meta.blocked_at || null : firstAt(/opened PR/), meta.ci ? `CI ${meta.ci}` : null),
     node(5, "merged", "Merged", mergedAt, null),
     { key: "live", label: "Live", state: merged && live ? "done" : "todo", round: null, at: null, detail: merged ? (input.live === "unknown" ? "Unknown" : live ? null : "Not live yet") : null },
   ];

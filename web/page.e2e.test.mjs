@@ -930,7 +930,7 @@ test("Landed shows the brief's columns with live marks and a dash for what is un
 
   // A row click goes to the Story page for its own repo and initiative.
   const token = new URL(page.url()).pathname.split("/")[1];
-  await section.getByRole("link", { name: "L1" }).click();
+  await section.getByRole("row").filter({ hasText: "L1" }).getByRole("cell").nth(1).click();
   await page.waitForURL((u) => u.pathname === `/${token}/story/L1`);
   const url = new URL(page.url());
   assert.equal(url.searchParams.get("repo"), repo);
@@ -1110,4 +1110,22 @@ test("View agent log is disabled with the reason on a card and a Running row whe
   assert.equal(await onRow.isDisabled(), true);
   assert.match(await onRow.getAttribute("title"), /Not connected/);
   assert.deepEqual(asked, []);
+});
+
+test("Back from the board returns to the Story page it left", async (t) => {
+  // Arrange: the Story page for S3, then a rail click that leaves it for the board.
+  const story = async (params) => ({ ...STORY_S3, card: { ...STORY_S3.card, story: { ...STORY_S3.card.story, repo } }, asked: params });
+  const opened = await open(t, true, storyPath("S3"), { story, act: async () => OK });
+  if (!opened) return;
+  const { page } = opened;
+  const section = page.getByRole("region", { name: "Story" });
+  await section.getByRole("heading", { name: "S3 Title of S3" }).waitFor();
+  await page.getByRole("button", { name: /Running/ }).first().click();
+  await section.waitFor({ state: "detached" });
+
+  // Act
+  await page.goBack();
+
+  // Assert: the address and the page agree again.
+  await section.getByRole("heading", { name: "S3 Title of S3" }).waitFor();
 });

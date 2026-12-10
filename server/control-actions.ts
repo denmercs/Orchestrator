@@ -273,8 +273,7 @@ async function logActivity(ctx: ControlContext, raw: Record<string, unknown>, re
   };
   try {
     mkdirSync(dirname(file), { recursive: true });
-    appendFileSync(file, `${JSON.stringify(line)}
-`);
+    appendFileSync(file, `${JSON.stringify(line)}\n`);
   } catch {
     // The log is a record, not a gate: a full disk must not undo an action.
   }

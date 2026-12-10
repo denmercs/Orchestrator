@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { CoverageSnapshot } from "../shared/control-room";
-import { buildLanded, filterLanded, matchLanded, mergeNumstat } from "./landed";
+import { buildLanded, filterLanded, matchLanded, mergeNumstat, parseNumstat } from "./landed";
 import type { LandedRow } from "../shared/control-room";
 
 let dir: string;
@@ -162,4 +162,39 @@ test("filterLanded keeps one phase and applies the search", () => {
   assert.deepEqual(filterLanded([a, b, c], { phase: "phase-2" }).map((r) => r.id), ["H2", "H3"]);
   assert.deepEqual(filterLanded([a, b, c], { phase: "phase-2", q: "alpha" }).map((r) => r.id), ["H2"]);
   assert.deepEqual(filterLanded([a, b, c], {}).map((r) => r.id), ["H1", "H2", "H3"]);
+});
+
+// A small seeded generator keeps the property runs repeatable without a library.
+function rng(seed: number) {
+  let s = seed;
+  return (n: number) => {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s % n;
+  };
+}
+
+test("property: a row always matches its own id, its PR as #n and n, and any 4+ char prefix of its commit", () => {
+  const next = rng(7);
+  const hex = "0123456789abcdef";
+  for (let i = 0; i < 200; i++) {
+    const commit = Array.from({ length: 7 + next(34) }, () => hex[next(16)]).join("");
+    const id = `${"HVS"[next(3)]}${next(99)}`;
+    const pr = 1 + next(5000);
+    const row = { repo: "r", initiative: "i", phaseDir: "1", id, title: "Some title", pr, mergedAt: null, commit, files: null, paths: [], tests: null, untestedChangedLines: null, live: "unknown" } as LandedRow;
+    const prefix = commit.slice(0, 4 + next(commit.length - 3));
+    for (const q of [id, id.toLowerCase(), `#${pr}`, String(pr), prefix]) assert.ok(matchLanded(row, [], q), `${q} should match ${id} #${pr} ${commit}`);
+  }
+});
+
+test("property: parseNumstat keeps every path (tabs included), reads '-' as null and never gives NaN", () => {
+  const next = rng(11);
+  for (let i = 0; i < 200; i++) {
+    const added = next(4) === 0 ? "-" : String(next(500));
+    const removed = added === "-" ? "-" : String(next(500));
+    const path = Array.from({ length: 1 + next(3) }, (_, k) => `dir${k}${next(9)}/f.ts`).join("\t");
+    const [row] = parseNumstat(`${added}\t${removed}\t${path}\n`);
+    assert.equal(row.path, path);
+    assert.equal(row.added, added === "-" ? null : Number(added));
+    assert.ok(row.removed === null || !Number.isNaN(row.removed));
+  }
 });

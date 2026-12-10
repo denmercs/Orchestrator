@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { appendActivity } from "./activity-log";
 import { basename, dirname, join, resolve } from "node:path";
 import { sliceStory } from "./factory-slice-story";
 import { namedStories, storyKey, writeSliceState } from "./factory-layout";
 import { promisify } from "node:util";
+import { appendActivity } from "./activity-log";
 import { APPROVE_MESSAGE } from "./gate-actions";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { LOOP_AGENT_KIND, type LoopConfig } from "../shared/initiative-loop";
@@ -311,9 +311,9 @@ export function storyCap(meta: Record<string, string>, base: number) {
   return own > 0 ? own : base;
 }
 // One loop line in the story's initiative activity log (the initiative dir is four levels above the story file).
-function logLoop(story: { path: string; id: string }, text: string) {
+function logLoop(story: { path: string; id: string }, text: string, who: "loop" | "you" = "loop") {
   const dir = dirname(dirname(dirname(dirname(story.path))));
-  appendActivity(dir, { at: new Date().toISOString(), who: "loop", text, story: story.id, initiative: basename(dir) });
+  appendActivity(dir, { at: new Date().toISOString(), who, text, story: story.id, initiative: basename(dir) });
 }
 // A permission wait is answered in the session, so it passes `record = false` and stays out of ## Outcome.
 function block(story: StoryFile, reason: string, kind?: BlockKind, record = true, signal?: StuckSignal) {
@@ -1774,7 +1774,9 @@ export function createInitiativeLoop(
           }
           const raised = options.capUsd ?? storyCap(story.meta, base) + base;
           writeFrontmatter(story.path, { cost_cap_usd: raised });
-          logLoop(story, `Loop raised ${story.id}'s cap to ${budgetMoney(raised)} before retrying`);
+          // The default raise is the loop's own; a cap a person typed is theirs.
+          if (options.capUsd === undefined) logLoop(story, `Loop raised ${story.id}'s cap to ${budgetMoney(raised)} before retrying`);
+          else logLoop(story, `You raised ${story.id}'s cap to ${budgetMoney(raised)} before retrying`, "you");
         }
         try {
           const state = meta.worktree ? readText(stateFile(meta.worktree)) : "";

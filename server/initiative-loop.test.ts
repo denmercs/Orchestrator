@@ -4940,3 +4940,17 @@ test("Retry on a cost-cap block writes a line saying the loop raised the cap", a
   // Assert: base $5 plus $5.
   assert.ok(loopLines(fx.story).includes("Loop raised S1's cap to $10 before retrying"), loopLines(fx.story).join(" | "));
 });
+
+test("Retry with a cap a person typed writes a You line, not a Loop line", async () => {
+  // Arrange
+  const fx = capBlocked("cost-cap", { step: "implement", round: 1 });
+  const { api } = fakePaseo([{ id: "a1", labels: fx.labels, status: "closed" }]);
+
+  // Act
+  await fx.initiative.retryStep(api, fx.ref, { capUsd: 12 });
+
+  // Assert
+  assert.deepEqual(loopLines(fx.story).filter((l) => /cap/.test(l)), []);
+  const lines = readActivity([activityFile(dirname(dirname(dirname(dirname(fx.story)))))], { who: "you" });
+  assert.ok(lines.some((l) => l.who === "you" && l.text === "You raised S1's cap to $12 before retrying"), JSON.stringify(lines));
+});

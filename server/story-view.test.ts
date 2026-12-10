@@ -52,7 +52,13 @@ test("an implementing story in round 2 is done through Planned, current at Imple
 test("a merged story is done through Merged with merged_at, and Live follows the live state", () => {
   // Arrange
   const meta = { status: "merged", pr: "7", merged_at: "2026-12-10T08:00:00.000Z", ci: "" };
-  const activity = [entry("2026-12-10T07:00:00.000Z", "Loop opened PR #7 for V1")];
+  const activity = [
+    entry("2026-12-09T01:00:00.000Z", "Plan started V1"),
+    entry("2026-12-09T02:00:00.000Z", "Implement started V1"),
+    entry("2026-12-09T03:00:00.000Z", "Implement started V1"),
+    entry("2026-12-09T04:00:00.000Z", "Review started V1"),
+    entry("2026-12-10T07:00:00.000Z", "Loop opened PR #7 for V1"),
+  ];
 
   // Act
   const live = storyTrail(story(meta), { activity, live: "live" });
@@ -60,7 +66,11 @@ test("a merged story is done through Merged with merged_at, and Live follows the
 
   // Assert
   assert.deepEqual(states(live), ["planned:done", "implemented:done", "reviewed:done", "pr:done", "ci:done", "merged:done", "live:done"]);
+  assert.equal(live[0].at, "2026-12-09T01:00:00.000Z");
+  assert.equal(live[1].at, "2026-12-09T03:00:00.000Z");
+  assert.equal(live[2].at, "2026-12-09T04:00:00.000Z");
   assert.equal(live[3].at, "2026-12-10T07:00:00.000Z");
+  assert.equal(live[4].at, "2026-12-10T07:00:00.000Z");
   assert.equal(live[5].at, "2026-12-10T08:00:00.000Z");
   assert.equal(notLive[6].state, "todo");
   assert.equal(notLive[5].state, "done");

@@ -7,7 +7,7 @@ import { git } from "./plugin-live";
 
 export type NumstatFile = { path: string; added: number | null; removed: number | null };
 
-function parseNumstat(out: string): NumstatFile[] {
+export function parseNumstat(out: string): NumstatFile[] {
   return out.split(/\r?\n/).filter(Boolean).map((line) => {
     const [added, removed, ...path] = line.split("\t");
     return { path: path.join("\t"), added: added === "-" ? null : Number(added), removed: removed === "-" ? null : Number(removed) };

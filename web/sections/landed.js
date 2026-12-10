@@ -16,7 +16,7 @@ export const Landed = ({ rows, base, onCopy }) => html`
       <table class="landed">
         <thead><tr><th>Story</th><th>Title</th><th>PR</th><th>Commit</th><th>Files</th><th>Tests</th><th>Untested changed lines</th><th>Live</th></tr></thead>
         <tbody>${rows.map((r) => html`
-          <tr key=${`${r.repo}/${r.initiative}/${r.id}`}>
+          <tr key=${`${r.repo}/${r.initiative}/${r.id}`} class="clickable" onClick=${(e) => { if (!e.target.closest("a, button")) location.href = storyHref(base, r); }}>
             <td><a href=${storyHref(base, r)}>${r.id}</a></td>
             <td>${r.title}</td>
             <td>${r.pr === null ? DASH : `#${r.pr}`}</td>

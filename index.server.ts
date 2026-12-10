@@ -595,6 +595,23 @@ export default function contribute(
   };
   // A pull or fetch drops the held status.
   const pluginPortFor = pluginPort({ load: () => pluginLoad, live: pluginLive, changed: () => { heldLive = null; } });
+  // Live for a merge commit, only for a repo whose origin is the plugin's own; no merge commit or no plugin
+  // match is unknown, never guessed. Origins are cached for a minute, so a Landed read runs git once per repo.
+  const originCache = new Map<string, { at: number; origin: Promise<string | null> }>();
+  const originOf = (dir: string) => {
+    const hit = originCache.get(dir);
+    if (hit && Date.now() - hit.at < 60_000) return hit.origin;
+    const origin = gitOrigin(dir);
+    originCache.set(dir, { at: Date.now(), origin });
+    return origin;
+  };
+  const commitLive = async (repo: string, commit: string | null): Promise<"live" | "not-live" | "unknown"> => {
+    const plugin = await pluginLoad;
+    if (!commit || !plugin.dir || !plugin.loaded) return "unknown";
+    const [mine, theirs] = await Promise.all([originOf(plugin.dir), originOf(repo)]);
+    if (!mine || !theirs || normalizeRemote(mine) !== normalizeRemote(theirs)) return "unknown";
+    return (await storyLive(plugin.dir, plugin.loaded, commit)).state;
+  };
   const controlBoard = async () => {
     const base = await baseBoard();
     const live = await pluginLive();
@@ -648,14 +665,7 @@ export default function contribute(
           phase: params.phase,
           q: params.q,
           // Live only for a repo whose origin is the plugin's own; no merge commit or no plugin match is unknown, never guessed.
-          liveOf: async (repo, commit) => {
-            const plugin = await pluginLoad;
-            if (!commit || !plugin.dir || !plugin.loaded) return "unknown";
-            const [mine, theirs] = await Promise.all([gitOrigin(plugin.dir), gitOrigin(repo)]);
-            if (!mine || !theirs || normalizeRemote(mine) !== normalizeRemote(theirs)) return "unknown";
-            const live = await storyLive(plugin.dir, plugin.loaded, commit);
-            return live.state;
-          },
+          liveOf: commitLive,
         }),
       story: async (params) => {
         const repos = await controlRepos();
@@ -669,15 +679,9 @@ export default function contribute(
           numstat: mergeNumstat,
           worktreeNumstat,
           // Live only for a repo whose origin is the plugin's own; no merge commit or no plugin match is unknown, never guessed.
-          live: async (repo, commit) => {
-            const plugin = await pluginLoad;
-            if (!commit || !plugin.dir || !plugin.loaded) return "unknown";
-            const [mine, theirs] = await Promise.all([gitOrigin(plugin.dir), gitOrigin(repo)]);
-            if (!mine || !theirs || normalizeRemote(mine) !== normalizeRemote(theirs)) return "unknown";
-            return (await storyLive(plugin.dir, plugin.loaded, commit)).state;
-          },
+          live: commitLive,
           // The story's own lines from its initiative's activity file; resolveStory only reads this once repo, initiative and id are plain and listed.
-          activity: () => readActivity([activityFile(join(initiativesDir(params.repo), params.initiative))], { limit: 500 }).filter((e) => e.story === id),
+          activity: () => readActivity([activityFile(join(initiativesDir(params.repo), params.initiative))], {}).filter((e) => e.story === id),
           card: (ref) => needsYou.find((c) => c.story?.repo === ref.repo && c.story.initiative === ref.initiative && c.story.storyId === ref.storyId) ?? null,
         });
       },

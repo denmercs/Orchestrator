@@ -241,6 +241,12 @@ const App = () => {
   const [landedPhase, setLandedPhase] = useState(null);
   // The Story page: which story the address names, and what the server said about it.
   const [route, setRoute] = useState(storyRoute);
+  // Back from the Story page (or forward to it) follows the address.
+  useEffect(() => {
+    const onPop = () => { const next = storyRoute(); setRoute(next); if (!next) setStoryView(null); };
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
+  }, []);
   const [storyView, setStoryView] = useState(null);
   const [log, setLog] = useState(null);
   const [seen, setSeen] = useState(() => { try { return localStorage.getItem(SEEN_KEY); } catch { return null; } });
@@ -251,6 +257,13 @@ const App = () => {
     fetch(`${BASE}api/activity`).then((r) => (r.ok ? r.json() : [])).then(setActivity).catch(() => {});
   }, [board]);
 
+  // Landed re-reads on a slow timer, not on every board update: each read runs git per merged row.
+  const [landedTick, setLandedTick] = useState(0);
+  useEffect(() => {
+    if (section !== "landed") return;
+    const timer = setInterval(() => setLandedTick((n) => n + 1), 60000);
+    return () => clearInterval(timer);
+  }, [section]);
   // Landed is read on the server (search and phase filter included); refetched as the board or the filters change.
   useEffect(() => {
     if (!board || section !== "landed") return;
@@ -260,7 +273,7 @@ const App = () => {
     if (query) params.set("q", query);
     fetch(`${BASE}api/landed?${params}`).then((r) => (r.ok ? r.json() : [])).then((rows) => { if (!stale) setLanded(rows); }).catch(() => {});
     return () => { stale = true; };
-  }, [board, section, query, landedPhase]);
+  }, [!!board, section, query, landedPhase, landedTick]);
 
   // Refetched with each board update, so the card and the trail follow the story.
   useEffect(() => {
