@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { Session } from "node:inspector";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { blocksFromCoverage, blocksOf, hitsOf, type V8Script } from "./coverage-map.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "blocks").replaceAll("\\", "/");
+const fixture = join(root, "branch.js");
+const original = readFileSync(fixture, "utf8");
+
+// Runs the fixture in this process under real V8 detailed coverage: pick(1) and sign(1) run, never() does not.
+async function record(): Promise<V8Script[]> {
+  const session = new Session();
+  session.connect();
+  const call = (method: string, params?: object) =>
+    new Promise<any>((resolve, reject) => session.post(method, params, (error, result) => (error ? reject(error) : resolve(result))));
+  try {
+    await call("Profiler.enable");
+    await call("Debugger.enable");
+    await call("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
+    const url = `${pathToFileURL(fixture).href}?run=${Math.random()}`;
+    const mod = await import(url);
+    mod.pick(1);
+    mod.sign(1);
+    const { result } = await call("Profiler.takePreciseCoverage");
+    const scripts: V8Script[] = [];
+    for (const script of result) {
+      if (script.url !== url) continue;
+      const { scriptSource } = await call("Debugger.getScriptSource", { scriptId: script.scriptId });
+      // Report the script under its plain file URL, as it would be without the cache-busting query.
+      scripts.push({ ...script, url: pathToFileURL(fixture).href, source: scriptSource });
+    }
+    await call("Profiler.stopPreciseCoverage");
+    return scripts;
+  } finally {
+    session.disconnect();
+  }
+}
+
+test("the untaken branch of a function that ran is a line span, and a function that never ran gives none", async () => {
+  // Arrange: real V8 output; pick() skips its fall-through return, sign() skips its else, never() does not run.
+  const scripts = await record();
+
+  // Act
+  const blocks = blocksOf(scripts, { root });
+
+  // Assert: 1-based inclusive original lines; nothing for never() (lines 17-22).
+  assert.deepEqual(blocks, ["branch.js:11-13", "branch.js:4-5"]);
+});
+
+test("the same spans come out through an inline source map, in original lines", async () => {
+  // Arrange: the script shifted down two lines, with an inline map giving every generated line back its original line.
+  const [script] = await record();
+  const shift = "\n\n";
+  const shifted = (n: number) => (n === 0 ? 0 : n + shift.length);
+  const mappings = `;;AAAA${";AACA".repeat(original.split("\n").length - 1)}`;
+  const map = { version: 3, sources: ["branch.js"], names: [], mappings };
+  const inline = `\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString("base64")}`;
+  const mapped: V8Script = {
+    ...script,
+    source: shift + script.source + inline,
+    functions: script.functions.map((fn) => ({ ...fn, ranges: fn.ranges.map((r) => ({ ...r, startOffset: shifted(r.startOffset), endOffset: shifted(r.endOffset) })) })),
+  };
+
+  // Act
+  const blocks = blocksOf([mapped], { root });
+
+  // Assert
+  assert.deepEqual(blocks, ["branch.js:11-13", "branch.js:4-5"]);
+});
+
+test("hitsOf carries the blocks, and gives none when the ranges are function-only", async () => {
+  // Arrange
+  const [script] = await record();
+  const functionOnly = { ...script, functions: script.functions.map((fn) => ({ ...fn, ranges: fn.ranges.slice(0, 1) })) };
+
+  // Act / Assert
+  assert.deepEqual(hitsOf([script], { root }).blocks, ["branch.js:11-13", "branch.js:4-5"]);
+  assert.deepEqual(hitsOf([functionOnly], { root }).blocks, []);
+});
+
+// The Jest setup file loaded outside Jest, driven through its hooks the way jest.test.ts does, against the real fixture under V8.
+test("the Jest coverage setup writes the never-run blocks of the functions a test ran on its dump line", async () => {
+  // Arrange: Jest's globals, an env pointing at a dump, and the setup file loaded fresh.
+  const dir = mkdtempSync(join(tmpdir(), "testorch-blocks-"));
+  const dump = join(dir, "coverage.jsonl");
+  const hooks: { beforeEach: (() => Promise<void>)[]; afterEach: (() => Promise<void>)[] } = { beforeEach: [], afterEach: [] };
+  const globals = globalThis as Record<string, unknown>;
+  globals.beforeEach = (fn: () => Promise<void>) => hooks.beforeEach.push(fn);
+  globals.afterEach = (fn: () => Promise<void>) => hooks.afterEach.push(fn);
+  globals.expect = { getState: () => ({ currentTestName: "branches", testPath: join(root, "branch.spec.js") }) };
+  process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP = dump;
+  process.env.TEST_ORCHESTRATOR_ROOT = root;
+  let setup: { default: { disconnect: () => void } } | undefined;
+  try {
+    setup = await import("./jest-coverage-setup.cjs");
+    const mod = await import(`${pathToFileURL(fixture).href}?jest=${Math.random()}`);
+
+    // Act: one test that runs pick(1) and sign(1), so only their untaken branches are unrun.
+    for (const hook of hooks.beforeEach) await hook();
+    mod.pick(1);
+    mod.sign(1);
+    for (const hook of hooks.afterEach) await hook();
+
+    // Assert: the functions it ran, and the unrun spans inside them (nothing for never(), which did not run).
+    const [entry] = readFileSync(dump, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(entry.functions, ["branch.js#pick", "branch.js#sign"]);
+    assert.deepEqual(entry.blocks, ["branch.js:11-13", "branch.js:4-5"]);
+  } finally {
+    setup?.default.disconnect();
+    delete process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP;
+    delete process.env.TEST_ORCHESTRATOR_ROOT;
+    for (const name of ["beforeEach", "afterEach", "expect"]) delete globals[name];
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("blocksFromCoverage fetches a script's source once per script id and only for scripts with unrun blocks", async () => {
+  // Arrange: recorded output without sources, plus a counting source getter, as the Vitest setup uses it.
+  const [script] = await record();
+  const { source, ...bare } = script;
+  const noBlocks = { url: bare.url.replace("branch.js", "other.js"), scriptId: "9", functions: [{ functionName: "x", ranges: [{ startOffset: 0, endOffset: 5, count: 1 }] }] };
+  const asked: string[] = [];
+
+  // Act
+  const blocks = await blocksFromCoverage([{ ...bare, scriptId: "7" }, noBlocks], { root, getSource: async (id: string) => (asked.push(id), source!) });
+
+  // Assert
+  assert.deepEqual(blocks, ["branch.js:11-13", "branch.js:4-5"]);
+  assert.deepEqual(asked, ["7"]);
+});

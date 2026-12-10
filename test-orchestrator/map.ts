@@ -1,12 +1,15 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { innermost } from "./functions.ts";
 import type { Layer, TestCoverage } from "./types.ts";
 
 export type FunctionEntry = { file: string; name: string; start: number; end: number };
 export type TestMap = {
   version: 1;
-  tests: Record<string, { line: number; functions: string[]; layer?: Layer; runner?: string }>;
+  tests: Record<string, { line: number; functions: string[]; layer?: Layer; runner?: string; blocks?: string[] }>;
   functions: Record<string, FunctionEntry>;
+  /** Per file, the line spans no test ran inside functions that ran; present only when a test recorded block data. */
+  blocks?: Record<string, [number, number][]>;
   /** Commit and ISO time the map was last saved at; absent on maps written before freshness was recorded. */
   commit?: string | null;
   builtAt?: string;
@@ -29,12 +32,30 @@ export function dropSpecs(map: TestMap, files: Iterable<string>): TestMap {
 /** Replaces the entries of the tests in `coverage` and the ranges of files in `ranges`. */
 export function mergeMap(map: TestMap, coverage: TestCoverage[], ranges: FunctionEntry[]): TestMap {
   const tests = { ...map.tests };
-  for (const c of coverage) tests[c.id] = { line: c.line, functions: c.functions, ...(c.layer && { layer: c.layer }), ...(c.runner && { runner: c.runner }) };
+  for (const c of coverage) tests[c.id] = { line: c.line, functions: c.functions, ...(c.layer && { layer: c.layer }), ...(c.runner && { runner: c.runner }), ...(c.blocks && { blocks: c.blocks }) };
   const touched = new Set(ranges.map((r) => r.file));
   const functions: TestMap["functions"] = {};
   for (const [key, f] of Object.entries(map.functions)) if (!touched.has(f.file)) functions[key] = f;
   for (const r of ranges) functions[`${r.file}#${r.name}`] = r;
-  return { version: 1, tests, functions };
+  const blocks = unrunBlocks(tests, functions);
+  return { version: 1, tests, functions, ...(blocks && { blocks }) };
+}
+
+/** A span is never run when every test that ran the function around it also lists it as unrun. */
+function unrunBlocks(tests: TestMap["tests"], functions: TestMap["functions"]): TestMap["blocks"] | undefined {
+  const entries = Object.values(tests);
+  const spans = new Set(entries.flatMap((t) => t.blocks ?? []));
+  const out: Record<string, [number, number][]> = {};
+  for (const span of [...spans].sort()) {
+    const at = span.lastIndexOf(":");
+    const file = span.slice(0, at);
+    const [start, end] = span.slice(at + 1).split("-").map(Number);
+    const around = innermost(start, Object.values(functions).filter((f) => f.file === file));
+    const ran = entries.filter((t) => (around ? t.functions.includes(`${file}#${around.name}`) : t.blocks?.includes(span)));
+    if (!ran.length || !ran.every((t) => t.blocks?.includes(span))) continue;
+    (out[file] ??= []).push([start, end]);
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 export async function loadMap(dataDir: string): Promise<LoadResult> {

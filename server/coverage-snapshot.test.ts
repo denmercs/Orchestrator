@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { CoverageSnapshot } from "../shared/control-room";
-import { readCoverageSnapshot, rerunTarget, resolveCoverage, snapshotSummary, writeCoverageSnapshot } from "./coverage-snapshot";
+import type { coverageFile } from "../shared/coverage-page";
+import { serveCoverage, readCoverageSnapshot, rerunTarget, resolveCoverage, snapshotSummary, writeCoverageSnapshot } from "./coverage-snapshot";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/coverage/${name}`, import.meta.url), "utf8");
 const shop = fixture("src/shop.ts");
@@ -113,6 +114,24 @@ test("readCoverageSnapshot and snapshotSummary read it back; no snapshot reads a
   assert.equal(readCoverageSnapshot(initiative, "bad"), null);
 }));
 
+test("the snapshot stores and returns its granularity, function when the file has none", withStory("code", async ({ dir, data, initiative }) => {
+  // Arrange: a map with block data
+  const blockMap = { ...JSON.parse(fixture("test-map.json")), blocks: { "src/shop.ts": [[14, 14]] } };
+  writeFileSync(join(data, "test-map.json"), JSON.stringify(blockMap));
+  // Act
+  const written = await writeCoverageSnapshot({ initiativeDir: initiative, storyId: "B1", checkout: dir, base: "main" });
+  // Assert: stored, read back, and served by resolveCoverage's snapshot path
+  assert.equal(written.granularity, "block");
+  assert.equal(readCoverageSnapshot(initiative, "B1")?.granularity, "block");
+  // Assert: a file from before this field reads as function
+  withMap(data);
+  await writeCoverageSnapshot({ initiativeDir: initiative, storyId: "F1", checkout: dir, base: "main" });
+  const path = join(initiative, "coverage", "F1.json");
+  const { granularity: _drop, ...old } = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify(old));
+  assert.equal(readCoverageSnapshot(initiative, "F1")?.granularity, "function");
+}));
+
 // A repo with a story file (worktree and base in its frontmatter) under .harness/initiatives/<slug>/phases/p1/stories.
 function storyIn(repo: string, worktree: string) {
   const stories = join(repo, ".harness", "initiatives", "init", "phases", "p1", "stories");
@@ -192,4 +211,20 @@ test("a rerun is refused when the story's base is not a plain git ref", withStor
   assert.deepEqual(target(), { checkout: dir, base: "origin/main" });
   setBase("main & calc");
   assert.deepEqual(target(), { reason: "The story's base is not a plain git ref" });
+}));
+
+test("the file route reads half=1 so n and N stop on changed half-tested lines", withStory("code", async ({ dir, data }) => {
+  // Arrange: a block map where the changed line 5 of `total` ran but a branch starting on it did not (half)
+  storyIn(dir, dir);
+  writeFileSync(join(data, "test-map.json"), JSON.stringify({ ...JSON.parse(fixture("test-map.json")), blocks: { "src/shop.ts": [[5, 6]] } }));
+  type Reply = ReturnType<typeof coverageFile>;
+  const ask = (half: Record<string, string>) => serveCoverage({ repos: [dir], route: "file", params: { repo: dir, initiative: "init", story: "H8", path: "src/shop.ts", ...half } }) as Promise<Reply>;
+  // Act
+  const off = await ask({});
+  const on = await ask({ half: "1" });
+  // Assert: line 5 is a changed half line; the first stop is it only with the toggle on
+  const five = off.cells.find((c) => c.n === 5)!;
+  assert.deepEqual([five.gutter, five.changed], ["half", true]);
+  assert.equal(off.jumps.start.next, 14);
+  assert.equal(on.jumps.start.next, 5);
 }));

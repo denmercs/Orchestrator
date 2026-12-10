@@ -188,7 +188,9 @@ export type GitPort = {
 };
 
 // One test's coverage: the named functions (`file#name`) it ran.
-export type TestCoverage = { id: string; file: string; line: number; functions: string[]; layer?: Layer; runner?: string };
+export type TestCoverage = { id: string; file: string; line: number; functions: string[]; layer?: Layer; runner?: string;
+  /** `file:start-end` spans of blocks that never ran inside functions that did; absent when the runner gave function-level data only. */
+  blocks?: string[] };
 
 /** A coverage dump line: runners may send `file:line` hits in `lines` for the adapter to fold into `functions`. */
 export type CoverageDumpLine = TestCoverage & { lines?: string[] };

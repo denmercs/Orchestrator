@@ -31,6 +31,7 @@ export async function writeCoverageSnapshot(opts: { initiativeDir: string; story
     writtenAt: new Date().toISOString(),
     headSha: await headOf(checkout),
     base,
+    granularity: view.granularity,
     map: view.map,
     reason: view.reason,
     files: view.files,
@@ -46,7 +47,7 @@ export async function writeCoverageSnapshot(opts: { initiativeDir: string; story
 export function readCoverageSnapshot(initiativeDir: string, storyId: string): CoverageSnapshot | null {
   try {
     const data = JSON.parse(readFileSync(snapshotPath(initiativeDir, storyId), "utf8")) as Partial<CoverageSnapshot> | null;
-    return data && data.version === 1 && Array.isArray(data.files) ? (data as CoverageSnapshot) : null;
+    return data && data.version === 1 && Array.isArray(data.files) ? ({ ...data, granularity: data.granularity ?? "function" } as CoverageSnapshot) : null;
   } catch {
     return null;
   }
@@ -118,7 +119,7 @@ export async function resolveCoverage(opts: { repos: string[]; repo: string; ini
     if (!("text" in got)) return nothing(got.reason);
   }
   const view: CoverageAnswer = snapshot
-    ? { source, granularity: "function", map: snapshot.map, reason: snapshot.reason, files: snapshot.files }
+    ? { source, granularity: snapshot.granularity ?? "function", map: snapshot.map, reason: snapshot.reason, files: snapshot.files }
     : await markStale(checkout, await coverageView({ checkout, base, source, path }));
   if (path === undefined && !withLines) return { ...view, files: view.files.map(({ lines: _lines, ...file }) => file) };
   if (path === undefined) return view;
@@ -167,7 +168,7 @@ function rerunView(opts: { repos: string[]; params: Record<string, string> }, re
 export async function serveCoverage(opts: { repos: string[]; route: "summary" | "file"; params: Record<string, string>; /** The rerun registry: without it the page cannot show or start a run. */ registry?: RerunRegistry }): Promise<CoveragePageView | ReturnType<typeof coverageFile>> {
   const { repos, route, params, registry } = opts;
   const answer = await resolveCoverage({ repos, repo: params.repo, initiative: params.initiative, story: params.story, path: route === "file" ? params.path : undefined, withLines: route === "summary" });
-  if (route === "file") return coverageFile(answer, oneOf<CoverageFilters["layer"]>(params.layer, ["both", "unit", "e2e"], DEFAULT_FILTERS.layer));
+  if (route === "file") return coverageFile(answer, oneOf<CoverageFilters["layer"]>(params.layer, ["both", "unit", "e2e"], DEFAULT_FILTERS.layer), { half: params.half === "1" });
   const filters: CoverageFilters = {
     scope: oneOf(params.scope, ["changed", "all"], DEFAULT_FILTERS.scope),
     layer: oneOf(params.layer, ["both", "unit", "e2e"], DEFAULT_FILTERS.layer),

@@ -3,6 +3,7 @@ import { appendFileSync } from "node:fs";
 import { Session } from "node:inspector";
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { blocksFromCoverage } from "./coverage-map.mjs";
 import { afterEach, beforeEach } from "vitest";
 
 const dump = process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP;
@@ -14,13 +15,20 @@ if (dump) {
   const call = (method, params) =>
     new Promise((resolve, reject) => session.post(method, params, (error, result) => (error ? reject(error) : resolve(result))));
   await call("Profiler.enable");
-  await call("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
+  await call("Debugger.enable");
+  await call("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
 
   // "file:///repo/cart.js" -> "cart.js"; undefined outside the repo or inside node_modules.
   const repoFile = (url) => {
     if (!url.startsWith("file:")) return undefined;
     const path = relative(root, fileURLToPath(url)).replaceAll("\\", "/");
     return path.startsWith("..") || path.includes("node_modules/") || /^[a-zA-Z]:/.test(path) ? undefined : path;
+  };
+  // Each script's source is fetched once; the block folding needs it to turn offsets into lines.
+  const sources = new Map();
+  const getSource = async (scriptId) => {
+    if (!sources.has(scriptId)) sources.set(scriptId, (await call("Debugger.getScriptSource", { scriptId })).scriptSource);
+    return sources.get(scriptId);
   };
   const fullName = (task) => {
     const names = [task.name];
@@ -44,7 +52,7 @@ if (dump) {
       }
     }
     const file = relative(root, task.file.filepath).replaceAll("\\", "/");
-    const entry = { id: `${file} > ${fullName(task)}`, file, line: task.location?.line ?? 0, functions: [...functions].sort() };
+    const entry = { id: `${file} > ${fullName(task)}`, file, line: task.location?.line ?? 0, functions: [...functions].sort(), blocks: await blocksFromCoverage(result, { root, getSource }) };
     appendFileSync(dump, `${JSON.stringify(entry)}\n`);
   });
 }

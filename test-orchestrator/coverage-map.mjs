@@ -74,6 +74,50 @@ function mappedLines(script, { payload, base }, root) {
   return lines;
 }
 
+// Original `file:start-end` line spans (1-based, inclusive) of the never-run blocks inside functions that did run:
+// each `ranges[i]` with i > 0 and count 0, in a function whose `ranges[0].count > 0`. Same map and repo-file rules as `mappedLines`;
+// with no map the lines are counted in `script.source`.
+export function blocksOf(scripts, { root, sourceMapOf }) {
+  const spans = new Set();
+  for (const script of scripts) {
+    const source = script.source ?? "";
+    const map = mapOf(script, sourceMapOf);
+    const sourceMap = map && new SourceMap(map.payload);
+    const prefix = map?.payload.sourceRoot ? map.payload.sourceRoot.replace(/\/?$/, "/") : "";
+    const plainFile = map ? undefined : repoFile(script.url, root);
+    if (!map && !plainFile) continue;
+    // 0-based line and column of an offset in the generated source.
+    const position = (offset) => {
+      const before = source.slice(0, offset).split("\n");
+      return [before.length - 1, before.at(-1).length];
+    };
+    for (const fn of script.functions) {
+      if (fn.ranges[0].count <= 0) continue;
+      for (const { startOffset, endOffset, count } of fn.ranges.slice(1)) {
+        if (count !== 0 || endOffset <= startOffset) continue;
+        const [startLine, startCol] = position(startOffset);
+        const [endLine, endCol] = position(endOffset - 1);
+        if (!sourceMap) {
+          spans.add(`${plainFile}:${startLine + 1}-${endLine + 1}`);
+          continue;
+        }
+        const start = sourceMap.findEntry(startLine, startCol);
+        const end = sourceMap.findEntry(endLine, endCol);
+        if (!start?.originalSource || !end) continue;
+        let url;
+        try {
+          url = new URL(prefix + start.originalSource, map.base).href;
+        } catch {
+          continue;
+        }
+        const file = repoSource(url, root);
+        if (file) spans.add(`${file}:${start.originalLine + 1}-${Math.max(start.originalLine, end.originalLine) + 1}`);
+      }
+    }
+  }
+  return [...spans].sort();
+}
+
 // `scripts` are V8 entries ({ url, source?, functions: [{ functionName, ranges }] }). A script with a source map (`sourceMapOf(script)`
 // or an inline `data:` map) gives `lines` (`file:line` of each called function's original start); the map wins over the URL path.
 // Any other repo script names each called, named function `file#name` in `functions`.
@@ -90,5 +134,17 @@ export function hitsOf(scripts, { root, sourceMapOf }) {
     if (!file) continue;
     for (const fn of script.functions) if (fn.functionName && fn.ranges[0].count > 0) functions.add(`${file}#${fn.functionName}`);
   }
-  return { functions: [...functions].sort(), lines: [...lines].sort() };
+  return { functions: [...functions].sort(), lines: [...lines].sort(), blocks: blocksOf(scripts, { root, sourceMapOf }) };
+}
+
+// `blocksOf` for a raw `Profiler.takePreciseCoverage` result, which carries no sources: fetches the source of each script that has
+// an unrun block inside a function that ran (`getSource(scriptId)`, the caller caches), then folds them. Scripts outside the repo are skipped.
+export async function blocksFromCoverage(result, { root, getSource }) {
+  const scripts = [];
+  for (const script of result) {
+    if (!script.url || script.url.startsWith("node:") || script.url.includes("node_modules")) continue;
+    const hasUnrun = script.functions.some((fn) => fn.ranges[0].count > 0 && fn.ranges.some((range, i) => i > 0 && range.count === 0));
+    if (hasUnrun) scripts.push({ ...script, source: await getSource(script.scriptId) });
+  }
+  return blocksOf(scripts, { root });
 }

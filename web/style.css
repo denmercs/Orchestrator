@@ -87,7 +87,8 @@ kbd { font: 12px ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1p
 .circle { flex: none; }
 .circle.tested { fill: var(--green); stroke: none; }
 .circle.untested { fill: none; stroke: var(--ring); stroke-width: 1.5; }
-.circle.half { fill: none; stroke: var(--ring); stroke-width: 1.5; opacity: 0.5; }
+.circle.half { fill: none; stroke: var(--yellow); stroke-width: 1.5; }
+.circle.half path { fill: var(--yellow); stroke: none; }
 .coverage-body { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; }
 .files { width: 260px; flex: none; }
 .files h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }

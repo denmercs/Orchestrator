@@ -12,7 +12,7 @@ let dir: string;
 let appPort: number;
 let controlPort: number;
 
-type Hits = { functions: string[]; lines: string[] };
+type Hits = { functions: string[]; lines: string[]; blocks: string[] };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(read: () => Promise<T | undefined | false> | T | undefined | false, what: string): Promise<T> {
   for (let i = 0; i < 100; i++) {
@@ -74,4 +74,25 @@ test("reset discards hits from requests made before it", async () => {
 
   // Assert
   assert.deepEqual(taken.functions, []);
+});
+
+test("take lists the never-run branch of a function the request ran", async () => {
+  // Arrange
+  await control("/reset");
+
+  // Act: a request that takes the "sku-1" branch of label, so its "unknown" fall-through never runs.
+  await fetch(`http://127.0.0.1:${appPort}/api/label`);
+  const taken = await control("/take");
+
+  // Assert: label ran, and a span inside stock.js is reported as never run.
+  assert.ok(taken.functions.includes("stock.js#label"), `hits: ${JSON.stringify(taken.functions)}`);
+  assert.ok(taken.blocks.some((span) => span.startsWith("stock.js:")), `blocks: ${JSON.stringify(taken.blocks)}`);
+});
+
+test("reset replies with no blocks", async () => {
+  // Act
+  const reply = await control("/reset");
+
+  // Assert
+  assert.deepEqual(reply.blocks, []);
 });

@@ -65,6 +65,60 @@ test("fileLines gives each test its layer, last status and flaky flag", () => {
   assert.deepEqual(fileLines("src/shop.ts", shop, map)[4].tests.map((t) => t.last), [null, null]);
 });
 
+const branchy = ["function f(x) {", "  if (x > 0) {", "    a();", "    b();", "  }", "  return 1;", "}"].join("\n");
+const blockMap = (blocks?: MapData["blocks"]): MapData => ({
+  version: 1,
+  tests: { "t.test.ts > f": { line: 1, functions: ["src/branchy.ts#f"] } },
+  functions: { "src/branchy.ts#f": { file: "src/branchy.ts", name: "f", start: 1, end: 7 } },
+  ...(blocks ? { blocks } : {}),
+});
+
+test("fileLines with blocks gives half on the span's edge lines, untested inside it and tested elsewhere", () => {
+  // Act: one unrun span, the if body, lines 2 to 5
+  const lines = fileLines("src/branchy.ts", branchy, blockMap({ "src/branchy.ts": [[2, 5]] }));
+  // Assert: the if line ran and lost one branch; the lines inside never ran; the closing edge is half too; the rest is tested
+  assert.deepEqual(lines.map((l) => l.gutter), ["tested", "half", "untested", "untested", "half", "tested", "tested"]);
+  assert.equal(lines[1].branches, "1 of 2 branches");
+  assert.equal(lines[2].branches ?? null, null);
+  // Assert: two spans starting on one line make three branches
+  const two = fileLines("src/branchy.ts", branchy, blockMap({ "src/branchy.ts": [[2, 3], [2, 5]] }));
+  assert.equal(two[1].branches, "1 of 3 branches");
+  // Assert: a span exactly on one line makes it untested
+  assert.equal(fileLines("src/branchy.ts", branchy, blockMap({ "src/branchy.ts": [[3, 3]] }))[2].gutter, "untested");
+  // Assert: without blocks nothing is half
+  assert.deepEqual(fileLines("src/branchy.ts", branchy, blockMap()).map((l) => l.gutter), Array(7).fill("tested"));
+});
+
+test("coverageView with blocks is block granularity, counts half as tested and only untested as untestedChanged", withCheckout(async (dir, data) => {
+  // Arrange: main holds the file; feature changes the if line (half) and the line inside it (untested)
+  runGit(dir, "init", "-b", "main");
+  for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.com"], ["core.autocrlf", "false"], ["commit.gpgsign", "false"]]) runGit(dir, "config", k, v);
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, ".gitignore"), ".test-orchestrator/\n");
+  writeFileSync(join(dir, "src", "branchy.ts"), branchy);
+  runGit(dir, "add", ".");
+  runGit(dir, "commit", "-m", "base");
+  runGit(dir, "checkout", "-b", "feature");
+  writeFileSync(join(dir, "src", "branchy.ts"), branchy.replace("x > 0", "x > 1").replace("a();", "c();"));
+  runGit(dir, "commit", "-am", "change");
+  writeFileSync(join(data, "test-map.json"), JSON.stringify(blockMap({ "src/branchy.ts": [[2, 5]] })));
+  // Act
+  const view = await coverageView({ checkout: dir, base: "main", source: "worktree" });
+  // Assert: block granularity, 5 of 7 lines tested or half, one untested changed line
+  assert.equal(view.granularity, "block");
+  const file = view.files[0];
+  assert.equal(file.pct, 71);
+  assert.equal(file.untestedChanged, 1);
+  assert.equal(file.lines![1].gutter, "half");
+  assert.equal(file.lines![1].branches, "1 of 2 branches");
+  assert.equal(file.lines![0].branches, null);
+  // Assert: the same map without blocks stays function level
+  writeFileSync(join(data, "test-map.json"), JSON.stringify(blockMap()));
+  const plain = await coverageView({ checkout: dir, base: "main", source: "worktree" });
+  assert.equal(plain.granularity, "function");
+  assert.equal(plain.files[0].pct, 100);
+}));
+
 // A temp checkout, removed after the test; `dataDir` is where the orchestrator keeps its files.
 function withCheckout(fn: (dir: string, data: string) => void | Promise<void>) {
   return async () => {

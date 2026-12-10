@@ -65,12 +65,12 @@ export const test = base.extend({
       await controlServers("reset");
       await use();
       const servers = await controlServers("take");
-      const browser = browserHits.get(testInfo) ?? { functions: [], lines: [] };
+      const browser = browserHits.get(testInfo) ?? { functions: [], lines: [], blocks: [] };
       const merge = (key) => [...new Set([...browser[key], ...servers.flatMap((s) => s[key] ?? [])])].sort();
       const file = relative(root, testInfo.file).replaceAll("\\", "/");
       // titlePath is [file under testDir, ...describe titles, test title]; the id swaps the file for its repo-relative path.
       const names = testInfo.titlePath.slice(1);
-      const entry = { id: `${file} > ${names.join(" ")}`, file, line: testInfo.line, functions: merge("functions"), lines: merge("lines") };
+      const entry = { id: `${file} > ${names.join(" ")}`, file, line: testInfo.line, functions: merge("functions"), lines: merge("lines"), blocks: merge("blocks") };
       appendFileSync(dump, `${JSON.stringify(entry)}
 `);
     },

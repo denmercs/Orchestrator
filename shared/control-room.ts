@@ -328,6 +328,8 @@ export type CoverageSnapshot = {
   writtenAt: string;
   headSha: string | null;
   base: string | null;
+  /** Absent in snapshots written before block coverage; read as "function". */
+  granularity?: CoverageView["granularity"];
   map: { commit: string | null; builtAt: string | null } | null;
   reason: string | null;
   files: CoverageFile[];
