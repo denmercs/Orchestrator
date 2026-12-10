@@ -427,6 +427,25 @@ test("midTurnCheck replays H6 through the disk path: fail-first, code, revert ch
   assert.equal(red.progressed, false);
 });
 
+test("midTurnCheck replays the H6 block shape: fail-first red, then two retries after code edits in one file", () => {
+  // Arrange: a test edit at 50, then reds at 100/200/300 with src/a.ts edited before the retries (150, 250) and
+  // once more at 350. `changedFiles` keeps only 350, so no run interval holds a code edit; only the pending
+  // edit after the last run tells the loop the agent is iterating.
+  const logs = [{ failures: ["a"], mtimeMs: 100 }, { failures: ["a"], mtimeMs: 200 }, { failures: ["a"], mtimeMs: 300 }];
+  const files = [{ path: "src/a.test.ts", mtimeMs: 50 }, { path: "src/a.ts", mtimeMs: 350 }];
+  // Act
+  const r = midTurnCheck({ ...midOpts, runs: runEdits(logs, files, 0), codeSinceLastRun: codeEditedAfter(files, 300), lastRunMs: 300, fingerprint: "f1" });
+  // Assert: three reds in a row, but not stuck: the first is a fail-first run and the pending code edit restarts the streak.
+  assert.equal(r.evidence, null);
+  // Without the code file the fail-first red holds at 0, so two counted reds are still under the threshold.
+  const noEdit = midTurnCheck({ ...midOpts, runs: runEdits(logs, files.slice(0, 1), 0), lastRunMs: 300, fingerprint: "f1" });
+  assert.equal(noEdit.evidence, null);
+  // One more red with no edit after it reaches the threshold and blocks.
+  const four = [...logs, { failures: ["a"], mtimeMs: 400 }];
+  const blocked = midTurnCheck({ ...midOpts, runs: runEdits(four, files.slice(0, 1), 0), lastRunMs: 400, fingerprint: "f1" });
+  assert.equal(blocked.evidence, "a failed 3 test runs in a row with no code change between them");
+});
+
 test("midTurnCheck: edits to one file before each red don't block, even though only its latest mtime survives", () => {
   // Arrange: src/a.ts edited at 100/300/500 before reds at 200/400/600, then once more at 700 before the tick.
   // `changedFiles` keeps only 700, so no earlier run interval holds it.
