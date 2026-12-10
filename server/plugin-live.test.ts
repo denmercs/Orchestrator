@@ -523,6 +523,23 @@ test("the plugin port's info reports a dirty checkout's refusal, and a clean def
   assert.equal(dirty.clean, false);
 });
 
+test("the plugin port's info takes branch and clean from git, not from a stale held live status", async () => {
+  // Arrange: a live status cached while the clone was clean
+  const { clone } = originAndClone();
+  const loaded = run(clone, "rev-parse", "HEAD");
+  const stale = await liveStatus({ plugin: { dir: clone, loaded }, repos: [] });
+  const port = pluginPort({ load: async () => ({ dir: clone, loaded }), live: async () => stale, changed: () => {} });
+
+  // Act
+  writeFileSync(join(clone, "a.txt"), "edited");
+  const info = await port.info();
+
+  // Assert: the dialog's clean flag agrees with its refusal
+  assert.equal(stale.clean, true);
+  assert.equal(info.clean, false);
+  assert.match(info.refusal ?? "", /uncommitted changes on main/);
+});
+
 test("the plugin port reports no plugin folder instead of throwing, and tells the page its status changed after a pull", async () => {
   // Arrange
   const { clone, land } = originAndClone();

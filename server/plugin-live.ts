@@ -298,8 +298,9 @@ export function pluginPort(deps: {
       const status = dir ? await checkoutStatus(dir) : null;
       return {
         loaded: live.loaded,
-        branch: live.branch,
-        clean: live.clean,
+        // Fresh from git: the held live status is cached and does not move when a tracked file is edited.
+        branch: status?.ok ? status.branch : live.branch,
+        clean: status?.ok ? status.clean : live.clean,
         behind: live.behind,
         stories: live.notLive,
         refusal: status ? pullRefusal(status) : NO_DIR,

@@ -35,8 +35,6 @@ export type BoardInputs = {
   parallelSetting?: number;
   parallelOverride?: number | null;
   autoConfirm?: BoardView["autoConfirm"];
-  // What the plugin loaded against what is merged; a behind view with not-live stories adds the Not live card.
-  live?: LiveView | null;
 };
 
 // H1's kinds, in the order they show.
@@ -269,8 +267,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
         (a.at || "￿").localeCompare(b.at || "￿") ||
         a.i - b.i,
     )
-    .map((item) => item.card)
-    .concat(notLiveCard(inputs.live) ?? []);
+    .map((item) => item.card);
 }
 
 const RUNNING = new Set(["planning", "implementing", "reviewing", "fixing", "diagnosing"]);
