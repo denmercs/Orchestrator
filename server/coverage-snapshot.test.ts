@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { CoverageSnapshot } from "../shared/control-room";
-import { readCoverageSnapshot, resolveCoverage, snapshotSummary, writeCoverageSnapshot } from "./coverage-snapshot";
+import { readCoverageSnapshot, rerunTarget, resolveCoverage, snapshotSummary, writeCoverageSnapshot } from "./coverage-snapshot";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/coverage/${name}`, import.meta.url), "utf8");
 const shop = fixture("src/shop.ts");
@@ -179,4 +179,17 @@ test("the file route marks a file stale after the map's commit", withStory("code
   // Built at the head, nothing changed after it
   mapAt(head);
   assert.notEqual((await ask()).files[0].stale, true);
+}));
+
+test("a rerun is refused when the story's base is not a plain git ref", withStory("code", async ({ dir }) => {
+  // Arrange: the base would carry shell metacharacters on Windows, where the rerun spawns through a shell
+  storyIn(dir, dir);
+  const storyFile = join(dir, ".harness", "initiatives", "init", "phases", "p1", "stories", "H8.md");
+  const setBase = (base: string) => writeFileSync(storyFile, `---\nid: H8\nstatus: pr-open\nworktree: ${dir}\nbase: ${base}\n---\nBody\n`);
+  const target = () => rerunTarget({ repos: [dir], repo: dir, initiative: "init", storyId: "H8" });
+  // Act / Assert
+  setBase("origin/main");
+  assert.deepEqual(target(), { checkout: dir, base: "origin/main" });
+  setBase("main & calc");
+  assert.deepEqual(target(), { reason: "The story's base is not a plain git ref" });
 }));

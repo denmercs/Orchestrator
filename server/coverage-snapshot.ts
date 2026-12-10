@@ -1,5 +1,5 @@
 // The per-story coverage snapshot: written when the loop opens a PR, read back by Landed and the Story page.
-import type { CoverageFile, CoverageFilters, CoveragePageView, CoverageSnapshot, RerunView, CoverageSnapshotSummary, CoverageView } from "../shared/control-room";
+import type { CoverageAnswer, CoverageFile, CoverageFilters, CoveragePageView, CoverageSnapshot, RerunView, CoverageSnapshotSummary, CoverageView } from "../shared/control-room";
 import { DEFAULT_FILTERS, coverageFile, coveragePage } from "../shared/coverage-page";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -57,20 +57,21 @@ export function snapshotSummary(s: CoverageSnapshot): CoverageSnapshotSummary {
   return { tests: s.tests, untestedChanged: s.untestedChanged, reason: s.reason, writtenAt: s.writtenAt, headSha: s.headSha };
 }
 
-/** Whether the file differs from the map's commit: `git diff --quiet <commit> -- <path>` exits non-zero. */
-const changedSince = (checkout: string, commit: string, path: string): Promise<boolean> =>
-  new Promise((done) => execFile("git", ["diff", "--quiet", commit, "--", path], { cwd: checkout }, (error) => done(Boolean(error))));
+/** The paths that differ from the map's commit, from one `git diff --name-only`; null when git cannot say. */
+const changedSince = (checkout: string, commit: string): Promise<Set<string> | null> =>
+  new Promise((done) => execFile("git", ["diff", "--name-only", "-z", commit], { cwd: checkout, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => done(error ? null : new Set(stdout.split(String.fromCharCode(0)).filter(Boolean)))));
 
 /** Marks each file of a live read `stale` when it changed after the map's commit; a map with no commit says nothing. */
 async function markStale(checkout: string, view: CoverageAnswer): Promise<CoverageAnswer> {
   const commit = view.map?.commit;
   if (!commit) return view;
-  const files: CoverageFile[] = await Promise.all(view.files.map(async (f) => ((await changedSince(checkout, commit, f.path)) ? { ...f, stale: true } : f)));
+  const changed = await changedSince(checkout, commit);
+  // An unknown commit makes git fail: every file is then stale, as the per-file check said before.
+  const files: CoverageFile[] = view.files.map((f) => (!changed || changed.has(f.path) ? { ...f, stale: true } : f));
   return { ...view, files };
 }
 
-/** What resolveCoverage answers: a CoverageView whose `source` is null when nothing was read. With a path, `files` holds just that file (with its lines). */
-export type CoverageAnswer = Omit<CoverageView, "source"> & { source: CoverageView["source"] | null };
+export type { CoverageAnswer };
 
 export const plainName = (name: string | undefined): name is string => Boolean(name) && name === basename(name as string) && !(name as string).startsWith(".");
 
@@ -136,7 +137,10 @@ export function rerunTarget(opts: { repos: string[]; repo: string; initiative?: 
   if (!plainName(initiative) || !plainName(storyId)) return { reason: "Not a known story." };
   const meta = findStory(join(initiativesDir(root), initiative), storyId)?.meta;
   if (!meta?.worktree || !existsSync(join(meta.worktree, ".git"))) return { reason: "worktree archived" };
-  return { checkout: meta.worktree, base: meta.base || "origin/main" };
+  const base = meta.base || "origin/main";
+  // The run goes through a shell on Windows, so the base must be a plain ref.
+  if (!/^[A-Za-z0-9_./-]+$/.test(base)) return { reason: "The story's base is not a plain git ref" };
+  return { checkout: meta.worktree, base };
 }
 
 /** Starts the rerun where `rerunTarget` says, through the per-checkout registry. */

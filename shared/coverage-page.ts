@@ -1,5 +1,4 @@
-import type { CoverageAnswer } from "../server/coverage-snapshot";
-import type { CoverageFile, CoverageFilters, CoveragePageView, CoverageLine, CoverageRow, Gutter, RerunView } from "./control-room";
+import type { CoverageAnswer, CoverageFile, CoverageFilters, CoveragePageView, CoverageLine, CoverageRow, Gutter, RerunView } from "./control-room";
 
 export const DEFAULT_FILTERS: CoverageFilters = { scope: "all", layer: "both", sort: "untested-changed" };
 
@@ -67,24 +66,34 @@ export const nextUntested = (lines: CodeLineView[], from: number | null, dir: "n
   return [...targets].reverse().find((n) => from === null || n < from) ?? targets[targets.length - 1];
 };
 
-/** The file route's answer: the reader's answer plus the first file's cells and the stops of n / N, so the page only draws them. */
-export const coverageFile = (answer: CoverageAnswer, layer: CoverageFilters["layer"] = "both"): CoverageAnswer & { cells: CodeLineView[]; targets: number[] } => {
+/** Where n and N go from each line (and from `start`, when no line is focused), so the page holds no navigation rule. */
+export type Jumps = Record<string, { next: number | null; prev: number | null }>;
+
+/** The file route's answer: the reader's answer plus the first file's cells and where n / N go from each line, so the page only draws them. */
+export const coverageFile = (answer: CoverageAnswer, layer: CoverageFilters["layer"] = "both"): CoverageAnswer & { cells: CodeLineView[]; jumps: Jumps } => {
   const cells = answer.files[0] ? codeView(answer.files[0], layer) : [];
-  return { ...answer, cells, targets: targetLines(cells) };
+  const from = (n: number | null) => ({ next: nextUntested(cells, n, "next"), prev: nextUntested(cells, n, "prev") });
+  return { ...answer, cells, jumps: { start: from(null), ...Object.fromEntries(cells.map((c) => [String(c.n), from(c.n)])) } };
+};
+
+/** "20 min ago" for a time before `now`. */
+const ago = (at: string, now: Date) => {
+  const minutes = Math.max(0, Math.round((now.getTime() - Date.parse(at)) / 60000));
+  return minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`;
 };
 
 const noteFor = (granularity: CoverageAnswer["granularity"]) => (granularity === "function" ? "● means the function ran, not that this line was checked." : null);
 
 /** The whole page view from the reader's answer (null while it is loading): header, state with its message, and the rows. Archived beats no-code-changes, which beats stale. */
-export const coveragePage = (answer: CoverageAnswer | null, filters: CoverageFilters = DEFAULT_FILTERS, run: RerunView = { state: "idle", reason: null, disabled: null }): CoveragePageView => {
-  const view = pageOf(answer, filters, run);
+export const coveragePage = (answer: CoverageAnswer | null, filters: CoverageFilters = DEFAULT_FILTERS, run: RerunView = { state: "idle", reason: null, disabled: null }, now: Date = new Date()): CoveragePageView => {
+  const view = pageOf(answer, filters, run, now);
   // A run going or failed speaks in the header, whatever else the page shows.
   if (run.state === "running") return { ...view, header: "Running tests…" };
   if (run.state === "failed") return { ...view, header: `Rerun failed (exit ${run.exitCode ?? "?"})` };
   return view;
 };
 
-const pageOf = (answer: CoverageAnswer | null, filters: CoverageFilters, run: RerunView): CoveragePageView => {
+const pageOf = (answer: CoverageAnswer | null, filters: CoverageFilters, run: RerunView, now: Date): CoveragePageView => {
   const rerun: RerunView = run;
   const base = { header: "Coverage", message: null, note: null, builtAt: null, filters, rows: [], rerun };
   if (!answer) return { ...base, state: "loading", message: "Loading coverage…" };
@@ -93,7 +102,8 @@ const pageOf = (answer: CoverageAnswer | null, filters: CoverageFilters, run: Re
     return missing ? { ...base, state: "no-map", message: "No test map in this checkout yet" } : { ...base, state: "corrupt", message: answer.reason };
   }
   const commit = answer.map.commit;
-  const header = `Coverage from ${commit ? "commit " + commit.slice(0, 7) : "an unknown commit"} · ${answer.granularity}-level`;
+  const builtAt = answer.map.builtAt;
+  const header = `Coverage from ${commit ? "commit " + commit.slice(0, 7) : "an unknown commit"}${builtAt ? ", " + ago(builtAt, now) : ""} · ${answer.granularity}-level`;
   const shown = { ...base, header, note: noteFor(answer.granularity), builtAt: answer.map.builtAt, rows: coverageRows(answer.files, filters) };
   if (answer.source === "snapshot") return { ...shown, rerun: { ...rerun, disabled: "worktree archived" }, state: "archived", message: "Archived snapshot: the worktree is gone, so this cannot be rerun." };
   if (answer.files.every((f) => !f.code)) return { ...shown, state: "no-code-changes", message: "No code changes in this story" };

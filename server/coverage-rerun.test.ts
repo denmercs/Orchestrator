@@ -51,11 +51,15 @@ test("refuses a second run in the same checkout", () => {
 });
 
 test("refuses a checkout with no testorch script", () => {
+  // Arrange: a checkout whose package.json has no testorch script
   const dir = checkout({ test: "x" });
   const fake = fakeSpawn();
   const registry = createRerunRegistry({ spawn: fake.spawn });
-  assert.equal(registry.hasScript(dir), false);
+  // Act
+  const hasScript = registry.hasScript(dir);
   const result = registry.start(dir, "main");
+  // Assert
+  assert.equal(hasScript, false);
   assert.equal(result.ok, false);
   assert.match(result.ok ? "" : result.reason, /testorch/);
   assert.equal(fake.calls.length, 0);
@@ -63,11 +67,13 @@ test("refuses a checkout with no testorch script", () => {
 });
 
 test("status goes running then idle, or failed with the exit reason", () => {
+  // Arrange
   const dir = checkout({ testorch: "x" });
   const fake = fakeSpawn();
   const registry = createRerunRegistry({ spawn: fake.spawn });
   assert.deepEqual(registry.status(dir), { state: "idle" });
 
+  // Act + Assert: a run that exits 0 ends idle
   registry.start(dir, "main");
   assert.deepEqual(registry.status(dir), { state: "running" });
   fake.children[0].emit("close", 0);

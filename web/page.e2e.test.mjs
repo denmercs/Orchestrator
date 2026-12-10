@@ -1168,8 +1168,7 @@ test("g c opens Coverage; n focuses the next changed-and-untested gutter cell; E
   await page.keyboard.press("g");
   await page.keyboard.press("c");
   const section = page.getByRole("region", { name: "Coverage" });
-  await section.getByRole("heading", { name: "Coverage from commit 8f4b544 · function-level" }).waitFor();
-  assert.ok(await section.getByText(/\d+ min ago/).isVisible());
+  await section.getByRole("heading", { name: /^Coverage from commit 8f4b544, 20 min ago · function-level$/ }).waitFor();
   assert.ok(await section.getByText(/needs branch coverage, coming soon/).isVisible());
   assert.equal(await section.getByLabel("Partly tested", { exact: true }).getAttribute("aria-disabled"), "true");
   assert.ok(await section.getByRole("button", { name: /^src\/features\.ts/ }).isVisible());
@@ -1206,4 +1205,33 @@ test("g c opens Coverage; n focuses the next changed-and-untested gutter cell; E
   await page.keyboard.press("n");
   await page.locator(":focus").and(cell(/^Line 48,/)).waitFor();
   assert.ok(await pinned.isVisible());
+
+  // Clicking the pinned cell again unpins it, and Escape closes a pinned popover.
+  await cell(/^Line 47,/).click();
+  await pinned.waitFor({ state: "detached" });
+  await cell(/^Line 47,/).click();
+  await pinned.waitFor();
+  await page.keyboard.press("Escape");
+  await pinned.waitFor({ state: "detached" });
+});
+
+test("hovering a gutter cell opens its popover and leaving closes it", async (t) => {
+  const opened = await open(t, true, "", { coverage: coverageStub });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.keyboard.press("g");
+  await page.keyboard.press("c");
+  const section = page.getByRole("region", { name: "Coverage" });
+  const cell = section.getByRole("button", { name: /^Line 48,/ });
+  await cell.waitFor();
+
+  // Act: hover
+  await cell.hover();
+  const popover = section.getByRole("region", { name: "Line 48 details" });
+  await popover.getByText("Not tested").waitFor();
+
+  // Assert: moving away closes it
+  await page.mouse.move(0, 0);
+  await popover.waitFor({ state: "detached" });
 });

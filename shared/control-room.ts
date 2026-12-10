@@ -302,6 +302,8 @@ export type CoverageView = {
   reason: string | null;
   files: CoverageFile[];
 };
+/** What the coverage resolver answers: a CoverageView whose `source` is null when nothing was read. */
+export type CoverageAnswer = Omit<CoverageView, "source"> & { source: CoverageView["source"] | null };
 // Coverage page (H9). The server builds this view; the page only draws it.
 export type CoverageFilters = { scope: "changed" | "all"; layer: "both" | "unit" | "e2e"; sort: "untested-changed" | "pct" | "path" };
 export type CoverageRow = { path: string; group: "code" | "not code"; pct: number | null; tested: number; codeLines: number; untestedChanged: number };

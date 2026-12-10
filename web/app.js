@@ -223,7 +223,7 @@ const App = () => {
   const [section, setSection] = useState(() => (coverageRoute() ? "coverage" : "needs-you"));
   // The Coverage page: which repo, story and file the address names, and the stops of n / N in the open file.
   const [cov, setCov] = useState(coverageRoute);
-  const covTargets = useRef([]);
+  const covJumps = useRef({});
   const [focusKey, setFocusKey] = useState(null);
   const [results, setResults] = useState({});
   const [help, setHelp] = useState(false);
@@ -477,14 +477,10 @@ const App = () => {
     if (pending && event.key === "r") return go("running");
     if (pending && event.key === "c") return go("coverage");
     if ((event.key === "n" || event.key === "N") && section === "coverage" && !route) {
-      const stops = covTargets.current;
-      if (stops.length === 0) return;
-      const at = Number(document.activeElement?.dataset?.line);
-      const here = stops.includes(at) ? at : null;
-      const target = event.key === "n"
-        ? stops.find((n) => here === null || n > here) ?? stops[0]
-        : [...stops].reverse().find((n) => here === null || n < here) ?? stops[stops.length - 1];
-      document.querySelector(`[data-line="${target}"]`)?.focus();
+      // The server says where n and N go from the focused line; the page only moves focus.
+      const jump = covJumps.current[document.activeElement?.dataset?.line ?? "start"] ?? covJumps.current.start;
+      const target = event.key === "n" ? jump?.next : jump?.prev;
+      if (target != null) document.querySelector(`[data-line="${target}"]`)?.focus();
       return;
     }
     if (event.key === "g") { pendingG.current = true; return; }
@@ -548,7 +544,7 @@ const App = () => {
             <${PhaseToggle} p=${p} onRun=${run} />
           </div>`)}
       </nav>
-      <main>${route ? html`<${Story} view=${storyView} repo=${route.repo} initiative=${route.initiative} base=${BASE} onCopyTrace=${copyTrace} card=${storyView?.card ? html`<${Card} card=${storyView.card} focused=${false} result=${results[storyView.card.key]} showFindings=${shown.has(storyView.card.key)} notLive=${board.live?.notLive} merging=${merging.has(storyView.card.key)} onAct=${(b) => act(storyView.card, b)} />` : null} />` : section === "coverage" ? html`<${Coverage} base=${BASE} route=${cov} onPath=${pickPath} onTargets=${(t) => { covTargets.current = t; }} />` : section === "landed" ? html`<${Landed} rows=${landed} base=${BASE} onCopy=${copyCommit} />` : section === "activity" ? html`<${Activity} entries=${activity} initiatives=${board.initiatives} base=${BASE} />` : section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} onLog=${openLog} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+      <main>${route ? html`<${Story} view=${storyView} repo=${route.repo} initiative=${route.initiative} base=${BASE} onCopyTrace=${copyTrace} card=${storyView?.card ? html`<${Card} card=${storyView.card} focused=${false} result=${results[storyView.card.key]} showFindings=${shown.has(storyView.card.key)} notLive=${board.live?.notLive} merging=${merging.has(storyView.card.key)} onAct=${(b) => act(storyView.card, b)} />` : null} />` : section === "coverage" ? html`<${Coverage} base=${BASE} route=${cov} onPath=${pickPath} onTargets=${(j) => { covJumps.current = j; }} />` : section === "landed" ? html`<${Landed} rows=${landed} base=${BASE} onCopy=${copyCommit} />` : section === "activity" ? html`<${Activity} entries=${activity} initiatives=${board.initiatives} base=${BASE} />` : section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} onLog=${openLog} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
     ${log ? html`<${AgentLog} log=${log} onClose=${() => setLog(null)} />` : ""}
     ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}

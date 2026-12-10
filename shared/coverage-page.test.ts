@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CoverageFile, CoverageFilters, CoverageLine, Gutter } from "./control-room";
-import { codeView, coverageRows, nextUntested } from "./coverage-page";
+import type { CoverageAnswer, CoverageFile, CoverageFilters, CoverageLine, Gutter } from "./control-room";
+import { codeView, coverageFile, coveragePage, coverageRows, nextUntested } from "./coverage-page";
 
 const line = (n: number, gutter: Gutter, changed = false): CoverageLine => ({ n, text: `l${n}`, gutter, changed, fn: gutter ? "parse" : null, tests: [], branches: null });
 
@@ -138,9 +138,6 @@ test("popover data gives state, the tests with layer, last status, flaky and the
   assert.deepEqual(none, { state: "untested", fn: "parse", tests: [] });
 });
 
-import { coveragePage } from "./coverage-page";
-import type { CoverageAnswer } from "../server/coverage-snapshot";
-
 const answer = (over: Partial<CoverageAnswer> = {}): CoverageAnswer => ({
   source: "worktree",
   granularity: "function",
@@ -152,13 +149,24 @@ const answer = (over: Partial<CoverageAnswer> = {}): CoverageAnswer => ({
 
 test("the header names the map's short commit and level, carries builtAt, and notes that a circle means the function ran", () => {
   // Act
-  const page = coveragePage(answer());
+  const page = coveragePage(answer(), undefined, undefined, new Date("2026-12-10T10:20:00Z"));
   // Assert
   assert.equal(page.state, "ready");
-  assert.equal(page.header, "Coverage from commit 8f4b544 · function-level");
+  assert.equal(page.header, "Coverage from commit 8f4b544, 20 min ago · function-level");
   assert.equal(page.builtAt, "2026-12-10T10:00:00Z");
   assert.match(page.note ?? "", /● means the function ran/);
   assert.equal(page.rows.length, 1);
+});
+
+test("the file route gives each line the next and previous changed-and-untested line, so the page holds no navigation rule", () => {
+  // Arrange: targets are lines 10 and 48 (see nextUntested)
+  const answer = { source: "worktree", granularity: "function", map: null, reason: null, files: [nav()] } as CoverageAnswer;
+  // Act
+  const { jumps } = coverageFile(answer);
+  // Assert: from a target, from a non-target, and from nothing focused ("start")
+  assert.deepEqual(jumps["10"], { next: 48, prev: 48 });
+  assert.deepEqual(jumps["20"], { next: 48, prev: 10 });
+  assert.deepEqual(jumps.start, { next: 10, prev: 48 });
 });
 
 test("loading while there is no answer yet", () => {

@@ -6,12 +6,6 @@ const SCOPES = [["changed", "Changed in story"], ["all", "All files"]];
 const LAYERS = [["unit", "Unit"], ["e2e", "E2E"], ["both", "Both"]];
 const SORTS = [["untested-changed", "Untested changed"], ["pct", "% tested"], ["path", "Path"]];
 
-// "20 min ago" for the time the map was built.
-const ago = (at) => {
-  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60000));
-  return minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`;
-};
-
 // The circle drawn in a gutter cell: filled green when tested, a hollow grey ring when not, a greyed half when partly.
 const Circle = ({ gutter }) => html`<svg class=${`circle ${gutter}`} viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
   ${gutter === "tested" ? html`<circle cx="6" cy="6" r="5" />` : html`<circle cx="6" cy="6" r="4.25" />`}
@@ -78,13 +72,19 @@ export const Coverage = ({ base, route, onPath, onTargets }) => {
   useEffect(() => {
     setOpen(null);
     setPinned(null);
-    if (path === null) { setFile(null); onTargets([]); return; }
+    if (path === null) { setFile(null); onTargets({}); return; }
     let stale = false;
-    fetch(`${base}api/coverage/file?${params({ path, layer: filters.layer })}`).then((r) => (r.ok ? r.json() : null)).then((v) => { if (!stale) { setFile(v); onTargets(v?.targets ?? []); } }).catch(() => {});
+    fetch(`${base}api/coverage/file?${params({ path, layer: filters.layer })}`).then((r) => (r.ok ? r.json() : null)).then((v) => { if (!stale) { setFile(v); onTargets(v?.jumps ?? {}); } }).catch(() => {});
     return () => { stale = true; };
   }, [route.repo, route.initiative, route.story, path, filters.layer, fileTick]);
   if (summary === null) return html`<section aria-label="Coverage"><p class="empty">Loading…</p></section>`;
   const set = (key) => (value) => setFilters((f) => ({ ...f, [key]: value }));
+  // Escape closes the popover, pinned or not.
+  useEffect(() => {
+    const close = (e) => { if (e.key === "Escape") { setOpen(null); setPinned(null); } };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, []);
   const shown = pinned ?? open;
   const cell = (file?.cells ?? []).find((c) => c.n === shown) ?? null;
   const groups = [["code", "Code"], ["not code", "Not code"]].map(([id, title]) => [title, summary.rows.filter((r) => r.group === id)]).filter(([, rows]) => rows.length > 0);
@@ -94,7 +94,6 @@ export const Coverage = ({ base, route, onPath, onTargets }) => {
       ${summary.rerun ? html`<p><button class="chip" disabled=${summary.rerun.state === "running" || Boolean(summary.rerun.disabled)} title=${summary.rerun.disabled ?? undefined} onClick=${rerun}>Rerun tests</button>${summary.rerun.disabled ? html` <span class="meta">${summary.rerun.disabled}</span>` : ""}</p>` : ""}
       ${summary.rerun?.state === "failed" && summary.rerun.reason ? html`<p class="empty" role="alert">${summary.rerun.reason}</p>` : ""}
       ${note ? html`<p class="empty" role="alert">${note}</p>` : ""}
-      ${summary.builtAt ? html`<p class="meta">Map built ${ago(summary.builtAt)}</p>` : ""}
       ${summary.note ? html`<p class="meta">${summary.note}</p>` : ""}
       ${summary.message ? html`<p class="empty" role="status">${summary.message}</p>` : ""}
       <${Legend} />
@@ -113,7 +112,9 @@ export const Coverage = ({ base, route, onPath, onTargets }) => {
             <div class=${c.changed ? "line changed" : "line"} key=${c.n}>
               ${c.gutter === null ? html`<span class="gutter"></span>` : html`<button class=${`gutter cell ${c.gutter}${c.changed && c.gutter === "untested" ? " amber" : ""}`} data-line=${c.n} aria-label=${c.label}
                 onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); setOpen(c.n); } }}
-                onClick=${(e) => { if (e.detail > 0) setPinned(c.n); }}
+                onClick=${(e) => { if (e.detail > 0) setPinned((p) => (p === c.n ? null : c.n)); }}
+                onMouseEnter=${() => setOpen(c.n)}
+                onMouseLeave=${() => setOpen((o) => (o === c.n ? null : o))}
                 onBlur=${() => setOpen((o) => (o === c.n ? null : o))}><${Circle} gutter=${c.gutter} /></button>`}
               <span class="num">${c.n}</span><code>${c.text}</code>
             </div>`)}

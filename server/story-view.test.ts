@@ -264,3 +264,25 @@ test("resolveAgentLog reads the last 50 entries of the story's own agent, falls 
   assert.equal(stranger, null);
   assert.equal(dotted, null);
 });
+
+test("an open story with a live worktree and no snapshot gets file pct from the worktree's coverage", async () => {
+  // Arrange: S2 has a worktree but no snapshot yet
+  fixtures();
+  rmSync(join(dir, "repo", ".harness", "initiatives", "alpha", "coverage", "S2.json"), { force: true });
+  const asked: string[] = [];
+
+  // Act
+  const view = await buildStoryView(deps({
+    worktreeNumstat: async () => [{ path: "src/a.ts", added: 10, removed: 2 }],
+    liveCoverage: async (wt, base) => {
+      asked.push(`${wt}|${base}`);
+      return [{ path: "src/a.ts", code: true, pct: 40, untestedChanged: 2 }];
+    },
+  }));
+
+  // Assert
+  assert.ok(!("notFound" in view));
+  if ("notFound" in view) return;
+  assert.deepEqual(asked, [`${join(dir, "wt")}|origin/main`]);
+  assert.deepEqual(view.files, [{ path: "src/a.ts", added: 10, removed: 2, untested: 2, pct: 40 }]);
+});
