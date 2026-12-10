@@ -56,7 +56,7 @@ const livePill = (board) => {
   const live = board.live;
   if (!live) return null;
   if (live.reloadNeeded) return { text: "pulled, reload needed", tone: "warn", title: "The checkout is ahead of the loaded plugin" };
-  if (live.state === "unknown") return { text: "Live: unknown", tone: "muted", title: live.reason ?? "" };
+  if (live.state === "unknown") return { text: live.reason ? `Live: unknown — ${live.reason}` : "Live: unknown", tone: "muted", title: live.reason ?? "" };
   if (live.state === "behind") return { text: `○ ${live.behind} behind`, tone: "warn", title: "Commits the loaded plugin does not have yet" };
   return { text: "● Live", tone: "ok", title: "" };
 };

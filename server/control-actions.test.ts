@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { boardKey } from "../shared/gates";
-import { dispatch } from "./control-actions";
+import { dispatch, pluginOnlyContext } from "./control-actions";
 import type { GatePort, GateStory } from "./gate-actions";
 import type { LoopControlPort } from "./loop-control-actions";
 
@@ -413,4 +413,19 @@ test("fetch-plugin runs, and passes the rate-limit refusal through", async () =>
   const refused = await dispatch({ action: "fetch-plugin" }, limited.ctx);
   assert.equal(refused.ok, false);
   assert.equal(refused.error, "fetched recently; wait 30 seconds before fetching again");
+});
+
+test("a plugin-only context runs update-plugin and refuses a story action as not connected", async () => {
+  // Arrange: a port whose info says the checkout may be pulled
+  const plugin = { info: async () => ({ loaded: "abc", branch: "main", clean: true, behind: 1, stories: [], refusal: null }), pull: async () => ({ ok: true as const, head: "def" }), fetch: async () => ({ ok: true as const }) };
+  const ctx = pluginOnlyContext({ plugin, connected: async () => false });
+
+  // Act
+  const update = await dispatch({ action: "update-plugin" }, ctx);
+  const approve = await dispatch({ action: "approve", repo: "/r", initiative: "i", storyId: "S1" }, ctx);
+
+  // Assert
+  assert.equal(update.error, "confirm");
+  assert.equal(approve.ok, false);
+  assert.match(approve.error ?? "", /Not connected/);
 });

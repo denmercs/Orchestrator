@@ -194,6 +194,12 @@ async function fetchPlugin(_input: unknown, ctx: ControlContext): Promise<ActRes
   return done(fetched.ok ? null : fetched.reason, null);
 }
 
+// A context with no Paseo: the plugin actions run on it, and any other action that reaches for Paseo is refused.
+export function pluginOnlyContext(rest: Pick<ControlContext, "plugin" | "connected" | "activityFile">): ControlContext {
+  const absent = new Proxy({}, { get: () => { throw new Error(NOT_CONNECTED); } });
+  return { ...rest, port: absent as GatePort, loop: absent as LoopControlPort };
+}
+
 export const HANDLERS: Record<ActionName, Handler> = {
   "grant-round": grantRound,
   "resume-stuck": resumeStuck,

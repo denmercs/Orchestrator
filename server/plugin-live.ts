@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import type { PluginPort } from "./control-actions";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -206,6 +207,16 @@ export async function liveStatus(input: { plugin: PluginLoad; repos: LiveRepo[];
         stories.push({ id: story.id, state: live.state, reason: live.state === "unknown" ? live.reason : null });
       }
     }
+    // Reload is needed only when the checkout moved forward from the loaded revision, not back or sideways.
+    let reloadNeeded = false;
+    if (status.head !== plugin.loaded) {
+      try {
+        await git(plugin.dir, ["merge-base", "--is-ancestor", plugin.loaded, status.head ?? "HEAD"], gitBin);
+        reloadNeeded = true;
+      } catch {
+        // exit 1 (not an ancestor) or any failure: no reload prompt
+      }
+    }
     const notLive = stories.filter((s) => s.state === "not-live").map((s) => s.id);
     let behind = 0;
     if (status.defaultBranch) {
@@ -217,7 +228,7 @@ export async function liveStatus(input: { plugin: PluginLoad; repos: LiveRepo[];
     }
     return {
       state: behind > 0 || notLive.length > 0 ? "behind" : "live",
-      loaded: plugin.loaded, behind, notLive, reloadNeeded: status.head !== plugin.loaded, reason: null,
+      loaded: plugin.loaded, behind, notLive, reloadNeeded, reason: null,
       head: status.head, branch: status.branch, clean: status.clean, defaultBranch: status.defaultBranch,
       originHead: status.originHead, ahead: status.ahead, fetchedAt: status.fetchedAt, stories,
     };
@@ -245,16 +256,68 @@ export async function liveRepos(repos: string[], originOf: (repo: string) => Pro
   return found;
 }
 
-// `compute` at most once per `ttlMs`; concurrent callers share one run. compute must not throw.
-export function cachedFor<T>(ttlMs: number, compute: () => Promise<T>, now: () => number = Date.now) {
-  let held: { at: number; value: Promise<T> } | null = null;
-  const read = () => {
-    if (!held || now() - held.at >= ttlMs) held = { at: now(), value: compute() };
-    return held.value;
+// A repo's origin URL read with git itself ("" when there is none), so it works without gh.
+export async function gitOrigin(repo: string, gitBin = "git"): Promise<string> {
+  try {
+    return await git(repo, ["remote", "get-url", "origin"], gitBin);
+  } catch {
+    return "";
+  }
+}
+
+// What changes when the checkout's HEAD moves or origin is fetched: the mtimes of the git dir's HEAD, reflog, index
+// and FETCH_HEAD. Stat calls only, no git process after the first lookup of the git dir. "none" when it is no checkout.
+const gitDirs = new Map<string, string | null>();
+export async function pluginStamp(dir: string, gitBin = "git"): Promise<string> {
+  if (!gitDirs.has(dir)) {
+    try {
+      gitDirs.set(dir, await git(dir, ["rev-parse", "--absolute-git-dir"], gitBin));
+    } catch {
+      return "none";
+    }
+  }
+  const gitDir = gitDirs.get(dir);
+  if (!gitDir) return "none";
+  const times = await Promise.all(
+    ["HEAD", "logs/HEAD", "index", "FETCH_HEAD"].map((name) => stat(join(gitDir, name)).then((s) => s.mtimeMs, () => 0)),
+  );
+  return times.join(":");
+}
+
+// The plugin actions' port: git on the plugin checkout, no Paseo. `changed` runs after a pull or fetch so cached status is dropped.
+export function pluginPort(deps: {
+  load: () => Promise<{ dir: string; loaded: string | null }>;
+  live: () => Promise<LiveStatus>;
+  changed: () => void;
+}): PluginPort {
+  const NO_DIR = "no plugin folder was found";
+  return {
+    info: async () => {
+      const { dir } = await deps.load();
+      const live = await deps.live();
+      const status = dir ? await checkoutStatus(dir) : null;
+      return {
+        loaded: live.loaded,
+        branch: live.branch,
+        clean: live.clean,
+        behind: live.behind,
+        stories: live.notLive,
+        refusal: status ? pullRefusal(status) : NO_DIR,
+      };
+    },
+    pull: async () => {
+      const { dir } = await deps.load();
+      if (!dir) return { ok: false, reason: NO_DIR };
+      const pulled = await pullPlugin(dir);
+      deps.changed();
+      return pulled.ok ? { ok: true, head: pulled.head } : pulled;
+    },
+    fetch: async () => {
+      const { dir } = await deps.load();
+      if (!dir) return { ok: false, reason: NO_DIR };
+      const fetched = await fetchPlugin(dir, Date.now());
+      deps.changed();
+      return fetched.ok ? { ok: true } : fetched;
+    },
   };
-  // Drop the held value so the next read recomputes (after a fetch or pull).
-  read.clear = () => {
-    held = null;
-  };
-  return read;
 }

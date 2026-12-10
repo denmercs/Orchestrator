@@ -119,18 +119,21 @@ export function notLiveCard(live: LiveView | null | undefined): CardView | null 
     kindLabel: KIND_LABEL["not-live"]!,
     story: null,
     since: null,
-    sentence: `${n} merged ${n === 1 ? "story is" : "stories are"} not running yet`,
+    sentence: live.reloadNeeded
+      ? `Pulled: reload the plugin in Paseo to run ${n} merged ${n === 1 ? "story" : "stories"}`
+      : `${n} merged ${n === 1 ? "story is" : "stories are"} not running yet`,
     cap: null,
     round: null,
     ownedByFactory: false,
-    buttons: [plugin("update-plugin", "Update plugin…", true), plugin("show-changes", "Show changes", false)],
+    // Once pulled there is nothing left to pull; reloading in Paseo is the next step.
+    buttons: live.reloadNeeded ? [plugin("show-changes", "Show changes", true)] : [plugin("update-plugin", "Update plugin…", true), plugin("show-changes", "Show changes", false)],
   };
 }
 
 // A board with the live view set and its Not live card (last) added, or removed when nothing is behind.
-export function withLive(board: BoardView, live: LiveView | null): BoardView {
+export function withLive(board: BoardView, live: LiveView | null | undefined): BoardView {
   const card = notLiveCard(live);
-  return { ...board, live, needsYou: [...board.needsYou.filter((c) => c.kind !== "not-live"), ...(card ? [card] : [])] };
+  return { ...board, live: live ?? null, needsYou: [...board.needsYou.filter((c) => c.kind !== "not-live"), ...(card ? [card] : [])] };
 }
 
 export function buildCards(inputs: BoardInputs): CardView[] {

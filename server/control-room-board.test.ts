@@ -554,13 +554,14 @@ test("a conflict card with a conflict_fixer reads Fixing conflicts and swaps the
 
 // Cycle 5: the Not live card.
 const liveView = (over: Partial<LiveView> = {}): LiveView => ({ state: "behind", loaded: "abc123", behind: 3, notLive: ["S1", "S2"], reloadNeeded: false, reason: null, ...over });
+const notLiveCards = (live: LiveView | null | undefined) => withLive(buildBoard({ repos: [repo], connected: true, rows: [], baseCap: 10, adopted: () => false }), live).needsYou;
 
 test("a live view with merged stories not running makes one Not live card, last, with a count sentence and Update plugin primary", () => {
   // Arrange: a plan card exists too, so "last" means something.
   story("1-first", "P1", { status: "awaiting-approval" });
 
   // Act
-  const cards = build({ live: liveView() });
+  const cards = notLiveCards(liveView());
   const card = cards[cards.length - 1];
 
   // Assert
@@ -580,7 +581,7 @@ test("a live view with merged stories not running makes one Not live card, last,
 
 test("the Not live sentence is singular for one story", () => {
   // Act
-  const cards = build({ live: liveView({ notLive: ["S1"] }) });
+  const cards = notLiveCards(liveView({ notLive: ["S1"] }));
 
   // Assert
   assert.equal(cards[cards.length - 1].sentence, "1 merged story is not running yet");
@@ -592,8 +593,21 @@ test("no Not live card when live, unknown, nothing is not live, or no live view 
 
   // Act / Assert
   for (const live of [liveView({ state: "live", notLive: [] }), liveView({ state: "unknown", notLive: [], reason: "not a checkout" }), liveView({ notLive: [] }), null, undefined]) {
-    assert.deepEqual(build({ live }).map((c) => c.kind), ["plan"]);
+    assert.deepEqual(notLiveCards(live).map((c) => c.kind), ["plan"]);
   }
+});
+
+test("after a pull the Not live card says reload the plugin and offers no Update plugin", () => {
+  // Arrange
+  story("1-first", "P1", { status: "awaiting-approval" });
+  const board = buildBoard({ repos: [repo], connected: true, rows: [], baseCap: 10, adopted: () => false });
+
+  // Act: the checkout pulled the stories, but the loaded plugin still lacks them
+  const card = withLive(board, liveView({ reloadNeeded: true })).needsYou.find((c) => c.kind === "not-live");
+
+  // Assert
+  assert.match(card?.sentence ?? "", /reload the plugin in Paseo/i);
+  assert.deepEqual(card?.buttons.map((b) => b.action), ["show-changes"]);
 });
 
 test("withLive adds the live view and the Not live card to a board built without it, and drops the card when live", () => {

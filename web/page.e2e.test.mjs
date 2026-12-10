@@ -717,7 +717,7 @@ test("the top-bar pill says whether the plugin is live, behind, not connected, w
     [true, { ...LIVE, state: "behind", behind: 3, notLive: ["S1"] }, "○ 3 behind"],
     [false, LIVE, "⚠ Not connected"],
     [true, { ...LIVE, reloadNeeded: true }, "pulled, reload needed"],
-    [true, { ...LIVE, state: "unknown", loaded: null, reason: "not a git checkout" }, "Live: unknown"],
+    [true, { ...LIVE, state: "unknown", loaded: null, reason: "not a git checkout" }, "Live: unknown — not a git checkout"],
   ];
   for (const [isConnected, live, text] of cases) {
     // Arrange and act: open the page over a board carrying this live view.
@@ -729,7 +729,7 @@ test("the top-bar pill says whether the plugin is live, behind, not connected, w
     // Assert: the pill shows the matching text; the unknown pill also carries its reason.
     const pill = page.getByRole("status", { name: "Plugin live status" });
     assert.equal((await pill.innerText()).trim(), text);
-    if (live.state === "unknown" && isConnected) assert.match((await pill.getAttribute("title")) ?? "", /not a git checkout/);
+    if (live.state === "unknown" && isConnected) assert.match(await pill.innerText(), /not a git checkout/);
   }
 });
 

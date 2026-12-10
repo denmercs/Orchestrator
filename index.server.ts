@@ -32,7 +32,7 @@ import { readBranchInitials } from "./server/git-identity";
 import { getBranchInitials } from "./shared/naming";
 import { createContextWatch, paseoPort } from "./server/context-watch";
 import { createControlRoomConnection } from "./server/control-room-connection";
-import { createGateActions, loopGatePort, type GatePort } from "./server/gate-actions";
+import { createGateActions, loopGatePort } from "./server/gate-actions";
 import { createVoiceResume } from "./server/voice-resume";
 import { createLoopTrees } from "./server/loop-trees";
 import { repoPipelineConfig } from "./server/repo-pipeline";
@@ -52,9 +52,8 @@ import {
 import { withBoardSettings, withControlRoomSettings } from "./server/control-room-wiring";
 import { findPluginDir, pluginWebDir } from "./server/plugin-dir";
 import { installedPluginDir } from "./server/kit-source";
-import { cachedFor, checkoutStatus, fetchPlugin, liveRepos, liveStatus, pullPlugin, pullRefusal, readLoadedRevision, type PluginLoad } from "./server/plugin-live";
-import { dispatch, type PluginPort } from "./server/control-actions";
-import type { LoopControlPort } from "./server/loop-control-actions";
+import { gitOrigin, liveRepos, liveStatus, pluginPort, pluginStamp, readLoadedRevision, type PluginLoad } from "./server/plugin-live";
+import { dispatch, pluginOnlyContext } from "./server/control-actions";
 import { inHoldWindow } from "./server/usage-limit";
 import { profilesFromConfigGet } from "./shared/agent-profiles";
 import { applyVoiceSession, VOICE_SESSION_ENV, voiceProfileFor } from "./shared/voice-session";
@@ -572,45 +571,25 @@ export default function contribute(
     const read = await readLoadedRevision(dir);
     return "reason" in read ? { dir, loaded: null, reason: read.reason } : { dir, loaded: read.loaded };
   })().catch((error): PluginLoad => ({ dir: "", loaded: null, reason: String(error) }));
-  // Board polling asks often; git is asked at most every few seconds.
-  const pluginLive = cachedFor(5000, async () => {
+  // Board polling asks often; git runs again only when the checkout's HEAD or FETCH_HEAD or a story file changed.
+  let heldLive: { stamp: string; value: Promise<Awaited<ReturnType<typeof liveStatus>>> } | null = null;
+  const pluginLive = async () => {
     const plugin = await pluginLoad;
-    try {
-      return await liveStatus({ plugin, repos: await liveRepos(await controlRepos(), githubUrl) });
-    } catch (error) {
-      return await liveStatus({ plugin: { ...plugin, loaded: null, reason: String(error) }, repos: [] });
-    }
-  });
-  // The plugin actions' port: git on the plugin checkout, no Paseo. A pull or fetch drops the cached status.
-  const pluginPort: PluginPort = {
-    info: async () => {
-      const { dir } = await pluginLoad;
-      const live = await pluginLive();
-      const status = dir ? await checkoutStatus(dir) : null;
-      return {
-        loaded: live.loaded,
-        branch: live.branch,
-        clean: live.clean,
-        behind: live.behind,
-        stories: live.notLive,
-        refusal: status ? pullRefusal(status) : "no plugin folder was found",
-      };
-    },
-    pull: async () => {
-      const { dir } = await pluginLoad;
-      if (!dir) return { ok: false, reason: "no plugin folder was found" };
-      const pulled = await pullPlugin(dir);
-      pluginLive.clear();
-      return pulled.ok ? { ok: true, head: pulled.head } : pulled;
-    },
-    fetch: async () => {
-      const { dir } = await pluginLoad;
-      if (!dir) return { ok: false, reason: "no plugin folder was found" };
-      const fetched = await fetchPlugin(dir, Date.now());
-      pluginLive.clear();
-      return fetched.ok ? { ok: true } : fetched;
-    },
+    const repos = await controlRepos();
+    const stamp = `${plugin.dir ? await pluginStamp(plugin.dir) : "none"}|${boardSignature(repos, true)}`;
+    if (heldLive?.stamp === stamp) return heldLive.value;
+    const value = (async () => {
+      try {
+        return await liveStatus({ plugin, repos: await liveRepos(repos, gitOrigin) });
+      } catch (error) {
+        return await liveStatus({ plugin: { ...plugin, loaded: null, reason: String(error) }, repos: [] });
+      }
+    })();
+    heldLive = { stamp, value };
+    return value;
   };
+  // A pull or fetch drops the held status.
+  const pluginPortFor = pluginPort({ load: () => pluginLoad, live: pluginLive, changed: () => { heldLive = null; } });
   const controlBoard = async () => {
     const base = await baseBoard();
     const live = await pluginLive();
@@ -660,7 +639,7 @@ export default function contribute(
         // The plugin actions are git only, so they run without Paseo.
         const action = (input as { action?: unknown } | null)?.action;
         if (action === "update-plugin" || action === "fetch-plugin") {
-          return dispatch(input, { port: {} as GatePort, loop: {} as LoopControlPort, plugin: pluginPort, connected: connection.connected, activityFile: deps.controlActivityFile });
+          return dispatch(input, pluginOnlyContext({ plugin: pluginPortFor, connected: connection.connected, activityFile: deps.controlActivityFile }));
         }
         if (!paseo) return { ok: false, error: "Not connected — open the Control Room from Paseo", state: null, agentId: null, undo: null, confirm: null };
         return dispatch(

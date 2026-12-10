@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { checkoutStatus, fetchPlugin, liveStatus, pullPlugin, pullRefusal, readLoadedRevision, storyLive } from "./plugin-live";
+import { checkoutStatus, fetchPlugin, gitOrigin, liveStatus, pluginPort, pluginStamp, pullPlugin, pullRefusal, readLoadedRevision, storyLive } from "./plugin-live";
 
 const temps: string[] = [];
 after(() => {
@@ -345,6 +345,26 @@ test("liveStatus says reloadNeeded when the checkout moved ahead of the loaded r
   assert.equal(status.head, head);
 });
 
+test("liveStatus does not ask for a reload when the checkout moved behind or sideways from the loaded revision", async () => {
+  // Arrange: loaded at the second commit, then the checkout was reset to the first
+  const { clone, land } = originAndClone();
+  land("b.txt");
+  run(clone, "pull", "-q", "--ff-only");
+  const loaded = run(clone, "rev-parse", "HEAD");
+  run(clone, "reset", "-q", "--hard", "HEAD~1");
+  const behindHead = run(clone, "rev-parse", "HEAD");
+
+  // Act
+  const older = await liveStatus({ plugin: plugin(clone, loaded), repos: [] });
+  commitFile(clone, "side.txt", "side", "side work");
+  const sideways = await liveStatus({ plugin: plugin(clone, loaded), repos: [] });
+
+  // Assert: HEAD differs from the loaded revision, but nothing newer was pulled, so no reload is needed
+  assert.equal(older.head, behindHead);
+  assert.equal(older.reloadNeeded, false);
+  assert.equal(sideways.reloadNeeded, false);
+});
+
 test("pullPlugin refuses a dirty checkout and names the branch, leaving HEAD alone", async () => {
   // Arrange: a clone on a feature branch with an edited tracked file, origin ahead
   const { clone, land } = originAndClone();
@@ -451,4 +471,74 @@ test("fetchPlugin gives a reason, not a throw, for a plain folder and a missing 
   const { clone } = originAndClone();
   const noGit = await fetchPlugin(clone, Date.now(), "no-such-git-binary-xyz");
   assert.ok(!noGit.ok && noGit.reason.length > 0);
+});
+
+test("gitOrigin reads a repo's origin URL with git, and is empty for a plain folder", async () => {
+  // Arrange
+  const { origin, clone } = originAndClone();
+
+  // Act / Assert: no gh needed, and no origin gives ""
+  assert.equal(await gitOrigin(clone), run(clone, "remote", "get-url", "origin"));
+  assert.match(await gitOrigin(clone), /origin.git$/);
+  assert.equal(await gitOrigin(tempDir()), "");
+  assert.ok(origin);
+});
+
+test("pluginStamp changes when HEAD moves or origin is fetched, and holds still otherwise", async () => {
+  // Arrange
+  const { clone, land } = originAndClone();
+  const start = await pluginStamp(clone);
+
+  // Act / Assert: nothing moved
+  assert.equal(await pluginStamp(clone), start);
+
+  // A local commit moves HEAD
+  await new Promise((r) => setTimeout(r, 30));
+  commitFile(clone, "x.txt", "x", "local");
+  const committed = await pluginStamp(clone);
+  assert.notEqual(committed, start);
+
+  // A fetch moves FETCH_HEAD
+  await new Promise((r) => setTimeout(r, 30));
+  land("y.txt");
+  run(clone, "fetch", "-q");
+  assert.notEqual(await pluginStamp(clone), committed);
+  assert.equal(await pluginStamp(tempDir()), "none");
+});
+
+test("the plugin port's info reports a dirty checkout's refusal, and a clean default-branch checkout's none", async () => {
+  // Arrange
+  const { clone } = originAndClone();
+  const loaded = run(clone, "rev-parse", "HEAD");
+  const port = pluginPort({ load: async () => ({ dir: clone, loaded }), live: async () => liveStatus({ plugin: { dir: clone, loaded }, repos: [] }), changed: () => {} });
+
+  // Act
+  const clean = await port.info();
+  writeFileSync(join(clone, "a.txt"), "edited");
+  const dirty = await port.info();
+
+  // Assert
+  assert.equal(clean.refusal, null);
+  assert.match(dirty.refusal ?? "", /uncommitted changes on main/);
+  assert.equal(dirty.clean, false);
+});
+
+test("the plugin port reports no plugin folder instead of throwing, and tells the page its status changed after a pull", async () => {
+  // Arrange
+  const { clone, land } = originAndClone();
+  const loaded = run(clone, "rev-parse", "HEAD");
+  let changes = 0;
+  const live = async () => liveStatus({ plugin: { dir: clone, loaded }, repos: [] });
+  const missing = pluginPort({ load: async () => ({ dir: "", loaded: null }), live, changed: () => {} });
+  const port = pluginPort({ load: async () => ({ dir: clone, loaded }), live, changed: () => changes++ });
+  land("n.txt");
+
+  // Act
+  const none = await missing.pull();
+  const pulled = await port.pull();
+
+  // Assert
+  assert.deepEqual(none, { ok: false, reason: "no plugin folder was found" });
+  assert.equal(pulled.ok, true);
+  assert.equal(changes, 1);
 });
