@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { controlActInput, type ActResult, type ActionName, type StoryState } from "../shared/control-room";
+import { controlActInput, type ActResult, type ActionName, type StoryState, type UpdateInfo } from "../shared/control-room";
 import { boardKey } from "../shared/gates";
 import type { LoopHost } from "../shared/loop-host";
 import { baseBranch, conflictBlock, roundLimitBlock } from "../shared/story-method";
@@ -16,9 +16,18 @@ export const NOT_CONNECTED = "Not connected — open the Control Room from Paseo
 
 export const ACTIVITY_FILE = join(homedir(), ".orchestrator", "control-room-activity.jsonl");
 
+// The plugin's own checkout, as the plugin actions see it. Git only: none of it needs Paseo.
+export type PluginPort = {
+  // The checkout now, with the reason a pull must not run (null when it may).
+  info: () => Promise<UpdateInfo>;
+  pull: () => Promise<{ ok: true; head: string } | { ok: false; reason: string }>;
+  fetch: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+};
+
 export type ControlContext = {
   port: GatePort;
   loop: LoopControlPort;
+  plugin?: PluginPort;
   connected: () => Promise<boolean>;
   // Where the activity line goes; tests point it at a temp folder.
   activityFile?: string;
@@ -165,6 +174,32 @@ async function setAutoConfirm(input: { kind: "cap" | "round"; on: boolean }, ctx
   return done(null, null);
 }
 
+const NO_PLUGIN = "The plugin checkout can't be reached here.";
+
+// Update plugin: asks first with the checkout's state and changes nothing; confirmed, it re-checks the guards, then pulls.
+async function updatePlugin(input: { confirmed?: boolean }, ctx: ControlContext): Promise<ActResult> {
+  if (!ctx.plugin) return done(NO_PLUGIN, null);
+  const update = await ctx.plugin.info();
+  if (input.confirmed !== true) return { ...done("confirm", null), confirm: { kind: "update", update } };
+  if (update.refusal) return done(update.refusal, null);
+  const pulled = await ctx.plugin.pull();
+  if (!pulled.ok) return done(pulled.reason, null);
+  return { ...done(null, null), note: "Pulled. Reload the plugin in Paseo (Plugins settings, or restart Paseo) to run the new code." };
+}
+
+// Fetch plugin: refreshes how far behind the checkout is; the rate limit's reason passes through.
+async function fetchPlugin(_input: unknown, ctx: ControlContext): Promise<ActResult> {
+  if (!ctx.plugin) return done(NO_PLUGIN, null);
+  const fetched = await ctx.plugin.fetch();
+  return done(fetched.ok ? null : fetched.reason, null);
+}
+
+// A context with no Paseo: the plugin actions run on it, and any other action that reaches for Paseo is refused.
+export function pluginOnlyContext(rest: Pick<ControlContext, "plugin" | "connected" | "activityFile">): ControlContext {
+  const absent = new Proxy({}, { get: () => { throw new Error(NOT_CONNECTED); } });
+  return { ...rest, port: absent as GatePort, loop: absent as LoopControlPort };
+}
+
 export const HANDLERS: Record<ActionName, Handler> = {
   "grant-round": grantRound,
   "resume-stuck": resumeStuck,
@@ -206,7 +241,15 @@ export async function dispatch(input: unknown, ctx: ControlContext): Promise<Act
     result = done(`Bad input: ${parsed.error.issues.map((i) => i.message).join("; ")}`, null);
   } else {
     try {
-      result = parsed.data.action === "set-auto-confirm" ? await setAutoConfirm(parsed.data, ctx) : await HANDLERS[parsed.data.action](parsed.data, ctx);
+      const data = parsed.data;
+      result =
+        data.action === "set-auto-confirm"
+          ? await setAutoConfirm(data, ctx)
+          : data.action === "update-plugin"
+            ? await updatePlugin(data, ctx)
+            : data.action === "fetch-plugin"
+              ? await fetchPlugin(data, ctx)
+              : await HANDLERS[data.action](data, ctx);
     } catch (cause) {
       result = done(cause instanceof Error ? cause.message : String(cause), null);
     }

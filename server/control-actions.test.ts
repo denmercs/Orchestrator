@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { boardKey } from "../shared/gates";
-import { dispatch } from "./control-actions";
+import { dispatch, pluginOnlyContext } from "./control-actions";
 import type { GatePort, GateStory } from "./gate-actions";
 import type { LoopControlPort } from "./loop-control-actions";
 
@@ -356,4 +356,76 @@ test("fix-conflicts asks first: the branch and the base, and starts nothing; con
   assert.equal(started.ok, true);
   assert.equal(started.agentId, "fixer1");
   assert.deepEqual(ran.calls, ["fixConflicts"]);
+});
+
+// A fake PluginPort: the update payload it reports, and every pull or fetch it is asked to run.
+function pluginSetup(refusal: string | null, fetchResult: { ok: true } | { ok: false; reason: string } = { ok: true }) {
+  const calls: string[] = [];
+  const plugin = {
+    info: async () => ({ loaded: "abc1234", branch: "main", clean: refusal === null, behind: 2, stories: ["V1", "V2"], refusal }),
+    pull: async () => {
+      calls.push("pull");
+      return { ok: true as const, head: "def5678" };
+    },
+    fetch: async () => {
+      calls.push("fetch");
+      return fetchResult;
+    },
+  };
+  const base = setup(null, false);
+  return { ctx: { ...base.ctx, plugin }, calls };
+}
+
+test("update-plugin asks first with the update payload and pulls nothing, even with Paseo away", async () => {
+  const { ctx, calls } = pluginSetup(null);
+  const result = await dispatch({ action: "update-plugin" }, ctx);
+  assert.equal(result.error, "confirm");
+  assert.deepEqual(result.confirm, {
+    kind: "update",
+    update: { loaded: "abc1234", branch: "main", clean: true, behind: 2, stories: ["V1", "V2"], refusal: null },
+  });
+  assert.deepEqual(calls, []);
+});
+
+test("update-plugin with a refusal still refuses when confirmed, with that reason, and pulls nothing", async () => {
+  const { ctx, calls } = pluginSetup("the checkout has uncommitted changes on main");
+  const result = await dispatch({ action: "update-plugin", confirmed: true }, ctx);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "the checkout has uncommitted changes on main");
+  assert.deepEqual(calls, []);
+});
+
+test("update-plugin confirmed on a clean checkout pulls and says to reload the plugin", async () => {
+  const { ctx, calls } = pluginSetup(null);
+  const result = await dispatch({ action: "update-plugin", confirmed: true }, ctx);
+  assert.equal(result.ok, true);
+  assert.equal(result.error, null);
+  assert.match(result.note ?? "", /reload/i);
+  assert.deepEqual(calls, ["pull"]);
+});
+
+test("fetch-plugin runs, and passes the rate-limit refusal through", async () => {
+  const ok = pluginSetup(null);
+  assert.equal((await dispatch({ action: "fetch-plugin" }, ok.ctx)).ok, true);
+  assert.deepEqual(ok.calls, ["fetch"]);
+
+  const limited = pluginSetup(null, { ok: false, reason: "fetched recently; wait 30 seconds before fetching again" });
+  const refused = await dispatch({ action: "fetch-plugin" }, limited.ctx);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, "fetched recently; wait 30 seconds before fetching again");
+});
+
+test("a plugin-only context runs update-plugin and refuses a story action as not connected", async () => {
+  // Arrange: a port whose info says the checkout may be pulled
+  const plugin = { info: async () => ({ loaded: "abc", branch: "main", clean: true, behind: 1, stories: [], refusal: null }), pull: async () => ({ ok: true as const, head: "def" }), fetch: async () => ({ ok: true as const }) };
+  const ctx = pluginOnlyContext({ plugin, connected: async () => false });
+
+  // Act
+  const update = await dispatch({ action: "update-plugin" }, ctx);
+  const approve = await dispatch({ action: "approve", repo: "/r", initiative: "i", storyId: "S1" }, ctx);
+
+  // Assert
+  assert.equal(update.error, "confirm");
+  assert.equal(approve.ok, false);
+  assert.match(approve.error ?? "", /Not connected/);
 });

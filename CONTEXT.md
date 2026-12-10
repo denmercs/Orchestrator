@@ -685,3 +685,21 @@ The agentic test orchestrator is the deterministic module behind one agent call,
 File naming: Node's default `--test` globs also match `test-*.ts`, `*-test.ts`, `*_test.ts` and anything under a `test/` folder. A module file named `test-map.ts` would run as a test, and fixture apps must not contain such names. Name module files by role (`map.ts`, `history.ts`).
 
 _Avoid_: gate, brief (both mean something else here), status reporter, debrief (for the **Reporter**), digest, report (for the **Summary**).
+
+## Loaded revision
+
+The commit the running plugin was loaded from: `git rev-parse HEAD` in the plugin directory, read once when `contribute()` runs and never again. When the plugin is not a git checkout (or git is missing) there is no revision and a reason is kept instead. The checkout's HEAD can move later (an **Update plugin** pull); the loaded revision does not, so "HEAD ahead of loaded" is what the pill reports as "pulled, reload needed".
+
+_Avoid_: installed version, current commit (HEAD is the checkout's, not what runs).
+
+## Live
+
+A merged story is **live** when its `merge_commit` is an ancestor of the **Loaded revision** (`git merge-base --is-ancestor`). Merged after the load it is not live; with no `merge_commit` it is `unknown`, never live. Only stories in the plugin's own repo (origin URL matches the checkout's) count. The top-bar pill shows ● Live, ○ N behind (commits from the loaded revision to `origin/<default>` as of the last fetch), ⚠ Not connected, or "pulled, reload needed"; a **Not live** card says "N merged stories are not running yet". `GET api/live` returns the same view plus the checkout's HEAD, branch, cleanliness, behind, ahead and `fetchedAt`.
+
+_Avoid_: deployed, released (nothing is deployed; the plugin is a checkout).
+
+## Update plugin
+
+The flow behind the Not live card's primary button. `update-plugin` first returns a confirm with the status and changes nothing: loaded revision, branch, clean or dirty, commits behind, the stories that would go live, and a refusal reason or none. **Pull now** appears only without a refusal, and runs `git fetch` then `git pull --ff-only` in the plugin directory. It is refused on a dirty checkout, on a non-default branch and on a detached HEAD, naming the branch. After a pull the page says the plugin must be reloaded in Paseo; there is no reload button because the plugin API has no reload call. **Fetch** (`fetch-plugin`) refreshes `origin` at most once a minute. Both work when Paseo is not connected, since they only run git.
+
+_Avoid_: upgrade, install (this never installs), sync.

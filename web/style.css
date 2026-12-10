@@ -58,3 +58,7 @@ kbd { font: 12px ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1p
 .findings { margin: 0 0 12px; padding-left: 20px; }
 .dialog label { display: block; margin: 0 0 12px; }
 .dialog input[type="number"] { margin-left: 8px; width: 110px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); font: inherit; }
+.pill { padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; }
+.pill.ok { color: var(--green, #3fb950); }
+.pill.warn { color: var(--yellow); border-color: var(--yellow); }
+.pill.muted { color: var(--muted, inherit); }

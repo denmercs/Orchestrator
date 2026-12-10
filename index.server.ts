@@ -43,7 +43,7 @@ import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
 import { gateAct } from "./shared/gates";
 import { controlAct, controlBadge } from "./shared/control-room";
 import { startConsoleServer, type ConsoleServer } from "./server/console-server";
-import { boardSignature, buildBoard } from "./server/control-room-board";
+import { boardSignature, buildBoard, withLive } from "./server/control-room-board";
 import {
   controlRoomFile as defaultControlRoomFile,
   loadControlRoomState,
@@ -51,8 +51,10 @@ import {
   withParallelOverride,
 } from "./server/control-room-state";
 import { withBoardSettings, withControlRoomSettings } from "./server/control-room-wiring";
-import { pluginWebDir } from "./server/plugin-dir";
-import { dispatch } from "./server/control-actions";
+import { findPluginDir, pluginWebDir } from "./server/plugin-dir";
+import { installedPluginDir } from "./server/kit-source";
+import { gitOrigin, liveRepos, liveStatus, pluginPort, pluginStamp, readLoadedRevision, type PluginLoad } from "./server/plugin-live";
+import { dispatch, pluginOnlyContext } from "./server/control-actions";
 import { inHoldWindow } from "./server/usage-limit";
 import { profilesFromConfigGet } from "./shared/agent-profiles";
 import { applyVoiceSession, VOICE_SESSION_ENV, voiceProfileFor } from "./shared/voice-session";
@@ -563,7 +565,38 @@ export default function contribute(
     }
     return [...roots].filter((root) => existsSync(initiativesDir(root)));
   };
+  // The plugin checkout and the revision it was at when this process loaded, read once at load. Never throws.
+  const pluginLoad: Promise<PluginLoad> = (async () => {
+    const dir = findPluginDir(typeof __dirname === "string" ? __dirname : process.cwd()) ?? installedPluginDir();
+    if (!dir) return { dir: "", loaded: null, reason: "no plugin folder was found" };
+    const read = await readLoadedRevision(dir);
+    return "reason" in read ? { dir, loaded: null, reason: read.reason } : { dir, loaded: read.loaded };
+  })().catch((error): PluginLoad => ({ dir: "", loaded: null, reason: String(error) }));
+  // Board polling asks often; git runs again only when the checkout's HEAD or FETCH_HEAD or a story file changed.
+  let heldLive: { stamp: string; value: Promise<Awaited<ReturnType<typeof liveStatus>>> } | null = null;
+  const pluginLive = async () => {
+    const plugin = await pluginLoad;
+    const repos = await controlRepos();
+    const stamp = `${plugin.dir ? await pluginStamp(plugin.dir) : "none"}|${boardSignature(repos, true)}`;
+    if (heldLive?.stamp === stamp) return heldLive.value;
+    const value = (async () => {
+      try {
+        return await liveStatus({ plugin, repos: await liveRepos(repos, gitOrigin) });
+      } catch (error) {
+        return await liveStatus({ plugin: { ...plugin, loaded: null, reason: String(error) }, repos: [] });
+      }
+    })();
+    heldLive = { stamp, value };
+    return value;
+  };
+  // A pull or fetch drops the held status.
+  const pluginPortFor = pluginPort({ load: () => pluginLoad, live: pluginLive, changed: () => { heldLive = null; } });
   const controlBoard = async () => {
+    const base = await baseBoard();
+    const live = await pluginLive();
+    return withLive(base, live);
+  };
+  const baseBoard = async () => {
     const repos = await controlRepos();
     const connected = await connection.connected();
     // Rebuild only when a story, phase or worktree file, the connection or the minute changed.
@@ -600,11 +633,17 @@ export default function contribute(
       // Paseo's CJS bundle has __dirname; the ES-module test run starts from the repo folder.
       webDir: pluginWebDir(typeof __dirname === "string" ? __dirname : process.cwd()),
       board: controlBoard,
+      live: pluginLive,
       coverage: async (route, params) =>
         resolveCoverage({ repos: await controlRepos(), repo: params.repo, initiative: params.initiative, story: params.story, path: route === "file" ? params.path : undefined }),
       act: async (input) => {
         // The server only starts from a handler that remembered a handle, so this is a guard.
         const paseo = connection.paseo();
+        // The plugin actions are git only, so they run without Paseo.
+        const action = (input as { action?: unknown } | null)?.action;
+        if (action === "update-plugin" || action === "fetch-plugin") {
+          return dispatch(input, pluginOnlyContext({ plugin: pluginPortFor, connected: connection.connected, activityFile: deps.controlActivityFile }));
+        }
         if (!paseo) return { ok: false, error: "Not connected — open the Control Room from Paseo", state: null, agentId: null, undo: null, confirm: null };
         return dispatch(
           input,
