@@ -63,6 +63,8 @@ export type StoryViewDeps = {
   activity: () => ActivityEntry[];
   card: (ref: StoryRef) => CardView | null;
   snapshot?: (initiativeDir: string, id: string) => CoverageSnapshot | null;
+  /** Coverage read from the story's live worktree, used when no snapshot was written yet (an open story). */
+  liveCoverage?: (worktree: string, base: string) => Promise<CoverageSnapshot["files"] | null>;
 };
 
 const listOf = (value: string | undefined) => (value ?? "").split(",").map((v) => v.trim()).filter(Boolean);
@@ -83,8 +85,9 @@ export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
       ? commit ? await deps.numstat(deps.repo, commit) : null
       : meta.worktree ? await deps.worktreeNumstat(meta.worktree, meta.base || "origin/main") : null;
   const snapshot = (deps.snapshot ?? readCoverageSnapshot)(initiativeDir, deps.id);
-  const untested = new Map((snapshot?.files ?? []).map((f) => [f.path, f.untestedChanged]));
-  const files = (changed ?? []).map((f) => ({ path: f.path, added: f.added, removed: f.removed, untested: untested.get(f.path) ?? null }));
+  const coverageFiles = snapshot?.files ?? (meta.status !== "merged" && meta.worktree && deps.liveCoverage ? await deps.liveCoverage(meta.worktree, meta.base || "origin/main") : null);
+  const covered = new Map((coverageFiles ?? []).map((f) => [f.path, f]));
+  const files = (changed ?? []).map((f) => ({ path: f.path, added: f.added, removed: f.removed, untested: covered.get(f.path)?.untestedChanged ?? null, pct: covered.get(f.path)?.code ? covered.get(f.path)?.pct ?? null : null }));
   const pr = Number.parseInt(meta.pr ?? "", 10);
   const header = {
     id: found.id,

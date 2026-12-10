@@ -1772,3 +1772,22 @@ test("the Control Room board asks Paseo for project roots once per 30 s, however
     stop();
   }
 });
+
+test("rerun-tests through the registered controlAct handler reaches the rerun port, not the Paseo or no-port refusals", async () => {
+  // Arrange: a fixture repo with no testorch script, so a started run is refused by the registry and spawns nothing.
+  const { root, stateDir, ...files } = controlFixture();
+  const { handlers, stop } = wired([], true, undefined, undefined, undefined, { ...files, controlPort: 0, controlRepos: async () => [root] });
+  try {
+    const paseo = { projects: { list: async () => [] }, agents: { ref: () => ({ refresh: async () => null }), list: noSessions } };
+    await handlers.get("orchestration.control.badge")!({}, { paseo });
+
+    // Act
+    const result = (await handlers.get("orchestration.control.act")!({ action: "rerun-tests", repo: root }, { paseo })) as { ok: boolean; error: string | null };
+
+    // Assert: the refusal is the registry's own, so the action reached startRerun.
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /no testorch script/);
+  } finally {
+    stop();
+  }
+});

@@ -76,3 +76,35 @@ kbd { font: 12px ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1p
 .trail-todo { color: var(--muted); }
 .detail { margin: 8px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto; white-space: pre-wrap; background: var(--card); border: 1px solid var(--border); border-radius: 6px; font: 12px ui-monospace, Consolas, monospace; }
 .dialog .detail { min-width: 420px; }
+
+/* Coverage: gutter circles. Grey rings use a 1.5px stroke; --ring is at least 3:1 against --card in both themes. */
+:root { --ring: #8b93a1; --amber: #e3a008; }
+@media (prefers-color-scheme: light) { :root { --ring: #6b7380; --amber: #9a6700; } }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 12px; padding: 0; list-style: none; }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.legend li.disabled { color: var(--muted); opacity: 0.6; }
+.bar-key { display: inline-block; width: 3px; height: 14px; background: var(--accent); }
+.circle { flex: none; }
+.circle.tested { fill: var(--green); stroke: none; }
+.circle.untested { fill: none; stroke: var(--ring); stroke-width: 1.5; }
+.circle.half { fill: none; stroke: var(--ring); stroke-width: 1.5; opacity: 0.5; }
+.coverage-body { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; }
+.files { width: 260px; flex: none; }
+.files h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+.files ul { list-style: none; margin: 0; padding: 0; }
+.file { display: block; width: 100%; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.file[aria-current="true"] { background: var(--raised); }
+.code { position: relative; flex: 1; min-width: 0; overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 6px 0; }
+.line { display: flex; align-items: center; gap: 8px; padding-left: 8px; border-left: 3px solid transparent; white-space: pre; }
+.line.changed { border-left-color: var(--accent); }
+.line .num { width: 3ch; text-align: right; color: var(--muted); font: 12px ui-monospace, Consolas, monospace; }
+.gutter { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; background: none; }
+.gutter.cell { border-radius: 50%; cursor: pointer; }
+.gutter.cell.amber { box-shadow: 0 0 0 2px var(--amber); }
+.gutter.cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.popover { position: sticky; left: 8px; bottom: 0; margin: 8px; padding: 8px 12px; max-width: 420px; background: var(--raised); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
+.popover p { margin: 0 0 4px; }
+.popover ul { margin: 0; padding-left: 18px; }
+
+.mini-bar { display: inline-block; width: 60px; height: 6px; background: var(--border); border-radius: 3px; vertical-align: middle; overflow: hidden; }
+.mini-bar > span { display: block; height: 100%; background: var(--accent); }

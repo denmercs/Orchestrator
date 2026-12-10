@@ -25,7 +25,9 @@ import { createLoopAdvance } from "./server/loop-advance";
 import { pollTick } from "./server/poll-tick";
 import { factorySeatTurnEnded } from "./server/factory-slice-stuck";
 import { createInitiativeLoop, initiativeLoopsFile, readRegistry, type ReadCost } from "./server/initiative-loop";
-import { resolveCoverage } from "./server/coverage-snapshot";
+import { coverageView } from "./server/coverage-reader";
+import { createRerunRegistry } from "./server/coverage-rerun";
+import { serveCoverage, startRerun } from "./server/coverage-snapshot";
 import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLoopHost } from "./server/loop-host-paseo";
 import { startLocalTicket, startTicket } from "./server/ticket-start";
 import { promoteSessionToStory } from "./shared/promote";
@@ -41,7 +43,7 @@ import { createSpeakReplies, speakRoute } from "./server/speak-replies";
 import { copyLoopTree, exportLoopTree, getLoopTree, importLoopTree, resetLoopTree, saveLoopTree } from "./shared/loop-tree";
 import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
 import { gateAct } from "./shared/gates";
-import { controlAct, controlBadge } from "./shared/control-room";
+import { PLUGIN_ACTIONS, controlAct, controlBadge } from "./shared/control-room";
 import { startConsoleServer, type ConsoleServer } from "./server/console-server";
 import { boardSignature, buildBoard, withLive } from "./server/control-room-board";
 import {
@@ -56,7 +58,7 @@ import { installedPluginDir } from "./server/kit-source";
 import { gitOrigin, liveRepos, liveStatus, normalizeRemote, pluginPort, pluginStamp, readLoadedRevision, storyLive, type PluginLoad } from "./server/plugin-live";
 import { mergeNumstat, resolveLanded, worktreeNumstat } from "./server/landed";
 import { resolveAgentLog, resolveStory } from "./server/story-view";
-import { ACTIVITY_FILE, dispatch, pluginOnlyContext } from "./server/control-actions";
+import { ACTIVITY_FILE, dispatch, pluginOnlyContext, type RerunPort } from "./server/control-actions";
 import { activityFile, readActivity } from "./server/activity-log";
 import { inHoldWindow } from "./server/usage-limit";
 import { profilesFromConfigGet } from "./shared/agent-profiles";
@@ -82,6 +84,7 @@ import { FACTORY_TICK_FILE, FACTORY_TICK_POLL_MS, tickFactoryTickFile } from "./
 import { noteFactoryAgents } from "./server/factory-agents";
 import { join, resolve } from "node:path";
 import { existsSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { createVoiceHelper, paseoVoiceHelperPorts, VOICE_HELPER_CWD } from "./server/voice-helper";
 import {
@@ -527,6 +530,8 @@ export default function contribute(
     };
   };
   const roomFile = deps.controlRoomFile ?? defaultControlRoomFile();
+  // The Rerun tests action's port: one run per checkout, through the registry the coverage route also reads.
+  const rerunPort: RerunPort = { start: async (r) => startRerun({ repos: await controlRepos(), registry: rerunRegistry, ...r }) };
   server.handle(controlAct, async (input, { paseo }) => {
     connection.rememberPaseo(paseo);
     return dispatch(
@@ -542,6 +547,7 @@ export default function contribute(
           activityFile: deps.controlActivityFile,
           listedRepos: controlRepos,
           holdWindow: await holdWindowNow(),
+          rerun: rerunPort,
         },
         roomFile,
       ),
@@ -646,6 +652,8 @@ export default function contribute(
     lastBoard = { signature, board };
     return withBoardSettings(board, roomFile);
   };
+  // One background `testorch test` run per checkout, started by the Rerun tests button.
+  const rerunRegistry = createRerunRegistry({ spawn: (cmd, args, opts) => spawn(cmd, args, { ...opts, stdio: ["ignore", "ignore", "pipe"], shell: process.platform === "win32", windowsHide: true }) });
   let consoleServer: Promise<ConsoleServer> | null = null;
   const ensureConsoleServer = () => {
     consoleServer ??= startConsoleServer({
@@ -656,7 +664,7 @@ export default function contribute(
       board: controlBoard,
       live: pluginLive,
       coverage: async (route, params) =>
-        resolveCoverage({ repos: await controlRepos(), repo: params.repo, initiative: params.initiative, story: params.story, path: route === "file" ? params.path : undefined }),
+        serveCoverage({ repos: await controlRepos(), route, params, registry: rerunRegistry }),
       landed: async (params) =>
         resolveLanded({
           repos: await controlRepos(),
@@ -678,6 +686,8 @@ export default function contribute(
           id,
           numstat: mergeNumstat,
           worktreeNumstat,
+          // An open story with no snapshot yet shows its worktree's coverage on the file rows.
+          liveCoverage: async (checkout, base) => (await coverageView({ checkout, base, source: "worktree" })).files,
           // Live only for a repo whose origin is the plugin's own; no merge commit or no plugin match is unknown, never guessed.
           live: commitLive,
           // The story's own lines from its initiative's activity file; resolveStory only reads this once repo, initiative and id are plain and listed.
@@ -706,8 +716,16 @@ export default function contribute(
         const paseo = connection.paseo();
         // The plugin actions are git only, so they run without Paseo.
         const action = (input as { action?: unknown } | null)?.action;
-        if (action === "update-plugin" || action === "fetch-plugin") {
-          return dispatch(input, pluginOnlyContext({ plugin: pluginPortFor, connected: connection.connected, activityFile: deps.controlActivityFile }));
+        if (typeof action === "string" && (PLUGIN_ACTIONS as readonly string[]).includes(action)) {
+          return dispatch(
+            input,
+            pluginOnlyContext({
+              plugin: pluginPortFor,
+              rerun: rerunPort,
+              connected: connection.connected,
+              activityFile: deps.controlActivityFile,
+            }),
+          );
         }
         if (!paseo) return { ok: false, error: "Not connected — open the Control Room from Paseo", state: null, agentId: null, undo: null, confirm: null };
         return dispatch(

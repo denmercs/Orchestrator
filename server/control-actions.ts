@@ -25,10 +25,14 @@ export type PluginPort = {
   fetch: () => Promise<{ ok: true } | { ok: false; reason: string }>;
 };
 
+// Starts the rerun in a story's worktree or the repo's checkout; the reason says why it did not.
+export type RerunPort = { start: (ref: { repo: string; initiative?: string; storyId?: string }) => Promise<{ ok: true } | { ok: false; reason: string }> };
+
 export type ControlContext = {
   port: GatePort;
   loop: LoopControlPort;
   plugin?: PluginPort;
+  rerun?: RerunPort;
   connected: () => Promise<boolean>;
   // Where the activity line goes; tests point it at a temp folder.
   activityFile?: string;
@@ -197,8 +201,15 @@ async function fetchPlugin(_input: unknown, ctx: ControlContext): Promise<ActRes
   return done(fetched.ok ? null : fetched.reason, null);
 }
 
+// Rerun tests: starts `testorch test` in the background, so the answer is only whether it started.
+async function rerunTests(input: { repo: string; initiative?: string; storyId?: string }, ctx: ControlContext): Promise<ActResult> {
+  if (!ctx.rerun) return done("Tests can't be rerun here.", null);
+  const started = await ctx.rerun.start(input);
+  return done(started.ok ? null : started.reason, null);
+}
+
 // A context with no Paseo: the plugin actions run on it, and any other action that reaches for Paseo is refused.
-export function pluginOnlyContext(rest: Pick<ControlContext, "plugin" | "connected" | "activityFile">): ControlContext {
+export function pluginOnlyContext(rest: Pick<ControlContext, "plugin" | "rerun" | "connected" | "activityFile">): ControlContext {
   const absent = new Proxy({}, { get: () => { throw new Error(NOT_CONNECTED); } });
   return { ...rest, port: absent as GatePort, loop: absent as LoopControlPort };
 }
@@ -295,7 +306,9 @@ export async function dispatch(input: unknown, ctx: ControlContext): Promise<Act
             ? await updatePlugin(data, ctx)
             : data.action === "fetch-plugin"
               ? await fetchPlugin(data, ctx)
-              : await HANDLERS[data.action](data, ctx);
+              : data.action === "rerun-tests"
+                ? await rerunTests(data, ctx)
+                : await HANDLERS[data.action](data, ctx);
     } catch (cause) {
       result = done(cause instanceof Error ? cause.message : String(cause), null);
     }

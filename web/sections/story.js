@@ -12,6 +12,9 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 // Where a story's page lives: under the page's own token, with its repo and initiative.
 export const storyHref = (base, repo, initiative, id) => `${base}story/${encodeURIComponent(id)}?repo=${encodeURIComponent(repo)}&initiative=${encodeURIComponent(initiative)}`;
 
+// Where Coverage opens for one of this story's files.
+const coverageHref = (base, repo, initiative, story, path) => `${base}coverage?${new URLSearchParams({ repo, initiative, story, path })}`;
+
 const Linked = ({ base, repo, initiative, link }) => html`<a href=${storyHref(base, repo, initiative, link.id)}>${link.id}</a> ${link.title}`;
 
 // `card` is the story's Needs-you card, drawn by the page (it owns the buttons); `view` is null while loading.
@@ -39,8 +42,8 @@ export const Story = ({ view, repo, initiative, base, card, onCopyTrace }) => {
       <h3>Files</h3>
       ${files.length === 0 ? html`<p class="empty">No files yet.</p>` : html`
         <table class="landed" aria-label="Files">
-          <thead><tr><th>File</th><th>Added</th><th>Removed</th><th>Untested lines</th></tr></thead>
-          <tbody>${files.map((f) => html`<tr key=${f.path}><td>${f.path}</td><td>${num(f.added)}</td><td>${num(f.removed)}</td><td>${num(f.untested)}</td></tr>`)}</tbody>
+          <thead><tr><th>File</th><th>Added</th><th>Removed</th><th>Untested lines</th><th>Coverage</th></tr></thead>
+          <tbody>${files.map((f) => html`<tr key=${f.path}><td>${f.path}</td><td>${num(f.added)}</td><td>${num(f.removed)}</td><td>${num(f.untested)}</td><td>${f.pct === null || f.pct === undefined ? DASH : html`<span class="mini-bar" role="img" aria-label=${`${f.pct}% tested`}><span style=${`width:${f.pct}%`}></span></span> ${f.pct}%`} <a href=${coverageHref(base, repo, initiative, header.id, f.path)}>Coverage</a></td></tr>`)}</tbody>
         </table>`}
       <div aria-label="Lineage">
         <h3>Lineage</h3>
