@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import type { BoardView, LiveStatus } from "../shared/control-room";
-import { startConsoleServer } from "./console-server";
+import { startConsoleServer, type ConsoleServerOptions } from "./console-server";
+import { safeRead } from "./coverage-reader";
 import { MAX_BODY_BYTES } from "./console-security";
 import { loadControlRoomState } from "./control-room-state";
 import { dispatch } from "./control-actions";
@@ -48,9 +49,14 @@ after(() => {
   for (const d of temp) rmSync(d, { recursive: true, force: true });
 });
 
-async function start(port = 0, live?: () => LiveStatus | Promise<LiveStatus>) {
+async function start(
+  port = 0,
+  wired: { live?: () => LiveStatus | Promise<LiveStatus>; coverage?: ConsoleServerOptions["coverage"] } = {},
+) {
+  const { live, coverage } = wired;
   const server = await startConsoleServer({
     port,
+    coverage,
     stateFile,
     webDir,
     board: async () => board,
@@ -153,7 +159,7 @@ test("api/live answers the injected plugin status, never cached, and a wrong tok
     head: "abc123", branch: "main", clean: true, defaultBranch: "main", originHead: "def456", ahead: 0, fetchedAt: null,
     stories: [{ id: "V1", state: "not-live", reason: null }],
   };
-  const server = await start(0, async () => status);
+  const server = await start(0, { live: async () => status });
   // Act
   const reply = await send(server, `/${tokenOf()}/api/live`);
   const wrongToken = await send(server, `/${"0".repeat(48)}/api/live`);
@@ -164,6 +170,47 @@ test("api/live answers the injected plugin status, never cached, and a wrong tok
   assert.deepEqual(JSON.parse(reply.body), status);
   assert.equal(wrongToken.status, 404);
   assert.equal(wrongToken.body, "");
+});
+
+test("api/coverage and api/coverage/file answer the injected read's JSON, and a path outside the checkout comes back as its refusal", async () => {
+  // Arrange: the injected read is the real safeRead over the temp dir, so the refusal is the reader's own, not a stub's.
+  const calls: Array<{ route: string; params: Record<string, string> }> = [];
+  const server = await start(0, {
+    coverage: async (route, params) => {
+      calls.push({ route, params });
+      return route === "summary" ? { files: ["a.ts"], base: params.base ?? null } : safeRead(dir, params.path ?? "");
+    },
+  });
+  const token = tokenOf();
+  // Act
+  const summary = await send(server, `/${token}/api/coverage?base=main`);
+  const file = await send(server, `/${token}/api/coverage/file?path=V1.md`);
+  const escape = await send(server, `/${token}/api/coverage/file?path=../..`);
+  // Assert
+  assert.equal(summary.status, 200);
+  assert.match(String(summary.headers["content-type"]), /application\/json/);
+  assert.equal(summary.headers["cache-control"], "no-store");
+  assert.deepEqual(JSON.parse(summary.body), { files: ["a.ts"], base: "main" });
+  assert.deepEqual(JSON.parse(file.body), { text: readFileSync(storyFile, "utf8") });
+  assert.equal(escape.status, 200);
+  assert.deepEqual(JSON.parse(escape.body), { reason: "path is outside the checkout" });
+  assert.deepEqual(calls.map((c) => c.route), ["summary", "file", "file"]);
+  assert.equal(calls[2].params.path, "../..");
+});
+
+test("api/coverage is a 404 when no coverage read is wired", async () => {
+  // Arrange
+  const server = await start();
+  const token = tokenOf();
+  // Act
+  const summary = await send(server, `/${token}/api/coverage`);
+  const file = await send(server, `/${token}/api/coverage/file?path=V1.md`);
+  // Assert
+  for (const reply of [summary, file]) {
+    assert.equal(reply.status, 404);
+    assert.equal(reply.body, "");
+    assert.equal(reply.headers["cache-control"], "no-store");
+  }
 });
 
 test("a wrong token, Host, Origin, content type or an oversized body is refused and nothing changes", async () => {

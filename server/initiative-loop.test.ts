@@ -1318,7 +1318,7 @@ test("three brief runs failing the same test in one turn send one stuck nudge na
   await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, edit, failingRun, failingRun, failingRun]));
   await initiative.tick();
 
-  assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("You look stuck: parses a turn failed 3 test runs in a row.") }]);
+  assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("You look stuck: parses a turn failed 3 test runs in a row with no code change between them.") }]);
   const meta = storyMeta(story);
   assert.equal(meta.stuck_nudged, "1");
   assert.equal(meta.fail_runs, "3");
@@ -3613,6 +3613,35 @@ test("a clean review-done pushes the branch and records the open PR as pr-open w
   assert.equal(fx.git("log", "-1", "--format=%s"), "Commit remaining changes");
   assert.match(fx.git("ls-remote", "--heads", "origin", "feature/s1"), /refs\/heads\/feature\/s1/);
   assert.match(readFileSync(join(fx.worktree, ".harness", "state.md"), "utf8"), /pr-done\nhttps:\/\/pr\/45/);
+});
+
+test("coverage: opening the PR writes the story's coverage snapshot in the initiative dir", async (t) => {
+  t.after(() => ghPr(null));
+  ghPr("OPEN");
+  const fx = reviewPassed();
+
+  await loop().onTurnEnded(fx.api, completed);
+
+  const file = join(fx.root, ".harness", "initiatives", "demo", "coverage", "S1.json");
+  const snapshot = JSON.parse(readFileSync(file, "utf8")) as { storyId: string; base: string | null; headSha: string | null };
+  assert.deepEqual([snapshot.storyId, snapshot.base, snapshot.headSha], ["S1", "origin/main", fx.git("rev-parse", "HEAD")]);
+});
+
+test("coverage: a snapshot that can't be written warns and leaves the story pr-open", async (t) => {
+  t.after(() => ghPr(null));
+  ghPr("OPEN");
+  const fx = reviewPassed();
+  // A file where the coverage folder should be makes the write fail.
+  writeFileSync(join(fx.root, ".harness", "initiatives", "demo", "coverage"), "not a folder", "utf8");
+  const warn = mock.method(console, "warn", () => {});
+  t.after(() => warn.mock.restore());
+
+  await loop().onTurnEnded(fx.api, completed);
+
+  const meta = storyMeta(fx.story);
+  assert.deepEqual([meta.status, meta.pr, meta.ci], ["pr-open", "45", "pending"]);
+  assert.equal(warn.mock.calls.length, 1);
+  assert.match(String(warn.mock.calls[0].arguments[0]), /coverage/i);
 });
 
 test("a PR that can't be opened blocks the story with kind pr and the reason", async (t) => {

@@ -34,6 +34,32 @@ export function worktreeFingerprint(worktree: string): string | null {
   }
 }
 
+// The files `git status` shows changed outside `.harness/` (untracked ones listed one by one), as
+// paths relative to the worktree with their mtime. Deleted files and files that can't be stat'ed are
+// left out. Empty when git fails.
+export function changedFiles(worktree: string): { path: string; mtimeMs: number }[] {
+  let entries: string[];
+  try {
+    entries = git(worktree, ["status", "--porcelain", "-z", "-uall", "--", ".", NOT_HARNESS]).split("\0");
+  } catch {
+    return [];
+  }
+  const files: { path: string; mtimeMs: number }[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.length < 4) continue;
+    // A rename or copy is followed by its source path, which isn't a change of its own.
+    if (/[RC]/.test(entry.slice(0, 2))) i++;
+    const path = entry.slice(3);
+    try {
+      files.push({ path, mtimeMs: statSync(join(worktree, path)).mtimeMs });
+    } catch {
+      continue;
+    }
+  }
+  return files;
+}
+
 // The brief wrapper's test-run logs for a step (`.harness/logs/<step>-<iso>.log`) written at or
 // after `sinceMs`, oldest first, with the test names each run failed. Logs without a test summary
 // (typecheck, lint) are skipped. Empty when the logs directory is missing.

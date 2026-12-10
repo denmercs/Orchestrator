@@ -25,6 +25,7 @@ import { createLoopAdvance } from "./server/loop-advance";
 import { pollTick } from "./server/poll-tick";
 import { factorySeatTurnEnded } from "./server/factory-slice-stuck";
 import { createInitiativeLoop, initiativeLoopsFile, readRegistry, type ReadCost } from "./server/initiative-loop";
+import { resolveCoverage } from "./server/coverage-snapshot";
 import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLoopHost } from "./server/loop-host-paseo";
 import { startLocalTicket, startTicket } from "./server/ticket-start";
 import { promoteSessionToStory } from "./shared/promote";
@@ -633,6 +634,8 @@ export default function contribute(
       webDir: pluginWebDir(typeof __dirname === "string" ? __dirname : process.cwd()),
       board: controlBoard,
       live: pluginLive,
+      coverage: async (route, params) =>
+        resolveCoverage({ repos: await controlRepos(), repo: params.repo, initiative: params.initiative, story: params.story, path: route === "file" ? params.path : undefined }),
       act: async (input) => {
         // The server only starts from a handler that remembered a handle, so this is a guard.
         const paseo = connection.paseo();

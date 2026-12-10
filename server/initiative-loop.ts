@@ -23,7 +23,7 @@ import {
 } from "./factory-manager";
 import { repoAutoMerge, repoMaxFixes, repoReviewMode } from "./repo-pipeline";
 import type { ToolItem } from "../shared/exploration";
-import { midTurnCheck, toolRunningSince, type StuckSignal, type TimelineEntry } from "../shared/stuck";
+import { codeEditedAfter, midTurnCheck, runEdits, toolRunningSince, type StuckSignal, type TimelineEntry } from "../shared/stuck";
 import { appendOutcome, type OutcomeEvent } from "../shared/story-outcome";
 import {
   PHASES_DIR,
@@ -73,8 +73,9 @@ import { skillPaths } from "./skill-sources";
 import { featureMapFailure, prepareFeatureMap } from "./feature-map";
 import { prepareStepRuntime, runtimeFailure } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
+import { writeCoverageSnapshot } from "./coverage-snapshot";
 import { commitStory, failureText, openStoryPr, pushStoryFix, uniqueBranch } from "./story-git";
-import { activeBriefRuns, briefRuns, worktreeFingerprint } from "./turn-progress";
+import { activeBriefRuns, briefRuns, changedFiles, worktreeFingerprint } from "./turn-progress";
 import { clockTime, providerName } from "../shared/plan-usage";
 import type { LoopHost, LoopSession, LoopPermissionRequested, LoopPermissionResolved, LoopTurnEnded } from "../shared/loop-host";
 import { inHoldWindow, limitNotice, planLimitUntil, usageLimitResumeAt } from "./usage-limit";
@@ -106,7 +107,10 @@ const SUBAGENT_WAIT_MS = 30 * 60_000;
 //                    A permission request blocks the story until it's answered.
 //                    A turn you cancel is left alone.
 //                    Stuck evidence is read from each completed turn: no file edits for stuckTurns turns, or the
-//                    same test failing 3 brief test runs in a row. The first time, one nudge names it (no
+//                    same test failing 3 brief test runs in a row with no code change between them (a code
+//                    edit, not a test and not under .harness/, restarts the streak; a fail-first run, a new
+//                    test's first red, doesn't count; tests-only edits between runs still count and are named).
+//                    The first time, one nudge names it (no
 //                    retry counted); if it still holds on a later turn the story blocks as `stuck`. Progress
 //                    resets it; a new step or a reopen starts clean.
 //                    The tick also reads a running turn from disk: 3 failing brief logs in a row, or (Implement
@@ -784,6 +788,12 @@ export function createInitiativeLoop(
       }
       writeFileSync(stateFile(meta.worktree), writeMarker(readText(stateFile(meta.worktree)), `${MARKERS.prDone}\n${pr.url}`), "utf8");
       writeFrontmatter(story.path, { status: "pr-open", step: "pr", round: 1, cycle: null, agent: null, pr: pr.number, ci: "pending" });
+      // The coverage snapshot is a record for Landed and the Story page; failing to write it never blocks the PR.
+      try {
+        await writeCoverageSnapshot({ initiativeDir: init.dir, storyId: story.id, checkout: meta.worktree, base: ctx.base });
+      } catch (error) {
+        console.warn(`Could not write the coverage snapshot for ${story.id}: ${failureText(error)}`);
+      }
     } catch (error) {
       block(story, `Could not open the PR: ${failureText(error)}`, "pr");
     }
@@ -1084,7 +1094,9 @@ export function createInitiativeLoop(
     const nudgedMs = carried ? Date.parse(meta.mid_nudged ?? "") : Number.NaN;
     const since = Number.isNaN(nudgedMs) ? turnStart : Math.max(turnStart, nudgedMs);
     const logged = briefRuns(meta.worktree, step, since);
-    const runs = logged.map((run) => run.failures);
+    // Each run carries whether code or tests changed on disk since the run before it (or the window start).
+    const files = logged.length > 0 ? changedFiles(meta.worktree) : [];
+    const runs = runEdits(logged, files, since);
     const subagents = meta.cycles === "subagents";
     const now = Date.now();
     // Only Implement judges idleness, so only it pays for the git work.
@@ -1093,9 +1105,10 @@ export function createInitiativeLoop(
     const testRunning = idleWatch && activeBriefRuns(meta.worktree, step, now).length > 0;
     const toolRunningSinceMs = idleWatch ? await runningToolSince(loopHost, meta.agent, turn.turnId) : null;
     const lastRunMs = logged.length > 0 ? logged[logged.length - 1].mtimeMs : null;
+    const codeSinceLastRun = lastRunMs !== null && codeEditedAfter(files, lastRunMs);
     const stored = { fingerprint: carried ? meta.mid_fingerprint || null : null, changed: carried ? meta.mid_changed || null : null };
     const { mid, evidence, signal, progressed, interrupt } = midTurnCheck({
-      runs, fingerprint, now, mid: stored, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack: ackOf(meta),
+      runs, codeSinceLastRun, fingerprint, now, mid: stored, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack: ackOf(meta),
     });
     if (mid.fingerprint !== stored.fingerprint || mid.changed !== stored.changed) {
       writeFrontmatter(story.path, { mid_fingerprint: mid.fingerprint, mid_changed: mid.changed });

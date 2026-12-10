@@ -467,6 +467,25 @@ test("a deleted spec's tests leave the map and are never handed to the runner, e
   assert.deepEqual(Object.keys(saved.tests), []);
 });
 
+test("dropping a deleted spec's tests keeps the map's commit and built-at, because the map was not rebuilt", async () => {
+  // Arrange: a built map stamped with an old commit and time, then a diff that only deletes a spec.
+  const dataDir = tempDir();
+  await spied(dataDir).run.testChanges();
+  const file = join(dataDir, "test-map.json");
+  const built = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...built, commit: "old-commit", builtAt: "2020-01-01T00:00:00.000Z" }));
+  const gone = ["diff --git a/cart.spec.js b/cart.spec.js", "deleted file mode 100644", "--- a/cart.spec.js", "+++ /dev/null", "@@ -1,20 +0,0 @@", ""];
+
+  // Act
+  await spied(dataDir, async () => gone.join("\n")).run.testChanges();
+
+  // Assert: the tests are gone but the stamp is the one the map was built with
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(Object.keys(saved.tests), []);
+  assert.equal(saved.commit, "old-commit");
+  assert.equal(saved.builtAt, "2020-01-01T00:00:00.000Z");
+});
+
 test("a changed code file that cannot be read still counts as a module change and is not dropped", async () => {
   // Arrange: a diff for a file that is not on disk.
   const dataDir = tempDir();

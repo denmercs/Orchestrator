@@ -358,7 +358,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     let current = map;
     if (map && removedSpecs.length) {
       current = dropSpecs(map, removedSpecs);
-      await saveMap(dataDir, current);
+      await saveMap(dataDir, current); // the map was not rebuilt, so it keeps the commit and time it was built at
     }
     if (!explicit && !skipRun && covered && coverage.length) {
       const ranges = rangesFor(root, new Set(coverage.flatMap((c) => c.functions.map((f) => f.split("#")[0]))));
@@ -369,7 +369,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
         current = { ...current, tests: Object.fromEntries(kept) };
       }
       current = (fullRun && !oneLayer) || !current ? buildMap(coverage, ranges) : mergeMap(dropSpecs(current, wholeSpecs.filter((f) => !notRun.includes(f))), coverage, ranges);
-      await saveMap(dataDir, current);
+      await saveMap(dataDir, current, { commit: git.commit(), builtAt: new Date().toISOString() });
     }
     const scrub = scrubber(env);
     results.splice(0, results.length, ...applyRuntimeErrors(results, controls.runtimeErrors));
