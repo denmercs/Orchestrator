@@ -1,0 +1,2 @@
+# Vendored page library: keep the committed bytes, whatever core.autocrlf says.
+web/vendor/** -text

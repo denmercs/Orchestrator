@@ -15,6 +15,10 @@ let skipReason = null;
 let repo;
 let connected = true;
 const posted = [];
+// Waits until the server has seen `count` posts, so a test never asserts while a later request is still in flight.
+const waitForPosts = async (count) => {
+  for (let i = 0; i < 100 && posted.length < count; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+};
 
 // One story per kind that matters here: S1 waits for approval, S5 is step-blocked, S9 runs but has been quiet for an hour.
 function story(phase, id, fields, root = repo) {
@@ -58,7 +62,7 @@ async function serve(isConnected, options = {}) {
     port: 0,
     stateFile: join(dir, "control-room.json"),
     webDir,
-    board: async () => buildBoard({ repos: [root], connected: isConnected, rows: [], baseCap: 10, adopted: () => false, repoUrls: { [root]: "https://github.com/o/r" }, holdWindow: options.holdWindow, autoConfirm: options.autoConfirm }),
+    board: async () => buildBoard({ repos: [root], connected: isConnected, rows: [], baseCap: 10, adopted: () => false, repoUrls: { [root]: "https://github.com/o/r" }, holdWindow: options.holdWindow, autoConfirm: options.autoConfirm, ...options.boardInputs }),
     act: (input) => {
       posted.push(input);
       if (options.act) return options.act(input);
@@ -374,6 +378,175 @@ test("the banner asks once for the whole batch inside the hold window and the to
   await page.getByRole("status").filter({ hasText: "Resumed V6, V7; V8: V8 is now blocked, not paused." }).waitFor();
   assert.equal(posted.filter((p) => p.confirmed).length, 2, "both held stories reposted with confirmed");
   assert.equal(await page.getByRole("dialog", { name: "Confirm" }).count(), 0, "asked only once");
+});
+
+// A repo for the loop controls: initiative on, phase 1 runs S9 (S10 is ready), phase 2 is held.
+function loopFixture(s9 = {}) {
+  const root = mkdtempSync(join(tmpdir(), "page-e2e-loop-"));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  story("1-first", "S9", { status: "implementing", step: "implement", round: "1", ...s9 }, root);
+  story("1-first", "S10", { status: "todo" }, root);
+  story("2-next", "S11", { status: "todo" }, root);
+  const base = join(root, ".harness", "initiatives", "init");
+  writeFileSync(join(base, "initiative.md"), "---\nloop: on\n---\n");
+  writeFileSync(join(base, "phases", "2-next", "phase.md"), "---\nphase: 2\nhold: true\n---\n");
+  return root;
+}
+const UNDO = { ...OK, undo: { token: "tok1", expiresAt: new Date(Date.now() + 5000).toISOString() } };
+const loopOptions = (extra = {}) => ({ repo: loopFixture(), boardInputs: { parallelSetting: 3, parallelOverride: 2 }, act: async () => OK, ...extra });
+
+test("the Loop menu shows the slots and the override, and Use the Paseo setting posts n: null", async (t) => {
+  const opened = await open(t, true, "", loopOptions());
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  await page.getByRole("button", { name: "Loop", exact: true }).click();
+  const menu = page.getByRole("region", { name: "Loop menu" });
+  await menu.getByText("Parallel: 1 of 2 slots used · 1 ready").waitFor();
+  await menu.getByText("Set here; overrides the Paseo setting (3)").waitFor();
+  await menu.getByRole("button", { name: "Use the Paseo setting" }).click();
+
+  await page.getByRole("status").filter({ hasText: "Done." }).waitFor();
+  assert.deepEqual(posted.map((p) => [p.action, p.n, p.from]), [["set-parallel", null, 2]]);
+});
+
+test("raising parallel opens the confirm listing the stories, and Confirm reposts with confirmed", async (t) => {
+  const answer = (input) => (input.confirmed ? OK : { ...OK, ok: false, error: "confirm", confirm: { kind: "parallel", message: "Raising to 3 starts 1 story.", stories: ["S10"] } });
+  const opened = await open(t, true, "", loopOptions({ act: async (input) => answer(input) }));
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("button", { name: "Loop", exact: true }).click();
+  posted.length = 0;
+
+  await page.getByRole("region", { name: "Loop menu" }).getByRole("button", { name: "More parallel" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm" });
+  await dialog.getByText("Raising to 3 starts 1 story.").waitFor();
+  await dialog.getByRole("listitem").filter({ hasText: "S10" }).waitFor();
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+
+  await page.getByRole("status").filter({ hasText: "Done." }).waitFor();
+  assert.deepEqual(posted.map((p) => [p.action, p.n, p.from, p.confirmed ?? false]), [["set-parallel", 3, 2, false], ["set-parallel", 3, 2, true]]);
+});
+
+test("the rail marks a held phase and posts Hold phase and Release phase with the folder name; the menu pauses the loop", async (t) => {
+  const opened = await open(t, true, "", loopOptions());
+  if (!opened) return;
+  const { page } = opened;
+  const rail = page.getByRole("navigation", { name: "Sections" });
+  await rail.getByText("2 ⚑").waitFor();
+  assert.equal(await page.getByText("Loop: running").count(), 1);
+  posted.length = 0;
+
+  await rail.getByRole("button", { name: "Hold phase" }).click();
+  await rail.getByRole("button", { name: "Release phase…" }).click();
+  await page.getByRole("button", { name: "Loop", exact: true }).click();
+  await page.getByRole("region", { name: "Loop menu" }).getByRole("button", { name: "Pause Init" }).click();
+
+  await waitForPosts(3);
+  assert.deepEqual(posted.map((p) => [p.action, p.phase ?? p.initiative]), [["hold-phase", "1-first"], ["release-phase", "2-next"], ["pause-loop", "init"]]);
+});
+
+test("the top bar says Loop: paused when no initiative's loop is on", async (t) => {
+  const repoOff = loopFixture();
+  writeFileSync(join(repoOff, ".harness", "initiatives", "init", "initiative.md"), "---\nloop: off\n---\n");
+  const opened = await open(t, true, "", loopOptions({ repo: repoOff }));
+  if (!opened) return;
+
+  await opened.page.getByText("Loop: paused").waitFor();
+});
+
+test("a running row's toggle posts pause-after-step", async (t) => {
+  const opened = await open(t, true, "", loopOptions());
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  posted.length = 0;
+
+  await page.getByRole("article", { name: "Running S9" }).getByRole("button", { name: "Pause after this step" }).click();
+
+  await page.waitForFunction(() => document.querySelectorAll("[role=status]").length > 0);
+  assert.deepEqual(posted.map((p) => [p.action, p.storyId, p.on]), [["pause-after-step", "S9", true]]);
+});
+
+test("a row with pauseAfterStep set says so and its toggle turns it off", async (t) => {
+  const opened = await open(t, true, "", loopOptions({ repo: loopFixture({ pause_after_step: "true" }) }));
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  const row = page.getByRole("article", { name: "Running S9" });
+  await row.getByText("pauses after Implement").waitFor();
+  posted.length = 0;
+
+  await row.getByRole("button", { name: "Don't pause" }).click();
+
+  await page.waitForFunction(() => document.querySelectorAll("[role=status]").length > 0);
+  assert.deepEqual(posted.map((p) => [p.action, p.on]), [["pause-after-step", false]]);
+});
+
+test("the Running header has the parallel stepper, and its raise posts set-parallel", async (t) => {
+  const opened = await open(t, true, "", loopOptions());
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  const running = page.getByRole("region", { name: "Running" });
+  await running.getByText("Parallel: 1 of 2 slots used · 1 ready").waitFor();
+  await running.getByText("Set here; overrides the Paseo setting (3)").waitFor();
+  posted.length = 0;
+
+  await running.getByRole("button", { name: "More parallel" }).click();
+
+  await page.waitForFunction(() => document.querySelectorAll("[role=status]").length > 0);
+  assert.deepEqual(posted.map((p) => [p.action, p.n, p.from]), [["set-parallel", 3, 2]]);
+});
+
+test("the Loop menu lists each phase with Hold phase / Release phase… and posts them", async (t) => {
+  const opened = await open(t, true, "", loopOptions());
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("button", { name: "Loop", exact: true }).click();
+  const menu = page.getByRole("region", { name: "Loop menu" });
+  await menu.getByRole("button", { name: "Hold phase" }).waitFor();
+  posted.length = 0;
+
+  await menu.getByRole("button", { name: "Hold phase" }).click();
+  await menu.getByRole("button", { name: "Release phase…" }).click();
+
+  await waitForPosts(2);
+  assert.deepEqual(posted.map((p) => [p.action, p.phase]), [["hold-phase", "1-first"], ["release-phase", "2-next"]]);
+});
+
+test("a row at its PR step has no pause toggle", async (t) => {
+  const opened = await open(t, true, "", loopOptions({ repo: loopFixture({ status: "pr-open", step: "pr" }) }));
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  const row = page.getByRole("article", { name: "Running S9" });
+  await row.waitFor();
+
+  assert.equal(await row.getByRole("button").count(), 0);
+});
+
+test("an action that returns an undo token toasts Undo, and Undo posts the token", async (t) => {
+  const opened = await open(t, true, "", loopOptions({ act: async (input) => (input.action === "undo" ? OK : UNDO) }));
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Hold phase" }).click();
+  posted.length = 0;
+
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+
+  await page.getByRole("status").filter({ hasText: "Undone." }).waitFor();
+  assert.deepEqual(posted.map((p) => [p.action, p.token]), [["undo", "tok1"]]);
 });
 
 // A repo with a capped story (cap $10, so Raise offers $20) and a story stopped at the review round limit with two open findings.

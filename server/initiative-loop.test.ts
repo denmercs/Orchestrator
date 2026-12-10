@@ -64,7 +64,7 @@ const failedCheck = {
   detailsUrl: "https://gh/actions/runs/9/job/1",
   completedAt: "2026-10-08T12:00:00Z",
 };
-const { createInitiativeLoop: createLoop, initiativeLoopsFile, RESUME_LINE, RESTART_LINE } = await import("./initiative-loop");
+const { createInitiativeLoop: createLoop, initiativeLoopsFile, RESUME_LINE, RESTART_LINE, phaseHeld } = await import("./initiative-loop");
 // Every loop in this file reads and writes this run's registry, never the real home folder's (on Windows,
 // HOME doesn't move homedir()).
 const registry = initiativeLoopsFile(home);
@@ -218,6 +218,126 @@ test("after a hand-over, the new agent's implement-done starts exactly one Revie
   );
   assert.equal(storyMeta(story).agent, "n1");
   assert.equal(storyMeta(story).step, "review");
+});
+
+test("a story marked pause_after_step blocks as a manager pause when Implement finishes, starts nothing, and clears the mark", async () => {
+  const { story, worktree, labels } = fixture("a1");
+  const { api, created } = fakePaseo([{ id: "a1", labels }]);
+  const initiative = loop();
+  // The person asked to pause after this step; the agent then finishes it.
+  writeFileSync(story, readFileSync(story, "utf8").replace("agent: a1\n", "agent: a1\npause_after_step: true\n"), "utf8");
+  writeFileSync(join(worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nimplement-done\n", "utf8");
+  const turnEnded = { agentId: "a1", outcome: { kind: "completed" } } as unknown as Parameters<
+    ReturnType<typeof loop>["onTurnEnded"]
+  >[1];
+
+  await initiative.onTurnEnded(api, turnEnded);
+  await initiative.tick();
+
+  // Blocked on the person's choice, from implementing, with nothing started and the mark spent.
+  const meta = storyMeta(story);
+  assert.equal(meta.status, "blocked");
+  assert.equal(meta.block_kind, "manager-pause");
+  assert.equal(meta.blocked_from, "implementing");
+  assert.equal(meta.blocked_reason, "Paused after Implement, as you asked.");
+  assert.ok(!meta.pause_after_step);
+  assert.deepEqual(created, []);
+  assert.match(readFileSync(join(worktree, ".harness", "state.md"), "utf8"), /implement-done/);
+});
+
+test("setPauseAfterStep marks and unmarks a running story, and refuses a story that isn't running with its current state", async () => {
+  const { root, story } = fixture("a1");
+  const initiative = loop();
+  const ref = { repo: root, initiative: "demo", storyId: "S1" };
+
+  const on = await initiative.setPauseAfterStep(ref, true);
+  assert.equal(on.error, null);
+  assert.equal(storyMeta(story).pause_after_step, "true");
+
+  const off = await initiative.setPauseAfterStep(ref, false);
+  assert.equal(off.error, null);
+  assert.ok(!storyMeta(story).pause_after_step);
+
+  // A todo story and an unknown story are refused, and the file is left as it was.
+  writeFrontmatter(story, { status: "todo" });
+  const refused = await initiative.setPauseAfterStep(ref, true);
+  assert.match(refused.error ?? "", /todo/);
+  assert.equal(refused.status, "todo");
+  assert.ok(!storyMeta(story).pause_after_step);
+  const missing = await initiative.setPauseAfterStep({ ...ref, storyId: "S9" }, true);
+  assert.match(missing.error ?? "", /isn't on that board/);
+
+  // A story at its PR step is refused: reconcile never pauses there, so the mark would outlive the PR.
+  writeFrontmatter(story, { status: "pr-open", step: "pr" });
+  const atPr = await initiative.setPauseAfterStep(ref, true);
+  assert.match(atPr.error ?? "", /PR step/);
+  assert.ok(!storyMeta(story).pause_after_step);
+});
+
+test("pauseStory turns a stuck block into a manager pause that keeps where it came from; other states are refused with their state", async () => {
+  const { root, story } = fixture("a1");
+  const initiative = loop();
+  const ref = { repo: root, initiative: "demo", storyId: "S1" };
+
+  // Running, so there is nothing stuck to pause.
+  const running = await initiative.pauseStory(ref);
+  assert.match(running.error ?? "", /implementing/);
+  assert.equal(running.status, "implementing");
+  assert.equal(storyMeta(story).status, "implementing");
+
+  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "stuck", blocked_reason: "Going in circles." });
+  const paused = await initiative.pauseStory(ref);
+
+  assert.equal(paused.error, null);
+  const meta = storyMeta(story);
+  assert.equal(meta.status, "blocked");
+  assert.equal(meta.block_kind, "manager-pause");
+  assert.equal(meta.blocked_from, "implementing");
+
+  // Pausing again is refused: it is no longer a stuck block.
+  const again = await initiative.pauseStory(ref);
+  assert.match(again.error ?? "", /manager-pause/);
+  assert.equal(again.status, "blocked");
+});
+
+test("resumeManagerPause reopens a paused story and starts the next step at once; anything else is refused with its state", async () => {
+  const { root, story, worktree, labels } = fixture("a1");
+  const { api, created } = fakePaseo([{ id: "a1", labels }]);
+  const initiative = loop();
+  initiative.rememberHost(api);
+  const ref = { repo: root, initiative: "demo", storyId: "S1" };
+
+  // Not paused: refused, and nothing starts.
+  const refused = await initiative.resumeManagerPause(ref);
+  assert.match(refused.error ?? "", /implementing/);
+  assert.equal(refused.status, "implementing");
+
+  // Paused after Implement: its marker is implement-done.
+  writeFileSync(join(worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nimplement-done\n", "utf8");
+  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "manager-pause", blocked_reason: "Paused after Implement, as you asked." });
+  const resumed = await initiative.resumeManagerPause(ref);
+
+  assert.equal(resumed.error, null);
+  assert.equal(storyMeta(story).step, "review");
+  assert.deepEqual(
+    created.map((agent) => agent.labels["loop-step"]),
+    ["review"],
+  );
+
+  // The review agent is mid-step (not done), so the tick after Resume has nothing to advance.
+  writeFileSync(join(worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nreview-running\n", "utf8");
+  // A pause that began on a stuck block keeps the signal, and Resume acknowledges it so the story isn't blocked again for it.
+  writeFrontmatter(story, { status: "blocked", blocked_from: "reviewing", block_kind: "stuck", stuck_signal: "idle", blocked_reason: "Idle." });
+  assert.equal((await initiative.pauseStory(ref)).error, null);
+  assert.equal(storyMeta(story).stuck_signal, "idle");
+  assert.equal((await initiative.resumeManagerPause(ref)).error, null);
+  assert.equal(storyMeta(story).stuck_ack, "idle");
+
+  // A story blocked on something else is refused and left alone.
+  writeFrontmatter(story, { status: "blocked", blocked_from: "reviewing", block_kind: "stuck" });
+  const other = await initiative.resumeManagerPause(ref);
+  assert.match(other.error ?? "", /stuck/);
+  assert.equal(storyMeta(story).status, "blocked");
 });
 
 test("a started step's agent gets the config readAgentConfig returns for that step and the loop config", async () => {
@@ -4141,6 +4261,195 @@ test("retryStep with paused starts a fresh step for a non-blocked story whose pa
   assert.deepEqual(created.map((agent) => agent.labels["loop-step"]), ["implement"]);
   const meta = storyMeta(story);
   assert.deepEqual([meta.status, meta.agent, meta.paused_until], ["implementing", "n1", undefined]);
+});
+
+// A repo whose only story is todo, so a start attempt shows up as a workspace request.
+function todoPhase() {
+  const fx = fixture();
+  writeFrontmatter(fx.story, { status: "todo", agent: null, worktree: null, step: null, workspace: null });
+  const phaseFile = join(dirname(dirname(fx.story)), "phase.md");
+  return { ...fx, phaseFile, ref: { repo: fx.root, initiative: "demo", phase: "1-meter" } };
+}
+
+test("a held phase starts nothing and says so; after releasePhase the next tick starts the story", async () => {
+  const { phaseFile, story, ref } = todoPhase();
+  const warn = mock.method(console, "warn", () => {});
+  const spy = workspaceSpy();
+  const initiative = loop();
+  initiative.rememberHost(spy.api);
+
+  // Holding writes `hold: true` to phase.md, and the tick leaves the ready story alone.
+  const held = await initiative.holdPhase(ref);
+  assert.equal(held.error, null);
+  assert.equal(frontmatter(readFileSync(phaseFile, "utf8")).hold, "true");
+  await initiative.tick();
+  assert.equal(spy.requests.length, 0);
+  assert.equal(storyMeta(story).status, "todo");
+
+  // Holding again is refused, and the answer is the current state.
+  const again = await initiative.holdPhase(ref);
+  assert.match(again.error ?? "", /already held/);
+  assert.equal(again.held, true);
+
+  // Release: the hold is cleared and the same story now starts.
+  const released = await initiative.releasePhase(ref);
+  assert.equal(released.error, null);
+  assert.equal(frontmatter(readFileSync(phaseFile, "utf8")).hold, undefined);
+  await initiative.tick();
+  warn.mock.restore();
+  assert.equal(spy.requests.length, 1);
+
+  // Releasing a phase that isn't held is refused with its state.
+  const notHeld = await initiative.releasePhase(ref);
+  assert.match(notHeld.error ?? "", /isn't held/);
+  assert.equal(notHeld.held, false);
+});
+
+test("legacy hold: a phase whose every todo story has blocked_by reads as held; release clears only `hold` and names real dependencies", async () => {
+  const { story, ref } = todoPhase();
+  const second = join(dirname(story), "02-next.md");
+  writeFileSync(second, "---\nid: S2\ntitle: Next\nstatus: todo\n---\n\n## Goal\n\nLater.\n", "utf8");
+  const phaseDir = dirname(dirname(story));
+  const initiative = loop();
+
+  // One todo story without blocked_by: the phase isn't held.
+  writeFrontmatter(story, { blocked_by: "hold" });
+  assert.equal(phaseHeld(phaseDir), false);
+
+  // Every todo story has blocked_by: the phase reads as held, with no `hold:` field in phase.md.
+  writeFrontmatter(second, { blocked_by: "orchestrator loop-tree phase 1" });
+  assert.equal(phaseHeld(phaseDir), true);
+
+  // Release clears the exact `hold` value, leaves the real dependency, and says which story waits on it.
+  const released = await initiative.releasePhase(ref);
+  assert.equal(released.error, null);
+  assert.equal(storyMeta(story).blocked_by, undefined);
+  assert.equal(storyMeta(second).blocked_by, "orchestrator loop-tree phase 1");
+  assert.deepEqual(released.realDependencies, [{ storyId: "S2", blockedBy: "orchestrator loop-tree phase 1" }]);
+
+  // A trimmed `hold` counts; a phase with only a real dependency left has nothing to release.
+  writeFrontmatter(story, { blocked_by: " hold " });
+  assert.equal((await initiative.releasePhase(ref)).error, null);
+  assert.equal(storyMeta(story).blocked_by, undefined);
+  const nothing = await initiative.releasePhase(ref);
+  assert.match(nothing.error ?? "", /isn't held.*S2: orchestrator loop-tree phase 1/);
+  assert.equal(storyMeta(second).blocked_by, "orchestrator loop-tree phase 1");
+});
+
+test("a story with hold: true is skipped while its siblings start", async () => {
+  const { story } = todoPhase();
+  writeFrontmatter(story, { hold: "true" });
+  writeFileSync(join(dirname(story), "02-next.md"), "---\nid: S2\ntitle: Next\nstatus: todo\n---\n\n## Goal\n\nLater.\n", "utf8");
+  const warn = mock.method(console, "warn", () => {});
+  const spy = workspaceSpy();
+  const initiative = loop();
+  initiative.rememberHost(spy.api);
+
+  await initiative.tick();
+  warn.mock.restore();
+
+  // Only S2 was asked for a workspace; S1 stayed todo.
+  assert.equal(spy.requests.length, 1);
+  assert.equal(storyMeta(story).status, "todo");
+});
+
+test("a held phase still watches a running story's PR: it is recorded merged while the held sibling stays todo", async (t) => {
+  t.after(() => ghPr(null));
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, { status: "pr-open", step: "pr", agent: null, pr: 45, ci: "pending" });
+  writeFileSync(join(dirname(story), "02-next.md"), "---\nid: S2\ntitle: Next\nstatus: todo\n---\n\n## Goal\n\nLater.\n", "utf8");
+  const phaseFile = join(dirname(dirname(story)), "phase.md");
+  writeFileSync(phaseFile, "---\nphase: 1\ntitle: Meter\nhold: true\n---\n", "utf8");
+  const spy = workspaceSpy();
+  const initiative = loop();
+  initiative.rememberHost(spy.api);
+
+  // The PR merges while the phase is held.
+  ghPr("MERGED");
+  await initiative.tick();
+
+  // The watch ran (S1 merged); the hold still kept S2 from starting.
+  assert.equal(storyMeta(story).status, "merged");
+  assert.equal(storyMeta(join(dirname(story), "02-next.md")).status, "todo");
+  assert.equal(spy.requests.length, 0);
+  assert.ok(labels);
+});
+
+test("markDiscovered and holdStory write one field on a todo story; a story that moved on is refused with its state", async () => {
+  const { root, story } = todoPhase();
+  const initiative = loop();
+  const ref = { repo: root, initiative: "demo", storyId: "S1" };
+
+  // Keep: the story stays todo and is marked seen.
+  const kept = await initiative.markDiscovered(ref);
+  assert.deepEqual([kept.error, kept.status], [null, "todo"]);
+  assert.equal(storyMeta(story).discovered_seen, "true");
+
+  // Hold: the story stays todo and `advance` skips it (see the held-story test).
+  const held = await initiative.holdStory(ref);
+  assert.deepEqual([held.error, held.status], [null, "todo"]);
+  assert.equal(storyMeta(story).hold, "true");
+
+  // The story started meanwhile: both are refused, the file is untouched, and the answer is its state.
+  writeFrontmatter(story, { status: "implementing", discovered_seen: null, hold: null });
+  const before = readFileSync(story, "utf8");
+  const lateKeep = await initiative.markDiscovered(ref);
+  const lateHold = await initiative.holdStory(ref);
+  assert.match(lateKeep.error ?? "", /implementing/);
+  assert.equal(lateKeep.status, "implementing");
+  assert.match(lateHold.error ?? "", /implementing/);
+  assert.equal(readFileSync(story, "utf8"), before);
+  assert.match((await initiative.holdStory({ ...ref, storyId: "S9" })).error ?? "", /isn't on that board/);
+});
+
+test("wouldStart lists the ready stories that fit the free parallel slots, counting a legacy-held story when releasing", async () => {
+  const { story, ref } = todoPhase();
+  const second = join(dirname(story), "02-next.md");
+  writeFileSync(second, "---\nid: S2\ntitle: Next\nstatus: todo\n---\n\n## Goal\n\nLater.\n", "utf8");
+  const initiative = loop();
+
+  // The default is one slot, so only the first ready story; a raised setting adds the second.
+  assert.deepEqual(await initiative.wouldStart(ref), ["S1"]);
+  assert.deepEqual(await initiative.wouldStart(ref, 2), ["S1", "S2"]);
+
+  // A story already running takes a slot.
+  writeFrontmatter(second, { status: "implementing" });
+  assert.deepEqual(await initiative.wouldStart(ref, 2), ["S1"]);
+  assert.deepEqual(await initiative.wouldStart(ref, 1), []);
+
+  // A story held with the legacy marker would start once the phase is released; a real dependency would not.
+  writeFrontmatter(second, { status: "todo", blocked_by: "hold" });
+  writeFrontmatter(story, { blocked_by: "some other work" });
+  assert.deepEqual(await initiative.wouldStart(ref, 2), ["S2"]);
+});
+
+test("wouldStartAll lists what a proposed parallel starts across the loop-on initiatives; a held phase adds nothing", async () => {
+  const { story, phaseFile } = todoPhase();
+  const second = join(dirname(story), "02-next.md");
+  writeFileSync(second, "---\nid: S2\ntitle: Next\nstatus: todo\n---\n\n## Goal\n\nLater.\n", "utf8");
+  const initiative = loop();
+
+  assert.deepEqual(await initiative.wouldStartAll(1), ["S1"]);
+  assert.deepEqual(await initiative.wouldStartAll(2), ["S1", "S2"]);
+
+  // A held phase starts nothing at any value, and a stopped initiative is left out.
+  writeFileSync(phaseFile, "---\nphase: 1\ntitle: Meter\nhold: true\n---\n", "utf8");
+  assert.deepEqual(await initiative.wouldStartAll(2), []);
+  writeFileSync(phaseFile, "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
+  writeFrontmatter(join(dirname(dirname(dirname(dirname(story)))), "initiative.md"), { loop: "off" });
+  assert.deepEqual(await initiative.wouldStartAll(2), []);
+});
+
+test("fill runs one advance per loop-on initiative: it starts a ready story at once, without a full tick", async () => {
+  todoPhase();
+  const warn = mock.method(console, "warn", () => {});
+  const spy = workspaceSpy();
+  const initiative = loop();
+  initiative.rememberHost(spy.api);
+
+  await initiative.fill();
+  warn.mock.restore();
+  assert.equal(spy.requests.length, 1);
 });
 
 // A story blocked at the review round limit: Review has run `round` rounds and a blocking finding is open.

@@ -4,7 +4,8 @@ import { clockTime } from "../shared/plan-usage";
 import { cardKey, type BoardView, type ButtonView, type CardKind, type CardView, type RunningView, type StepName, type StoryRef } from "../shared/control-room";
 import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, initiativeTitle, PHASE_FILE, PHASES_DIR, readStoryFiles } from "./harness-layout";
-import { storyCap } from "./initiative-loop";
+import { activePhase, initiativeAt, phaseHeld, readyStories, storyCap } from "./initiative-loop";
+import { storyKey } from "./factory-layout";
 import { PLAIN_SIGNAL } from "../shared/stuck";
 import { baseBranch, conflictBlock, readFindings, roundLimitBlock } from "../shared/story-method";
 
@@ -30,12 +31,14 @@ export type BoardInputs = {
   now?: Date;
   // The loop's hold window: its label, and whether it is on now. Null when none is set.
   holdWindow?: { label: string; active: boolean } | null;
-  // The auto-confirm switches from the control-room state file; all off when absent.
-  autoConfirm?: { cap: boolean; round: boolean; parallel: boolean };
+  // The Paseo parallel setting, the Control Room override over it (null when none), and the "don't ask again" boxes.
+  parallelSetting?: number;
+  parallelOverride?: number | null;
+  autoConfirm?: BoardView["autoConfirm"];
 };
 
 // H1's kinds, in the order they show.
-const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause"];
+const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause", "new-story", "paused"];
 
 const KIND_LABEL: Partial<Record<CardKind, string>> = {
   plan: "Plan waiting",
@@ -47,6 +50,8 @@ const KIND_LABEL: Partial<Record<CardKind, string>> = {
   "step-blocked": "Step blocked",
   "ci-gave-up": "CI gave up",
   "usage-pause": "Usage pause",
+  "new-story": "New story",
+  paused: "Paused",
 };
 
 // Which card a story's state makes, or null: stuck → stuck; cost-cap → cap; ci → ci-gave-up; cost-cap-left → none;
@@ -58,6 +63,7 @@ export const pauseOver = (meta: Record<string, string>, now: number) =>
 function kindOf(meta: Record<string, string>, now: number): CardKind | null {
   if (meta.status === "awaiting-approval") return "plan";
   if (meta.status === "pr-open" && meta.ci === "green") return "ready-to-merge";
+  if (meta.status === "todo" && meta.discovered_from && !meta.discovered_seen && meta.hold?.trim().toLowerCase() !== "true") return "new-story";
   if (meta.status !== "blocked") return pauseOver(meta, now) ? "usage-pause" : null;
   switch (meta.block_kind) {
     case "cost-cap-left":
@@ -72,6 +78,8 @@ function kindOf(meta: Record<string, string>, now: number): CardKind | null {
       return "stuck";
     case "ci":
       return "ci-gave-up";
+    case "manager-pause":
+      return "paused";
     default:
       return "step-blocked";
   }
@@ -94,9 +102,7 @@ function button(
 
 // These actions message or start an agent; leave and open-pr only touch files or the browser.
 // A todo story's Resume now only clears the pause, so it works without Paseo.
-const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "raise-cap", "grant-round", "fix-conflicts", "merge"]);
-// Pause story is a placeholder until the loop controls land.
-const PAUSE_STORY_REASON = "comes with loop controls";
+const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "resume-manager-pause", "raise-cap", "grant-round", "fix-conflicts", "merge"]);
 
 export function buildCards(inputs: BoardInputs): CardView[] {
   const now = (inputs.now ?? new Date()).getTime();
@@ -177,6 +183,12 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             sentence = `Paused for usage limit, reset at ${clockTime(new Date(meta.paused_until))}.`;
             const held = inputs.holdWindow?.active === true;
             buttons = [{ ...button(ref, "resume-paused", held ? "Resume now…" : "Resume now", true), confirm: held ? "hold" : null }];
+          } else if (kind === "new-story") {
+            sentence = `Review of ${meta.discovered_from} filed ${file.id}: ${meta.title || file.id}.`;
+            buttons = [button(ref, "keep-story", "Keep", true), button(ref, "hold-story", "Hold story", false)];
+          } else if (kind === "paused") {
+            sentence = "Paused at your request.";
+            buttons = [button(ref, "resume-manager-pause", "Resume", true)];
           } else if (kind === "step-blocked") {
             sentence = "A step stopped and needs a retry.";
             buttons = [button(ref, "retry", "Retry", true), button(ref, "nudge", "Nudge", false)];
@@ -190,8 +202,6 @@ export function buildCards(inputs: BoardInputs): CardView[] {
               ? OWNED_BY_FACTORY
               : b.action === "view-log"
                 ? b.disabled
-                : b.action === "pause-story"
-                ? PAUSE_STORY_REASON
                 : !inputs.connected && NEEDS_PASEO.has(b.action) && !(b.action === "resume-paused" && meta.status === "todo")
                   ? NOT_CONNECTED_REASON
                   : b.action === "open-pr" && !b.input.url
@@ -286,7 +296,7 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
             quiet: last !== null && now - last > QUIET_MS,
             pr: Number(meta.pr) > 0 ? Number(meta.pr) : null,
             ci: meta.ci === "pending" || meta.ci === "green" || meta.ci === "failing" ? meta.ci : null,
-            pauseAfterStep: false,
+            pauseAfterStep: meta.pause_after_step === "true",
             pausedUntil: Date.parse(meta.paused_until ?? "") > now ? meta.paused_until : null,
           });
         }
@@ -296,15 +306,31 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
   return out;
 }
 
+// The stories an initiative could start in its active phase now (none in a held phase).
+function readyCount(repo: string, slug: string, adopted: (path: string) => boolean): number {
+  try {
+    const init = initiativeAt(repo, slug);
+    const { phaseDir, done } = activePhase(init);
+    if (done || !phaseDir || phaseHeld(phaseDir)) return 0;
+    const owned = new Set(readStoryFiles(phaseDir).filter((s) => adopted(s.path)).map((s) => storyKey(s.path)));
+    return readyStories(init, phaseDir, owned).length;
+  } catch {
+    return 0;
+  }
+}
+
 // The whole board. `live` is filled by the server once it knows what the plugin loaded.
 export function buildBoard(inputs: BoardInputs): BoardView {
   const initiatives: BoardView["initiatives"] = [];
+  let ready = 0;
   const phases: BoardView["phases"] = [];
   for (const repo of inputs.repos) {
     const root = initiativesDir(repo);
     for (const slug of dirsIn(root)) {
       const dir = join(root, slug);
-      initiatives.push({ repo, slug, title: initiativeTitle(dir), loop: initiativeLoopState(dir) });
+      const loopState = initiativeLoopState(dir);
+      initiatives.push({ repo, slug, title: initiativeTitle(dir), loop: loopState });
+      if (loopState !== "done") ready += readyCount(repo, slug, inputs.adopted);
       const phasesRoot = join(dir, PHASES_DIR);
       for (const phaseDir of dirsIn(phasesRoot)) {
         const epicDir = join(phasesRoot, phaseDir);
@@ -312,14 +338,17 @@ export function buildBoard(inputs: BoardInputs): BoardView {
         const stories = readStoryFiles(epicDir);
         const merged = stories.filter((s) => s.meta.status === "merged").length;
         const active = stories.some((s) => RUNNING.has(s.meta.status) || s.meta.status === "pr-open");
+        const held = phaseHeld(epicDir);
         phases.push({
           repo,
           initiative: slug,
           id: meta.phase || phaseDir.split("-")[0],
+          dir: phaseDir,
           title: meta.title || phaseDir,
           merged,
           total: stories.length,
-          state: stories.length > 0 && merged === stories.length ? "done" : active ? "active" : "todo",
+          legacyHold: held && meta.hold?.trim().toLowerCase() !== "true",
+          state: stories.length > 0 && merged === stories.length ? "done" : held ? "held" : active ? "active" : "todo",
         });
       }
     }
@@ -347,7 +376,7 @@ export function buildBoard(inputs: BoardInputs): BoardView {
     connected: inputs.connected,
     initiatives,
     phases,
-    loop: { parallel: 0, inFlight: running.length, ready: 0, paused: false, holdWindow: inputs.holdWindow?.label ?? null, usagePausedUntil: gate ? new Date(gate).toISOString() : null, usageResumable },
+    loop: { parallel: inputs.parallelOverride ?? inputs.parallelSetting ?? 0, parallelSetting: inputs.parallelSetting ?? 0, parallelOverride: inputs.parallelOverride ?? null, inFlight: running.length, ready, paused: initiatives.some((i) => i.loop !== "done") && !initiatives.some((i) => i.loop === "on"), holdWindow: inputs.holdWindow?.label ?? null, usagePausedUntil: gate ? new Date(gate).toISOString() : null, usageResumable },
     needsYou,
     running,
     live: null,

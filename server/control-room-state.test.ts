@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { loadControlRoomState, saveAutoConfirm, savePort } from "./control-room-state";
+import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
+import { loadControlRoomState, saveAutoConfirm, saveParallel, savePort, withParallelOverride } from "./control-room-state";
 
 function tempFile() {
   const dir = mkdtempSync(join(tmpdir(), "control-room-state-"));
@@ -90,4 +91,36 @@ test("nothing but the documented keys is written, even when the file held others
   } finally {
     done();
   }
+});
+
+test("saveParallel writes the override, keeps the other keys, and null clears it", () => {
+  const { file, done } = tempFile();
+  try {
+    const first = loadControlRoomState(file);
+    saveParallel(file, 3);
+    assert.deepEqual(loadControlRoomState(file), { ...first, parallel: 3 });
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).parallel, 3);
+    saveParallel(file, null);
+    assert.deepEqual(loadControlRoomState(file), first);
+  } finally {
+    done();
+  }
+});
+
+test("saveParallel refuses a value outside 1 to 4 and leaves the file alone", () => {
+  const { file, done } = tempFile();
+  try {
+    const first = loadControlRoomState(file);
+    for (const bad of [0, 5, 2.5, -1, Number.NaN]) assert.throws(() => saveParallel(file, bad), /parallel/i);
+    assert.deepEqual(loadControlRoomState(file), first);
+  } finally {
+    done();
+  }
+});
+
+test("withParallelOverride lets the state's parallel win and falls back to the setting when cleared", () => {
+  const config = { ...DEFAULT_LOOP_CONFIG, parallel: 2 };
+  assert.equal(withParallelOverride(config, 4).parallel, 4);
+  assert.equal(withParallelOverride(config, null).parallel, 2);
+  assert.equal(withParallelOverride(config, 4).holdFrom, config.holdFrom);
 });
