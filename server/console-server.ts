@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
-import { CONTROL_ACTIONS, PLUGIN_ACTIONS, type ActResult, type BoardView, type LiveStatus } from "../shared/control-room";
+import { CONTROL_ACTIONS, PLUGIN_ACTIONS, type ActResult, type ActivityEntry, type AgentLogView, type BoardView, type LandedRow, type LiveStatus, type StoryView } from "../shared/control-room";
 import { checkRequest, MAX_BODY_BYTES, securityHeaders } from "./console-security";
 import { loadControlRoomState, savePort } from "./control-room-state";
 
@@ -17,6 +17,14 @@ export type ConsoleServerOptions = {
   live?: () => LiveStatus | Promise<LiveStatus>;
   /** The coverage read behind api/coverage and api/coverage/file; without it those routes are 404. */
   coverage?: (route: "summary" | "file", params: Record<string, string>) => Promise<unknown>;
+  /** The activity read behind GET api/activity (newest first, at most `limit`); without it that route is 404. */
+  activity?: (query: { who?: "you" | "loop"; limit: number }) => ActivityEntry[] | Promise<ActivityEntry[]>;
+  /** The landed read behind GET api/landed (query params as sent); without it that route is 404. */
+  landed?: (params: Record<string, string>) => Promise<LandedRow[]>;
+  /** The story read behind GET api/story/<id> (id and query params as sent); null refuses the request (400). Without it that route is 404. */
+  story?: (params: Record<string, string>) => Promise<StoryView | null>;
+  /** The agent log behind GET api/agent-log (query params as sent; the reader finds the story's own agent); null refuses the request (400). Without it that route is 404. */
+  agentLog?: (params: Record<string, string>) => Promise<AgentLogView | null>;
   /** How often the board is rebuilt while an event stream is open. Default 2000. */
   pollMs?: number;
   // How often an idle event stream gets a ": ping" comment; tests inject a short one.
@@ -210,6 +218,33 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
         const params = Object.fromEntries(new URL(req.url ?? "", "http://127.0.0.1").searchParams);
         const data = await options.coverage(rest === "api/coverage" ? "summary" : "file", params);
         return reply(res, 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, JSON.stringify(data));
+      }
+      if (rest === "api/activity" && options.activity) {
+        const who = new URL(req.url ?? "", "http://127.0.0.1").searchParams.get("who");
+        const entries = await options.activity({ who: who === "you" || who === "loop" ? who : undefined, limit: 500 });
+        return reply(res, 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, JSON.stringify(entries));
+      }
+      if (rest === "api/landed" && options.landed) {
+        const params = Object.fromEntries(new URL(req.url ?? "", "http://127.0.0.1").searchParams);
+        return reply(res, 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, JSON.stringify(await options.landed(params)));
+      }
+      if (rest.startsWith("api/story/") && options.story) {
+        const params = Object.fromEntries(new URL(req.url ?? "", "http://127.0.0.1").searchParams);
+        let id: string;
+        try {
+          id = decodeURIComponent(rest.slice("api/story/".length));
+        } catch {
+          return reply(res, 400);
+        }
+        const view = await options.story({ ...params, id });
+        if (!view) return reply(res, 400);
+        return reply(res, 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, JSON.stringify(view));
+      }
+      if (rest === "api/agent-log" && options.agentLog) {
+        const params = Object.fromEntries(new URL(req.url ?? "", "http://127.0.0.1").searchParams);
+        const view = await options.agentLog(params);
+        if (!view) return reply(res, 400);
+        return reply(res, 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, JSON.stringify(view));
       }
       if (rest.startsWith("api/")) return reply(res, 404);
       if (rest.startsWith("web/")) {

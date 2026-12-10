@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -428,4 +428,49 @@ test("a plugin-only context runs update-plugin and refuses a story action as not
   assert.equal(update.error, "confirm");
   assert.equal(approve.ok, false);
   assert.match(approve.error ?? "", /Not connected/);
+});
+
+// H7: a story action is logged in the story's own initiative, so the Activity log can find it per initiative.
+const readLines = (file: string) => readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+test("a story action on a listed repo logs one plain-words line in the initiative's activity file", async () => {
+  // Arrange: a listed repo whose initiative folder exists.
+  const repo = join(dir, "repo");
+  const initiativeDir = join(repo, ".harness", "initiatives", "init");
+  mkdirSync(initiativeDir, { recursive: true });
+  const { ctx } = setup({ status: "blocked", agent: null, waitingOn: null, blockKind: "step" });
+  const listed = { ...ctx, listedRepos: async () => [repo] };
+  // Act
+  await dispatch({ action: "retry", repo, initiative: "init", storyId: "V1" }, listed);
+  // Assert: the line is in the initiative file, and the global file got nothing.
+  assert.deepEqual(readLines(join(initiativeDir, "activity.jsonl")), [
+    { at: "2026-01-02T03:04:05.000Z", who: "you", text: "You retried V1", story: "V1", initiative: "init" },
+  ]);
+  assert.equal(existsSync(ctx.activityFile), false);
+});
+
+test("an unlisted repo or a non-plain initiative logs to the global file instead", async () => {
+  const repo = join(dir, "repo");
+  mkdirSync(join(repo, ".harness", "initiatives", "init"), { recursive: true });
+  // Unlisted repo.
+  const unlisted = setup({ status: "blocked", agent: null, waitingOn: null, blockKind: "step" });
+  await dispatch({ action: "retry", repo, initiative: "init", storyId: "V1" }, { ...unlisted.ctx, listedRepos: async () => [join(dir, "other")] });
+  assert.equal(unlisted.lines().length, 1);
+  assert.equal(existsSync(join(repo, ".harness", "initiatives", "init", "activity.jsonl")), false);
+  // Listed repo, but the initiative climbs out of the initiatives folder.
+  const climbing = setup({ status: "blocked", agent: null, waitingOn: null, blockKind: "step" });
+  await dispatch({ action: "retry", repo, initiative: "../escape", storyId: "V1" }, { ...climbing.ctx, listedRepos: async () => [repo] });
+  assert.equal(climbing.lines().length, 2); // same global file: the unlisted line plus this one
+  assert.equal(existsSync(join(repo, ".harness", "escape")), false);
+});
+
+test("raise-cap under auto-confirm says so in the logged line", async () => {
+  const repo = join(dir, "repo");
+  const initiativeDir = join(repo, ".harness", "initiatives", "init");
+  mkdirSync(initiativeDir, { recursive: true });
+  const { ctx } = setup(capBlocked, true, { autoCap: true });
+  await dispatch({ action: "raise-cap", repo, initiative: "init", storyId: "V1", capUsd: 12 }, { ...ctx, listedRepos: async () => [repo] });
+  const [entry] = readLines(join(initiativeDir, "activity.jsonl"));
+  assert.match(entry.text, /V1/);
+  assert.match(entry.text, /\(auto-confirmed\)$/);
 });

@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { sliceStory } from "./factory-slice-story";
 import { namedStories, storyKey, writeSliceState } from "./factory-layout";
 import { promisify } from "node:util";
+import { appendActivity } from "./activity-log";
 import { APPROVE_MESSAGE } from "./gate-actions";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { LOOP_AGENT_KIND, type LoopConfig } from "../shared/initiative-loop";
@@ -309,6 +310,11 @@ export function storyCap(meta: Record<string, string>, base: number) {
   const own = Number(meta.cost_cap_usd);
   return own > 0 ? own : base;
 }
+// One loop line in the story's initiative activity log (the initiative dir is four levels above the story file).
+function logLoop(story: { path: string; id: string }, text: string, who: "loop" | "you" = "loop") {
+  const dir = dirname(dirname(dirname(dirname(story.path))));
+  appendActivity(dir, { at: new Date().toISOString(), who, text, story: story.id, initiative: basename(dir) });
+}
 // A permission wait is answered in the session, so it passes `record = false` and stays out of ## Outcome.
 function block(story: StoryFile, reason: string, kind?: BlockKind, record = true, signal?: StuckSignal) {
   if (record) recordOutcome(story, { kind: "blocked", reason });
@@ -320,6 +326,7 @@ function block(story: StoryFile, reason: string, kind?: BlockKind, record = true
     blocked_at: new Date().toISOString(),
     ...(signal ? { stuck_signal: signal } : {}),
   });
+  logLoop(story, `Loop blocked ${story.id}${kind ? ` (${kind})` : ""}`);
 }
 
 export function createInitiativeLoop(
@@ -574,6 +581,7 @@ export function createInitiativeLoop(
         cycles: extra.cycles,
         attempt: extra.attempt,
       });
+      logLoop(story, `${STEP_LABELS[step]} started ${story.id}`);
       return agentId;
     } catch (error) {
       started.delete(key);
@@ -619,8 +627,10 @@ export function createInitiativeLoop(
     const limit = await limitFor(loopHost, config, step, worktree, init.root, init.slug);
     if (limit) {
       writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider });
+      logLoop(story, `Loop paused ${story.id} (usage limit)`);
       return null;
     }
+    logLoop(story, `Loop started ${story.id}`);
     return startStep(loopHost, config, init, phaseDir, fresh, step, 1);
   }
 
@@ -788,6 +798,7 @@ export function createInitiativeLoop(
       }
       writeFileSync(stateFile(meta.worktree), writeMarker(readText(stateFile(meta.worktree)), `${MARKERS.prDone}\n${pr.url}`), "utf8");
       writeFrontmatter(story.path, { status: "pr-open", step: "pr", round: 1, cycle: null, agent: null, pr: pr.number, ci: "pending" });
+      logLoop(story, `Loop opened PR #${pr.number} for ${story.id}`);
       // The coverage snapshot is a record for Landed and the Story page; failing to write it never blocks the PR.
       try {
         await writeCoverageSnapshot({ initiativeDir: init.dir, storyId: story.id, checkout: meta.worktree, base: ctx.base });
@@ -815,6 +826,7 @@ export function createInitiativeLoop(
   // A story's PR is merged: record the outcome and the merge commit, archive its workspace, refresh the index.
   async function recordMerged(loopHost: LoopHost, init: Initiative, story: StoryFile, pr: PrStatus) {
     recordOutcome(story, { kind: "merged" });
+    logLoop(story, `${story.id} merged (PR #${pr.number})`);
     writeFrontmatter(story.path, {
       status: "merged",
       merged_at: pr.mergedAt || new Date().toISOString(),
@@ -861,6 +873,7 @@ export function createInitiativeLoop(
       // The next tick sees the merge and records it, as it does for a merge you make.
       try {
         await mergePr(cwd, pr.number, action.headSha);
+        logLoop(story, `Loop auto-merged PR #${pr.number}`);
       } catch (error) {
         // The PR may have merged meanwhile (a button, GitHub's own auto-merge): that is a merge, not a CI block.
         const again = await prStatus(cwd, pr.number);
@@ -1032,6 +1045,7 @@ export function createInitiativeLoop(
     const limit = await limitFor(loopHost, config, step, meta.worktree || null, init.root, init.slug);
     if (limit) {
       writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider, stalled: null });
+      logLoop(story, `Loop paused ${story.id} (usage limit)`);
       return;
     }
     const why = dead
@@ -1042,6 +1056,7 @@ export function createInitiativeLoop(
         (resuming ? "The usage limit has reset." : `It waited on a subagent for over ${SUBAGENT_WAIT_MS / 60_000} minutes.`);
     if (resuming && !dead) {
       writeFrontmatter(story.path, { paused_until: null, paused_for: null, stalled: null });
+      logLoop(story, `Loop resumed ${story.id}`);
       await loopHost.sendToStep(meta.agent, nudgePrompt(why));
       return;
     }
@@ -1196,6 +1211,7 @@ export function createInitiativeLoop(
       paused_until: limit.until.toISOString(),
       paused_for: limit.provider,
     });
+    logLoop(story, `Loop paused ${story.id} (usage limit)`);
     return true;
   }
 
@@ -1637,6 +1653,7 @@ export function createInitiativeLoop(
         if (Number.isNaN(until)) return { error: `${story.id} isn't paused.` };
         if (Date.now() < until) return { error: `${story.id}'s usage pause hasn't reset yet.` };
         writeFrontmatter(story.path, { paused_until: null, paused_for: null });
+        logLoop(story, `Loop resumed ${story.id}`);
         return { error: null };
       });
     },
@@ -1755,7 +1772,11 @@ export function createInitiativeLoop(
           if (options.capUsd !== undefined && !(options.capUsd > spent)) {
             return { ok: false, error: `${story.id}'s cap must be above its spend of ${spent.toFixed(2)}.`, agentId: null };
           }
-          writeFrontmatter(story.path, { cost_cap_usd: options.capUsd ?? storyCap(story.meta, base) + base });
+          const raised = options.capUsd ?? storyCap(story.meta, base) + base;
+          writeFrontmatter(story.path, { cost_cap_usd: raised });
+          // The default raise is the loop's own; a cap a person typed is theirs.
+          if (options.capUsd === undefined) logLoop(story, `Loop raised ${story.id}'s cap to ${budgetMoney(raised)} before retrying`);
+          else logLoop(story, `You raised ${story.id}'s cap to ${budgetMoney(raised)} before retrying`, "you");
         }
         try {
           const state = meta.worktree ? readText(stateFile(meta.worktree)) : "";
@@ -1937,6 +1958,7 @@ export function createInitiativeLoop(
                 ? { paused_until: resumeAt.toISOString(), stalled: null }
                 : { stalled: `Its last turn failed: ${outcome.message}` },
             );
+            if (resumeAt) logLoop(story, `Loop paused ${story.id} (usage limit)`);
           }
           return;
         }
@@ -1974,6 +1996,7 @@ export function createInitiativeLoop(
           const resumeAt = reply ? limitNotice(reply, new Date()) : null;
           if (resumeAt) {
             writeFrontmatter(after.path, { paused_until: resumeAt.toISOString(), paused_for: "claude", stalled: null });
+            logLoop(after, `Loop paused ${after.id} (usage limit)`);
             return;
           }
           const { evidence, signal } = carryStuck(after.path, after.meta, turn, {

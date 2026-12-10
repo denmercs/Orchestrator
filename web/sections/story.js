@@ -1,0 +1,56 @@
+// The Story page: one story's header, trail, files, lineage, outcome and card. Render only; the server wrote every sentence.
+import { html, useState } from "../vendor/htm-preact-standalone.module.js";
+
+const DASH = "—";
+const MARK = { done: "✓", current: "▶", failed: "✗", todo: "" };
+
+// A missing count is a dash, never 0.
+const num = (n) => (n === null || n === undefined ? DASH : String(n));
+const when = (at) => new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// Where a story's page lives: under the page's own token, with its repo and initiative.
+export const storyHref = (base, repo, initiative, id) => `${base}story/${encodeURIComponent(id)}?repo=${encodeURIComponent(repo)}&initiative=${encodeURIComponent(initiative)}`;
+
+const Linked = ({ base, repo, initiative, link }) => html`<a href=${storyHref(base, repo, initiative, link.id)}>${link.id}</a> ${link.title}`;
+
+// `card` is the story's Needs-you card, drawn by the page (it owns the buttons); `view` is null while loading.
+export const Story = ({ view, repo, initiative, base, card, onCopyTrace }) => {
+  const [open, setOpen] = useState(null);
+  if (view === null) return html`<section aria-label="Story"><p class="empty">Loading…</p></section>`;
+  if ("notFound" in view) return html`<section aria-label="Story"><p class="empty">${view.notFound}</p></section>`;
+  const { header, trail, files, lineage, outcome } = view;
+  const link = (l) => html`<li key=${l.id}><${Linked} base=${base} repo=${repo} initiative=${initiative} link=${l} /></li>`;
+  const lineageRows = [["Depends on", lineage.dependsOn], ["Discovered from", lineage.discoveredFrom ? [lineage.discoveredFrom] : []], ["Discovered", lineage.discovered]].filter(([, links]) => links.length > 0);
+  return html`
+    <section aria-label="Story">
+      <h2>${header.id} ${header.title}</h2>
+      <p aria-label="Story header">${header.status} · ${header.phase}${header.pr === null ? "" : ` · PR #${header.pr}`}${header.step ? ` · ${header.step}${header.round ? ` round ${header.round}` : ""}` : ""}</p>
+      <div class="actions"><button class="btn" onClick=${() => onCopyTrace(view.trace)}>Copy trace</button></div>
+      ${card ?? ""}
+      <h3>Trail</h3>
+      <ol class="trail" aria-label="Trail">${trail.map((n) => html`
+        <li key=${n.key} class=${`trail-${n.state}`}>
+          ${n.detail ? html`<button class="chip" aria-expanded=${open === n.key} onClick=${() => setOpen(open === n.key ? null : n.key)}>${MARK[n.state]} ${n.label}</button>` : html`<span>${MARK[n.state]} ${n.label}</span>`}
+          ${n.round ? html` <span class="meta">round ${n.round}</span>` : ""}
+          ${n.at ? html` <span class="meta">${when(n.at)}</span>` : ""}
+          ${open === n.key && n.detail ? html`<pre class="detail">${n.detail}</pre>` : ""}
+        </li>`)}</ol>
+      <h3>Files</h3>
+      ${files.length === 0 ? html`<p class="empty">No files yet.</p>` : html`
+        <table class="landed" aria-label="Files">
+          <thead><tr><th>File</th><th>Added</th><th>Removed</th><th>Untested lines</th></tr></thead>
+          <tbody>${files.map((f) => html`<tr key=${f.path}><td>${f.path}</td><td>${num(f.added)}</td><td>${num(f.removed)}</td><td>${num(f.untested)}</td></tr>`)}</tbody>
+        </table>`}
+      <div aria-label="Lineage">
+        <h3>Lineage</h3>
+        ${lineageRows.length === 0 ? html`<p class="empty">No related stories.</p>` : lineageRows.map(([label, links]) => html`<p key=${label}>${label}:</p><ul>${links.map(link)}</ul>`)}
+      </div>
+      <div aria-label="Outcome">
+        <h3>Outcome</h3>
+        <p>${plural(outcome.reviewRounds, "review round")} · ${plural(outcome.fixAttempts, "fix attempt")}</p>
+        ${outcome.failedChecks.length > 0 ? html`<p>Failed checks: ${outcome.failedChecks.join(", ")}</p>` : ""}
+        ${outcome.entries.map((e, i) => html`<div key=${i}><strong>${e.title}</strong><ul>${e.lines.map((l, j) => html`<li key=${j}>${l}</li>`)}</ul></div>`)}
+      </div>
+    </section>`;
+};

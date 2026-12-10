@@ -58,7 +58,7 @@ export function snapshotSummary(s: CoverageSnapshot): CoverageSnapshotSummary {
 /** What resolveCoverage answers: a CoverageView whose `source` is null when nothing was read. With a path, `files` holds just that file (with its lines). */
 export type CoverageAnswer = Omit<CoverageView, "source"> & { source: CoverageView["source"] | null };
 
-const plainName = (name: string | undefined): name is string => Boolean(name) && name === basename(name as string) && !(name as string).startsWith(".");
+export const plainName = (name: string | undefined): name is string => Boolean(name) && name === basename(name as string) && !(name as string).startsWith(".");
 
 const nothing = (reason: string): CoverageAnswer => ({ source: null, granularity: "function", map: null, reason, files: [] });
 

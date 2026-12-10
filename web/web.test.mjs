@@ -8,7 +8,10 @@ const read = (path) => readFileSync(new URL(path, dir), "utf8");
 const html = () => read("index.html");
 
 // Every page file we wrote (the vendored library is checked separately).
-const ownFiles = () => readdirSync(dir).filter((f) => /\.(html|js|css|svg)$/.test(f) && !f.endsWith(".test.mjs"));
+const ownFiles = () => [
+  ...readdirSync(dir).filter((f) => /\.(html|js|css|svg)$/.test(f) && !f.endsWith(".test.mjs")),
+  ...readdirSync(new URL("sections/", dir)).filter((f) => f.endsWith(".js")).map((f) => `sections/${f}`),
+];
 
 test("index.html loads exactly one module script, app.js, and one stylesheet", () => {
   const scripts = [...html().matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];

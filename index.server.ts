@@ -19,7 +19,7 @@ import { loadRunnerConfig, loadStepConfig } from "./server/agent-runner";
 import { startPhaseArchitect } from "./server/harness-architect";
 import { openPhasePlan, refreshPhasePlan } from "./server/phase-plan";
 import { stopPlanServer } from "./server/plan-server";
-import { createHarnessEpic, initiativesDir, listHarness } from "./server/harness-layout";
+import { createHarnessEpic, dirsIn, initiativesDir, listHarness } from "./server/harness-layout";
 import { advancePipeline, closeMergedStories, startStory, watchPipelinePrs } from "./server/pipeline-advance";
 import { createLoopAdvance } from "./server/loop-advance";
 import { pollTick } from "./server/poll-tick";
@@ -53,8 +53,11 @@ import {
 import { withBoardSettings, withControlRoomSettings } from "./server/control-room-wiring";
 import { findPluginDir, pluginWebDir } from "./server/plugin-dir";
 import { installedPluginDir } from "./server/kit-source";
-import { gitOrigin, liveRepos, liveStatus, pluginPort, pluginStamp, readLoadedRevision, type PluginLoad } from "./server/plugin-live";
-import { dispatch, pluginOnlyContext } from "./server/control-actions";
+import { gitOrigin, liveRepos, liveStatus, normalizeRemote, pluginPort, pluginStamp, readLoadedRevision, storyLive, type PluginLoad } from "./server/plugin-live";
+import { mergeNumstat, resolveLanded, worktreeNumstat } from "./server/landed";
+import { resolveAgentLog, resolveStory } from "./server/story-view";
+import { ACTIVITY_FILE, dispatch, pluginOnlyContext } from "./server/control-actions";
+import { activityFile, readActivity } from "./server/activity-log";
 import { inHoldWindow } from "./server/usage-limit";
 import { profilesFromConfigGet } from "./shared/agent-profiles";
 import { applyVoiceSession, VOICE_SESSION_ENV, voiceProfileFor } from "./shared/voice-session";
@@ -537,6 +540,7 @@ export default function contribute(
           loopHost: paseoLoopHost(paseo),
           connected: connection.connected,
           activityFile: deps.controlActivityFile,
+          listedRepos: controlRepos,
           holdWindow: await holdWindowNow(),
         },
         roomFile,
@@ -591,6 +595,23 @@ export default function contribute(
   };
   // A pull or fetch drops the held status.
   const pluginPortFor = pluginPort({ load: () => pluginLoad, live: pluginLive, changed: () => { heldLive = null; } });
+  // Live for a merge commit, only for a repo whose origin is the plugin's own; no merge commit or no plugin
+  // match is unknown, never guessed. Origins are cached for a minute, so a Landed read runs git once per repo.
+  const originCache = new Map<string, { at: number; origin: Promise<string | null> }>();
+  const originOf = (dir: string) => {
+    const hit = originCache.get(dir);
+    if (hit && Date.now() - hit.at < 60_000) return hit.origin;
+    const origin = gitOrigin(dir);
+    originCache.set(dir, { at: Date.now(), origin });
+    return origin;
+  };
+  const commitLive = async (repo: string, commit: string | null): Promise<"live" | "not-live" | "unknown"> => {
+    const plugin = await pluginLoad;
+    if (!commit || !plugin.dir || !plugin.loaded) return "unknown";
+    const [mine, theirs] = await Promise.all([originOf(plugin.dir), originOf(repo)]);
+    if (!mine || !theirs || normalizeRemote(mine) !== normalizeRemote(theirs)) return "unknown";
+    return (await storyLive(plugin.dir, plugin.loaded, commit)).state;
+  };
   const controlBoard = async () => {
     const base = await baseBoard();
     const live = await pluginLive();
@@ -636,6 +657,50 @@ export default function contribute(
       live: pluginLive,
       coverage: async (route, params) =>
         resolveCoverage({ repos: await controlRepos(), repo: params.repo, initiative: params.initiative, story: params.story, path: route === "file" ? params.path : undefined }),
+      landed: async (params) =>
+        resolveLanded({
+          repos: await controlRepos(),
+          repo: params.repo,
+          initiative: params.initiative,
+          phase: params.phase,
+          q: params.q,
+          // Live only for a repo whose origin is the plugin's own; no merge commit or no plugin match is unknown, never guessed.
+          liveOf: commitLive,
+        }),
+      story: async (params) => {
+        const repos = await controlRepos();
+        const { id } = params;
+        const needsYou = (await controlBoard()).needsYou;
+        return resolveStory({
+          repos,
+          repo: params.repo,
+          initiative: params.initiative,
+          id,
+          numstat: mergeNumstat,
+          worktreeNumstat,
+          // Live only for a repo whose origin is the plugin's own; no merge commit or no plugin match is unknown, never guessed.
+          live: commitLive,
+          // The story's own lines from its initiative's activity file; resolveStory only reads this once repo, initiative and id are plain and listed.
+          activity: () => readActivity([activityFile(join(initiativesDir(params.repo), params.initiative))], {}).filter((e) => e.story === id),
+          card: (ref) => needsYou.find((c) => c.story?.repo === ref.repo && c.story.initiative === ref.initiative && c.story.storyId === ref.storyId) ?? null,
+        });
+      },
+      agentLog: async (params) => {
+        const paseo = connection.paseo();
+        return resolveAgentLog({
+          repos: await controlRepos(),
+          repo: params.repo,
+          initiative: params.initiative,
+          story: params.story,
+          tail: paseo && (await connection.connected()) ?(agent, options) => paseoLoopHost(paseo).timelineTail(agent, options) : null,
+        });
+      },
+      activity: async ({ who, limit }) => {
+        // Every listed repo's initiative files plus the global file that holds H1-era and unlisted-repo lines.
+        const files = [deps.controlActivityFile ?? ACTIVITY_FILE];
+        for (const repo of await controlRepos()) for (const slug of dirsIn(initiativesDir(repo))) files.push(activityFile(join(initiativesDir(repo), slug)));
+        return readActivity(files, { who, limit });
+      },
       act: async (input) => {
         // The server only starts from a handler that remembered a handle, so this is a guard.
         const paseo = connection.paseo();
@@ -656,6 +721,7 @@ export default function contribute(
               loopHost: paseoLoopHost(paseo),
               connected: connection.connected,
               activityFile: deps.controlActivityFile,
+              listedRepos: controlRepos,
               holdWindow: await holdWindowNow(),
             },
             roomFile,

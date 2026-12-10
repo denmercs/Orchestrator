@@ -313,3 +313,57 @@ export type CoverageSnapshot = {
   untestedChanged: number;
 };
 export type CoverageSnapshotSummary = Pick<CoverageSnapshot, "tests" | "untestedChanged" | "reason" | "writtenAt" | "headSha">;
+
+// Activity log (H7). One line per thing you or the loop did, in plain words. `story` is the story id or null.
+export type ActivityEntry = {
+  at: string;
+  who: "you" | "loop";
+  text: string;
+  story: string | null;
+  initiative?: string | null;
+};
+
+// Landed (H7). One merged story. `commit`, `files`, `tests`, `untestedChangedLines` are null when unknown, never 0.
+export type LandedRow = {
+  repo: string;
+  initiative: string;
+  phaseDir: string;
+  id: string;
+  title: string;
+  pr: number | null;
+  mergedAt: string | null;
+  commit: string | null;
+  files: number | null;
+  paths: string[];
+  tests: { passed: number; total: number } | null;
+  untestedChangedLines: number | null;
+  live: "live" | "not-live" | "unknown";
+};
+
+// Story page trail (H7): Planned > Implemented > Reviewed > PR > CI > Merged > Live. No cost anywhere.
+export type TrailNode = {
+  key: "planned" | "implemented" | "reviewed" | "pr" | "ci" | "merged" | "live";
+  label: string;
+  state: "done" | "current" | "todo" | "failed";
+  round: number | null;
+  at: string | null;
+  detail: string | null;
+};
+
+// Story page (H7). Allow-listed fields only; no cost anywhere. `notFound` stands alone for an unknown id.
+export type StoryLink = { id: string; title: string };
+export type StoryFileRow = { path: string; added: number | null; removed: number | null; untested: number | null };
+export type StoryViewData = {
+  header: { id: string; title: string; status: string; phase: string; pr: number | null; step: string | null; round: number | null };
+  trail: TrailNode[];
+  files: StoryFileRow[];
+  lineage: { dependsOn: StoryLink[]; discoveredFrom: StoryLink | null; discovered: StoryLink[] };
+  outcome: { reviewRounds: number; fixAttempts: number; failedChecks: string[]; entries: { title: string; lines: string[] }[] };
+  card: CardView | null;
+  // Plain text for Copy trace.
+  trace: string;
+};
+export type StoryView = StoryViewData | { notFound: string };
+
+/** The api/agent-log answer: the log as text, or null with the reason it can't be read. */
+export type AgentLogView = { text: string | null; disabled: string | null };

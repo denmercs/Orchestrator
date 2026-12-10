@@ -532,24 +532,28 @@ test("a conflict-blocked story makes a pr-conflict card after round-limit, with 
   assert.equal(connectedOff.buttons[0].disabled, "Not connected");
 });
 
-test("a conflict card with a conflict_fixer reads Fixing conflicts and swaps the primary for a View log button naming the agent", () => {
+test("a conflict card with a conflict_fixer reads Fixing conflicts and swaps the primary for a View log button, enabled when connected and disabled with the reason when not", () => {
   // Arrange
   story("1-first", "C2", { ...blocked("pr", "2026-12-01T01:00:00.000Z", { pr: "12", conflict_fixer: "agent-42" }), blocked_reason: conflictReason(12) });
 
   // Act
   const card = byStory(build(), "C2");
 
-  // Assert: no Paseo agent URL builder exists, so View log is disabled with the agent id as its tooltip.
+  const offline = byStory(build({ connected: false }), "C2");
+
+  // Assert: View log reads the agent's log through the server, so it needs Paseo and says so when it is missing.
   assert.equal(card.kind, "pr-conflict");
   assert.equal(card.sentence, "Fixing conflicts");
   assert.deepEqual(
     card.buttons.map((b) => [b.action, b.primary, b.disabled]),
     [
-      ["view-log", true, "agent-42"],
+      ["view-log", true, null],
       ["open-pr", false, null],
       ["pause-story", false, null],
     ],
   );
+  assert.equal(offline.buttons[0].action, "view-log");
+  assert.equal(offline.buttons[0].disabled, "Not connected");
 });
 
 // Cycle 5: the Not live card.

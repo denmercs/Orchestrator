@@ -63,6 +63,10 @@ async function serve(isConnected, options = {}) {
     stateFile: join(dir, "control-room.json"),
     webDir,
     board: async () => { const built = buildBoard({ repos: [root], connected: isConnected, rows: [], baseCap: 10, adopted: () => false, repoUrls: { [root]: "https://github.com/o/r" }, holdWindow: options.holdWindow, autoConfirm: options.autoConfirm, ...options.boardInputs }); return options.live ? withLive(built, options.live) : built; },
+    activity: options.activity,
+    landed: options.landed,
+    story: options.story,
+    agentLog: options.agentLog,
     act: (input) => {
       posted.push(input);
       if (options.act) return options.act(input);
@@ -88,7 +92,7 @@ async function open(t, isConnected, path = "", options = {}) {
 }
 
 test("the tab counts what needs you, Needs you shows first, and every request stays on 127.0.0.1", async (t) => {
-  const opened = await open(t, true, "story/V1");
+  const opened = await open(t, true, "deep/link");
   if (!opened) return;
   const { page, origin, requests } = opened;
 
@@ -533,7 +537,8 @@ test("a row at its PR step has no pause toggle", async (t) => {
   const row = page.getByRole("article", { name: "Running S9" });
   await row.waitFor();
 
-  assert.equal(await row.getByRole("button").count(), 0);
+  // Only the page's own View log button is left; there is no pause toggle.
+  assert.deepEqual(await row.getByRole("button").allTextContents(), ["View log"]);
 });
 
 test("an action that returns an undo token toasts Undo, and Undo posts the token", async (t) => {
@@ -811,4 +816,316 @@ test("Fetch in the Loop menu posts fetch-plugin and shows the refusal", async (t
 
   await page.getByRole("status").filter({ hasText: "Fetched a moment ago; try again in a minute." }).waitFor();
   assert.deepEqual(posted.map((p) => p.action), ["fetch-plugin"]);
+});
+
+// Newest first, as the server sends them. The last one has no story or initiative (a plugin-wide action).
+const ACTIVITY = [
+  { at: "2026-12-01T14:00:00.000Z", who: "you", text: "You fetched the plugin", story: null },
+  { at: "2026-12-01T13:00:00.000Z", who: "you", text: "You retried S5", story: "S5", initiative: "init" },
+  { at: "2026-12-01T11:00:00.000Z", who: "loop", text: "Loop blocked S5 (step)", story: "S5", initiative: "init" },
+  { at: "2026-12-01T10:00:00.000Z", who: "you", text: "You approved S1", story: "S1", initiative: "init" },
+  { at: "2026-12-01T09:00:00.000Z", who: "loop", text: "Loop started S3", story: "S3", initiative: "init" },
+];
+
+test("the Activity rail item counts entries since the last visit; the section lists them, You and Loop chips filter, and a story id links to its page", async (t) => {
+  const opened = await open(t, true, "", { activity: async ({ who }) => ACTIVITY.filter((e) => !who || e.who === who) });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  const rail = page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: /^Activity/ });
+  const counted = async () => (await rail.textContent()).replace(/^Activity\s*/, "");
+
+  // Never visited: every entry is new.
+  await rail.getByText("5", { exact: true }).waitFor();
+
+  // Opening the section lists the entries newest first and clears the count.
+  await rail.click();
+  const section = page.getByRole("region", { name: "Activity" });
+  await section.getByText("Loop started S3").waitFor();
+  assert.equal(await section.getByRole("listitem").count(), 5);
+  await section.getByRole("listitem").first().getByText("You fetched the plugin").waitFor();
+  await section.getByRole("listitem").nth(2).getByText("Loop blocked S5 (step)").waitFor();
+  await rail.getByText("0", { exact: true }).waitFor();
+
+  // A story id links to the Story page for its own repo and initiative; an entry with no story has no link.
+  const token = new URL(page.url()).pathname.split("/")[1];
+  const link = section.getByRole("link", { name: "S5" }).first();
+  const href = new URL(await link.getAttribute("href"), page.url());
+  assert.equal(href.pathname, `/${token}/story/S5`);
+  assert.equal(href.searchParams.get("repo"), repo);
+  assert.equal(href.searchParams.get("initiative"), "init");
+  assert.equal(await section.getByRole("link").count(), 4);
+
+  // The You and Loop chips filter the list, and pressing the pressed chip again shows both.
+  await section.getByRole("button", { name: "Loop", exact: true }).click();
+  assert.equal(await section.getByRole("listitem").count(), 2);
+  assert.equal(await section.getByText("You retried S5").count(), 0);
+  await section.getByRole("button", { name: "You", exact: true }).click();
+  assert.equal(await section.getByRole("listitem").count(), 3);
+  await section.getByRole("button", { name: "You", exact: true }).click();
+  assert.equal(await section.getByRole("listitem").count(), 5);
+
+  // The visit is remembered: a reload shows 0, and a last visit before the two newest entries shows 2.
+  await page.reload();
+  await rail.getByText("0", { exact: true }).waitFor();
+  await page.evaluate(() => localStorage.setItem("orchestrator.activity-seen", "2026-12-01T12:00:00.000Z"));
+  await page.reload();
+  await rail.getByText("2", { exact: true }).waitFor();
+  assert.equal(await counted(), "2");
+});
+
+// Newest first. L1 has everything (and 0 untested lines, a real zero); L2 merged with no commit, so everything but its id and title is unknown.
+const LANDED = [
+  { repo: "", initiative: "init", phaseDir: "1-first", id: "L1", title: "Show the tabs", pr: 355, mergedAt: "2026-12-02T10:00:00.000Z", commit: "abcdef1234567890", files: 4, paths: ["web/app.js"], tests: { passed: 12, total: 12 }, untestedChangedLines: 0, live: "live" },
+  { repo: "", initiative: "init", phaseDir: "2-next", id: "L2", title: "Old fix", pr: null, mergedAt: null, commit: null, files: null, paths: [], tests: null, untestedChangedLines: null, live: "unknown" },
+  { repo: "", initiative: "init", phaseDir: "2-next", id: "L3", title: "Not out yet", pr: 360, mergedAt: "2026-12-03T10:00:00.000Z", commit: "1234567abcdef", files: 2, paths: [], tests: { passed: 3, total: 4 }, untestedChangedLines: 7, live: "not-live" },
+];
+
+test("Landed shows the brief's columns with live marks and a dash for what is unknown, search refetches with q, a rail phase filters, a row opens its Story page and a commit click copies", async (t) => {
+  const asked = [];
+  const landed = async (params) => {
+    asked.push(params);
+    return LANDED.filter((r) => (!params.phase || r.phaseDir === params.phase) && (!params.q || r.title.toLowerCase().includes(params.q.toLowerCase()))).map((r) => ({ ...r, repo }));
+  };
+  const opened = await open(t, true, "", { landed });
+  if (!opened) return;
+  const { page } = opened;
+  await page.addInitScript(() => { window.__copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true }); });
+  await page.reload();
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  const rail = page.getByRole("navigation", { name: "Sections" });
+
+  // Landed lists the brief's columns, newest first as the server sends them.
+  await rail.getByRole("button", { name: "Landed", exact: true }).click();
+  const section = page.getByRole("region", { name: "Landed" });
+  for (const name of ["Story", "Title", "PR", "Commit", "Files", "Tests", "Untested changed lines", "Live"]) await section.getByRole("columnheader", { name }).waitFor();
+  const rows = section.getByRole("row");
+  await rows.nth(1).getByText("Show the tabs").waitFor();
+  assert.equal(await rows.count(), 4);
+  const cells = async (n) => (await rows.nth(n).getByRole("cell").allTextContents()).map((c) => c.trim());
+  assert.deepEqual(await cells(1), ["L1", "Show the tabs", "#355", "abcdef1", "4", "12/12", "0", "● live"]);
+  assert.deepEqual(await cells(2), ["L2", "Old fix", "—", "—", "—", "—", "—", "? unknown"]);
+  assert.deepEqual((await cells(3)).slice(-1), ["○ not live"]);
+
+  // Typing in the search box refetches with q.
+  await page.getByRole("searchbox", { name: "Search" }).fill("fix");
+  await section.getByText("Show the tabs").waitFor({ state: "detached" });
+  assert.equal(asked.at(-1).q, "fix");
+  assert.equal(await section.getByRole("row").count(), 2);
+  await page.getByRole("searchbox", { name: "Search" }).fill("");
+  await section.getByText("Show the tabs").waitFor();
+
+  // A rail phase filters by its folder name, and pressing it again clears the filter.
+  await rail.getByRole("button", { name: "Landed in phase 1" }).click();
+  await section.getByText("Old fix").waitFor({ state: "detached" });
+  assert.equal(asked.at(-1).phase, "1-first");
+  assert.equal(await section.getByRole("row").count(), 2);
+  await rail.getByRole("button", { name: "Landed in phase 1" }).click();
+  await section.getByText("Old fix").waitFor();
+
+  // A commit click copies the full commit and toasts; it does not leave the page.
+  await section.getByRole("button", { name: "abcdef1" }).click();
+  await page.getByRole("status").filter({ hasText: "Copied abcdef1" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__copied), ["abcdef1234567890"]);
+
+  // A row click goes to the Story page for its own repo and initiative.
+  const token = new URL(page.url()).pathname.split("/")[1];
+  await section.getByRole("row").filter({ hasText: "L1" }).getByRole("cell").nth(1).click();
+  await page.waitForURL((u) => u.pathname === `/${token}/story/L1`);
+  const url = new URL(page.url());
+  assert.equal(url.searchParams.get("repo"), repo);
+  assert.equal(url.searchParams.get("initiative"), "init");
+});
+
+// An open story (S3 is pr-open in the fixture repo) as the server would send it: no cost anywhere.
+const STORY_S3 = {
+  header: { id: "S3", title: "Title of S3", status: "pr-open", phase: "1-first", pr: 7, step: "pr", round: 2 },
+  trail: [
+    { key: "planned", label: "Planned", state: "done", round: null, at: "2026-12-01T12:00:00.000Z", detail: "Plan: add the tabs." },
+    { key: "implemented", label: "Implemented", state: "done", round: 2, at: "2026-12-01T13:30:00.000Z", detail: "Round 2 plan text" },
+    { key: "reviewed", label: "Reviewed", state: "done", round: 2, at: "2026-12-01T14:00:00.000Z", detail: null },
+    { key: "pr", label: "PR", state: "current", round: null, at: null, detail: null },
+    { key: "ci", label: "CI", state: "todo", round: null, at: null, detail: null },
+    { key: "merged", label: "Merged", state: "todo", round: null, at: null, detail: null },
+    { key: "live", label: "Live", state: "todo", round: null, at: null, detail: null },
+  ],
+  files: [
+    { path: "web/app.js", added: 12, removed: 3, untested: 2 },
+    { path: "docs/notes.md", added: null, removed: null, untested: null },
+  ],
+  lineage: { dependsOn: [{ id: "S1", title: "Title of S1" }], discoveredFrom: { id: "S5", title: "Title of S5" }, discovered: [{ id: "S9", title: "Title of S9" }] },
+  outcome: { reviewRounds: 2, fixAttempts: 1, failedChecks: ["typecheck"], entries: [{ title: "Round 1 findings", lines: ["The tab count is off by one."] }] },
+  card: {
+    key: "S3:ready", kind: "ready-to-merge", kindLabel: "Ready to merge", story: { repo: "", initiative: "init", storyId: "S3", title: "Title of S3", phase: "1-first" },
+    since: null, sentence: "PR #7 is green on the latest commit.", cap: null, round: null, ownedByFactory: false,
+    buttons: [
+      { action: "merge", label: "Merge…", primary: true, confirm: "merge", disabled: null, input: {} },
+      { action: "pause-story", label: "Pause story", primary: false, confirm: null, disabled: null, input: {} },
+    ],
+  },
+  trace: "S3 Title of S3\nPlanned 2026-12-01T12:00:00.000Z\nImplemented round 2",
+};
+
+const storyPath = (id) => `story/${id}?repo=${encodeURIComponent(repo)}&initiative=init`;
+const withClipboard = async (page) => {
+  await page.addInitScript(() => { window.__copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true }); });
+  await page.reload();
+};
+
+test("the Story page shows the header without a cost, a trail with times and a detail on click, files, lineage links, the outcome, the card's buttons and Copy trace", async (t) => {
+  // Arrange: a server that knows S3 only; the card is S3's own.
+  const asked = [];
+  const story = async (params) => { asked.push(params); return params.id === "S3" ? { ...STORY_S3, card: { ...STORY_S3.card, story: { ...STORY_S3.card.story, repo } } } : { notFound: `${params.id} isn't in this initiative` }; };
+  const opened = await open(t, true, storyPath("S3"), { story, act: async () => OK });
+  if (!opened) return;
+  const { page } = opened;
+  await withClipboard(page);
+  const section = page.getByRole("region", { name: "Story" });
+  await section.getByRole("heading", { name: "S3 Title of S3" }).waitFor();
+  const token = new URL(page.url()).pathname.split("/")[1];
+
+  // The page asked for this story in its own repo and initiative.
+  assert.deepEqual([asked.at(-1).id, asked.at(-1).repo, asked.at(-1).initiative], ["S3", repo, "init"]);
+
+  // Header: status, phase, PR; never a cost.
+  const header = await section.getByLabel("Story header").innerText();
+  assert.match(header, /pr-open/);
+  assert.match(header, /1-first/);
+  assert.match(header, /PR #7/);
+  assert.doesNotMatch(await section.innerText(), /\$|cost/i);
+
+  // Trail: every node with its time; a node's detail opens on click.
+  const trail = section.getByRole("list", { name: "Trail" });
+  assert.equal(await trail.getByRole("listitem").count(), 7);
+  assert.match(await trail.getByRole("listitem").nth(0).innerText(), /Planned[\s\S]*Dec 1/);
+  assert.equal(await section.getByText("Round 2 plan text").count(), 0);
+  await trail.getByRole("button", { name: /Implemented/ }).click();
+  await section.getByText("Round 2 plan text").waitFor();
+
+  // Files: counts, and a dash where the server could not know.
+  const files = section.getByRole("table", { name: "Files" });
+  assert.deepEqual((await files.getByRole("row").nth(1).getByRole("cell").allTextContents()).map((c) => c.trim()), ["web/app.js", "12", "3", "2"]);
+  assert.deepEqual((await files.getByRole("row").nth(2).getByRole("cell").allTextContents()).map((c) => c.trim()), ["docs/notes.md", "—", "—", "—"]);
+
+  // Outcome.
+  const outcome = await section.getByLabel("Outcome").innerText();
+  assert.match(outcome, /2 review rounds/);
+  assert.match(outcome, /typecheck/);
+  assert.match(outcome, /The tab count is off by one\./);
+
+  // The open story's card buttons post through the usual actions.
+  posted.length = 0;
+  await section.getByRole("button", { name: "Pause story" }).click();
+  await page.getByRole("status").filter({ hasText: "Done." }).waitFor();
+  assert.deepEqual(posted.map((p) => p.action), ["pause-story"]);
+  await section.getByRole("button", { name: "Merge…" }).waitFor();
+
+  // Copy trace copies the server's text and toasts.
+  await section.getByRole("button", { name: "Copy trace" }).click();
+  await page.getByRole("status").filter({ hasText: "Copied the trace" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__copied), [STORY_S3.trace]);
+
+  // Lineage links go to the other stories' pages in the same repo and initiative.
+  for (const id of ["S1", "S5", "S9"]) {
+    const href = new URL(await section.getByLabel("Lineage").getByRole("link", { name: id }).getAttribute("href"), page.url());
+    assert.equal(href.pathname, `/${token}/story/${id}`);
+    assert.equal(href.searchParams.get("repo"), repo);
+    assert.equal(href.searchParams.get("initiative"), "init");
+  }
+  await section.getByLabel("Lineage").getByRole("link", { name: "S5" }).click();
+  await page.waitForURL((u) => u.pathname === `/${token}/story/S5`);
+  await page.getByText("S5 isn't in this initiative").waitFor();
+});
+
+test("an unknown story id says it isn't in this initiative", async (t) => {
+  const opened = await open(t, true, storyPath("V99"), { story: async ({ id }) => ({ notFound: `${id} isn't in this initiative` }) });
+  if (!opened) return;
+  const { page } = opened;
+
+  await page.getByText("V99 isn't in this initiative").waitFor();
+  assert.equal(await page.getByRole("heading", { name: /V99/ }).count(), 0);
+});
+
+// K1 has a conflict agent working (its card has View log); S9 is running.
+function logRepo() {
+  const root = mkdtempSync(join(tmpdir(), "page-e2e-log-"));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  story("1-first", "K1", { status: "blocked", block_kind: "pr", pr: "9", blocked_at: "2026-12-01T09:00:00.000Z", blocked_reason: "PR #9 conflicts with its base: GitHub can't merge it until the branch is updated.", conflict_fixer: "agent-k1" }, root);
+  story("1-first", "S9", { status: "implementing", step: "implement", round: "1" }, root);
+  return root;
+}
+
+test("View agent log opens the story's log from its card and from a Running row, and its story ids link to the Story page", async (t) => {
+  // Arrange
+  const asked = [];
+  const agentLog = async (params) => { asked.push(params); return { text: `log of ${params.story}\nsecond line`, disabled: null }; };
+  const root = logRepo();
+  const opened = await open(t, true, "", { repo: root, agentLog });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  const token = new URL(page.url()).pathname.split("/")[1];
+
+  // A story id on a card links to its page.
+  const href = new URL(await page.locator("article", { hasText: "K1" }).getByRole("link", { name: "K1" }).getAttribute("href"), page.url());
+  assert.equal(href.pathname, `/${token}/story/K1`);
+  assert.equal(href.searchParams.get("repo"), root);
+
+  // Act 1: View log on the card.
+  await page.getByRole("button", { name: "View log" }).click();
+
+  // Assert 1: the text opens in a dialog; the request names the story, never an agent.
+  const dialog = page.getByRole("dialog", { name: "Agent log" });
+  await dialog.getByText(/log of K1/).waitFor();
+  assert.match(await dialog.innerText(), /second line/);
+  assert.deepEqual([asked.at(-1).story, asked.at(-1).repo, asked.at(-1).initiative, asked.at(-1).agentId], ["K1", root, "init", undefined]);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  assert.equal(await page.getByRole("dialog", { name: "Agent log" }).count(), 0);
+
+  // Act 2: View log on a Running row.
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  const row = page.getByRole("article", { name: "Running S9" });
+  await row.getByRole("link", { name: "S9" }).waitFor();
+  await row.getByRole("button", { name: "View log" }).click();
+
+  // Assert 2
+  await page.getByRole("dialog", { name: "Agent log" }).getByText(/log of S9/).waitFor();
+});
+
+test("View agent log is disabled with the reason on a card and a Running row when not connected", async (t) => {
+  const asked = [];
+  const opened = await open(t, false, "", { repo: logRepo(), agentLog: async (params) => { asked.push(params); return { text: null, disabled: "Not connected — open the Control Room from Paseo" }; } });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+  const onCard = page.locator("article", { hasText: "K1" }).getByRole("button", { name: "View log" });
+  assert.equal(await onCard.isDisabled(), true);
+  assert.match(await onCard.getAttribute("title"), /Not connected/);
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  const onRow = page.getByRole("article", { name: "Running S9" }).getByRole("button", { name: "View log" });
+  assert.equal(await onRow.isDisabled(), true);
+  assert.match(await onRow.getAttribute("title"), /Not connected/);
+  assert.deepEqual(asked, []);
+});
+
+test("Back from the board returns to the Story page it left", async (t) => {
+  // Arrange: the Story page for S3, then a rail click that leaves it for the board.
+  const story = async (params) => ({ ...STORY_S3, card: { ...STORY_S3.card, story: { ...STORY_S3.card.story, repo } }, asked: params });
+  const opened = await open(t, true, storyPath("S3"), { story, act: async () => OK });
+  if (!opened) return;
+  const { page } = opened;
+  const section = page.getByRole("region", { name: "Story" });
+  await section.getByRole("heading", { name: "S3 Title of S3" }).waitFor();
+  await page.getByRole("button", { name: /Running/ }).first().click();
+  await section.waitFor({ state: "detached" });
+
+  // Act
+  await page.goBack();
+
+  // Assert: the address and the page agree again.
+  await section.getByRole("heading", { name: "S3 Title of S3" }).waitFor();
 });
