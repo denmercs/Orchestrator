@@ -23,6 +23,9 @@ function repoWith(edit: (lines: string[]) => string[]): { dir: string; base: str
   temps.push(dir);
   cpSync(join(fixtureDir, "src"), join(dir, "src"), { recursive: true });
   cpSync(fixtureDir, join(dir, ".test-orchestrator"), { recursive: true, filter: (from) => !/[\\/]src([\\/]|$)/.test(from.slice(fixtureDir.length)) });
+  // A Windows checkout (core.autocrlf=true) holds the fixture as CRLF; the edit below writes LF, so normalise first or the diff is every line.
+  const shop = join(dir, "src", "shop.ts");
+  writeFileSync(shop, readFileSync(shop, "utf8").replace(/\r\n/g, "\n"));
   git(dir, "init", "-q");
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "t");
@@ -31,8 +34,7 @@ function repoWith(edit: (lines: string[]) => string[]): { dir: string; base: str
   git(dir, "add", "-A");
   git(dir, "commit", "-qm", "base");
   const base = git(dir, "rev-parse", "HEAD").trim();
-  const path = join(dir, "src", "shop.ts");
-  writeFileSync(path, edit(readFileSync(path, "utf8").split(/\r?\n/)).join("\n"));
+  writeFileSync(shop, edit(readFileSync(shop, "utf8").split(/\r?\n/)).join("\n"));
   git(dir, "commit", "-qam", "change");
   return { dir, base };
 }
@@ -48,6 +50,13 @@ async function compare(dir: string, base: string): Promise<{ orchestrator: strin
   const orchestrator = uncovered.filter((f) => changed.some((n) => n >= f.start && n <= f.end)).map((f) => f.name);
   return { orchestrator: orchestrator.sort(), reader: [...reader].sort() };
 }
+
+test("editing one line of the fixture changes exactly that line, whatever the checkout's line endings", () => {
+  // Arrange + Act: edit line 5 only
+  const { dir, base } = repoWith((l) => l.map((x, i) => (i === 4 ? "  return prices.reduce((a, b) => a + b, 1);" : x)));
+  // Assert: git sees one changed line, not the whole file (a CRLF checkout used to make it all 19)
+  assert.equal(git(dir, "diff", "--numstat", base, "HEAD").trim(), "1\t1\tsrc/shop.ts");
+});
 
 test("a change to a tested function is untested for neither the reader nor the orchestrator", async () => {
   // Arrange: edit a line of `total`, which tests run
