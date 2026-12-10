@@ -133,7 +133,7 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
     if (rest.startsWith("api/")) res.setHeader("cache-control", "no-store");
     if (req.method === "POST") {
       const name = rest.startsWith("api/act/") ? rest.slice("api/act/".length) : "";
-      if (!(CONTROL_ACTIONS as readonly string[]).includes(name)) {
+      if (name !== "set-auto-confirm" && !(CONTROL_ACTIONS as readonly string[]).includes(name)) {
         req.resume();
         return reply(res, 404);
       }

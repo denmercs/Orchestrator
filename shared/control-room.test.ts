@@ -7,7 +7,7 @@ const phaseRef = { repo: "/work/repo", initiative: "alpha", phase: "1-meter" };
 
 test("the control actions are approve, nudge, restart, retry and leave", () => {
   // The registry's names are the contract both entry points share; a rename breaks the page.
-  assert.deepEqual([...CONTROL_ACTIONS], ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "pause-after-step", "pause-story", "resume-manager-pause", "hold-phase", "release-phase", "keep-story", "hold-story", "set-parallel", "undo", "pause-loop", "resume-loop"]);
+  assert.deepEqual([...CONTROL_ACTIONS], ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "raise-cap", "grant-round", "pause-after-step", "pause-story", "resume-manager-pause", "hold-phase", "release-phase", "keep-story", "hold-story", "set-parallel", "undo", "pause-loop", "resume-loop"]);
 });
 
 test("controlAct input accepts each action with a story reference", () => {

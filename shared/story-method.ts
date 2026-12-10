@@ -605,6 +605,24 @@ export type AfterReview =
   | { kind: "pr"; unfixed: string[] }
   | { kind: "blocked"; reason: string };
 
+// The review round limit: the base from config plus the rounds a human granted the story (`extra_rounds`).
+export function reviewLimit(base: number, extra: unknown) {
+  const granted = Number(extra);
+  return Number.isFinite(granted) && granted > 0 ? base + Math.floor(granted) : base;
+}
+
+// The one wording of the round-limit block reason; roundLimitBlock reads it back.
+function roundLimitReason(blocking: number, rounds: number) {
+  const noun = blocking === 1 ? "finding" : "findings";
+  return `Review still has ${blocking} blocking ${noun} after ${rounds} rounds; see ## Review findings in the worktree.`;
+}
+
+// Parses afterReview's round-limit reason into its counts; null for any other block reason.
+export function roundLimitBlock(reason: string) {
+  const found = /^Review still has ([0-9]+) blocking findings? after ([0-9]+) rounds;/.exec(reason);
+  return found ? { blocking: Number(found[1]), rounds: Number(found[2]) } : null;
+}
+
 // What follows a Review agent that wrote review-done (or review-failed). The checklist decides, not the
 // marker: any unticked finding, blocking or not, goes to a fresh fix agent until `maxRounds`. At the
 // limit, open blocking findings block the story and open non-blocking ones go into the PR as unfixed.
@@ -618,11 +636,7 @@ export function afterReview(state: string, marker: string, round: number, maxRou
   if (legacy) return { kind: "blocked", reason: `Review failed ${round} times; see ## Review findings in the worktree.` };
   const blocking = open.filter((finding) => finding.severity === "blocking").length;
   if (blocking) {
-    const noun = blocking === 1 ? "finding" : "findings";
-    return {
-      kind: "blocked",
-      reason: `Review still has ${blocking} blocking ${noun} after ${round} rounds; see ## Review findings in the worktree.`,
-    };
+    return { kind: "blocked", reason: roundLimitReason(blocking, round) };
   }
   return { kind: "pr", unfixed: open.map((finding) => finding.text) };
 }

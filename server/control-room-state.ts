@@ -63,6 +63,12 @@ export function loadControlRoomState(file = controlRoomFile()): ControlRoomState
   return fresh;
 }
 
+// Turns one auto-confirm switch on or off, keeping the token, port and the other switches.
+export function saveAutoConfirm(file: string, kind: "cap" | "round", on: boolean) {
+  const state = loadControlRoomState(file);
+  write(file, { ...state, autoConfirm: { ...state.autoConfirm, [kind]: on } });
+}
+
 // Remembers the port the server actually bound, keeping the token.
 export function savePort(file: string, port: number) {
   write(file, { ...loadControlRoomState(file), port });

@@ -50,21 +50,22 @@ const Button = ({ button, onAct }) => {
   return html`<button class=${button.primary ? "btn primary" : "btn"} disabled=${button.disabled !== null} title=${button.disabled ?? ""} onClick=${() => onAct(button)}>${button.label}</button>`;
 };
 
-const Card = ({ card, focused, result, onAct }) => html`
+const Card = ({ card, focused, result, onAct, showFindings }) => html`
   <article class=${focused ? "card focused" : "card"} tabindex="-1" data-key=${card.key}>
     <header>
       <strong>${card.kindLabel}${card.story ? ` · ${card.story.storyId} ${card.story.title}` : ""}</strong>
       <span class="meta">${card.story ? `${card.story.phase} · ` : ""}${age(card.since)}</span>
     </header>
     <p>${card.sentence}</p>
+    ${showFindings && card.round ? html`<ul class="findings">${card.round.findings.map((f) => html`<li key=${f}>${f}</li>`)}</ul>` : ""}
     <div class="actions">${card.buttons.map((b) => html`<${Button} key=${b.label} button=${b} onAct=${onAct} />`)}</div>
     ${result && !result.ok ? html`<p class="result refused" role="status">${result.error}</p>` : ""}
   </article>`;
 
-const NeedsYou = ({ board, focusKey, results, onAct }) => html`
+const NeedsYou = ({ board, focusKey, results, onAct, shown }) => html`
   <section aria-label="Needs you">
     <h2>Needs you</h2>
-    ${board.needsYou.length === 0 ? html`<p class="empty">Nothing needs you.</p>` : board.needsYou.map((c) => html`<${Card} key=${c.key} card=${c} focused=${focusKey === c.key} result=${results[c.key]} onAct=${(b) => onAct(c, b)} />`)}
+    ${board.needsYou.length === 0 ? html`<p class="empty">Nothing needs you.</p>` : board.needsYou.map((c) => html`<${Card} key=${c.key} card=${c} focused=${focusKey === c.key} result=${results[c.key]} showFindings=${shown.has(c.key)} onAct=${(b) => onAct(c, b)} />`)}
   </section>`;
 
 // The parallel stepper: slots used, the override line, − / + and Use the Paseo setting. Shared by the Running header and the Loop menu.
@@ -110,28 +111,49 @@ const Shortcuts = ({ onClose }) => html`
     </div>
   </div>`;
 
-// Asks the person to confirm what the server said needs confirming.
-const Confirm = ({ message, stories = [], onAnswer }) => html`
-  <div class="overlay">
-    <div class="dialog" role="dialog" aria-label="Confirm">
-      <p>${message}</p>
-      ${stories.length > 0 ? html`<ul>${stories.map((s) => html`<li key=${s}>${s}</li>`)}</ul>` : ""}
-      <div class="actions">
-        <button class="btn primary" onClick=${() => onAnswer(true)}>Confirm</button>
-        <button class="btn" onClick=${() => onAnswer(false)}>Cancel</button>
+const dollars = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+
+// Asks the person to confirm what the server said needs confirming: a message with the stories it affects, a cap raise or one more review round.
+// Answers null on Cancel, or { capUsd, dontAsk } on Confirm.
+const Confirm = ({ confirm, onAnswer }) => {
+  const [capUsd, setCapUsd] = useState(confirm.kind === "cap" ? String(confirm.toUsd) : "");
+  const [dontAsk, setDontAsk] = useState(false);
+  const field = useRef(null);
+  useEffect(() => { field.current?.focus(); }, []);
+  const valid = confirm.kind !== "cap" || (Number.isFinite(Number(capUsd)) && Number(capUsd) > 0);
+  return html`
+    <div class="overlay">
+      <div class="dialog" role="dialog" aria-label="Confirm">
+        ${confirm.story ? html`<p><strong>${confirm.story.storyId} ${confirm.story.title}</strong></p>` : html`<p>${confirm.message}</p>`}
+        ${(confirm.stories ?? []).length > 0 ? html`<ul>${confirm.stories.map((s) => html`<li key=${s}>${s}</li>`)}</ul>` : ""}
+        ${confirm.kind === "cap" ? html`
+          <p>Cap: $${dollars(confirm.fromUsd)} → $${dollars(Number(capUsd) || 0)}</p>
+          <label>New cap in dollars <input ref=${field} type="number" min="0" step="any" value=${capUsd} onInput=${(e) => setCapUsd(e.target.value)} /></label>` : ""}
+        ${confirm.kind === "round" ? html`
+          <p>Round ${confirm.round + 1} (limit ${confirm.limit} + 1)</p>
+          <ul class="findings">${confirm.findings.map((f) => html`<li key=${f}>${f}</li>`)}</ul>` : ""}
+        ${confirm.kind === "cap" || confirm.kind === "round" ? html`<label class="check"><input type="checkbox" checked=${dontAsk} onChange=${(e) => setDontAsk(e.target.checked)} /> Don't ask again for this kind of action</label>` : ""}
+        <div class="actions">
+          <button class="btn primary" disabled=${!valid} onClick=${() => onAnswer({ capUsd: confirm.kind === "cap" ? Number(capUsd) : undefined, dontAsk })}>Confirm</button>
+          <button class="btn" onClick=${() => onAnswer(null)}>Cancel</button>
+        </div>
       </div>
-    </div>
-  </div>`;
+    </div>`;
+};
 
 const Toast = ({ text, onUndo }) => html`<div class="toast" role="status">${text}${onUndo ? html` <button class="btn" onClick=${onUndo}>Undo</button>` : ""}</div>`;
 
-// The Loop menu: parallel slots and the override, then Pause or Resume for each initiative.
-const LoopMenu = ({ board, onRun }) => html`<section class="loop-menu" role="region" aria-label="Loop menu">
+// The Loop menu: parallel slots and the override, then Pause or Resume for each initiative, the phases, and the auto-confirm
+// switches (on means that kind of action no longer asks first).
+const AUTO_CONFIRM = [["cap", "Auto-confirm cost cap raises"], ["round", "Auto-confirm extra review rounds"]];
+const LoopMenu = ({ board, onRun, autoConfirm, onChange }) => html`<section class="loop-menu" role="region" aria-label="Loop menu">
     <${ParallelStepper} loop=${board.loop} onRun=${onRun} />
     ${board.initiatives.filter((i) => i.loop !== "done").map((i) => html`
       <p key=${`${i.repo}/${i.slug}`}><button class="btn" onClick=${() => onRun({ action: i.loop === "on" ? "pause-loop" : "resume-loop", input: { repo: i.repo, initiative: i.slug } })}>${i.loop === "on" ? "Pause" : "Resume"} ${i.title}</button></p>`)}
     ${board.phases.filter((p) => p.state !== "done").map((p) => html`
       <p key=${`${p.repo}/${p.initiative}/${p.id}`}>Phase ${p.id} ${p.title} <${PhaseToggle} p=${p} onRun=${onRun} /></p>`)}
+    ${AUTO_CONFIRM.map(([kind, label]) => html`
+      <label key=${kind}><input type="checkbox" checked=${autoConfirm[kind]} onChange=${(e) => onChange(kind, e.target.checked)} /> ${label}</label>`)}
   </section>`;
 
 // The loop-wide usage pause: Resume now posts `resume-paused` for each story whose reset has passed.
@@ -150,6 +172,10 @@ const App = () => {
   const [ask, setAsk] = useState(null);
   const [toast, setToast] = useState(null);
   const [menu, setMenu] = useState(false);
+  // Client-side only: cards whose findings are open, cards left alone for this page session, and switches just flipped.
+  const [shown, setShown] = useState(new Set());
+  const [dismissed, setDismissed] = useState(new Set());
+  const [flipped, setFlipped] = useState({});
   const toastTimer = useRef(null);
   const search = useRef(null);
   const keys = useRef(null);
@@ -182,15 +208,20 @@ const App = () => {
     toastTimer.current = setTimeout(() => setToast(null), token ? 5000 : 4000);
   };
 
-  // Posts a button; a confirm answer opens the dialog and, if confirmed, reposts with `confirmed: true`.
-  // Returns the final result, or null when the person cancelled.
-  const run = async (button) => {
-    let result = await post(button);
-    if (!result.ok && result.error === "confirm" && result.confirm) {
-      const yes = await new Promise((resolve) => setAsk({ message: result.confirm.message, stories: result.confirm.stories, resolve }));
+  const toggle = (set, key) => { const next = new Set(set); if (!next.delete(key)) next.add(key); return next; };
+
+  // Posts a button; a confirm answer opens the dialog and, if confirmed, reposts with `confirmed: true` (and the chosen cap).
+  // `first` is a confirm to ask before posting anything. Returns the final result, or null when the person cancelled.
+  const run = async (button, first = null) => {
+    let result = first ? null : await post(button);
+    const confirm = first ?? (!result.ok && result.error === "confirm" ? result.confirm : null);
+    if (confirm) {
+      const answer = await new Promise((resolve) => setAsk({ confirm, resolve }));
       setAsk(null);
-      if (!yes) return null;
-      result = await post({ ...button, input: { ...button.input, confirmed: true } });
+      if (!answer) return null;
+      const chosen = answer.capUsd === undefined ? {} : { capUsd: answer.capUsd };
+      result = await post({ ...button, input: { ...button.input, ...chosen, confirmed: true } });
+      if (result.ok && answer.dontAsk && (confirm.kind === "cap" || confirm.kind === "round")) await setAuto(confirm.kind, true);
     }
     if (result.ok) say(/^resume-/.test(button.action) && button.input?.storyId ? `Resumed ${button.input.storyId}.` : "Done.", result.undo?.token);
     return result;
@@ -201,8 +232,29 @@ const App = () => {
     say(result.ok ? "Undone." : result.error);
   };
 
+  const setAuto = async (kind, on) => {
+    setFlipped((f) => ({ ...f, [kind]: on }));
+    const result = await post({ action: "set-auto-confirm", input: { kind, on } });
+    // A refused post puts the switch back; an accepted one is shown by the board's own setting.
+    if (!result.ok) setFlipped((f) => { const { [kind]: _gone, ...rest } = f; return rest; });
+  };
+
+  // Once the board reports a switch as flipped, the board is the truth again (it can change elsewhere).
+  useEffect(() => {
+    if (!board) return;
+    setFlipped((f) => {
+      const keep = Object.fromEntries(Object.entries(f).filter(([kind, on]) => board.autoConfirm?.[kind] !== on));
+      return Object.keys(keep).length === Object.keys(f).length ? f : keep;
+    });
+  }, [board]);
+
   const act = async (card, button) => {
-    const result = await run(button);
+    // Read findings and Leave blocked never post; Set custom cap opens its dialog from the card's own cap data.
+    if (button.action === "read-findings") return setShown((s) => toggle(s, card.key));
+    if (button.action === "leave-blocked") return setDismissed((d) => new Set(d).add(card.key));
+    const custom = button.action === "raise-cap" && button.input?.custom === true && card.cap;
+    const first = custom ? { kind: "cap", story: { storyId: card.story.storyId, title: card.story.title }, fromUsd: card.cap.capUsd, toUsd: card.cap.nextCapUsd } : null;
+    const result = await run(button, first);
     setResults((r) => ({ ...r, [card.key]: result }));
   };
 
@@ -216,11 +268,11 @@ const App = () => {
       const button = { action: "resume-paused", input: { ...ref } };
       const result = await post(button);
       if (result.ok) done.push(ref.storyId);
-      else if (result.error === "confirm" && result.confirm) held.push({ button, message: result.confirm.message });
+      else if (result.error === "confirm" && result.confirm) held.push({ button, confirm: result.confirm });
       else failed.push(`${ref.storyId}: ${result.error}`);
     }
     if (held.length > 0) {
-      const yes = await new Promise((resolve) => setAsk({ message: held[0].message, resolve }));
+      const yes = await new Promise((resolve) => setAsk({ confirm: held[0].confirm, resolve }));
       setAsk(null);
       if (yes) {
         for (const { button } of held) {
@@ -235,7 +287,8 @@ const App = () => {
   };
 
   // The keys act on what is on screen now; the handler is rebuilt each render and called through a ref.
-  const items = board ? (section === "running" ? board.running.map(runKey) : board.needsYou.map((c) => c.key)) : [];
+  const cards = board ? board.needsYou.filter((c) => !dismissed.has(c.key)) : [];
+  const items = board ? (section === "running" ? board.running.map(runKey) : cards.map((c) => c.key)) : [];
   keys.current = (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const typing = event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
@@ -260,7 +313,7 @@ const App = () => {
       return;
     }
     if (event.key === "Enter" && section === "needs-you") {
-      const card = board?.needsYou.find((c) => c.key === focusKey);
+      const card = cards.find((c) => c.key === focusKey);
       // Enter on a button or link keeps its own meaning.
       if (!card || (event.target instanceof HTMLElement && /^(BUTTON|A)$/.test(event.target.tagName))) return;
       const primary = card.buttons.find((b) => b.primary && !addressOf(b));
@@ -290,7 +343,7 @@ const App = () => {
       <button class="btn" aria-expanded=${menu} onClick=${() => setMenu((m) => !m)}>Loop</button>
       <input ref=${search} type="search" role="searchbox" aria-label="Search" placeholder="Search ( / )" />
     </div>
-    ${menu ? html`<${LoopMenu} board=${board} onRun=${run} />` : ""}
+    ${menu ? html`<${LoopMenu} board=${board} onRun=${run} autoConfirm=${{ ...board.autoConfirm, ...flipped }} onChange=${setAuto} />` : ""}
     ${lost ? html`<p class="banner" role="status">Reconnecting…</p>` : ""}
     ${board.loop.usagePausedUntil ? html`<${UsageBanner} loop=${board.loop} onResume=${resumeAll} />` : ""}
     ${board.connected ? "" : html`<p class="banner" role="status">Not connected — open from Paseo</p>`}
@@ -305,10 +358,10 @@ const App = () => {
             <${PhaseToggle} p=${p} onRun=${run} />
           </div>`)}
       </nav>
-      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} />` : html`<${NeedsYou} board=${board} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
     ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}
-    ${ask ? html`<${Confirm} message=${ask.message} stories=${ask.stories} onAnswer=${(yes) => ask.resolve(yes)} />` : ""}
+    ${ask ? html`<${Confirm} confirm=${ask.confirm} onAnswer=${ask.resolve} />` : ""}
     ${toast ? html`<${Toast} text=${toast.text} onUndo=${toast.token ? () => undo(toast.token) : null} />` : ""}`;
 };
 

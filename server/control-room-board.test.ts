@@ -81,7 +81,7 @@ test("each card has exactly one primary button, chosen by kind", () => {
 
   for (const card of cards) assert.equal(card.buttons.filter((b) => b.primary).length, 1, card.kind);
   assert.deepEqual(labels(byStory(cards, "S1")), ["approve*"]);
-  assert.deepEqual(labels(byStory(cards, "S2")), ["leave*"]);
+  assert.deepEqual(labels(byStory(cards, "S2")), ["raise-cap*", "raise-cap", "leave"]);
   assert.deepEqual(labels(byStory(cards, "S3")), ["open-pr*"]);
   assert.deepEqual(labels(byStory(cards, "S4")), ["resume-stuck*", "restart", "pause-story"]);
   assert.deepEqual(labels(byStory(cards, "S5")), ["retry*", "nudge"]);
@@ -178,7 +178,7 @@ test("not connected disables the buttons that need Paseo, not the ones that don'
 
   const disabled = (id: string) => byStory(cards, id).buttons.map((b) => [b.action, b.disabled]);
   assert.deepEqual(disabled("S1"), [["approve", "Not connected"]]);
-  assert.deepEqual(disabled("S2"), [["leave", null]]);
+  assert.deepEqual(disabled("S2"), [["raise-cap", "Not connected"], ["raise-cap", "Not connected"], ["leave", null]]);
   assert.deepEqual(disabled("S3"), [["open-pr", null]]);
   assert.deepEqual(disabled("S6"), [["retry", "Not connected"], ["open-pr", null]]);
   assert.deepEqual(disabled("S4"), [
@@ -409,4 +409,73 @@ test("the loop view reports parallel (override wins over the setting), both sour
   assert.equal(on.loop.parallel, 2);
   assert.equal(on.loop.parallelOverride, null);
   assert.equal(on.loop.paused, false);
+});
+
+test("the cap card offers Raise cap to the next cap, Set custom cap and Leave stopped", () => {
+  // Arrange: spent $10.02 of a $10 cap, base cap $10.
+  fixture();
+
+  // Act
+  const card = byStory(build(), "S2");
+
+  // Assert: the primary raises to cap + base behind a cap confirm; the custom button opens the field.
+  const ref = { repo, initiative: "init", storyId: "S2" };
+  assert.deepEqual(
+    card.buttons.map((b) => [b.action, b.label, b.primary, b.confirm, b.input]),
+    [
+      ["raise-cap", "Raise cap to $20…", true, "cap", { ...ref, capUsd: 20 }],
+      ["raise-cap", "Set custom cap…", false, null, { ...ref, custom: true }],
+      ["leave", "Leave stopped", false, null, ref],
+    ],
+  );
+});
+
+test("a round-limit card sits after the cap card, names the blocking findings and offers three buttons", () => {
+  // Arrange: a review block at the round limit, with a worktree state listing two open blocking findings and one done.
+  fixture();
+  const worktree = join(repo, "wt");
+  mkdirSync(join(worktree, ".harness"), { recursive: true });
+  writeFileSync(
+    join(worktree, ".harness", "state.md"),
+    "## Review findings\n- [ ] blocking: Missing guard\n- [x] blocking: Fixed already\n- [ ] non-blocking: Rename it\n- [ ] blocking: Wrong total\n",
+  );
+  story("1-first", "R1", {
+    ...blocked("step", "2026-12-01T11:00:00.000Z", { step: "review", worktree }),
+    blocked_reason: "Review still has 2 blocking findings after 3 rounds; see ## Review findings in the worktree.",
+  });
+
+  // Act
+  const cards = build();
+
+  // Assert
+  const kinds = cards.map((c) => c.kind);
+  assert.ok(kinds.indexOf("round-limit") > kinds.indexOf("cap"));
+  const card = byStory(cards, "R1");
+  assert.equal(card.kind, "round-limit");
+  assert.equal(card.sentence, "Review still has 2 blocking findings after 3 rounds.");
+  assert.deepEqual(card.round, { findings: ["Missing guard", "Wrong total"] });
+  const ref = { repo, initiative: "init", storyId: "R1" };
+  assert.deepEqual(
+    card.buttons.map((b) => [b.action, b.label, b.primary, b.confirm, b.input]),
+    [
+      ["grant-round", "Grant one more round…", true, "round", ref],
+      ["read-findings", "Read findings", false, null, ref],
+      ["leave-blocked", "Leave blocked", false, null, ref],
+    ],
+  );
+  // Other cards carry no round data; a step block for another reason stays a plain step-blocked card.
+  assert.equal(byStory(cards, "S5").round, null);
+  assert.equal(byStory(cards, "S5").kind, "step-blocked");
+});
+
+test("the board exposes the auto-confirm switches it is given, and all off by default", () => {
+  fixture();
+  const inputs = { repos: [repo], connected: true, rows: [], baseCap: 10, adopted: () => false };
+
+  assert.deepEqual(buildBoard(inputs).autoConfirm, { cap: false, round: false, parallel: false });
+  assert.deepEqual(buildBoard({ ...inputs, autoConfirm: { cap: true, round: false, parallel: false } }).autoConfirm, {
+    cap: true,
+    round: false,
+    parallel: false,
+  });
 });

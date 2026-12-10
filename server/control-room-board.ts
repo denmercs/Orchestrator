@@ -7,6 +7,7 @@ import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, initiativeTit
 import { activePhase, initiativeAt, phaseHeld, readyStories, storyCap } from "./initiative-loop";
 import { storyKey } from "./factory-layout";
 import { PLAIN_SIGNAL } from "../shared/stuck";
+import { readFindings, roundLimitBlock } from "../shared/story-method";
 
 // The Control Room's board view (see CONTEXT.md, "Control Room"): pure over story files plus injected readers.
 // Only the story fields read below reach a view; raw frontmatter is never passed through.
@@ -37,11 +38,12 @@ export type BoardInputs = {
 };
 
 // H1's kinds, in the order they show.
-const ORDER: CardKind[] = ["plan", "cap", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause", "new-story", "paused"];
+const ORDER: CardKind[] = ["plan", "cap", "round-limit", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause", "new-story", "paused"];
 
 const KIND_LABEL: Partial<Record<CardKind, string>> = {
   plan: "Plan waiting",
   cap: "Cost cap reached",
+  "round-limit": "Review round limit",
   "ready-to-merge": "Ready to merge",
   stuck: "Stuck",
   "step-blocked": "Step blocked",
@@ -67,6 +69,8 @@ function kindOf(meta: Record<string, string>, now: number): CardKind | null {
       return null;
     case "cost-cap":
       return "cap";
+    case "step":
+      return meta.step === "review" && roundLimitBlock(meta.blocked_reason ?? "") ? "round-limit" : "step-blocked";
     case "stuck":
       return "stuck";
     case "ci":
@@ -95,7 +99,7 @@ function button(
 
 // These actions message or start an agent; leave and open-pr only touch files or the browser.
 // A todo story's Resume now only clears the pause, so it works without Paseo.
-const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "resume-manager-pause"]);
+const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "resume-manager-pause", "raise-cap", "grant-round"]);
 
 export function buildCards(inputs: BoardInputs): CardView[] {
   const now = (inputs.now ?? new Date()).getTime();
@@ -117,6 +121,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
           const prUrl = pr !== null && base ? `${base.replace(/\/+$/, "")}/pull/${pr}` : null;
           let sentence: string;
           let cap: CardView["cap"] = null;
+          let round: CardView["round"] = null;
           let buttons: ButtonView[];
           if (kind === "plan") {
             sentence = "Plan is ready for approval.";
@@ -126,7 +131,26 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             const spentUsd = storyCost(inputs.rows, { initiative, story: file.id }) ?? 0;
             cap = { spentUsd, capUsd, nextCapUsd: capUsd + inputs.baseCap };
             sentence = `Spent $${spentUsd.toFixed(2)} of $${money(capUsd)} cap.`;
-            buttons = [button(ref, "leave", "Leave stopped", true)];
+            buttons = [
+              { ...button(ref, "raise-cap", `Raise cap to $${money(cap.nextCapUsd)}…`, true, { capUsd: cap.nextCapUsd }), confirm: "cap" },
+              button(ref, "raise-cap", "Set custom cap…", false, { custom: true }),
+              button(ref, "leave", "Leave stopped", false),
+            ];
+          } else if (kind === "round-limit") {
+            const limit = roundLimitBlock(meta.blocked_reason ?? "");
+            const blocking = limit?.blocking ?? 0;
+            sentence = `Review still has ${blocking} blocking ${blocking === 1 ? "finding" : "findings"} after ${limit?.rounds ?? 0} rounds.`;
+            const state = meta.worktree ? readText(join(meta.worktree, ".harness", "state.md")) : "";
+            round = {
+              findings: readFindings(state)
+                .filter((f) => !f.done && f.severity === "blocking")
+                .map((f) => f.text),
+            };
+            buttons = [
+              { ...button(ref, "grant-round", "Grant one more round…", true), confirm: "round" },
+              button(ref, "read-findings", "Read findings", false),
+              button(ref, "leave-blocked", "Leave blocked", false),
+            ];
           } else if (kind === "ready-to-merge") {
             sentence = pr === null ? "The PR is green on the latest commit." : `PR #${pr} is green on the latest commit.`;
             buttons = [button(ref, "open-pr", "Review & merge", true, { pr, url: prUrl })];
@@ -176,6 +200,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
               since: at || null,
               sentence,
               cap,
+              round,
               buttons,
               ownedByFactory: owned,
             },
