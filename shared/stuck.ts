@@ -141,7 +141,7 @@ function failEvidence(fail_tests: string[], fail_runs: number, fail_edits: FailE
   if (fail_runs < FAIL_RUNS || fail_tests.length === 0) return null;
   const more = fail_tests.length > 1 ? ` (+${fail_tests.length - 1} more)` : "";
   const head = `${fail_tests[0]} failed ${fail_runs} test runs in a row`;
-  if (fail_edits === "tests") return `${head}${more}, and every turn edited only tests or .harness files, not the code under test`;
+  if (fail_edits === "tests") return `${head}${more}, and only tests or .harness files changed between them, not the code under test`;
   return `${head} with no code change between them${more}`;
 }
 
@@ -163,7 +163,7 @@ function editedFiles(items: readonly ToolItem[]): { code: boolean; test: boolean
   return touched;
 }
 
-// The disk version of `testRunsWithEdits`: each log run (failing names, log mtime) gets the kinds of file edited in
+// The disk version of `testRunsWithEdits` (`.harness/` edits are not in `files`, so mid-turn `test` never reflects them): each log run (failing names, log mtime) gets the kinds of file edited in
 // the interval after the previous run's mtime (`sinceMs` for the first) up to its own. `files` are the changed
 // paths outside `.harness/` with their latest mtime; a test file sets `test` and `testFile`, any other `code`.
 export function runEdits(
@@ -179,6 +179,13 @@ export function runEdits(
     const testFile = inRun.some((file) => isTestFile(file.path));
     return { failures: run.failures, code: inRun.some((file) => !isTestFile(file.path)), test: testFile, testFile };
   });
+}
+
+// Whether a product-code file changed after `ms` (the last run's time). `runEdits` only sees a file's latest
+// mtime, so an edit made after the last run is not in any run's interval; it restarts the streak, which
+// `midTurnCheck` takes as `codeSinceLastRun`.
+export function codeEditedAfter(files: readonly { path: string; mtimeMs: number }[], ms: number): boolean {
+  return files.some((file) => file.mtimeMs > ms && !isTestFile(file.path));
 }
 
 const RANK: Record<FailEdits, number> = { none: 0, tests: 1, code: 2 };
@@ -252,8 +259,9 @@ export type MidTurn = { fingerprint: string | null; changed: string | null };
 // (`toolRunningSinceMs`, null = unknown) isn't idle, and the last finished run (`lastRunMs`, pass or
 // fail) restarts the idle clock. A call past the cap is stuck inside it, where a steer can't land, so
 // it skips the nudge (`interrupt`).
-export function midTurnCheck({ runs, fingerprint, now, mid, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack }: {
+export function midTurnCheck({ runs, codeSinceLastRun, fingerprint, now, mid, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack }: {
   runs: readonly (string[] | TestRun)[];
+  codeSinceLastRun?: boolean;
   fingerprint: string | null;
   now: number;
   mid: MidTurn;
@@ -265,7 +273,9 @@ export function midTurnCheck({ runs, fingerprint, now, mid, step, subagents, tes
   ack?: StuckSignal | null;
 }): { mid: MidTurn; evidence: string | null; signal: StuckSignal | null; progressed: boolean; interrupt: boolean } {
   const folded = runs.map((run): TestRun => (Array.isArray(run) ? { failures: run, code: false, test: false } : run));
-  const streak = foldRuns({ fail_tests: [], fail_runs: 0 }, folded);
+  const folded0 = foldRuns({ fail_tests: [], fail_runs: 0 }, folded);
+  // A code edit after the last run restarts the streak, as it would at the next red.
+  const streak = codeSinceLastRun ? { fail_tests: [], fail_runs: 0, fail_edits: "none" as FailEdits } : folded0;
   let progressed = folded.length > 0 && folded[folded.length - 1].failures.length === 0;
   let next = mid;
   if (fingerprint !== null && fingerprint !== mid.fingerprint) {

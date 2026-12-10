@@ -23,7 +23,7 @@ import {
 } from "./factory-manager";
 import { repoAutoMerge, repoMaxFixes, repoReviewMode } from "./repo-pipeline";
 import type { ToolItem } from "../shared/exploration";
-import { midTurnCheck, runEdits, toolRunningSince, type StuckSignal, type TimelineEntry } from "../shared/stuck";
+import { codeEditedAfter, midTurnCheck, runEdits, toolRunningSince, type StuckSignal, type TimelineEntry } from "../shared/stuck";
 import { appendOutcome, type OutcomeEvent } from "../shared/story-outcome";
 import {
   PHASES_DIR,
@@ -1088,7 +1088,8 @@ export function createInitiativeLoop(
     const since = Number.isNaN(nudgedMs) ? turnStart : Math.max(turnStart, nudgedMs);
     const logged = briefRuns(meta.worktree, step, since);
     // Each run carries whether code or tests changed on disk since the run before it (or the window start).
-    const runs = runEdits(logged, logged.length > 0 ? changedFiles(meta.worktree) : [], since);
+    const files = logged.length > 0 ? changedFiles(meta.worktree) : [];
+    const runs = runEdits(logged, files, since);
     const subagents = meta.cycles === "subagents";
     const now = Date.now();
     // Only Implement judges idleness, so only it pays for the git work.
@@ -1097,9 +1098,10 @@ export function createInitiativeLoop(
     const testRunning = idleWatch && activeBriefRuns(meta.worktree, step, now).length > 0;
     const toolRunningSinceMs = idleWatch ? await runningToolSince(loopHost, meta.agent, turn.turnId) : null;
     const lastRunMs = logged.length > 0 ? logged[logged.length - 1].mtimeMs : null;
+    const codeSinceLastRun = lastRunMs !== null && codeEditedAfter(files, lastRunMs);
     const stored = { fingerprint: carried ? meta.mid_fingerprint || null : null, changed: carried ? meta.mid_changed || null : null };
     const { mid, evidence, signal, progressed, interrupt } = midTurnCheck({
-      runs, fingerprint, now, mid: stored, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack: ackOf(meta),
+      runs, codeSinceLastRun, fingerprint, now, mid: stored, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack: ackOf(meta),
     });
     if (mid.fingerprint !== stored.fingerprint || mid.changed !== stored.changed) {
       writeFrontmatter(story.path, { mid_fingerprint: mid.fingerprint, mid_changed: mid.changed });
