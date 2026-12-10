@@ -1710,6 +1710,42 @@ test("retry through the registered controlAct handler and through POST api/act/r
   }
 });
 
+test("hold-phase through the registered controlAct handler and through POST api/act/hold-phase both write hold: true into phase.md", async () => {
+  // Arrange: two phases (a held phase refuses a second hold, so each route gets its own); the real Control Room server over the fixture.
+  const { root, stateDir, ...files } = controlFixture();
+  const second = join(root, ".harness", "initiatives", "demo", "phases", "2-gauge");
+  mkdirSync(join(second, "stories"), { recursive: true });
+  writeFileSync(join(second, "phase.md"), "---\nphase: 2\ntitle: Gauge\n---\n", "utf8");
+  const phaseFile = (dir: string) => join(root, ".harness", "initiatives", "demo", "phases", dir, "phase.md");
+  const { handlers, stop } = wired([], true, undefined, undefined, undefined, { ...files, controlPort: 0, controlRepos: async () => [root] });
+  try {
+    const paseo = { projects: { list: async () => [] }, agents: { ref: () => ({ refresh: async () => null }), list: noSessions } };
+    const badge = (await handlers.get("orchestration.control.badge")!({}, { paseo })) as { url: string };
+    const base = badge.url.replace(/\/?$/, "/");
+    const host = new URL(badge.url).host;
+    assert.doesNotMatch(readFileSync(phaseFile("1-meter"), "utf8"), /hold/);
+    assert.doesNotMatch(readFileSync(phaseFile("2-gauge"), "utf8"), /hold/);
+
+    // Act
+    const viaRpc = (await handlers.get("orchestration.control.act")!({ action: "hold-phase", repo: root, initiative: "demo", phase: "1-meter" }, { paseo })) as { ok: boolean; undo: unknown };
+    const response = await fetch(`${base}api/act/hold-phase`, {
+      method: "POST",
+      headers: { Host: host, Origin: `http://${host}`, "content-type": "application/json" },
+      body: JSON.stringify({ repo: root, initiative: "demo", phase: "2-gauge" }),
+    });
+    const viaHttp = (await response.json()) as { ok: boolean; undo: unknown };
+
+    // Assert: both routes succeed, hand back an undo, and wrote hold: true into their own phase.md.
+    assert.equal(response.status, 200);
+    assert.deepEqual([viaRpc.ok, viaHttp.ok], [true, true]);
+    assert.ok(viaRpc.undo && viaHttp.undo, "each route gives an undo token");
+    assert.match(readFileSync(phaseFile("1-meter"), "utf8"), /^hold: true$/m);
+    assert.match(readFileSync(phaseFile("2-gauge"), "utf8"), /^hold: true$/m);
+  } finally {
+    stop();
+  }
+});
+
 test("the Control Room board asks Paseo for project roots once per 30 s, however often the page polls", async () => {
   // Arrange: no controlRepos override, so the real root lookup runs; count Paseo's project listings.
   const { root, stateDir, ...files } = controlFixture();

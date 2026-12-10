@@ -4,10 +4,26 @@ import { z } from "zod";
 // The Control Room contract: the shapes the page, the Paseo badge and the action registry share. No Node imports.
 
 // The control actions (see CONTEXT.md, "Control action"). Each takes a story reference.
-export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "raise-cap", "grant-round"] as const;
+export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave", "resume-stuck",
+  "resume-paused",
+  "raise-cap",
+  "grant-round",
+  "pause-after-step",
+  "pause-story",
+  "resume-manager-pause",
+  "hold-phase",
+  "release-phase",
+  "keep-story",
+  "hold-story",
+  "set-parallel",
+  "undo",
+  "pause-loop",
+  "resume-loop",
+] as const;
 export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
-export type ConfirmKind = "cap" | "round" | "parallel" | "merge" | "conflict" | "update" | "release" | "hold";
+const CONFIRM_KINDS = ["cap", "round", "parallel", "merge", "conflict", "update", "release", "hold"] as const;
+export type ConfirmKind = (typeof CONFIRM_KINDS)[number];
 
 export type StoryRef = { repo: string; initiative: string; storyId: string };
 export type StepName = "plan" | "implement" | "review" | "pr" | "merge";
@@ -88,13 +104,20 @@ export type BoardView = {
     repo: string;
     initiative: string;
     id: string;
+    // The phase folder name, which phase actions take.
+    dir: string;
     title: string;
+    // Held only by the old marker (every todo story has blocked_by), not by hold: true.
+    legacyHold: boolean;
     merged: number;
     total: number;
     state: "done" | "active" | "held" | "todo";
   }[];
   loop: {
     parallel: number;
+    // The Paseo setting, and the Control Room override over it (null when none).
+    parallelSetting: number;
+    parallelOverride: number | null;
     inFlight: number;
     ready: number;
     paused: boolean;
@@ -124,19 +147,30 @@ export type ActResult = {
   confirm: ConfirmView | null;
 };
 
-// What a confirm asks the person: the hold override, a cap raise (dollars), or one more review round.
+// What a confirm asks the person: a message with the stories it affects (hold, release, parallel...), a cap raise (dollars), or one more review round.
 export type ConfirmStory = { storyId: string; title: string };
 export type ConfirmView =
-  | { kind: "hold"; message: string }
+  | { kind: Exclude<ConfirmKind, "cap" | "round">; message: string; stories: string[] }
   | { kind: "cap"; story: ConfirmStory; fromUsd: number; toUsd: number }
   | { kind: "round"; story: ConfirmStory; findings: string[]; round: number; limit: number };
 
 const storyRef = { repo: z.string(), initiative: z.string(), storyId: z.string() };
 // `confirmed` answers a confirm: the same action posted again with it set goes ahead.
+const confirmed = { confirmed: z.boolean().optional() };
 // `capUsd` and `custom` belong to raise-cap: the chosen cap, and whether the person is typing their own.
-const actFields = { ...storyRef, confirmed: z.boolean().optional(), capUsd: z.number().optional(), custom: z.boolean().optional() };
+const actFields = { ...storyRef, ...confirmed, capUsd: z.number().optional(), custom: z.boolean().optional() };
+// Phase actions name a phase folder; undo names the token an earlier action returned.
+const phaseFields = { repo: z.string(), initiative: z.string(), phase: z.string(), ...confirmed };
+// Set parallel names the new count (1 to 4, or null for the Paseo setting) and the count the person saw.
+// Pause loop and Resume loop name an initiative, not a story.
+const loopFields = { repo: z.string(), initiative: z.string() };
+const parallelFields = { n: z.number().int().min(1).max(4).nullable(), from: z.number().int(), ...confirmed };
+// Pause after step says whether to mark or unmark; the other story actions have no extra field.
+const actExtra: Partial<Record<ActionName, z.ZodRawShape>> = { "pause-after-step": { on: z.boolean() } };
+const actShape = (action: ActionName): z.ZodRawShape =>
+  action === "hold-phase" || action === "release-phase" ? phaseFields : action === "undo" ? { token: z.string() } : action === "set-parallel" ? parallelFields : action === "pause-loop" || action === "resume-loop" ? loopFields : { ...actFields, ...actExtra[action] };
 
-const storyActions = CONTROL_ACTIONS.map((action) => z.object({ action: z.literal(action), ...actFields })) as unknown as [
+const storyActions = CONTROL_ACTIONS.map((action) => z.object({ action: z.literal(action), ...actShape(action) })) as unknown as [
   z.ZodObject<{ action: z.ZodLiteral<ActionName> } & typeof actFields>,
   ...z.ZodObject<{ action: z.ZodLiteral<ActionName> } & typeof actFields>[],
 ];
@@ -156,7 +190,7 @@ const actResult = z.object({
   undo: z.object({ token: z.string(), expiresAt: z.string() }).nullable(),
   confirm: z
     .union([
-      z.object({ kind: z.literal("hold"), message: z.string() }),
+      z.object({ kind: z.enum(["parallel", "merge", "conflict", "update", "release", "hold"]), message: z.string(), stories: z.array(z.string()) }),
       z.object({ kind: z.literal("cap"), story: confirmStory, fromUsd: z.number(), toUsd: z.number() }),
       z.object({ kind: z.literal("round"), story: confirmStory, findings: z.array(z.string()), round: z.number(), limit: z.number() }),
     ])

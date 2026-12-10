@@ -73,3 +73,16 @@ export function saveAutoConfirm(file: string, kind: "cap" | "round", on: boolean
 export function savePort(file: string, port: number) {
   write(file, { ...loadControlRoomState(file), port });
 }
+
+// Sets the parallel override (1 to 4), or clears it with null so the Paseo setting applies again.
+export function saveParallel(file: string, parallel: number | null) {
+  if (parallel !== null && (!Number.isInteger(parallel) || parallel < 1 || parallel > 4)) {
+    throw new Error("parallel must be a whole number from 1 to 4, or null");
+  }
+  write(file, { ...loadControlRoomState(file), parallel });
+}
+
+// The loop config the loop, the factory and the board all read: the override wins over the Paseo setting.
+export function withParallelOverride<T extends { parallel: number }>(config: T, override: number | null): T {
+  return override === null ? config : { ...config, parallel: override };
+}

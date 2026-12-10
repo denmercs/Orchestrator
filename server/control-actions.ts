@@ -3,8 +3,10 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { controlActInput, type ActResult, type ActionName, type StoryState } from "../shared/control-room";
 import { boardKey } from "../shared/gates";
+import type { LoopHost } from "../shared/loop-host";
 import { roundLimitBlock } from "../shared/story-method";
 import { createGateActions, type GatePort } from "./gate-actions";
+import { createLoopControlHandlers, type LoopControlPort, type LoopStoryInput } from "./loop-control-actions";
 import { createResumeActions } from "./resume-actions";
 
 // The Control Room's action registry (see CONTEXT.md, "Control action"): one handler per action, one
@@ -16,18 +18,24 @@ export const ACTIVITY_FILE = join(homedir(), ".orchestrator", "control-room-acti
 
 export type ControlContext = {
   port: GatePort;
+  loop: LoopControlPort;
   connected: () => Promise<boolean>;
   // Where the activity line goes; tests point it at a temp folder.
   activityFile?: string;
   now?: () => Date;
   // Whether the loop's hold window is on right now; Resume now confirms before overriding it.
   holdWindow?: boolean;
+  // The Control Room state file (holds the parallel override) and the Paseo parallel setting, for set-parallel.
+  stateFile?: string;
+  parallelSetting?: () => Promise<number>;
+  // The Paseo host Resume loop starts the loop with.
+  loopHost?: LoopHost;
   // Which kinds of confirm the person turned off; absent, none is.
   autoConfirm?: { cap: boolean; round: boolean; parallel: boolean };
   setAutoConfirm?: (kind: "cap" | "round", on: boolean) => Promise<void>;
 };
 
-type StoryInput = { repo: string; initiative: string; storyId: string; confirmed?: boolean; capUsd?: number; custom?: boolean };
+type StoryInput = LoopStoryInput & { confirmed?: boolean; capUsd?: number; custom?: boolean };
 type Handler = (input: StoryInput, ctx: ControlContext) => Promise<ActResult>;
 
 const done = (error: string | null, state: StoryState | null, agentId: string | null = null): ActResult => ({
@@ -61,7 +69,7 @@ const resumeStuck: Handler = async (input, ctx) => {
   return done(result.error ?? (result.ok ? null : "refused"), await stateOf(input, ctx), result.agentId);
 };
 
-const HOLD_CONFIRM = { kind: "hold", message: "This overrides the hold window for this story only." } as const;
+const HOLD_CONFIRM = { kind: "hold", message: "This overrides the hold window for this story only.", stories: [] as string[] } as const;
 
 // Resume now: needs Paseo only when an agent must be woken. Inside the hold window it asks first.
 const resumePaused: Handler = async (input, ctx) => {
@@ -73,6 +81,8 @@ const resumePaused: Handler = async (input, ctx) => {
   if (result.confirm) return { ...done("confirm", state), confirm: HOLD_CONFIRM };
   return done(result.error ?? (result.ok ? null : "refused"), state, result.agentId);
 };
+
+const loopControl = createLoopControlHandlers(NOT_CONNECTED);
 
 // Raise cap: the cap goes to `capUsd` (default: the current cap plus the base cap) after a confirm, then wakes per the
 // continue rules. Needs Paseo only when an agent has to be woken.
@@ -130,6 +140,7 @@ export const HANDLERS: Record<ActionName, Handler> = {
   restart: gateHandler("restart", true),
   retry: gateHandler("retry", true),
   leave: gateHandler("leave", false),
+  ...loopControl,
 };
 
 function logActivity(ctx: ControlContext, action: unknown, story: unknown, result: ActResult) {

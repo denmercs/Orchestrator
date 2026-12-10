@@ -118,7 +118,16 @@ const SUBAGENT_WAIT_MS = 30 * 60_000;
 type StoryFile = ReturnType<typeof readStoryFiles>[number];
 
 export type { LoopHost } from "../shared/loop-host";
+// What a story control returns: an error (null when it worked) and the story's state as the file has it.
+export type StoryControlResult = { error: string | null; status: string | null };
 type StoryRef = { repo: string; initiative: string; storyId: string };
+export type PhaseRef = { repo: string; initiative: string; phase: string };
+// `realDependencies` (release only) lists todo stories whose `blocked_by` is a real dependency, left untouched.
+export type PhaseControlResult = {
+  error: string | null;
+  held: boolean;
+  realDependencies?: { storyId: string; blockedBy: string }[];
+};
 type Initiative = { root: string; slug: string; dir: string };
 
 const KIND = LOOP_AGENT_KIND;
@@ -207,6 +216,33 @@ export function activePhase(init: Initiative): { phaseDir: string | null; reason
   return { phaseDir: null, reason: "every phase is merged", done: true };
 }
 
+// Whether `hold: true` is set in the phase's phase.md: the loop starts nothing in a held phase.
+export function phaseHeld(phaseDir: string) {
+  if (phaseMeta(phaseDir).hold?.trim().toLowerCase() === "true") return true;
+  // Legacy form: every todo story has `blocked_by`.
+  const todo = todoStories(phaseDir);
+  return todo.length > 0 && todo.every((story) => Boolean(story.meta.blocked_by));
+}
+
+// The one `blocked_by` value that older holds wrote. Release clears only this; any other value is a real dependency.
+export const LEGACY_HOLD = "hold";
+const todoStories = (phaseDir: string) => readStoryFiles(phaseDir).filter((story) => (story.meta.status || "todo") === "todo");
+
+// The stories `advance` may start now: todo, not held, not blocked, every dependency merged, and not owned
+// by the factory. One filter so the loop, the board and the confirms agree on what "ready" means.
+// `releasing` also counts a story held by the legacy marker, as it will be once its phase is released.
+export function readyStories(init: Initiative, phaseDir: string, owned: Set<string> = new Set(), releasing = false): StoryFile[] {
+  const merged = new Set(phaseDirs(init).flatMap((dir) => readStoryFiles(dir).filter(isMerged).map((story) => story.id)));
+  return readStoryFiles(phaseDir).filter(
+    (story) =>
+      !owned.has(storyKey(story.path)) &&
+      (story.meta.status || "todo") === "todo" &&
+      story.meta.hold?.trim().toLowerCase() !== "true" &&
+      (!story.meta.blocked_by || (releasing && story.meta.blocked_by.trim() === LEGACY_HOLD)) &&
+      (story.meta.depends_on ?? "").split(",").map((id) => id.trim()).filter(Boolean).every((id) => merged.has(id)),
+  );
+}
+
 async function git(cwd: string, args: string[]) {
   const { stdout } = await execFileAsync("git", args, { cwd, timeout: 20_000 });
   return stdout.trim();
@@ -257,7 +293,7 @@ function recordOutcome(story: StoryFile, event: OutcomeEvent) {
 // `kind` names what blocked it, so the loop can tell its own give-up from the rest and Retry knows what
 // to redo: `start` and `pr` and `ci` need no agent, `retry-limit`, `step` and `stuck` do. A permission wait has none.
 // `cost-cap` is a story over its cost cap; `cost-cap-left` is the same block after Leave stopped.
-export type BlockKind = "start" | "pr" | "ci" | "retry-limit" | "step" | "stuck" | "cost-cap" | "cost-cap-left";
+export type BlockKind = "start" | "pr" | "ci" | "retry-limit" | "step" | "stuck" | "cost-cap" | "cost-cap-left" | "manager-pause";
 // What the cost cap needs: the base cap in dollars and the telemetry rows to total a story's spend from.
 export type ReadCost = { cap: () => number | Promise<number>; rows: () => TelemetryRow[] | Promise<TelemetryRow[]> };
 // A story's cost cap, from its frontmatter: its own `cost_cap_usd` once Continue has raised it, else the base cap.
@@ -613,6 +649,14 @@ export function createInitiativeLoop(
         : next("implement", round, start.cycle);
     };
 
+    // The person asked to pause after this step: stop at its boundary. The marker stays `-done`, so Resume
+    // puts the status back and the next reconcile commits and starts the next step.
+    if (meta.pause_after_step === "true" && step !== "pr" && marker && STEP_DONE[step]?.includes(marker)) {
+      block(story, `Paused after ${STEP_LABELS[step]}, as you asked.`, "manager-pause", false);
+      writeFrontmatter(story.path, { pause_after_step: null });
+      return;
+    }
+
     if (step === "plan") {
       if (marker === MARKERS.planDone) await nextImplement(1);
       // An initiative with `approve: auto` approves its plans itself, once per story: the planner ended its turn (or the
@@ -812,7 +856,9 @@ export function createInitiativeLoop(
     if (inHoldWindow(config.holdFrom, config.holdUntil, new Date())) {
       return { started: startedNow, reason: `holding new stories from ${config.holdFrom}:00 to ${config.holdUntil}:00` };
     }
-    const merged = new Set(phaseDirs(init).flatMap((dir) => readStoryFiles(dir).filter(isMerged).map((story) => story.id)));
+    if (phaseHeld(phaseDir)) {
+      return { started: startedNow, reason: `${phaseLabel(phaseMeta(phaseDir).phase ?? "")} is held` };
+    }
     const stories = readStoryFiles(phaseDir);
     // A step stopped by the plan's usage limit in its reply says the next one would stop too. A pause
     // from live usage names its provider, and the gate below holds only stories on that provider.
@@ -826,12 +872,7 @@ export function createInitiativeLoop(
     const inFlight = ours.filter(
       (story) => ACTIVE.has(story.meta.status ?? "") || story.meta.waiting_on === PERMISSION,
     ).length;
-    const ready = ours.filter(
-      (story) =>
-        (story.meta.status || "todo") === "todo" &&
-        !story.meta.blocked_by &&
-        (story.meta.depends_on ?? "").split(",").map((id) => id.trim()).filter(Boolean).every((id) => merged.has(id)),
-    );
+    const ready = readyStories(init, phaseDir, mine);
     let paused = "";
     for (const story of ready.slice(0, Math.max(0, config.parallel - inFlight))) {
       // Its first step's provider is at its plan limit: starting it would only hit the wall.
@@ -1182,6 +1223,78 @@ export function createInitiativeLoop(
 
   const findStory = (input: StoryRef) => locateStory(input)?.story ?? null;
 
+  // The initiatives whose loop is on, across the registered repos.
+  function loopOnInitiatives(): Initiative[] {
+    const found: Initiative[] = [];
+    for (const root of readRegistry(registryFile)) {
+      for (const slug of dirsIn(initiativesDir(root))) {
+        try {
+          const init = initiativeAt(root, slug);
+          if (initiativeLoopState(init.dir) === "on") found.push(init);
+        } catch {
+          // An unreadable initiative is the tick's to report.
+        }
+      }
+    }
+    return found;
+  }
+
+  // The ready stories in a phase that fit the free slots under `limit`; `releasing` also counts legacy-held ones.
+  async function startable(init: Initiative, phaseDir: string, limit: number, releasing: boolean): Promise<string[]> {
+    const mine = await adoptedSet(init);
+    const inFlight = readStoryFiles(phaseDir).filter(
+      (story) => !mine.has(storyKey(story.path)) && (ACTIVE.has(story.meta.status ?? "") || story.meta.waiting_on === PERMISSION),
+    ).length;
+    return readyStories(init, phaseDir, mine, releasing).slice(0, Math.max(0, limit - inFlight)).map((story) => story.id);
+  }
+
+  // Runs inside the serial chain. `phase` is the phase folder name.
+  function setPhaseHold(input: PhaseRef, on: boolean): PhaseControlResult {
+    let init: Initiative;
+    try {
+      init = initiativeAt(input.repo, input.initiative);
+    } catch {
+      return { error: `${input.initiative} isn't on that board.`, held: false };
+    }
+    const phaseDir = phaseDirs(init).find((dir) => basename(dir) === input.phase);
+    if (!phaseDir) return { error: `${input.phase} isn't a phase of ${input.initiative}.`, held: false };
+    const held = phaseHeld(phaseDir);
+    const label = phaseLabel(phaseMeta(phaseDir).phase ?? "");
+    if (on && held) return { error: `${label} is already held.`, held };
+    if (on) {
+      writeFrontmatter(join(phaseDir, PHASE_FILE), { hold: "true" });
+      return { error: null, held: true };
+    }
+    // Release: drop the field, and the legacy marker where it is exactly `hold`. Real dependencies stay.
+    const fieldHold = phaseMeta(phaseDir).hold?.trim().toLowerCase() === "true";
+    const realDependencies: { storyId: string; blockedBy: string }[] = [];
+    const legacy: StoryFile[] = [];
+    for (const story of todoStories(phaseDir)) {
+      const blockedBy = story.meta.blocked_by?.trim();
+      if (!blockedBy) continue;
+      if (blockedBy === LEGACY_HOLD) legacy.push(story);
+      else realDependencies.push({ storyId: story.id, blockedBy });
+    }
+    // Nothing to release. Say which stories only wait on a real dependency, so the answer doesn't contradict a ⚑.
+    if (!fieldHold && legacy.length === 0) {
+      const waits = realDependencies.map((d) => `${d.storyId}: ${d.blockedBy}`).join("; ");
+      return { error: `${label} isn't held${waits ? `; it only waits on real dependencies (${waits})` : ""}.`, held, realDependencies };
+    }
+    if (fieldHold) writeFrontmatter(join(phaseDir, PHASE_FILE), { hold: null });
+    for (const story of legacy) writeFrontmatter(story.path, { blocked_by: null });
+    return { error: null, held: phaseHeld(phaseDir), realDependencies };
+  }
+
+  // Runs inside the serial chain: one field on a story that is still todo.
+  function writeTodoStory(input: StoryRef, fields: Record<string, string>): StoryControlResult {
+    const story = findStory(input);
+    if (!story) return { error: `${input.storyId} isn't on that board.`, status: null };
+    const status = story.meta.status || "todo";
+    if (status !== "todo") return { error: `${story.id} is now ${status}, not new.`, status };
+    writeFrontmatter(story.path, fields);
+    return { error: null, status };
+  }
+
   return {
     rememberHost(next: LoopHost) {
       host = next;
@@ -1348,6 +1461,122 @@ export function createInitiativeLoop(
         if (signal) writeFrontmatter(found.story.path, { stuck_ack: signal });
         return { error: null, signal };
       });
+    },
+
+    // Pause after step: marks (or unmarks) a running story so reconcile stops at its next step boundary.
+    // Anything not running is refused with its current state and left alone.
+    setPauseAfterStep(input: StoryRef, on: boolean): Promise<StoryControlResult> {
+      return serial(async () => {
+        const story = findStory(input);
+        if (!story) return { error: `${input.storyId} isn't on that board.`, status: null };
+        const status = story.meta.status ?? null;
+        if (!ACTIVE.has(status ?? "")) return { error: `${story.id} is now ${status ?? "unknown"}, not running.`, status };
+        // reconcile never pauses at the PR step, so a mark there would only linger into a later fix round.
+        if (on && (story.meta.step === "pr" || status === "pr-open")) return { error: `${story.id} is at its PR step, which can't be paused after.`, status };
+        writeFrontmatter(story.path, { pause_after_step: on ? "true" : null });
+        return { error: null, status };
+      });
+    },
+
+    // Hold phase: writes `hold: true` to the phase's phase.md so advance starts nothing there. A phase
+    // that is already held is refused. Both answers carry the phase's current state.
+    holdPhase(input: PhaseRef): Promise<PhaseControlResult> {
+      return serial(async () => setPhaseHold(input, true));
+    },
+
+    // Release phase: clears the hold. A phase that isn't held is refused. The next tick starts its stories.
+    releasePhase(input: PhaseRef): Promise<PhaseControlResult> {
+      return serial(async () => setPhaseHold(input, false));
+    },
+
+    // Keep on a New-story card: marks the story seen. Only a todo story can be kept; one that moved on is refused.
+    markDiscovered(input: StoryRef): Promise<StoryControlResult> {
+      return serial(async () => writeTodoStory(input, { discovered_seen: "true" }));
+    },
+
+    // Hold story on a New-story card: `hold: true` makes `advance` skip it. Same refusal as Keep.
+    holdStory(input: StoryRef): Promise<StoryControlResult> {
+      return serial(async () => writeTodoStory(input, { hold: "true" }));
+    },
+
+    // The ids of the stories that would start in a phase now (once released, if it is held): ready ones that fit
+    // the free slots. `parallel` defaults to the loop's setting; the Control Room passes a proposed value.
+    async wouldStart(input: PhaseRef, parallel?: number): Promise<string[]> {
+      const limit = parallel ?? (await readConfig()).parallel;
+      return serial(async () => {
+        const init = initiativeAt(input.repo, input.initiative);
+        const phaseDir = phaseDirs(init).find((dir) => basename(dir) === input.phase);
+        if (!phaseDir) return [];
+        return startable(init, phaseDir, limit, true);
+      });
+    },
+
+    // The ids a proposed parallel value would start now across every loop-on initiative: each one's active
+    // phase, unless it is held. Same rule as `fill`, so the confirm lists exactly what starts.
+    async wouldStartAll(parallel: number): Promise<string[]> {
+      return serial(async () => {
+        const ids: string[] = [];
+        for (const init of loopOnInitiatives()) {
+          const { phaseDir, done } = activePhase(init);
+          if (done || !phaseDir || phaseHeld(phaseDir)) continue;
+          ids.push(...(await startable(init, phaseDir, parallel, false)));
+        }
+        return ids;
+      });
+    },
+
+    // One advance per loop-on initiative, so a raised parallel value starts its stories now, not at the next tick.
+    // Returns the ids it started. Without the Paseo host it does nothing and the next tick fills.
+    fill(): Promise<string[]> {
+      const loopHost = host;
+      if (!loopHost) return Promise.resolve([]);
+      return serial(async () => {
+        const config = await readConfig();
+        const started: string[] = [];
+        for (const init of loopOnInitiatives()) {
+          try {
+            started.push(...(await advance(loopHost, config, init)).started.map((item) => item.story));
+          } catch (error) {
+            console.warn("orchestrator: initiative loop fill", init.slug, error);
+          }
+        }
+        return started;
+      });
+    },
+
+    // Pause story on a stuck card: the stopped story becomes a manager pause, keeping where it blocked from.
+    pauseStory(input: StoryRef): Promise<StoryControlResult> {
+      return serial(async () => {
+        const story = findStory(input);
+        if (!story) return { error: `${input.storyId} isn't on that board.`, status: null };
+        const { status, block_kind: kind } = story.meta;
+        if (status !== "blocked" || kind !== "stuck") {
+          return { error: `${story.id} is ${status === "blocked" ? `blocked on ${kind || "something else"}` : (status ?? "unknown")}, not stuck.`, status: status ?? null };
+        }
+        // Keep the stuck signal: Resume acknowledges it, as Resume agent does, so the story isn't blocked again for the same signal.
+        writeFrontmatter(story.path, { ...STUCK_CLEAR, block_kind: "manager-pause", stuck_signal: story.meta.stuck_signal || null });
+        return { error: null, status: "blocked" };
+      });
+    },
+
+    // Resume on a manager pause: reopens like `reopen`, then one tick so the next step starts at once.
+    async resumeManagerPause(input: StoryRef): Promise<StoryControlResult> {
+      const result = await serial(async (): Promise<StoryControlResult> => {
+        const found = locateStory(input);
+        if (!found) return { error: `${input.storyId} isn't on that board.`, status: null };
+        const { id, meta } = found.story;
+        const status = meta.status ?? null;
+        if (status !== "blocked" || meta.block_kind !== "manager-pause") {
+          return { error: `${id} is ${status === "blocked" ? `blocked on ${meta.block_kind || "something else"}` : (status ?? "unknown")}, not paused.`, status };
+        }
+        const signal = (meta.stuck_signal || null) as StuckSignal | null;
+        if (!(await reopenFound(found))) return { error: `${id} can't be resumed from here.`, status };
+        // A pause that began on a stuck block: acknowledge the signal, as Resume agent does.
+        if (signal) writeFrontmatter(found.story.path, { stuck_ack: signal });
+        return { error: null, status: found.story.meta.blocked_from ?? null };
+      });
+      if (!result.error) await this.tick();
+      return result;
     },
 
     // Resume now: clears a usage pause whose reset has passed. A pause that is unset or still ahead is refused.

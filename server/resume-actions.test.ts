@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { dispatch } from "./control-actions";
 import type { StuckSignal } from "../shared/stuck";
 import type { AgentSession, GatePort, GateStory, StoryRef } from "./gate-actions";
+import type { LoopControlPort } from "./loop-control-actions";
 
 const ref = { repo: "/r", initiative: "init", storyId: "V8" };
 
@@ -38,7 +39,7 @@ function setup(story: GateStory | null, session: AgentSession = "open", connecte
     },
   } satisfies Partial<GatePort>;
   const port = fake as Partial<GatePort> as GatePort;
-  const ctx = { port, connected: async () => connected, activityFile: join(dir, "activity.jsonl") };
+  const ctx = { port, loop: {} as LoopControlPort, connected: async () => connected, activityFile: join(dir, "activity.jsonl") };
   return { ctx, calls };
 }
 
@@ -80,7 +81,7 @@ test("resume-stuck refuses a block that is not stuck", async () => {
   assert.deepEqual(calls, []);
 });
 
-const HOLD_CONFIRM = { kind: "hold", message: "This overrides the hold window for this story only." };
+const HOLD_CONFIRM = { kind: "hold", message: "This overrides the hold window for this story only.", stories: [] };
 const past = new Date(Date.now() - 60_000).toISOString();
 const future = new Date(Date.now() + 3_600_000).toISOString();
 const paused = { status: "implementing", agent: "a1", waitingOn: null, pausedUntil: past } as GateStory;

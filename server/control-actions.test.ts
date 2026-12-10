@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { boardKey } from "../shared/gates";
 import { dispatch } from "./control-actions";
 import type { GatePort, GateStory } from "./gate-actions";
+import type { LoopControlPort } from "./loop-control-actions";
 
 const BOARD = boardKey({ repo: "/r", initiative: "init" });
 const ref = { repo: "/r", initiative: "init", storyId: "V1" };
@@ -54,6 +55,7 @@ function setup(
   const autoConfirm = { cap: options.autoCap ?? false, round: options.autoRound ?? false, parallel: false };
   const ctx = {
     port,
+    loop: {} as LoopControlPort,
     connected: async () => connected,
     activityFile,
     now: () => new Date("2026-01-02T03:04:05.000Z"),

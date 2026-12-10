@@ -68,18 +68,38 @@ const NeedsYou = ({ board, focusKey, results, onAct, shown }) => html`
     ${board.needsYou.length === 0 ? html`<p class="empty">Nothing needs you.</p>` : board.needsYou.map((c) => html`<${Card} key=${c.key} card=${c} focused=${focusKey === c.key} result=${results[c.key]} showFindings=${shown.has(c.key)} onAct=${(b) => onAct(c, b)} />`)}
   </section>`;
 
+// The parallel stepper: slots used, the override line, − / + and Use the Paseo setting. Shared by the Running header and the Loop menu.
+const ParallelStepper = ({ loop, onRun }) => {
+  const setTo = (n) => onRun({ action: "set-parallel", input: { n, from: loop.parallel } });
+  return html`<div class="parallel">
+    <p>Parallel: ${loop.inFlight} of ${loop.parallel} slots used · ${loop.ready} ready</p>
+    <p>${loop.parallelOverride === null ? `Using the Paseo setting (${loop.parallelSetting})` : `Set here; overrides the Paseo setting (${loop.parallelSetting})`}</p>
+    <div class="actions">
+      <button class="btn" aria-label="Fewer parallel" disabled=${loop.parallel <= 1} onClick=${() => setTo(loop.parallel - 1)}>−</button>
+      <button class="btn" aria-label="More parallel" disabled=${loop.parallel >= 4} onClick=${() => setTo(loop.parallel + 1)}>+</button>
+      ${loop.parallelOverride === null ? "" : html`<button class="btn" onClick=${() => setTo(null)}>Use the Paseo setting</button>`}
+    </div>
+  </div>`;
+};
+
+// Hold phase / Release phase… for one phase, in the rail and in the Loop menu.
+const PhaseToggle = ({ p, onRun }) =>
+  p.state === "done" ? "" : html`<button onClick=${() => onRun({ action: p.state === "held" ? "release-phase" : "hold-phase", input: { repo: p.repo, initiative: p.initiative, phase: p.dir } })}>${p.state === "held" ? "Release phase…" : "Hold phase"}</button>`;
+
 const runKey = (r) => `run:${r.story.storyId}`;
 
-const Running = ({ board, focusKey }) => html`
+const Running = ({ board, focusKey, onRun }) => html`
   <section aria-label="Running">
     <h2>Running</h2>
+    <${ParallelStepper} loop=${board.loop} onRun=${onRun} />
     ${board.running.length === 0 ? html`<p class="empty">Nothing is running.</p>` : board.running.map((r) => html`
       <article class=${focusKey === runKey(r) ? "card focused" : "card"} aria-label=${`Running ${r.story.storyId}`} tabindex="-1" data-key=${runKey(r)} key=${runKey(r)}>
         <header>
           <strong>${r.story.storyId} ${r.story.title}</strong>
           <span class="meta">${r.step} · round ${r.round}</span>
         </header>
-        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}</p>
+        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}${r.pauseAfterStep ? ` · pauses after ${r.step[0].toUpperCase()}${r.step.slice(1)}` : ""}</p>
+        <div class="actions">${r.step === "pr" || r.step === "merge" ? "" : html`<button class="btn" onClick=${() => onRun({ action: "pause-after-step", input: { repo: r.story.repo, initiative: r.story.initiative, storyId: r.story.storyId, on: !r.pauseAfterStep } })}>${r.pauseAfterStep ? "Don't pause" : "Pause after this step"}</button>`}</div>
       </article>`)}
   </section>`;
 
@@ -93,7 +113,7 @@ const Shortcuts = ({ onClose }) => html`
 
 const dollars = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
-// Asks the person to confirm what the server said needs confirming: the hold override, a cap raise or one more review round.
+// Asks the person to confirm what the server said needs confirming: a message with the stories it affects, a cap raise or one more review round.
 // Answers null on Cancel, or { capUsd, dontAsk } on Confirm.
 const Confirm = ({ confirm, onAnswer }) => {
   const [capUsd, setCapUsd] = useState(confirm.kind === "cap" ? String(confirm.toUsd) : "");
@@ -104,7 +124,8 @@ const Confirm = ({ confirm, onAnswer }) => {
   return html`
     <div class="overlay">
       <div class="dialog" role="dialog" aria-label="Confirm">
-        ${confirm.kind === "hold" ? html`<p>${confirm.message}</p>` : html`<p><strong>${confirm.story.storyId} ${confirm.story.title}</strong></p>`}
+        ${confirm.story ? html`<p><strong>${confirm.story.storyId} ${confirm.story.title}</strong></p>` : html`<p>${confirm.message}</p>`}
+        ${(confirm.stories ?? []).length > 0 ? html`<ul>${confirm.stories.map((s) => html`<li key=${s}>${s}</li>`)}</ul>` : ""}
         ${confirm.kind === "cap" ? html`
           <p>Cap: $${dollars(confirm.fromUsd)} → $${dollars(Number(capUsd) || 0)}</p>
           <label>New cap in dollars <input ref=${field} type="number" min="0" step="any" value=${capUsd} onInput=${(e) => setCapUsd(e.target.value)} /></label>` : ""}
@@ -120,25 +141,26 @@ const Confirm = ({ confirm, onAnswer }) => {
     </div>`;
 };
 
-const Toast = ({ text }) => html`<div class="toast" role="status">${text}</div>`;
+const Toast = ({ text, onUndo }) => html`<div class="toast" role="status">${text}${onUndo ? html` <button class="btn" onClick=${onUndo}>Undo</button>` : ""}</div>`;
+
+// The Loop menu: parallel slots and the override, then Pause or Resume for each initiative, the phases, and the auto-confirm
+// switches (on means that kind of action no longer asks first).
+const AUTO_CONFIRM = [["cap", "Auto-confirm cost cap raises"], ["round", "Auto-confirm extra review rounds"]];
+const LoopMenu = ({ board, onRun, autoConfirm, onChange }) => html`<section class="loop-menu" role="region" aria-label="Loop menu">
+    <${ParallelStepper} loop=${board.loop} onRun=${onRun} />
+    ${board.initiatives.filter((i) => i.loop !== "done").map((i) => html`
+      <p key=${`${i.repo}/${i.slug}`}><button class="btn" onClick=${() => onRun({ action: i.loop === "on" ? "pause-loop" : "resume-loop", input: { repo: i.repo, initiative: i.slug } })}>${i.loop === "on" ? "Pause" : "Resume"} ${i.title}</button></p>`)}
+    ${board.phases.filter((p) => p.state !== "done").map((p) => html`
+      <p key=${`${p.repo}/${p.initiative}/${p.id}`}>Phase ${p.id} ${p.title} <${PhaseToggle} p=${p} onRun=${onRun} /></p>`)}
+    ${AUTO_CONFIRM.map(([kind, label]) => html`
+      <label key=${kind}><input type="checkbox" checked=${autoConfirm[kind]} onChange=${(e) => onChange(kind, e.target.checked)} /> ${label}</label>`)}
+  </section>`;
 
 // The loop-wide usage pause: Resume now posts `resume-paused` for each story whose reset has passed.
 const UsageBanner = ({ loop, onResume }) => {
   const ready = loop.usageResumable.length > 0;
   return html`<p class="banner" role="status">Loop paused until ${clock(loop.usagePausedUntil)} (usage limit).
     <button class="btn" disabled=${!ready} title=${ready ? "" : `resets ${clock(loop.usagePausedUntil)}`} onClick=${onResume}>Resume now</button></p>`;
-};
-
-// The Loop menu: the auto-confirm switches. On means that kind of action no longer asks first.
-const AUTO_CONFIRM = [["cap", "Auto-confirm cost cap raises"], ["round", "Auto-confirm extra review rounds"]];
-const LoopMenu = ({ autoConfirm, onChange }) => {
-  const [open, setOpen] = useState(false);
-  return html`
-    <div class="loop-menu">
-      <button class="btn" aria-expanded=${open} onClick=${() => setOpen((o) => !o)}>Loop</button>
-      ${open ? html`<div class="menu">${AUTO_CONFIRM.map(([kind, label]) => html`
-        <label key=${kind}><input type="checkbox" checked=${autoConfirm[kind]} onChange=${(e) => onChange(kind, e.target.checked)} /> ${label}</label>`)}</div>` : ""}
-    </div>`;
 };
 
 const App = () => {
@@ -149,6 +171,7 @@ const App = () => {
   const [help, setHelp] = useState(false);
   const [ask, setAsk] = useState(null);
   const [toast, setToast] = useState(null);
+  const [menu, setMenu] = useState(false);
   // Client-side only: cards whose findings are open, cards left alone for this page session, and switches just flipped.
   const [shown, setShown] = useState(new Set());
   const [dismissed, setDismissed] = useState(new Set());
@@ -179,10 +202,10 @@ const App = () => {
     document.title = count > 0 ? `(${count}) Orchestrator` : "Orchestrator";
   }, [count]);
 
-  const say = (text) => {
+  const say = (text, token = null) => {
     clearTimeout(toastTimer.current);
-    setToast(text);
-    toastTimer.current = setTimeout(() => setToast(null), 4000);
+    setToast({ text, token });
+    toastTimer.current = setTimeout(() => setToast(null), token ? 5000 : 4000);
   };
 
   const toggle = (set, key) => { const next = new Set(set); if (!next.delete(key)) next.add(key); return next; };
@@ -200,8 +223,13 @@ const App = () => {
       result = await post({ ...button, input: { ...button.input, ...chosen, confirmed: true } });
       if (result.ok && answer.dontAsk && (confirm.kind === "cap" || confirm.kind === "round")) await setAuto(confirm.kind, true);
     }
-    if (result.ok) say(/^resume-/.test(button.action) && button.input?.storyId ? `Resumed ${button.input.storyId}.` : "Done.");
+    if (result.ok) say(/^resume-/.test(button.action) && button.input?.storyId ? `Resumed ${button.input.storyId}.` : "Done.", result.undo?.token);
     return result;
+  };
+
+  const undo = async (token) => {
+    const result = await post({ action: "undo", input: { token } });
+    say(result.ok ? "Undone." : result.error);
   };
 
   const setAuto = async (kind, on) => {
@@ -311,9 +339,11 @@ const App = () => {
   return html`
     <div class="topbar">
       <h1>Orchestrator</h1>
+      <span>Loop: ${board.loop.paused ? "paused" : "running"}</span>
+      <button class="btn" aria-expanded=${menu} onClick=${() => setMenu((m) => !m)}>Loop</button>
       <input ref=${search} type="search" role="searchbox" aria-label="Search" placeholder="Search ( / )" />
-      <${LoopMenu} autoConfirm=${{ ...board.autoConfirm, ...flipped }} onChange=${setAuto} />
     </div>
+    ${menu ? html`<${LoopMenu} board=${board} onRun=${run} autoConfirm=${{ ...board.autoConfirm, ...flipped }} onChange=${setAuto} />` : ""}
     ${lost ? html`<p class="banner" role="status">Reconnecting…</p>` : ""}
     ${board.loop.usagePausedUntil ? html`<${UsageBanner} loop=${board.loop} onResume=${resumeAll} />` : ""}
     ${board.connected ? "" : html`<p class="banner" role="status">Not connected — open from Paseo</p>`}
@@ -325,13 +355,14 @@ const App = () => {
         ${board.phases.map((p) => html`
           <div class="phase" key=${`${p.repo}/${p.initiative}/${p.id}`}>
             <span>${p.id} ${STATE_MARK[p.state]}</span><span>${p.state === "active" ? `${p.merged}/${p.total}` : p.state === "held" ? "held" : ""}</span>
+            <${PhaseToggle} p=${p} onRun=${run} />
           </div>`)}
       </nav>
-      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
     ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}
     ${ask ? html`<${Confirm} confirm=${ask.confirm} onAnswer=${ask.resolve} />` : ""}
-    ${toast ? html`<${Toast} text=${toast} />` : ""}`;
+    ${toast ? html`<${Toast} text=${toast.text} onUndo=${toast.token ? () => undo(toast.token) : null} />` : ""}`;
 };
 
 render(html`<${App} />`, document.getElementById("app"));
