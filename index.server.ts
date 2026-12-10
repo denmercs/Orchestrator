@@ -25,7 +25,8 @@ import { createLoopAdvance } from "./server/loop-advance";
 import { pollTick } from "./server/poll-tick";
 import { factorySeatTurnEnded } from "./server/factory-slice-stuck";
 import { createInitiativeLoop, initiativeLoopsFile, readRegistry, type ReadCost } from "./server/initiative-loop";
-import { resolveCoverage } from "./server/coverage-snapshot";
+import { createRerunRegistry } from "./server/coverage-rerun";
+import { serveCoverage, startRerun } from "./server/coverage-snapshot";
 import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLoopHost } from "./server/loop-host-paseo";
 import { startLocalTicket, startTicket } from "./server/ticket-start";
 import { promoteSessionToStory } from "./shared/promote";
@@ -82,6 +83,7 @@ import { FACTORY_TICK_FILE, FACTORY_TICK_POLL_MS, tickFactoryTickFile } from "./
 import { noteFactoryAgents } from "./server/factory-agents";
 import { join, resolve } from "node:path";
 import { existsSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { createVoiceHelper, paseoVoiceHelperPorts, VOICE_HELPER_CWD } from "./server/voice-helper";
 import {
@@ -646,6 +648,8 @@ export default function contribute(
     lastBoard = { signature, board };
     return withBoardSettings(board, roomFile);
   };
+  // One background `testorch test` run per checkout, started by the Rerun tests button.
+  const rerunRegistry = createRerunRegistry({ spawn: (cmd, args, opts) => spawn(cmd, args, { ...opts, stdio: ["ignore", "ignore", "pipe"], shell: process.platform === "win32", windowsHide: true }) });
   let consoleServer: Promise<ConsoleServer> | null = null;
   const ensureConsoleServer = () => {
     consoleServer ??= startConsoleServer({
@@ -656,7 +660,7 @@ export default function contribute(
       board: controlBoard,
       live: pluginLive,
       coverage: async (route, params) =>
-        resolveCoverage({ repos: await controlRepos(), repo: params.repo, initiative: params.initiative, story: params.story, path: route === "file" ? params.path : undefined }),
+        serveCoverage({ repos: await controlRepos(), route, params, registry: rerunRegistry }),
       landed: async (params) =>
         resolveLanded({
           repos: await controlRepos(),

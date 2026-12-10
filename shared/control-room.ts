@@ -26,7 +26,7 @@ export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
 const CONFIRM_KINDS = ["cap", "round", "parallel", "merge", "conflict", "update", "release", "hold"] as const;
 // The plugin actions take no story reference: they act on the plugin's own checkout, with or without Paseo.
-export const PLUGIN_ACTIONS = ["update-plugin", "fetch-plugin"] as const;
+export const PLUGIN_ACTIONS = ["update-plugin", "fetch-plugin", "rerun-tests"] as const;
 export type PluginActionName = (typeof PLUGIN_ACTIONS)[number];
 
 export type ConfirmKind = (typeof CONFIRM_KINDS)[number];
@@ -225,8 +225,10 @@ const setAutoConfirmInput = z.object({ action: z.literal("set-auto-confirm"), ki
 
 const updatePluginInput = z.object({ action: z.literal("update-plugin"), ...confirmed });
 const fetchPluginInput = z.object({ action: z.literal("fetch-plugin"), ...confirmed });
+// Rerun tests names the repo, and optionally the story whose worktree runs them.
+const rerunTestsInput = z.object({ action: z.literal("rerun-tests"), repo: z.string(), initiative: z.string().optional(), storyId: z.string().optional() });
 
-export const controlActInput = z.discriminatedUnion("action", [...storyActions, setAutoConfirmInput, updatePluginInput, fetchPluginInput]);
+export const controlActInput = z.discriminatedUnion("action", [...storyActions, setAutoConfirmInput, updatePluginInput, fetchPluginInput, rerunTestsInput]);
 
 const confirmStory = z.object({ storyId: z.string(), title: z.string() });
 
@@ -292,13 +294,31 @@ export type CoverageLine = {
   tests: { id: string; layer: "unit" | "e2e"; last: "passed" | "failed" | "skipped" | null; flaky: boolean }[];
   branches: string | null;
 };
-export type CoverageFile = { path: string; code: boolean; pct: number | null; untestedChanged: number; lines?: CoverageLine[] };
+export type CoverageFile = { path: string; code: boolean; pct: number | null; untestedChanged: number; lines?: CoverageLine[]; /** The file changed after the map's commit (set by the server). */ stale?: boolean };
 export type CoverageView = {
   source: "worktree" | "checkout" | "snapshot";
   granularity: "function" | "block";
   map: { commit: string | null; builtAt: string | null } | null;
   reason: string | null;
   files: CoverageFile[];
+};
+// Coverage page (H9). The server builds this view; the page only draws it.
+export type CoverageFilters = { scope: "changed" | "all"; layer: "both" | "unit" | "e2e"; sort: "untested-changed" | "pct" | "path" };
+export type CoverageRow = { path: string; group: "code" | "not code"; pct: number | null; tested: number; codeLines: number; untestedChanged: number };
+/** The Rerun tests button: `reason` is a failed run's last stderr line, `disabled` says why the button cannot be used. */
+export type RerunView = { state: "idle" | "running" | "failed"; reason: string | null; disabled: string | null; exitCode?: number | null };
+export type CoveragePageView = {
+  state: "loading" | "ready" | "no-map" | "stale" | "corrupt" | "no-code-changes" | "archived";
+  header: string;
+  /** What the page says for a state other than ready; null when ready. */
+  message: string | null;
+  /** The granularity note under the header; null at block level. */
+  note: string | null;
+  /** When the map was built (ISO), for the page's "20 min ago". */
+  builtAt: string | null;
+  filters: CoverageFilters;
+  rows: CoverageRow[];
+  rerun: RerunView;
 };
 export type CoverageSnapshot = {
   version: 1;
@@ -352,7 +372,7 @@ export type TrailNode = {
 
 // Story page (H7). Allow-listed fields only; no cost anywhere. `notFound` stands alone for an unknown id.
 export type StoryLink = { id: string; title: string };
-export type StoryFileRow = { path: string; added: number | null; removed: number | null; untested: number | null };
+export type StoryFileRow = { path: string; added: number | null; removed: number | null; untested: number | null; /** Tested share of code lines (the coverage rule), null for non-code or no coverage. */ pct: number | null };
 export type StoryViewData = {
   header: { id: string; title: string; status: string; phase: string; pr: number | null; step: string | null; round: number | null };
   trail: TrailNode[];

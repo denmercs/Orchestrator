@@ -3,6 +3,7 @@ import { html, render, useEffect, useRef, useState } from "./vendor/htm-preact-s
 import { Landed } from "./sections/landed.js";
 import { Activity, SEEN_KEY, unseenCount } from "./sections/activity.js";
 import { Story, storyHref } from "./sections/story.js";
+import { Coverage } from "./sections/coverage.js";
 
 // Every request goes under the page's own token: the first path segment, whatever deep link the page was opened at.
 const BASE = `/${location.pathname.split("/")[1]}/`;
@@ -16,12 +17,22 @@ const storyRoute = () => {
   return area === "story" && id ? { id: decodeURIComponent(id), repo: query.get("repo") ?? "", initiative: query.get("initiative") ?? "" } : null;
 };
 
+// The Coverage page's address is /<token>/coverage?repo=&initiative=&story=&path=; with no repo it shows the first repo's checkout.
+const coverageRoute = () => {
+  const [, , area] = location.pathname.split("/");
+  if (area !== "coverage") return null;
+  const query = new URLSearchParams(location.search);
+  return { repo: query.get("repo") ?? "", initiative: query.get("initiative") ?? "", story: query.get("story") ?? "", path: query.get("path") || null };
+};
+
 const STATE_MARK = { done: "✓", active: "▶", held: "⚑", todo: "" };
 
 const SHORTCUTS = [
   ["/", "Search"],
   ["g n", "Go to Needs you"],
   ["g r", "Go to Running"],
+  ["g c", "Go to Coverage"],
+  ["n / N", "Next / previous changed and untested line in Coverage"],
   ["j / k", "Move between cards or rows"],
   ["Enter", "Primary action on the focused card"],
   ["?", "Show the shortcut list"],
@@ -209,7 +220,10 @@ const UsageBanner = ({ loop, onResume }) => {
 
 const App = () => {
   const [board, setBoard] = useState(null);
-  const [section, setSection] = useState("needs-you");
+  const [section, setSection] = useState(() => (coverageRoute() ? "coverage" : "needs-you"));
+  // The Coverage page: which repo, story and file the address names, and the stops of n / N in the open file.
+  const [cov, setCov] = useState(coverageRoute);
+  const covTargets = useRef([]);
   const [focusKey, setFocusKey] = useState(null);
   const [results, setResults] = useState({});
   const [help, setHelp] = useState(false);
@@ -228,7 +242,20 @@ const App = () => {
   // Opening a rail section leaves the Story page for the board.
   const go = (id) => {
     if (route) { history.pushState(null, "", BASE); setRoute(null); setStoryView(null); }
+    if (id !== "coverage" && section === "coverage") history.pushState(null, "", BASE);
+    if (id === "coverage") {
+      const next = coverageRoute() ?? { repo: board?.initiatives[0]?.repo ?? "", initiative: "", story: "", path: null };
+      history.pushState(null, "", `${BASE}coverage?${new URLSearchParams({ repo: next.repo })}`);
+      setCov({ ...next, path: null });
+    }
     setSection(id);
+  };
+  // Choosing a file keeps the address in step, so the page can be shared or reloaded.
+  const pickPath = (path) => {
+    const next = { ...cov, path };
+    const query = new URLSearchParams({ repo: next.repo, ...(next.initiative ? { initiative: next.initiative } : {}), ...(next.story ? { story: next.story } : {}), path });
+    history.replaceState(null, "", `${BASE}coverage?${query}`);
+    setCov(next);
   };
   // The `g` of a two-key shortcut waits here, so a board update between the keys does not drop it.
   const pendingG = useRef(false);
@@ -433,7 +460,7 @@ const App = () => {
 
   // The keys act on what is on screen now; the handler is rebuilt each render and called through a ref.
   const cards = board ? board.needsYou.filter((c) => !dismissed.has(c.key)) : [];
-  const items = board ? (route || section === "activity" || section === "landed" ? [] : section === "running" ? board.running.map(runKey) : cards.map((c) => c.key)) : [];
+  const items = board ? (route || section === "activity" || section === "landed" || section === "coverage" ? [] : section === "running" ? board.running.map(runKey) : cards.map((c) => c.key)) : [];
   keys.current = (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const typing = event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
@@ -448,6 +475,18 @@ const App = () => {
     pendingG.current = false;
     if (pending && event.key === "n") return go("needs-you");
     if (pending && event.key === "r") return go("running");
+    if (pending && event.key === "c") return go("coverage");
+    if ((event.key === "n" || event.key === "N") && section === "coverage" && !route) {
+      const stops = covTargets.current;
+      if (stops.length === 0) return;
+      const at = Number(document.activeElement?.dataset?.line);
+      const here = stops.includes(at) ? at : null;
+      const target = event.key === "n"
+        ? stops.find((n) => here === null || n > here) ?? stops[0]
+        : [...stops].reverse().find((n) => here === null || n < here) ?? stops[stops.length - 1];
+      document.querySelector(`[data-line="${target}"]`)?.focus();
+      return;
+    }
     if (event.key === "g") { pendingG.current = true; return; }
     if (event.key === "?") return setHelp((h) => !h);
     if (event.key === "/") { event.preventDefault(); search.current?.focus(); return; }
@@ -501,6 +540,7 @@ const App = () => {
         ${nav("running", "Running", board.running.length)}
         ${nav("activity", "Activity", unseenCount(activity, seen))}
         ${nav("landed", "Landed", "")}
+        ${nav("coverage", "Coverage", "")}
         <h2>Phases</h2>
         ${board.phases.map((p) => html`
           <div class="phase" key=${`${p.repo}/${p.initiative}/${p.id}`}>
@@ -508,7 +548,7 @@ const App = () => {
             <${PhaseToggle} p=${p} onRun=${run} />
           </div>`)}
       </nav>
-      <main>${route ? html`<${Story} view=${storyView} repo=${route.repo} initiative=${route.initiative} base=${BASE} onCopyTrace=${copyTrace} card=${storyView?.card ? html`<${Card} card=${storyView.card} focused=${false} result=${results[storyView.card.key]} showFindings=${shown.has(storyView.card.key)} notLive=${board.live?.notLive} merging=${merging.has(storyView.card.key)} onAct=${(b) => act(storyView.card, b)} />` : null} />` : section === "landed" ? html`<${Landed} rows=${landed} base=${BASE} onCopy=${copyCommit} />` : section === "activity" ? html`<${Activity} entries=${activity} initiatives=${board.initiatives} base=${BASE} />` : section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} onLog=${openLog} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+      <main>${route ? html`<${Story} view=${storyView} repo=${route.repo} initiative=${route.initiative} base=${BASE} onCopyTrace=${copyTrace} card=${storyView?.card ? html`<${Card} card=${storyView.card} focused=${false} result=${results[storyView.card.key]} showFindings=${shown.has(storyView.card.key)} notLive=${board.live?.notLive} merging=${merging.has(storyView.card.key)} onAct=${(b) => act(storyView.card, b)} />` : null} />` : section === "coverage" ? html`<${Coverage} base=${BASE} route=${cov} onPath=${pickPath} onTargets=${(t) => { covTargets.current = t; }} />` : section === "landed" ? html`<${Landed} rows=${landed} base=${BASE} onCopy=${copyCommit} />` : section === "activity" ? html`<${Activity} entries=${activity} initiatives=${board.initiatives} base=${BASE} />` : section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} onLog=${openLog} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
     ${log ? html`<${AgentLog} log=${log} onClose=${() => setLog(null)} />` : ""}
     ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}

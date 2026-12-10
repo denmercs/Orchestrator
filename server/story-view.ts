@@ -83,8 +83,8 @@ export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
       ? commit ? await deps.numstat(deps.repo, commit) : null
       : meta.worktree ? await deps.worktreeNumstat(meta.worktree, meta.base || "origin/main") : null;
   const snapshot = (deps.snapshot ?? readCoverageSnapshot)(initiativeDir, deps.id);
-  const untested = new Map((snapshot?.files ?? []).map((f) => [f.path, f.untestedChanged]));
-  const files = (changed ?? []).map((f) => ({ path: f.path, added: f.added, removed: f.removed, untested: untested.get(f.path) ?? null }));
+  const covered = new Map((snapshot?.files ?? []).map((f) => [f.path, f]));
+  const files = (changed ?? []).map((f) => ({ path: f.path, added: f.added, removed: f.removed, untested: covered.get(f.path)?.untestedChanged ?? null, pct: covered.get(f.path)?.code ? covered.get(f.path)?.pct ?? null : null }));
   const pr = Number.parseInt(meta.pr ?? "", 10);
   const header = {
     id: found.id,

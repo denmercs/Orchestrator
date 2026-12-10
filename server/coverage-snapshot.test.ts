@@ -166,3 +166,17 @@ test("resolveCoverage refuses a repo that is not listed, and with a path returns
   assert.equal(escape.reason, "path is outside the checkout");
   assert.deepEqual(escape.files, []);
 }));
+
+test("the file route marks a file stale after the map's commit", withStory("code", async ({ dir, data, head }) => {
+  // Arrange: a map built at the base commit, before shop.ts changed on the feature branch
+  withMap(data);
+  storyIn(dir, dir);
+  const mapAt = (commit: string) => writeFileSync(join(data, "test-map.json"), JSON.stringify({ ...JSON.parse(fixture("test-map.json")), commit }));
+  const ask = () => resolveCoverage({ repos: [dir], repo: dir, initiative: "init", story: "H8", path: "src/shop.ts" });
+  // Act / Assert: built at the base, the file changed after it
+  mapAt(runGit(dir, "rev-parse", "main").trim());
+  assert.equal((await ask()).files[0].stale, true);
+  // Built at the head, nothing changed after it
+  mapAt(head);
+  assert.notEqual((await ask()).files[0].stale, true);
+}));

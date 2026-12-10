@@ -137,7 +137,7 @@ function fixtures() {
   snapshotFor("S1");
 }
 
-test("an open story's page has lineage, outcome, worktree files with untested counts, its card and a cost-free trace", async () => {
+test("file rows carry pct from coverage; an open story's page has lineage, outcome, worktree files with untested counts, its card and a cost-free trace", async () => {
   // Arrange
   fixtures();
   const calls: string[] = [];
@@ -164,8 +164,8 @@ test("an open story's page has lineage, outcome, worktree files with untested co
   assert.deepEqual(view.lineage.discovered, [{ id: "S3", title: "Title of S3" }]);
   assert.match(view.outcome.entries[0].title, /Review round 1/);
   assert.deepEqual(view.files, [
-    { path: "src/a.ts", added: 10, removed: 2, untested: 3 },
-    { path: "docs/x.md", added: 1, removed: 0, untested: null },
+    { path: "src/a.ts", added: 10, removed: 2, untested: 3, pct: 50 },
+    { path: "docs/x.md", added: 1, removed: 0, untested: null, pct: null },
   ]);
   assert.equal(view.card, CARD);
   assert.equal(view.trail.length, 7);
@@ -195,7 +195,7 @@ test("a merged story's files come from its merge commit numstat, and a missing s
   assert.ok(!("notFound" in view));
   if ("notFound" in view) return;
   assert.deepEqual(calls, [`${join(dir, "repo")}|cafe1234`]);
-  assert.deepEqual(view.files, [{ path: "src/b.ts", added: 4, removed: null, untested: 0 }]);
+  assert.deepEqual(view.files, [{ path: "src/b.ts", added: 4, removed: null, untested: 0, pct: 100 }]);
   assert.equal(view.card, null);
   assert.deepEqual(view.lineage.dependsOn, []);
   assert.equal(view.lineage.discoveredFrom, null);

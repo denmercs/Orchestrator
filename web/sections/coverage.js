@@ -1,0 +1,124 @@
+// The Coverage section: header, legend, file list with filters and sort, and the code view with its gutter circles.
+// Render only; the server applied every rule (rows, %, filters, sort, cell names, the stops of n / N).
+import { html, useEffect, useRef, useState } from "../vendor/htm-preact-standalone.module.js";
+
+const SCOPES = [["changed", "Changed in story"], ["all", "All files"]];
+const LAYERS = [["unit", "Unit"], ["e2e", "E2E"], ["both", "Both"]];
+const SORTS = [["untested-changed", "Untested changed"], ["pct", "% tested"], ["path", "Path"]];
+
+// "20 min ago" for the time the map was built.
+const ago = (at) => {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60000));
+  return minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`;
+};
+
+// The circle drawn in a gutter cell: filled green when tested, a hollow grey ring when not, a greyed half when partly.
+const Circle = ({ gutter }) => html`<svg class=${`circle ${gutter}`} viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+  ${gutter === "tested" ? html`<circle cx="6" cy="6" r="5" />` : html`<circle cx="6" cy="6" r="4.25" />`}
+</svg>`;
+
+const Legend = () => html`<ul class="legend" aria-label="Legend">
+  <li><${Circle} gutter="tested" /> tested</li>
+  <li><${Circle} gutter="untested" /> not tested</li>
+  <li class="amber"><${Circle} gutter="untested" /> changed and not tested</li>
+  <li class="disabled" aria-label="Partly tested" aria-disabled="true"><span class="half" aria-hidden="true">◐</span> partly tested — needs branch coverage, coming soon</li>
+  <li><span class="bar-key" aria-hidden="true"></span> changed in this story</li>
+</ul>`;
+
+const testLine = (t) => `${t.id} · ${t.layer} · last ${t.last ?? "unknown"}${t.flaky ? " · flaky" : ""}`;
+
+const Popover = ({ cell }) => {
+  const { state, fn, tests } = cell.popover;
+  return html`<div class="popover" role="region" aria-label=${`Line ${cell.n} details`}>
+    <p><strong>${state === "tested" ? "Tested" : state === "untested" ? "Not tested" : state === "half" ? "Partly tested" : "Not code"}</strong>${cell.changed ? " · changed in this story" : ""}</p>
+    ${fn ? html`<p>In ${fn}</p>` : ""}
+    ${tests.length > 0 ? html`<p>Tested by</p><ul>${tests.map((t) => html`<li key=${t.id}>${testLine(t)}</li>`)}</ul>` : ""}
+  </div>`;
+};
+
+const Chips = ({ label, options, value, onPick }) => html`<span role="group" aria-label=${label}>
+  ${options.map(([id, text]) => html`<button class="chip" key=${id} aria-pressed=${value === id} onClick=${() => onPick(id)}>${text}</button> `)}
+</span>`;
+
+// `route` is { repo, initiative, story, path }; `onPath` records the chosen file in the address. `onTargets` hands the app the stops of n / N.
+export const Coverage = ({ base, route, onPath, onTargets }) => {
+  const [filters, setFilters] = useState({ scope: route.story ? "changed" : "all", layer: "both", sort: "untested-changed" });
+  const [summary, setSummary] = useState(null);
+  const [file, setFile] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [pinned, setPinned] = useState(null);
+  const [tick, setTick] = useState(0);
+  const [fileTick, setFileTick] = useState(0);
+  const [note, setNote] = useState(null);
+  const params = (extra) => new URLSearchParams({ repo: route.repo, ...(route.initiative ? { initiative: route.initiative } : {}), ...(route.story ? { story: route.story } : {}), ...extra });
+  useEffect(() => {
+    let stale = false;
+    fetch(`${base}api/coverage?${params(filters)}`).then((r) => (r.ok ? r.json() : null)).then((v) => { if (!stale) setSummary(v); }).catch(() => {});
+    return () => { stale = true; };
+  }, [route.repo, route.initiative, route.story, filters.scope, filters.layer, filters.sort, tick]);
+  // While a run goes, ask again every 2 s; when it ends, the file's circles are read again from the new map.
+  const running = summary?.rerun?.state === "running";
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(() => setTick((t) => t + 1), 2000);
+    return () => clearInterval(timer);
+  }, [running]);
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !running) setFileTick((t) => t + 1);
+    wasRunning.current = running;
+  }, [running]);
+  const rerun = async () => {
+    setNote(null);
+    const res = await fetch(`${base}api/act/rerun-tests`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ repo: route.repo, initiative: route.initiative, storyId: route.story }) }).then((r) => r.json()).catch(() => null);
+    if (res && !res.ok) setNote(res.error);
+    setTick((t) => t + 1);
+  };
+  const path = route.path ?? summary?.rows[0]?.path ?? null;
+  useEffect(() => {
+    setOpen(null);
+    setPinned(null);
+    if (path === null) { setFile(null); onTargets([]); return; }
+    let stale = false;
+    fetch(`${base}api/coverage/file?${params({ path, layer: filters.layer })}`).then((r) => (r.ok ? r.json() : null)).then((v) => { if (!stale) { setFile(v); onTargets(v?.targets ?? []); } }).catch(() => {});
+    return () => { stale = true; };
+  }, [route.repo, route.initiative, route.story, path, filters.layer, fileTick]);
+  if (summary === null) return html`<section aria-label="Coverage"><p class="empty">Loading…</p></section>`;
+  const set = (key) => (value) => setFilters((f) => ({ ...f, [key]: value }));
+  const shown = pinned ?? open;
+  const cell = (file?.cells ?? []).find((c) => c.n === shown) ?? null;
+  const groups = [["code", "Code"], ["not code", "Not code"]].map(([id, title]) => [title, summary.rows.filter((r) => r.group === id)]).filter(([, rows]) => rows.length > 0);
+  return html`
+    <section aria-label="Coverage">
+      <h2>${summary.header}</h2>
+      ${summary.rerun ? html`<p><button class="chip" disabled=${summary.rerun.state === "running" || Boolean(summary.rerun.disabled)} title=${summary.rerun.disabled ?? undefined} onClick=${rerun}>Rerun tests</button>${summary.rerun.disabled ? html` <span class="meta">${summary.rerun.disabled}</span>` : ""}</p>` : ""}
+      ${summary.rerun?.state === "failed" && summary.rerun.reason ? html`<p class="empty" role="alert">${summary.rerun.reason}</p>` : ""}
+      ${note ? html`<p class="empty" role="alert">${note}</p>` : ""}
+      ${summary.builtAt ? html`<p class="meta">Map built ${ago(summary.builtAt)}</p>` : ""}
+      ${summary.note ? html`<p class="meta">${summary.note}</p>` : ""}
+      ${summary.message ? html`<p class="empty" role="status">${summary.message}</p>` : ""}
+      <${Legend} />
+      <div class="actions">
+        <${Chips} label="Scope" options=${SCOPES} value=${filters.scope} onPick=${set("scope")} />
+        <${Chips} label="Test layer" options=${LAYERS} value=${filters.layer} onPick=${set("layer")} />
+        <label>Sort <select aria-label="Sort" value=${filters.sort} onChange=${(e) => set("sort")(e.target.value)}>${SORTS.map(([id, text]) => html`<option key=${id} value=${id}>${text}</option>`)}</select></label>
+      </div>
+      <div class="coverage-body">
+        <div class="files" aria-label="Files">
+          ${groups.map(([title, rows]) => html`<h3 key=${title}>${title}</h3><ul>${rows.map((r) => html`
+            <li key=${r.path}><button class="file" aria-current=${r.path === path ? "true" : undefined} onClick=${() => onPath(r.path)}>${r.path}<span class="meta">${r.pct === null ? "" : ` ${r.pct}%`}${r.untestedChanged > 0 ? ` · ${r.untestedChanged} untested changed` : ""}</span></button></li>`)}</ul>`)}
+        </div>
+        <div class="code" aria-label=${path ? `Code of ${path}` : "Code"}>
+          ${(file?.cells ?? []).map((c) => html`
+            <div class=${c.changed ? "line changed" : "line"} key=${c.n}>
+              ${c.gutter === null ? html`<span class="gutter"></span>` : html`<button class=${`gutter cell ${c.gutter}${c.changed && c.gutter === "untested" ? " amber" : ""}`} data-line=${c.n} aria-label=${c.label}
+                onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); setOpen(c.n); } }}
+                onClick=${(e) => { if (e.detail > 0) setPinned(c.n); }}
+                onBlur=${() => setOpen((o) => (o === c.n ? null : o))}><${Circle} gutter=${c.gutter} /></button>`}
+              <span class="num">${c.n}</span><code>${c.text}</code>
+            </div>`)}
+          ${cell ? html`<${Popover} cell=${cell} />` : ""}
+        </div>
+      </div>
+    </section>`;
+};

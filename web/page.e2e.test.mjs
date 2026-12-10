@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 import { buildBoard, withLive } from "../server/control-room-board.ts";
 import { dispatch } from "../server/control-actions.ts";
 import { startConsoleServer } from "../server/console-server.ts";
+import { coverageFile, coveragePage } from "../shared/coverage-page.ts";
 
 const webDir = new URL("./", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const cleanups = [];
@@ -66,6 +67,7 @@ async function serve(isConnected, options = {}) {
     activity: options.activity,
     landed: options.landed,
     story: options.story,
+    coverage: options.coverage,
     agentLog: options.agentLog,
     act: (input) => {
       posted.push(input);
@@ -950,8 +952,8 @@ const STORY_S3 = {
     { key: "live", label: "Live", state: "todo", round: null, at: null, detail: null },
   ],
   files: [
-    { path: "web/app.js", added: 12, removed: 3, untested: 2 },
-    { path: "docs/notes.md", added: null, removed: null, untested: null },
+    { path: "web/app.js", added: 12, removed: 3, untested: 2, pct: 80 },
+    { path: "docs/notes.md", added: null, removed: null, untested: null, pct: null },
   ],
   lineage: { dependsOn: [{ id: "S1", title: "Title of S1" }], discoveredFrom: { id: "S5", title: "Title of S5" }, discovered: [{ id: "S9", title: "Title of S9" }] },
   outcome: { reviewRounds: 2, fixAttempts: 1, failedChecks: ["typecheck"], entries: [{ title: "Round 1 findings", lines: ["The tab count is off by one."] }] },
@@ -1004,8 +1006,9 @@ test("the Story page shows the header without a cost, a trail with times and a d
 
   // Files: counts, and a dash where the server could not know.
   const files = section.getByRole("table", { name: "Files" });
-  assert.deepEqual((await files.getByRole("row").nth(1).getByRole("cell").allTextContents()).map((c) => c.trim()), ["web/app.js", "12", "3", "2"]);
-  assert.deepEqual((await files.getByRole("row").nth(2).getByRole("cell").allTextContents()).map((c) => c.trim()), ["docs/notes.md", "—", "—", "—"]);
+  assert.deepEqual((await files.getByRole("row").nth(1).getByRole("cell").allTextContents()).map((c) => c.trim()), ["web/app.js", "12", "3", "2", "80% Coverage"]);
+  assert.match((await files.getByRole("link", { name: "Coverage" }).first().getAttribute("href")) ?? "", /coverage\?.*story=.*path=web%2Fapp\.js/);
+  assert.deepEqual((await files.getByRole("row").nth(2).getByRole("cell").allTextContents()).map((c) => c.trim()), ["docs/notes.md", "—", "—", "—", "— Coverage"]);
 
   // Outcome.
   const outcome = await section.getByLabel("Outcome").innerText();
@@ -1128,4 +1131,79 @@ test("Back from the board returns to the Story page it left", async (t) => {
 
   // Assert: the address and the page agree again.
   await section.getByRole("heading", { name: "S3 Title of S3" }).waitFor();
+});
+
+// A map with one code file (two changed-and-untested lines, one half circle, one non-code line) and one document.
+const line = (n, text, gutter, changed, fn = null, tests = []) => ({ n, text, gutter, changed, fn, tests, branches: null });
+const COVERED = { id: "src/features.test.ts > parses", layer: "unit", last: "passed", flaky: false };
+const COVERAGE = {
+  source: "worktree",
+  granularity: "function",
+  map: { commit: "8f4b5440000", builtAt: new Date(Date.now() - 20 * 60 * 1000).toISOString() },
+  reason: null,
+  files: [
+    { path: "src/features.ts", code: true, pct: null, untestedChanged: 2, lines: [
+      line(46, "export function parseFeatureMap(text) {", "tested", false, "parseFeatureMap", [COVERED]),
+      line(47, "  const rows = split(text);", "tested", true, "parseFeatureMap", [COVERED]),
+      line(48, "  return rows.map(read);", "untested", true, "parseFeatureMap"),
+      line(49, "}", null, false),
+      line(60, "export const unusedFlag = true;", "untested", true, "unusedFlag"),
+      line(61, "export const maybe = a || b;", "half", false, "maybe"),
+    ] },
+    { path: "README.md", code: false, pct: null, untestedChanged: 0, lines: [] },
+  ],
+};
+const coverageStub = async (route, params) => {
+  const filters = { scope: params.scope ?? "changed", layer: params.layer ?? "both", sort: params.sort ?? "untested-changed" };
+  return route === "summary" ? coveragePage(COVERAGE, filters) : coverageFile({ ...COVERAGE, files: COVERAGE.files.filter((f) => f.path === params.path) }, filters.layer);
+};
+
+test("g c opens Coverage; n focuses the next changed-and-untested gutter cell; Enter opens its popover; click pins it", async (t) => {
+  const opened = await open(t, true, "", { coverage: coverageStub });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+  // Act: g c opens the section, which shows the header, the legend with yellow greyed out, and the file list.
+  await page.keyboard.press("g");
+  await page.keyboard.press("c");
+  const section = page.getByRole("region", { name: "Coverage" });
+  await section.getByRole("heading", { name: "Coverage from commit 8f4b544 · function-level" }).waitFor();
+  assert.ok(await section.getByText(/\d+ min ago/).isVisible());
+  assert.ok(await section.getByText(/needs branch coverage, coming soon/).isVisible());
+  assert.equal(await section.getByLabel("Partly tested", { exact: true }).getAttribute("aria-disabled"), "true");
+  assert.ok(await section.getByRole("button", { name: /^src\/features\.ts/ }).isVisible());
+  await section.getByRole("button", { name: "Changed in story" }).waitFor();
+  await section.getByRole("button", { name: "Unit" }).waitFor();
+
+  // n walks the changed-and-untested lines in order and wraps; N goes back.
+  const cell = (name) => section.getByRole("button", { name });
+  await cell("Line 48, changed, not tested, in parseFeatureMap").waitFor();
+  await page.keyboard.press("n");
+  await page.locator(":focus").and(cell(/^Line 48,/)).waitFor();
+  await page.keyboard.press("n");
+  await page.locator(":focus").and(cell(/^Line 60,/)).waitFor();
+  await page.keyboard.press("n");
+  await page.locator(":focus").and(cell(/^Line 48,/)).waitFor();
+  await page.keyboard.press("N");
+  await page.locator(":focus").and(cell(/^Line 60,/)).waitFor();
+
+  // Enter opens the focused cell's popover; moving on closes it.
+  await page.keyboard.press("N");
+  await page.locator(":focus").and(cell(/^Line 48,/)).waitFor();
+  await page.keyboard.press("Enter");
+  const popover = section.getByRole("region", { name: "Line 48 details" });
+  await popover.getByText("Not tested").waitFor();
+  await popover.getByText("parseFeatureMap").waitFor();
+  await page.keyboard.press("n");
+  await popover.waitFor({ state: "detached" });
+
+  // A click pins a cell's popover, and it stays while focus moves on.
+  await cell(/^Line 47,/).click();
+  const pinned = section.getByRole("region", { name: "Line 47 details" });
+  await pinned.getByText("Tested by").waitFor();
+  await pinned.getByText("src/features.test.ts > parses · unit · last passed").waitFor();
+  await page.keyboard.press("n");
+  await page.locator(":focus").and(cell(/^Line 48,/)).waitFor();
+  assert.ok(await pinned.isVisible());
 });

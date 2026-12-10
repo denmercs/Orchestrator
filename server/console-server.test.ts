@@ -9,9 +9,11 @@ import type { BoardView, LiveStatus } from "../shared/control-room";
 import { appendActivity, readActivity } from "./activity-log";
 import { startConsoleServer, type ConsoleServerOptions } from "./console-server";
 import { safeRead } from "./coverage-reader";
+import { createRerunRegistry } from "./coverage-rerun";
+import { serveCoverage, startRerun } from "./coverage-snapshot";
 import { MAX_BODY_BYTES } from "./console-security";
 import { loadControlRoomState } from "./control-room-state";
-import { dispatch } from "./control-actions";
+import { dispatch, pluginOnlyContext } from "./control-actions";
 import { resolveLanded } from "./landed";
 import { resolveStory } from "./story-view";
 import { withBoardSettings, withControlRoomSettings } from "./control-room-wiring";
@@ -54,7 +56,7 @@ after(() => {
 
 async function start(
   port = 0,
-  wired: { live?: () => LiveStatus | Promise<LiveStatus>; coverage?: ConsoleServerOptions["coverage"]; activity?: ConsoleServerOptions["activity"]; landed?: ConsoleServerOptions["landed"]; story?: ConsoleServerOptions["story"]; agentLog?: ConsoleServerOptions["agentLog"] } = {},
+  wired: { live?: () => LiveStatus | Promise<LiveStatus>; coverage?: ConsoleServerOptions["coverage"]; activity?: ConsoleServerOptions["activity"]; landed?: ConsoleServerOptions["landed"]; story?: ConsoleServerOptions["story"]; agentLog?: ConsoleServerOptions["agentLog"]; act?: ConsoleServerOptions["act"] } = {},
 ) {
   const { live, coverage, activity, landed, story, agentLog } = wired;
   const server = await startConsoleServer({
@@ -68,10 +70,12 @@ async function start(
     webDir,
     board: async () => board,
     live,
-    act: async (input) => {
-      acted.push(input);
-      return { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null };
-    },
+    act:
+      wired.act ??
+      (async (input) => {
+        acted.push(input);
+        return { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null };
+      }),
   });
   stoppers.push(() => server.stop());
   return server;
@@ -587,7 +591,7 @@ test("api/story/<id> answers the StoryView, says notFound for an unknown id, ref
   assert.equal(found.headers["cache-control"], "no-store");
   const view = JSON.parse(found.body);
   assert.equal(view.header.title, "Title of V1");
-  assert.deepEqual(view.files, [{ path: "src/a.ts", added: 3, removed: 1, untested: null }]);
+  assert.deepEqual(view.files, [{ path: "src/a.ts", added: 3, removed: 1, untested: null, pct: null }]);
   assert.deepEqual(JSON.parse(unknown.body), { notFound: "V99 isn't in this initiative" });
   for (const refused of [badId, badInitiative, unlisted]) assert.ok(refused.status >= 400 && refused.status < 500, `refused with ${refused.status}`);
   assert.equal(unwired.status, 404);
@@ -616,4 +620,49 @@ test("api/agent-log answers the story's log from the injected reader, refuses a 
   assert.equal(asked[0].story, "V1");
   assert.equal(refused.status, 400);
   assert.equal(unwired.status, 404);
+});
+
+test("api/coverage?scope=&layer=&sort= answers the page view with those filters, and an unknown value falls back to the default", async () => {
+  // Arrange: the real route behind the server; the temp dir has no test map, so the view says so
+  const server = await start(0, { coverage: (route, params) => serveCoverage({ repos: [dir], route, params }) });
+  const token = tokenOf();
+  const repo = encodeURIComponent(dir);
+  // Act
+  const reply = await send(server, `/${token}/api/coverage?repo=${repo}&scope=changed&layer=unit&sort=pct`);
+  const odd = await send(server, `/${token}/api/coverage?repo=${repo}&scope=bogus`);
+  // Assert
+  assert.equal(reply.status, 200);
+  const view = JSON.parse(reply.body) as { state: string; message: string; filters: unknown; rows: unknown[] };
+  assert.equal(view.state, "no-map");
+  assert.equal(view.message, "No test map in this checkout yet");
+  assert.deepEqual(view.filters, { scope: "changed", layer: "unit", sort: "pct" });
+  assert.deepEqual(view.rows, []);
+  assert.deepEqual((JSON.parse(odd.body) as { filters: unknown }).filters, { scope: "all", layer: "both", sort: "untested-changed" });
+});
+
+test("POST api/act/rerun-tests starts one background run without Paseo; api/coverage then says running, and a second post is refused", async () => {
+  // Arrange: a repo whose package.json has a testorch script, a fake spawn that never exits, and the real routes and dispatcher
+  const repo = mkdtempSync(join(tmpdir(), "rerun-http-"));
+  temp.push(repo);
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { testorch: "x" } }));
+  const spawned: string[][] = [];
+  const registry = createRerunRegistry({ spawn: (_cmd, args) => (spawned.push(args), { on: () => undefined }) });
+  const ctx = { ...pluginOnlyContext({ connected: async () => false }), rerun: { start: (r: { repo: string; initiative?: string; storyId?: string }) => startRerun({ repos: [repo], registry, ...r }) } };
+  const server = await start(0, {
+    coverage: (route, params) => serveCoverage({ repos: [repo], route, params, registry }),
+    act: (input) => dispatch(input, ctx),
+  });
+  const token = tokenOf();
+  const post = () => send(server, `/${token}/api/act/rerun-tests`, { method: "POST", headers: { "content-type": "application/json", origin: `http://127.0.0.1:${server.port}` }, body: JSON.stringify({ repo }) });
+  // Act
+  const first = JSON.parse((await post()).body) as { ok: boolean; error: string | null };
+  const second = JSON.parse((await post()).body) as { ok: boolean; error: string | null };
+  const view = JSON.parse((await send(server, `/${token}/api/coverage?repo=${encodeURIComponent(repo)}`)).body) as { header: string; rerun: { state: string; disabled: string | null } };
+  // Assert: one run started with the base; the second post is refused; the page view shows it running
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, false);
+  assert.match(second.error ?? "", /already running/);
+  assert.deepEqual(spawned, [["run", "testorch", "--", "test", "--base", "origin/main"]]);
+  assert.equal(view.rerun.state, "running");
+  assert.equal(view.header, "Running tests…");
 });

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { boardKey } from "../shared/gates";
 import { dispatch, pluginOnlyContext } from "./control-actions";
+import { startRerun, type RerunRegistry } from "./coverage-snapshot";
 import type { GatePort, GateStory } from "./gate-actions";
 import type { LoopControlPort } from "./loop-control-actions";
 
@@ -473,4 +474,27 @@ test("raise-cap under auto-confirm says so in the logged line", async () => {
   const [entry] = readLines(join(initiativeDir, "activity.jsonl"));
   assert.match(entry.text, /V1/);
   assert.match(entry.text, /\(auto-confirmed\)$/);
+});
+
+// H9: Rerun tests is a non-story action: it runs without Paseo and starts the run in the story's checkout.
+test("rerun-tests runs without Paseo and refuses a snapshot with 'worktree archived'", async () => {
+  // Arrange: a listed repo with an archived story's snapshot (no worktree), and a registry that records what it starts
+  const repo = join(dir, "repo");
+  mkdirSync(join(repo, ".harness", "initiatives", "init", "coverage"), { recursive: true });
+  writeFileSync(join(repo, ".harness", "initiatives", "init", "coverage", "V1.json"), JSON.stringify({ version: 1, storyId: "V1", files: [] }));
+  const started: string[][] = [];
+  const registry: RerunRegistry = {
+    start: (checkout, base) => (started.push([checkout, base]), { ok: true }),
+    status: () => ({ state: "idle" }),
+    hasScript: () => true,
+  };
+  const ctx = { ...pluginOnlyContext({ connected: async () => false }), rerun: { start: (r: { repo: string; initiative?: string; storyId?: string }) => startRerun({ repos: [repo], registry, ...r }) } };
+  // Act
+  const archived = await dispatch({ action: "rerun-tests", repo, initiative: "init", storyId: "V1" }, ctx);
+  const main = await dispatch({ action: "rerun-tests", repo }, ctx);
+  // Assert: the archived story is refused and starts nothing; the repo's checkout starts one run with the base
+  assert.equal(archived.ok, false);
+  assert.equal(archived.error, "worktree archived");
+  assert.equal(main.ok, true);
+  assert.deepEqual(started, [[repo, "origin/main"]]);
 });
