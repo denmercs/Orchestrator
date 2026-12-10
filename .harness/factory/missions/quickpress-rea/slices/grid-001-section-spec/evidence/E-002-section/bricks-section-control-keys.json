@@ -1,0 +1,1190 @@
+{
+  "theme": "bricks-2.4.3",
+  "element": "section (base.php + container.php + section.php)",
+  "sectionTag": "section",
+  "total": 96,
+  "byGroup": {
+    "content": [
+      {
+        "key": "_content",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "content",
+        "group": null,
+        "groupTitle": null,
+        "label": "Content",
+        "type": "text",
+        "bucket": "content"
+      },
+      {
+        "key": "infoNoAccess",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": null,
+        "type": "info",
+        "bucket": "content"
+      },
+      {
+        "key": "link",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": "Link",
+        "type": "link",
+        "bucket": "content"
+      },
+      {
+        "key": "linkInfo",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": null,
+        "type": "info",
+        "bucket": "content"
+      },
+      {
+        "key": "loopSeparator",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": null,
+        "type": "separator",
+        "bucket": "content"
+      }
+    ],
+    "layout": [
+      {
+        "key": "_alignItems",
+        "sources": [
+          "base.php",
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Align cross axis",
+        "type": "align-items",
+        "bucket": "layout"
+      },
+      {
+        "key": "_alignSelf",
+        "sources": [
+          "base.php",
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Align self",
+        "type": "align-items",
+        "bucket": "layout"
+      },
+      {
+        "key": "_animation",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Entry animation",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_animationDelay",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Animation delay",
+        "type": "text",
+        "bucket": "layout"
+      },
+      {
+        "key": "_animationDuration",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Animation duration",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_animationDurationCustom",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Animation duration",
+        "type": "text",
+        "bucket": "layout"
+      },
+      {
+        "key": "_animationInfo",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": null,
+        "type": "info",
+        "bucket": "layout"
+      },
+      {
+        "key": "_animationSeparator",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Animation",
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_aspectRatio",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Aspect ratio",
+        "type": "text",
+        "bucket": "layout"
+      },
+      {
+        "key": "_bottom",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Bottom",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_cursor",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Cursor",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_direction",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": "Direction",
+        "type": "direction",
+        "bucket": "layout"
+      },
+      {
+        "key": "_display",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Display",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_flexBasis",
+        "sources": [
+          "base.php",
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Flex basis",
+        "type": "text",
+        "bucket": "layout"
+      },
+      {
+        "key": "_flexDirection",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Direction",
+        "type": "direction",
+        "bucket": "layout"
+      },
+      {
+        "key": "_flexGrow",
+        "sources": [
+          "base.php",
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Flex grow",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_flexSeparator",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Flex",
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_flexShrink",
+        "sources": [
+          "base.php",
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Flex shrink",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_flexWrap",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": "Flex wrap",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_gap",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Gap",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_gridItemColumnSpan",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": "Grid column",
+        "type": "text",
+        "bucket": "layout"
+      },
+      {
+        "key": "_gridItemJustifySelf",
+        "sources": [
+          "base.php",
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Justify self",
+        "type": "align-items",
+        "bucket": "layout"
+      },
+      {
+        "key": "_gridItemRowSpan",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": "Grid row",
+        "type": "text",
+        "bucket": "layout"
+      },
+      {
+        "key": "_gridItemSeparator",
+        "sources": [
+          "base.php",
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Grid item",
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_gridItemSeparatorAfter",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": null,
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_height",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Height",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_heightMax",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Max. height",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_heightMin",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Min. height",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_innerContainerMargin",
+        "sources": [
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Margin",
+        "type": "spacing",
+        "bucket": "layout"
+      },
+      {
+        "key": "_innerContainerPadding",
+        "sources": [
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Padding",
+        "type": "spacing",
+        "bucket": "layout"
+      },
+      {
+        "key": "_innerContainerSeparator",
+        "sources": [
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Inner container",
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_isolation",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Isolation",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_justifyContent",
+        "sources": [
+          "base.php",
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Align main axis",
+        "type": "justify-content",
+        "bucket": "layout"
+      },
+      {
+        "key": "_left",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Left",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_margin",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Margin",
+        "type": "spacing",
+        "bucket": "layout"
+      },
+      {
+        "key": "_masonryColumn",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Columns",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_masonryGutter",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Spacing",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_masonryHorizontalOrder",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Horizontal order",
+        "type": "checkbox",
+        "bucket": "layout"
+      },
+      {
+        "key": "_masonrySep",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Masonry",
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_masonryTransitionDuration",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Transition",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_masonryTransitionMode",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Reveal animation",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_miscSeparator",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Misc",
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_mixBlendMode",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Mix blend mode",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_opacity",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Opacity",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_order",
+        "sources": [
+          "base.php",
+          "container.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": null,
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_overflow",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Overflow",
+        "type": "text",
+        "bucket": "layout"
+      },
+      {
+        "key": "_padding",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Padding",
+        "type": "spacing",
+        "bucket": "layout"
+      },
+      {
+        "key": "_perspective",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Perspective",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_perspectiveOrigin",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Perspective origin",
+        "type": "text",
+        "bucket": "layout"
+      },
+      {
+        "key": "_pointerEvents",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Pointer events",
+        "type": "text",
+        "bucket": "layout"
+      },
+      {
+        "key": "_position",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Position",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_positionInfo",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": null,
+        "type": "info",
+        "bucket": "layout"
+      },
+      {
+        "key": "_positionSeparator",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Positioning",
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_right",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Right",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_sizingSeparator",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Sizing",
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_spacingSeparator",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Spacing",
+        "type": "separator",
+        "bucket": "layout"
+      },
+      {
+        "key": "_top",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": null,
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_useMasonry",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": null,
+        "type": "checkbox",
+        "bucket": "layout"
+      },
+      {
+        "key": "_useMasonryInfo",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": null,
+        "type": "info",
+        "bucket": "layout"
+      },
+      {
+        "key": "_useMasonryInfo2",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": null,
+        "type": "info",
+        "bucket": "layout"
+      },
+      {
+        "key": "_visibility",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Visibility",
+        "type": "select",
+        "bucket": "layout"
+      },
+      {
+        "key": "_width",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Width",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_widthMax",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Max. width",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_widthMin",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Min. width",
+        "type": "number",
+        "bucket": "layout"
+      },
+      {
+        "key": "_zIndex",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_layout",
+        "groupTitle": "Layout",
+        "label": "Z-index",
+        "type": "number",
+        "bucket": "layout"
+      }
+    ],
+    "typography": [
+      {
+        "key": "_typography",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_typography",
+        "groupTitle": "Typography",
+        "label": null,
+        "type": "typography",
+        "bucket": "typography"
+      }
+    ],
+    "background": [
+      {
+        "key": "_background",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_background",
+        "groupTitle": "Background",
+        "label": null,
+        "type": "background",
+        "bucket": "background"
+      }
+    ],
+    "border": [
+      {
+        "key": "_border",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_border",
+        "groupTitle": "Border / Box Shadow",
+        "label": "Border",
+        "type": "border",
+        "bucket": "border"
+      },
+      {
+        "key": "_boxShadow",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_border",
+        "groupTitle": "Border / Box Shadow",
+        "label": "Box shadow",
+        "type": "box-shadow",
+        "bucket": "border"
+      }
+    ],
+    "gradient": [
+      {
+        "key": "_gradient",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_gradient",
+        "groupTitle": "Gradient / Overlay",
+        "label": null,
+        "type": "gradient",
+        "bucket": "gradient"
+      }
+    ],
+    "shape": [
+      {
+        "key": "_shapeDividers",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_shapes",
+        "groupTitle": "Shape dividers",
+        "label": "Custom shape",
+        "type": "repeater",
+        "bucket": "shape"
+      }
+    ],
+    "transform": [
+      {
+        "key": "_motionBackgroundParallax",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": "Background parallax",
+        "type": "checkbox",
+        "bucket": "transform"
+      },
+      {
+        "key": "_motionBackgroundParallaxSpeed",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": "Background speed",
+        "type": "number",
+        "bucket": "transform"
+      },
+      {
+        "key": "_motionElementParallax",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": "Element parallax",
+        "type": "checkbox",
+        "bucket": "transform"
+      },
+      {
+        "key": "_motionElementParallaxSpeedX",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": "Horizontal speed",
+        "type": "number",
+        "bucket": "transform"
+      },
+      {
+        "key": "_motionElementParallaxSpeedY",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": "Vertical speed",
+        "type": "number",
+        "bucket": "transform"
+      },
+      {
+        "key": "_motionParallaxBuilderInfo",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": null,
+        "type": "info",
+        "bucket": "transform"
+      },
+      {
+        "key": "_motionParallaxSeparator",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": "Parallax",
+        "type": "separator",
+        "bucket": "transform"
+      },
+      {
+        "key": "_motionStartVisiblePercent",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": "Parallax start point",
+        "type": "number",
+        "bucket": "transform"
+      },
+      {
+        "key": "_transform",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": "Transform",
+        "type": "transform",
+        "bucket": "transform"
+      },
+      {
+        "key": "_transformOrigin",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_transform",
+        "groupTitle": "Transform",
+        "label": "Transform origin",
+        "type": "text",
+        "bucket": "transform"
+      }
+    ],
+    "css": [
+      {
+        "key": "_cssClasses",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_css",
+        "groupTitle": "CSS",
+        "label": "CSS classes",
+        "type": "text",
+        "bucket": "css"
+      },
+      {
+        "key": "_cssCustom",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_css",
+        "groupTitle": "CSS",
+        "label": "Custom CSS",
+        "type": "code",
+        "bucket": "css"
+      },
+      {
+        "key": "_cssFilters",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_css",
+        "groupTitle": "CSS",
+        "label": "CSS Filters",
+        "type": "filters",
+        "bucket": "css"
+      },
+      {
+        "key": "_cssId",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_css",
+        "groupTitle": "CSS",
+        "label": "CSS ID",
+        "type": "text",
+        "bucket": "css"
+      },
+      {
+        "key": "_cssIdComponentInfo",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_css",
+        "groupTitle": "CSS",
+        "label": null,
+        "type": "info",
+        "bucket": "css"
+      },
+      {
+        "key": "_cssTransition",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_css",
+        "groupTitle": "CSS",
+        "label": "Transition",
+        "type": "text",
+        "bucket": "css"
+      }
+    ],
+    "attributes": [
+      {
+        "key": "_attributes",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_attributes",
+        "groupTitle": "Attributes",
+        "label": "Name",
+        "type": "repeater",
+        "bucket": "attributes"
+      },
+      {
+        "key": "customTag",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": "Custom tag",
+        "type": "text",
+        "bucket": "attributes"
+      },
+      {
+        "key": "infoAttributes",
+        "sources": [
+          "base.php"
+        ],
+        "tab": "style",
+        "group": "_attributes",
+        "groupTitle": "Attributes",
+        "label": null,
+        "type": "info",
+        "bucket": "attributes"
+      },
+      {
+        "key": "tag",
+        "sources": [
+          "container.php"
+        ],
+        "tab": null,
+        "group": null,
+        "groupTitle": null,
+        "label": "HTML tag",
+        "type": "select",
+        "bucket": "attributes"
+      }
+    ]
+  },
+  "other": []
+}
