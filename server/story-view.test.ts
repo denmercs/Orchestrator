@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import type { ActivityEntry, CardView, CoverageSnapshot, TrailNode } from "../shared/control-room";
+import { agentLogText, buildStoryView, resolveAgentLog, storyTrail, type StoryViewDeps } from "./story-view";
+
+let dir: string;
+beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "story-view-"))));
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const OUTCOME = "## Outcome\n\n### Review round 1\n- Missing test for the empty state\n";
+
+function story(meta: Record<string, string>, body = OUTCOME) {
+  return { id: "V1", meta: { id: "V1", title: "Add a thing", ...meta }, body };
+}
+
+function worktree(plan: string) {
+  mkdirSync(join(dir, ".harness"), { recursive: true });
+  writeFileSync(join(dir, ".harness", "state.md"), `# Story\n\n## Plan\n${plan}\n\n## Cycles\n- [ ] one\n`);
+  return dir;
+}
+
+const entry = (at: string, text: string): ActivityEntry => ({ at, who: "loop", text, story: "V1" });
+const states = (trail: TrailNode[]) => trail.map((node) => `${node.key}:${node.state}`);
+
+test("an implementing story in round 2 is done through Planned, current at Implemented, the rest todo", () => {
+  // Arrange: plan in the worktree, a round 1 review that failed, activity for the approval.
+  const wt = worktree("Build the thing in two steps.");
+  const activity = [entry("2026-12-09T09:00:00.000Z", "You approved V1's plan")];
+
+  // Act
+  const trail = storyTrail(
+    story({ status: "implementing", step: "implement", round: "2", step_started_at: "2026-12-09T11:00:00.000Z", worktree: wt }),
+    { activity, live: "unknown" },
+  );
+
+  // Assert: states, the current node's round and start, the approval time, and the details.
+  assert.deepEqual(states(trail), ["planned:done", "implemented:current", "reviewed:todo", "pr:todo", "ci:todo", "merged:todo", "live:todo"]);
+  const [planned, implemented, reviewed] = trail;
+  assert.equal(implemented.label, "Implemented (round 2)");
+  assert.equal(implemented.round, 2);
+  assert.equal(implemented.at, "2026-12-09T11:00:00.000Z");
+  assert.equal(planned.at, "2026-12-09T09:00:00.000Z");
+  assert.match(planned.detail ?? "", /Build the thing in two steps\./);
+  assert.match(reviewed.detail ?? "", /Missing test for the empty state/);
+  assert.equal(trail[3].at, null);
+  assert.equal(JSON.stringify(trail).includes("cost"), false);
+});
+
+test("a merged story is done through Merged with merged_at, and Live follows the live state", () => {
+  // Arrange
+  const meta = { status: "merged", pr: "7", merged_at: "2026-12-10T08:00:00.000Z", ci: "" };
+  const activity = [entry("2026-12-10T07:00:00.000Z", "Loop opened PR #7 for V1")];
+
+  // Act
+  const live = storyTrail(story(meta), { activity, live: "live" });
+  const notLive = storyTrail(story(meta), { activity, live: "not-live" });
+
+  // Assert
+  assert.deepEqual(states(live), ["planned:done", "implemented:done", "reviewed:done", "pr:done", "ci:done", "merged:done", "live:done"]);
+  assert.equal(live[3].at, "2026-12-10T07:00:00.000Z");
+  assert.equal(live[5].at, "2026-12-10T08:00:00.000Z");
+  assert.equal(notLive[6].state, "todo");
+  assert.equal(notLive[5].state, "done");
+});
+
+test("a story blocked with block_kind ci marks CI failed and shows the CI state", () => {
+  // Arrange: PR open, CI failing, the loop gave up.
+  const trail = storyTrail(
+    story({ status: "blocked", blocked_from: "pr-open", block_kind: "ci", ci: "failing", pr: "7", blocked_at: "2026-12-10T09:00:00.000Z" }),
+    { activity: [], live: "unknown" },
+  );
+
+  // Assert
+  assert.deepEqual(states(trail), ["planned:done", "implemented:done", "reviewed:done", "pr:done", "ci:failed", "merged:todo", "live:todo"]);
+  assert.equal(trail[4].at, "2026-12-10T09:00:00.000Z");
+  assert.match(trail[4].detail ?? "", /failing/);
+});
+
+// ---- buildStoryView ----
+
+function fixture(id: string, meta: Record<string, string>, body = OUTCOME) {
+  const stories = join(dir, "repo", ".harness", "initiatives", "alpha", "phases", "1-first", "stories");
+  mkdirSync(stories, { recursive: true });
+  const head = Object.entries({ id, title: `Title of ${id}`, ...meta }).map(([k, v]) => `${k}: ${v}`).join("\n");
+  writeFileSync(join(stories, `${id}.md`), `---\n${head}\n---\n\n${body}`);
+}
+
+function snapshotFor(id: string) {
+  const coverage = join(dir, "repo", ".harness", "initiatives", "alpha", "coverage");
+  mkdirSync(coverage, { recursive: true });
+  const s: CoverageSnapshot = {
+    version: 1, storyId: id, writtenAt: "2026-12-10T00:00:00.000Z", headSha: "abc", base: null, map: null, reason: null,
+    files: [
+      { path: "src/a.ts", code: true, pct: 50, untestedChanged: 3 },
+      { path: "src/b.ts", code: true, pct: 100, untestedChanged: 0 },
+    ],
+    tests: { passed: 4, total: 5 }, untestedChanged: 3,
+  };
+  writeFileSync(join(coverage, `${id}.json`), JSON.stringify(s));
+}
+
+const CARD = { key: "k", kind: "ci-gave-up", sentence: "CI gave up on S2." } as unknown as CardView;
+
+function deps(overrides: Partial<StoryViewDeps> = {}): StoryViewDeps {
+  return {
+    repo: join(dir, "repo"),
+    initiative: "alpha",
+    id: "S2",
+    numstat: async () => null,
+    worktreeNumstat: async () => null,
+    live: async () => "unknown",
+    activity: () => [],
+    card: () => null,
+    ...overrides,
+  };
+}
+
+function fixtures() {
+  fixture("S0", { status: "merged" });
+  fixture("S1", { status: "merged", pr: "5", merged_at: "2026-12-08T00:00:00.000Z", merge_commit: "cafe1234", cost_usd: "9.99" });
+  fixture("S2", { status: "pr-open", pr: "7", depends_on: "S1", discovered_from: "S0", worktree: join(dir, "wt"), base: "origin/main", cost_usd: "9.99", deploy_key: "SECRET-MARKER" });
+  fixture("S3", { status: "todo", discovered_from: "S2" });
+  snapshotFor("S2");
+  snapshotFor("S1");
+}
+
+test("an open story's page has lineage, outcome, worktree files with untested counts, its card and a cost-free trace", async () => {
+  // Arrange
+  fixtures();
+  const calls: string[] = [];
+
+  // Act
+  const view = await buildStoryView(deps({
+    worktreeNumstat: async (wt, base) => {
+      calls.push(`${wt}|${base}`);
+      return [{ path: "src/a.ts", added: 10, removed: 2 }, { path: "docs/x.md", added: 1, removed: 0 }];
+    },
+    card: (ref) => (ref.storyId === "S2" && ref.initiative === "alpha" ? CARD : null),
+    activity: () => [entry("2026-12-10T07:00:00.000Z", "Loop opened PR #7 for V1")],
+  }));
+
+  // Assert
+  assert.ok(!("notFound" in view));
+  if ("notFound" in view) return;
+  assert.equal(view.header.id, "S2");
+  assert.equal(view.header.title, "Title of S2");
+  assert.equal(view.header.pr, 7);
+  assert.deepEqual(calls, [`${join(dir, "wt")}|origin/main`]);
+  assert.deepEqual(view.lineage.dependsOn, [{ id: "S1", title: "Title of S1" }]);
+  assert.deepEqual(view.lineage.discoveredFrom, { id: "S0", title: "Title of S0" });
+  assert.deepEqual(view.lineage.discovered, [{ id: "S3", title: "Title of S3" }]);
+  assert.match(view.outcome.entries[0].title, /Review round 1/);
+  assert.deepEqual(view.files, [
+    { path: "src/a.ts", added: 10, removed: 2, untested: 3 },
+    { path: "docs/x.md", added: 1, removed: 0, untested: null },
+  ]);
+  assert.equal(view.card, CARD);
+  assert.equal(view.trail.length, 7);
+  assert.match(view.trace, /S2/);
+  assert.match(view.trace, /Title of S2/);
+  assert.match(view.trace, /PR #7/);
+  const all = JSON.stringify(view);
+  for (const banned of ["9.99", "cost", "SECRET-MARKER", "deploy_key"]) assert.equal(all.toLowerCase().includes(banned.toLowerCase()), false, banned);
+});
+
+test("a merged story's files come from its merge commit numstat, and a missing snapshot leaves untested null", async () => {
+  // Arrange
+  fixtures();
+  const calls: string[] = [];
+
+  // Act
+  const view = await buildStoryView(deps({
+    id: "S1",
+    numstat: async (repo, commit) => {
+      calls.push(`${repo}|${commit}`);
+      return [{ path: "src/b.ts", added: 4, removed: null }];
+    },
+    worktreeNumstat: async () => assert.fail("a merged story must not read a worktree"),
+  }));
+
+  // Assert
+  assert.ok(!("notFound" in view));
+  if ("notFound" in view) return;
+  assert.deepEqual(calls, [`${join(dir, "repo")}|cafe1234`]);
+  assert.deepEqual(view.files, [{ path: "src/b.ts", added: 4, removed: null, untested: 0 }]);
+  assert.equal(view.card, null);
+  assert.deepEqual(view.lineage.dependsOn, []);
+  assert.equal(view.lineage.discoveredFrom, null);
+});
+
+test("an unknown story id answers notFound in plain words", async () => {
+  // Arrange
+  fixtures();
+
+  // Act
+  const view = await buildStoryView(deps({ id: "V99" }));
+
+  // Assert
+  assert.deepEqual(view, { notFound: "V99 isn't in this initiative" });
+});
+
+// Cycle 14: the agent log.
+const message = (type: string, text: string, timestamp: string) => ({ item: { type, text }, timestamp });
+
+test("agentLogText turns timeline entries into one text line each and skips entries it cannot read", () => {
+  // Arrange: an agent message, a finished shell call, a running edit, and junk
+  const entries = [
+    message("assistant_message", "Planning the change", "2026-12-09T10:00:00.000Z"),
+    { item: { type: "tool_call", status: "completed", detail: { type: "shell", command: "npm test" } }, timestamp: "2026-12-09T10:01:00.000Z" },
+    { item: { type: "tool_call", status: "running", detail: { type: "edit", filePath: "src/a.ts" } }, timestamp: "2026-12-09T10:02:00.000Z" },
+    "junk",
+    { item: null },
+  ];
+
+  // Act
+  const text = agentLogText(entries);
+
+  // Assert
+  assert.equal(
+    text,
+    ["10:00:00 Planning the change", "10:01:00 Ran npm test (completed)", "10:02:00 Edited src/a.ts (running)"].join("\n"),
+  );
+});
+
+test("resolveAgentLog reads the last 50 entries of the story's own agent, falls back to the conflict fixer, and says why when not connected", async () => {
+  // Arrange: S1 has an agent, S2 only a conflict fixer; the fake tail records the agent it was asked for
+  const repo = dir;
+  const stories = join(repo, ".harness", "initiatives", "alpha", "phases", "1-first", "stories");
+  mkdirSync(stories, { recursive: true });
+  writeFileSync(join(stories, "S1.md"), "---\nid: S1\ntitle: One\nstatus: implementing\nagent: agent-own\n---\n");
+  writeFileSync(join(stories, "S2.md"), "---\nid: S2\ntitle: Two\nstatus: blocked\nconflict_fixer: agent-fixer\n---\n");
+  const asked: Array<[string, number]> = [];
+  const tail = async (agent: string, options: { limit: number }) => {
+    asked.push([agent, options.limit]);
+    return { entries: [message("assistant_message", `from ${agent}`, "2026-12-09T10:00:00.000Z")], error: null };
+  };
+  const base = { repos: [repo], repo, initiative: "alpha" };
+
+  // Act
+  const own = await resolveAgentLog({ ...base, story: "S1", tail });
+  const fixer = await resolveAgentLog({ ...base, story: "S2", tail });
+  const offline = await resolveAgentLog({ ...base, story: "S1", tail: null });
+  const stranger = await resolveAgentLog({ ...base, repo: "/elsewhere", story: "S1", tail });
+  const dotted = await resolveAgentLog({ ...base, story: "../S1", tail });
+
+  // Assert
+  assert.deepEqual(own, { text: "10:00:00 from agent-own", disabled: null });
+  assert.deepEqual(fixer, { text: "10:00:00 from agent-fixer", disabled: null });
+  assert.deepEqual(asked, [["agent-own", 50], ["agent-fixer", 50]]);
+  assert.deepEqual(offline, { text: null, disabled: "Not connected — open the Control Room from Paseo" });
+  assert.equal(stranger, null);
+  assert.equal(dotted, null);
+});

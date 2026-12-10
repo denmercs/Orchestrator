@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { activityFile, appendActivity, readActivity } from "./activity-log";
+
+let dir: string;
+beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "activity-log-"))));
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+// Arrange: one initiative file with three entries (written out of order) and a global file
+// holding an H1-era line (no text) plus a corrupt line.
+function fixture() {
+  const initiative = join(dir, "init");
+  appendActivity(initiative, { at: "2026-01-02T10:00:00.000Z", who: "loop", text: "Loop started V1", story: "V1" });
+  appendActivity(initiative, { at: "2026-01-04T10:00:00.000Z", who: "you", text: "You retried V1", story: "V1" });
+  appendActivity(initiative, { at: "2026-01-03T10:00:00.000Z", who: "loop", text: "Loop opened PR #7 for V1", story: "V1" });
+  const global = join(dir, "global.jsonl");
+  const old = { at: "2026-01-01T10:00:00.000Z", who: "you", action: "retry", story: "V0", ok: true, error: null };
+  writeFileSync(global, `${JSON.stringify(old)}\nnot json at all\n`);
+  return { initiative, global };
+}
+
+test("entries from the initiative file and the global file come back newest first with the corrupt line skipped", () => {
+  const { initiative, global } = fixture();
+
+  const entries = readActivity([activityFile(initiative), global]);
+
+  assert.deepEqual(entries.map((e) => e.text), [
+    "You retried V1",
+    "Loop opened PR #7 for V1",
+    "Loop started V1",
+    "You retried V0", // old H1 line: text built from its action and story
+  ]);
+  assert.equal(readFileSync(activityFile(initiative), "utf8").trim().split("\n").length, 3);
+});
+
+test("who filters to one side and limit keeps only the newest entries", () => {
+  const { initiative, global } = fixture();
+  const files = [activityFile(initiative), global];
+
+  assert.deepEqual(readActivity(files, { who: "loop" }).map((e) => e.text), ["Loop opened PR #7 for V1", "Loop started V1"]);
+  assert.deepEqual(readActivity(files, { who: "you" }).map((e) => e.text), ["You retried V1", "You retried V0"]);
+  assert.deepEqual(readActivity(files, { limit: 2 }).map((e) => e.text), ["You retried V1", "Loop opened PR #7 for V1"]);
+});
+
+test("a missing file reads as no entries", () => {
+  assert.deepEqual(readActivity([join(dir, "nope.jsonl")]), []);
+});

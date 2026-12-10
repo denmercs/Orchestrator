@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { startConsoleServer } from "./console-server";
+import { activityFile, readActivity } from "./activity-log";
+import { resolveLanded } from "./landed";
+import { resolveAgentLog, resolveStory } from "./story-view";
 import { buildBoard } from "./control-room-board";
 import { loadControlRoomState } from "./control-room-state";
 
@@ -37,8 +40,11 @@ beforeEach(() => {
       `---\n${Object.entries({ id, title: `Title of ${id}`, ...fields }).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n\nBody ${FIELD_MARKER}\n`,
     );
   story("S1", { status: "blocked", block_kind: "stuck", blocked_at: "2026-12-01T09:00:00.000Z", blocked_reason: REASON_MARKER, api_token: FIELD_MARKER });
-  story("S2", { status: "implementing", step: "implement", round: "1", secret_note: FIELD_MARKER, blocked_reason: REASON_MARKER });
+  story("S2", { status: "implementing", step: "implement", round: "1", agent: "agent-s2", secret_note: FIELD_MARKER, blocked_reason: REASON_MARKER });
   story("S3", { status: "awaiting-approval", webhook_url: FIELD_MARKER });
+  story("S4", { status: "merged", pr: "9", merged_at: "2026-12-02T00:00:00.000Z", merge_commit: "abcd1234", deploy_key: FIELD_MARKER, blocked_reason: REASON_MARKER });
+  // An activity line carrying an extra field the reader does not allow-list.
+  writeFileSync(activityFile(join(repo, ".harness", "initiatives", "init")), JSON.stringify({ at: "2026-12-03T00:00:00.000Z", who: "loop", text: "Loop started S4", story: "S4", api_key: FIELD_MARKER }) + "\n");
 });
 
 afterEach(async () => {
@@ -82,6 +88,11 @@ test("no marker from a non-allow-listed story field or a free-text reason reache
     webDir,
     board: async () =>
       buildBoard({ repos: [repo], connected: true, rows: [], baseCap: 10, adopted: () => false }),
+    landed: (params) => resolveLanded({ repos: [repo], numstat: async () => [{ path: "src/a.ts", added: 1, removed: 0 }], liveOf: async () => "unknown", ...params }),
+    story: (params) =>
+      resolveStory({ repos: [repo], repo: params.repo, initiative: params.initiative, id: params.id, numstat: async () => [{ path: "src/a.ts", added: 1, removed: 0 }], worktreeNumstat: async () => null, live: async () => "unknown", activity: () => [], card: () => null }),
+    activity: ({ who, limit }) => readActivity([activityFile(join(repo, ".harness", "initiatives", "init"))], { who, limit }),
+    agentLog: (params) => resolveAgentLog({ repos: [repo], repo: params.repo, initiative: params.initiative, story: params.story, tail: async () => ({ entries: [{ item: { type: "assistant_message", text: "Agent log line S2", api_key: FIELD_MARKER }, timestamp: "2026-12-03T00:00:00.000Z" }], error: null }) }),
     act: async () => ({ ok: true, error: null, state: null, agentId: null, undo: null, confirm: null }),
   });
   stoppers.push(() => server.stop());
@@ -93,13 +104,23 @@ test("no marker from a non-allow-listed story field or a free-text reason reache
     root: await get(server.port, base),
     board: await get(server.port, `${base}api/board`),
     events: await get(server.port, `${base}api/events`, true),
+    landed: await get(server.port, `${base}api/landed`),
+    activity: await get(server.port, `${base}api/activity`),
+    story: await get(server.port, `${base}api/story/S4?repo=${encodeURIComponent(repo)}&initiative=init`),
+    openStory: await get(server.port, `${base}api/story/S2?repo=${encodeURIComponent(repo)}&initiative=init`),
+    agentLog: await get(server.port, `${base}api/agent-log?repo=${encodeURIComponent(repo)}&initiative=init&story=S2`),
   };
   for (const file of filesUnder(webDir)) responses[`web/${file}`] = await get(server.port, `${base}web/${file}`);
 
   // Assert: the board really carries the stories (so the check is not vacuous), and no marker appears anywhere.
   assert.match(responses.board, /Title of S1/);
   assert.match(responses.events, /Title of S1/);
-  assert.ok(Object.keys(responses).length >= 8, "root, board, events and every web file were fetched");
+  assert.match(responses.landed, /Title of S4/);
+  assert.match(responses.activity, /Loop started S4/);
+  assert.match(responses.story, /Title of S4/);
+  assert.match(responses.openStory, /Title of S2/);
+  assert.match(responses.agentLog, /Agent log line S2/);
+  assert.ok(Object.keys(responses).length >= 10, "root, board, events, landed, activity and every web file were fetched");
   for (const [name, body] of Object.entries(responses)) {
     for (const marker of [FIELD_MARKER, REASON_MARKER]) {
       assert.ok(!body.includes(marker), `${name} leaked ${marker}`);

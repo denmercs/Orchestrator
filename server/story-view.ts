@@ -1,0 +1,172 @@
+// The Story page's view builders (H7), pure over a story file and injected readers.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { readSection } from "../shared/story-method";
+import { readOutcome } from "../shared/story-outcome";
+import type { ActivityEntry, AgentLogView, CardView, CoverageSnapshot, StoryLink, StoryRef, StoryView, TrailNode } from "../shared/control-room";
+import { plainName, readCoverageSnapshot } from "./coverage-snapshot";
+import { PHASES_DIR, dirsIn, initiativesDir, readStoryFiles } from "./harness-layout";
+import type { NumstatFile } from "./landed";
+const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+
+type TrailStory = { id: string; meta: Record<string, string>; body: string };
+type TrailInput = { activity: ActivityEntry[]; live: "live" | "not-live" | "unknown" };
+
+// How far a story status has got: the index of its current trail node (7 = past the end).
+const AT: Record<string, number> = { todo: 0, planning: 0, "awaiting-approval": 0, implementing: 1, reviewing: 2, "pr-open": 4, merged: 6 };
+
+export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
+  const { meta } = story;
+  const blocked = meta.status === "blocked";
+  const status = blocked ? meta.blocked_from || "todo" : meta.status || "todo";
+  const at = AT[status] ?? 0;
+  const merged = status === "merged";
+  const round = Number(meta.round) || 1;
+  const outcome = readOutcome(story.body);
+  const plan = meta.worktree ? readSection(readText(join(meta.worktree, ".harness", "state.md")), "Plan").trim() : "";
+  const findings = outcome.entries.filter((entry) => /^Review round/.test(entry.title)).flatMap((entry) => [entry.title, ...entry.lines]);
+  const firstAt = (pattern: RegExp) =>
+    input.activity.filter((e) => e.story === story.id && pattern.test(e.text)).map((e) => e.at).sort()[0] ?? null;
+  const ciFailed = blocked && meta.block_kind === "ci";
+
+  const node = (index: number, key: TrailNode["key"], label: string, time: string | null, detail: string | null, withRound = false): TrailNode => ({
+    key,
+    label: withRound ? `${label} (round ${round})` : label,
+    state: index === 4 && ciFailed ? "failed" : merged || index < at ? "done" : index === at ? "current" : "todo",
+    round: withRound ? round : null,
+    at: index <= at || merged || (index === 4 && ciFailed) ? time : null,
+    detail,
+  });
+
+  const mergedAt = meta.merged_at || null;
+  const live = input.live === "live";
+  return [
+    node(0, "planned", "Planned", firstAt(/approved/), plan || null),
+    node(1, "implemented", "Implemented", meta.step === "implement" ? meta.step_started_at || null : null, null, true),
+    node(2, "reviewed", "Reviewed", meta.step === "review" ? meta.step_started_at || null : null, findings.join("\n") || null, true),
+    node(3, "pr", "PR", firstAt(/opened PR/), meta.pr ? `PR #${meta.pr}` : null),
+    node(4, "ci", "CI", ciFailed ? meta.blocked_at || null : null, meta.ci ? `CI ${meta.ci}` : null),
+    node(5, "merged", "Merged", mergedAt, null),
+    { key: "live", label: "Live", state: merged && live ? "done" : "todo", round: null, at: null, detail: merged ? (input.live === "unknown" ? "Unknown" : live ? null : "Not live yet") : null },
+  ];
+}
+
+export type StoryViewDeps = {
+  repo: string;
+  initiative: string;
+  id: string;
+  numstat: (repo: string, commit: string) => Promise<NumstatFile[] | null>;
+  worktreeNumstat: (worktree: string, base: string) => Promise<NumstatFile[] | null>;
+  live: (repo: string, commit: string | null) => Promise<"live" | "not-live" | "unknown">;
+  activity: () => ActivityEntry[];
+  card: (ref: StoryRef) => CardView | null;
+  snapshot?: (initiativeDir: string, id: string) => CoverageSnapshot | null;
+};
+
+const listOf = (value: string | undefined) => (value ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+
+export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
+  const initiativeDir = join(initiativesDir(deps.repo), deps.initiative);
+  const all: { phase: string; id: string; meta: Record<string, string>; body: string }[] = [];
+  for (const phase of dirsIn(join(initiativeDir, PHASES_DIR))) {
+    for (const s of readStoryFiles(join(initiativeDir, PHASES_DIR, phase))) all.push({ phase, id: s.id, meta: s.meta, body: s.body });
+  }
+  const found = all.find((s) => s.id === deps.id);
+  if (!found) return { notFound: `${deps.id} isn't in this initiative` };
+  const { meta } = found;
+  const link = (id: string): StoryLink => ({ id, title: all.find((s) => s.id === id)?.meta.title || id });
+  const commit = meta.merge_commit || null;
+  const changed =
+    meta.status === "merged"
+      ? commit ? await deps.numstat(deps.repo, commit) : null
+      : meta.worktree ? await deps.worktreeNumstat(meta.worktree, meta.base || "origin/main") : null;
+  const snapshot = (deps.snapshot ?? readCoverageSnapshot)(initiativeDir, deps.id);
+  const untested = new Map((snapshot?.files ?? []).map((f) => [f.path, f.untestedChanged]));
+  const files = (changed ?? []).map((f) => ({ path: f.path, added: f.added, removed: f.removed, untested: untested.get(f.path) ?? null }));
+  const pr = Number.parseInt(meta.pr ?? "", 10);
+  const header = {
+    id: found.id,
+    title: meta.title || found.id,
+    status: meta.status || "todo",
+    phase: found.phase,
+    pr: Number.isFinite(pr) ? pr : null,
+    step: meta.step || null,
+    round: Number(meta.round) || null,
+  };
+  const trail = storyTrail(found, { activity: deps.activity(), live: await deps.live(deps.repo, commit) });
+  const outcome = readOutcome(found.body);
+  const trace = [
+    `${header.id}: ${header.title}`,
+    `Status: ${header.status}${header.pr ? ` (PR #${header.pr})` : ""}`,
+    ...trail.map((n) => `${n.label}: ${n.state}${n.at ? ` at ${n.at}` : ""}`),
+    ...outcome.entries.flatMap((e) => [e.title, ...e.lines.map((l) => `  ${l}`)]),
+  ].join("\n");
+  return {
+    header,
+    trail,
+    files,
+    lineage: {
+      dependsOn: listOf(meta.depends_on).map(link),
+      discoveredFrom: meta.discovered_from ? link(meta.discovered_from) : null,
+      discovered: all.filter((s) => s.meta.discovered_from === deps.id).map((s) => link(s.id)),
+    },
+    outcome: { reviewRounds: outcome.reviewRounds, fixAttempts: outcome.fixAttempts, failedChecks: outcome.failedChecks, entries: outcome.entries.map((e) => ({ title: e.title, lines: [...e.lines] })) },
+    card: deps.card({ repo: deps.repo, initiative: deps.initiative, storyId: deps.id }),
+    trace,
+  };
+}
+
+/** The api/story answer: `repo` only if listed, `initiative` and `id` only as plain names. Null means the request is refused. */
+export async function resolveStory(deps: Omit<StoryViewDeps, "repo" | "initiative" | "id"> & { repos: string[]; repo?: string; initiative?: string; id?: string }): Promise<StoryView | null> {
+  const { repos, repo, initiative, id, ...rest } = deps;
+  if (!repo || !repos.includes(repo) || !plainName(initiative) || !plainName(id)) return null;
+  return buildStoryView({ ...rest, repo, initiative, id });
+}
+
+const NOT_CONNECTED_LOG = "Not connected — open the Control Room from Paseo";
+const clock = (timestamp: unknown) => (typeof timestamp === "string" && /T(\d\d:\d\d:\d\d)/.exec(timestamp)?.[1]) || "";
+
+/** One text line per readable timeline entry (time, then what the agent said or did); unreadable entries are skipped. */
+export function agentLogText(entries: readonly unknown[]): string {
+  const lines: string[] = [];
+  for (const raw of entries) {
+    const entry = raw as { item?: { type?: string; text?: string; status?: string; detail?: { type?: string; command?: string; filePath?: string } | null } | null; timestamp?: unknown } | null;
+    const item = entry?.item;
+    if (!item || typeof item !== "object") continue;
+    let what: string | null = null;
+    if (typeof item.text === "string" && item.text) what = item.text;
+    else if (item.type === "tool_call" && item.detail) {
+      const { detail } = item;
+      const verb = detail.type === "shell" ? `Ran ${detail.command ?? ""}` : detail.type === "edit" ? `Edited ${detail.filePath ?? ""}` : detail.type === "read" ? `Read ${detail.filePath ?? ""}` : `Used ${detail.type ?? "a tool"}`;
+      what = item.status ? `${verb.trim()} (${item.status})` : verb.trim();
+    }
+    if (what) lines.push(`${clock(entry?.timestamp)} ${what}`.trim());
+  }
+  return lines.join("\n");
+}
+
+export type AgentLogDeps = {
+  repos: string[];
+  repo?: string;
+  initiative?: string;
+  story?: string;
+  /** The Paseo timeline reader; null when not connected. */
+  tail: ((agent: string, options: { limit: number }) => Promise<{ entries: unknown[]; error: string | null } | null>) | null;
+};
+
+/** The api/agent-log answer for a story's own agent (its `agent`, else `conflict_fixer`), never an id from the request. Null means refused. */
+export async function resolveAgentLog(deps: AgentLogDeps): Promise<AgentLogView | null> {
+  const { repos, repo, initiative, story, tail } = deps;
+  if (!repo || !repos.includes(repo) || !plainName(initiative) || !plainName(story)) return null;
+  if (!tail) return { text: null, disabled: NOT_CONNECTED_LOG };
+  const dir = join(initiativesDir(repo), initiative);
+  for (const phase of dirsIn(join(dir, PHASES_DIR))) {
+    const found = readStoryFiles(join(dir, PHASES_DIR, phase)).find((s) => s.id === story);
+    if (!found) continue;
+    const agent = found.meta.agent || found.meta.conflict_fixer;
+    if (!agent) return { text: null, disabled: "This story has no agent yet" };
+    const page = await tail(agent, { limit: 50 }).catch(() => null);
+    return page ? { text: agentLogText(page.entries), disabled: null } : { text: null, disabled: "The agent's log could not be read" };
+  }
+  return { text: null, disabled: `${story} isn't in this initiative` };
+}

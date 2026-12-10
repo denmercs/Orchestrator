@@ -6,11 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import type { BoardView, LiveStatus } from "../shared/control-room";
+import { appendActivity, readActivity } from "./activity-log";
 import { startConsoleServer, type ConsoleServerOptions } from "./console-server";
 import { safeRead } from "./coverage-reader";
 import { MAX_BODY_BYTES } from "./console-security";
 import { loadControlRoomState } from "./control-room-state";
 import { dispatch } from "./control-actions";
+import { resolveLanded } from "./landed";
+import { resolveStory } from "./story-view";
 import { withBoardSettings, withControlRoomSettings } from "./control-room-wiring";
 import { writeFrontmatter } from "./harness-layout";
 import type { GatePort } from "./gate-actions";
@@ -51,12 +54,16 @@ after(() => {
 
 async function start(
   port = 0,
-  wired: { live?: () => LiveStatus | Promise<LiveStatus>; coverage?: ConsoleServerOptions["coverage"] } = {},
+  wired: { live?: () => LiveStatus | Promise<LiveStatus>; coverage?: ConsoleServerOptions["coverage"]; activity?: ConsoleServerOptions["activity"]; landed?: ConsoleServerOptions["landed"]; story?: ConsoleServerOptions["story"]; agentLog?: ConsoleServerOptions["agentLog"] } = {},
 ) {
-  const { live, coverage } = wired;
+  const { live, coverage, activity, landed, story, agentLog } = wired;
   const server = await startConsoleServer({
     port,
     coverage,
+    activity,
+    landed,
+    story,
+    agentLog,
     stateFile,
     webDir,
     board: async () => board,
@@ -196,6 +203,34 @@ test("api/coverage and api/coverage/file answer the injected read's JSON, and a 
   assert.deepEqual(JSON.parse(escape.body), { reason: "path is outside the checkout" });
   assert.deepEqual(calls.map((c) => c.route), ["summary", "file", "file"]);
   assert.equal(calls[2].params.path, "../..");
+});
+
+test("api/activity?who=loop answers only loop entries, newest first, at most 500, and is a 404 without the option", async () => {
+  // Arrange: real activity files, so the filter and the cap are the reader's own. 600 loop lines plus one "you" line.
+  const file = join(dir, "activity.jsonl");
+  for (let i = 0; i < 600; i++) {
+    appendActivity(dir, { at: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), who: "loop", text: `Loop step ${i}`, story: "V1" });
+  }
+  appendActivity(dir, { at: new Date(Date.UTC(2026, 0, 2)).toISOString(), who: "you", text: "You retried V1", story: "V1" });
+  const server = await start(0, { activity: ({ who, limit }) => readActivity([file], { who, limit }) });
+  const bare = await start();
+  const token = tokenOf();
+  // Act
+  const loop = await send(server, `/${token}/api/activity?who=loop`);
+  const everyone = await send(server, `/${token}/api/activity`);
+  const unwired = await send(bare, `/${tokenOf()}/api/activity?who=loop`);
+  // Assert
+  assert.equal(loop.status, 200);
+  assert.match(String(loop.headers["content-type"]), /application\/json/);
+  assert.equal(loop.headers["cache-control"], "no-store");
+  const entries = JSON.parse(loop.body) as Array<{ who: string; text: string }>;
+  assert.equal(entries.length, 500);
+  assert.ok(entries.every((entry) => entry.who === "loop"));
+  assert.equal(entries[0].text, "Loop step 599");
+  assert.equal(entries[499].text, "Loop step 100");
+  assert.equal((JSON.parse(everyone.body) as Array<{ text: string }>)[0].text, "You retried V1");
+  assert.equal(unwired.status, 404);
+  assert.equal(unwired.body, "");
 });
 
 test("api/coverage is a 404 when no coverage read is wired", async () => {
@@ -483,4 +518,102 @@ test("merge through POST api/act answers the PR confirm, then the confirmed post
   assert.deepEqual(callsAfterAsk, []);
   assert.equal(confirmed.ok, true);
   assert.deepEqual(calls, ["merge:abc123"]);
+});
+
+test("api/landed answers the filtered rows, ignores a repo that is not listed, and is a 404 without the option", async () => {
+  // Arrange: one listed repo with two merged stories in two phases, and a second repo that is not listed
+  const repo = join(dir, "listed");
+  const other = join(dir, "unlisted");
+  const addStory = (root: string, phase: string, id: string) => {
+    const stories = join(root, ".harness", "initiatives", "alpha", "phases", phase, "stories");
+    mkdirSync(stories, { recursive: true });
+    writeFileSync(join(stories, `${id}.md`), `---\nid: ${id}\ntitle: Title of ${id}\nstatus: merged\nmerged_at: 2026-01-01T00:00:00.000Z\n---\n`);
+  };
+  addStory(repo, "4-control-room", "H6");
+  addStory(repo, "3-other", "H5");
+  addStory(other, "4-control-room", "Z9");
+  const landedOf = (params: Record<string, string>) =>
+    resolveLanded({ repos: [repo], numstat: async () => null, liveOf: async () => "unknown", ...params });
+  const server = await start(0, { landed: landedOf });
+  const bare = await start();
+  const token = tokenOf();
+  // Act
+  const filtered = await send(server, `/${token}/api/landed?q=H6&phase=4-control-room`);
+  const stranger = await send(server, `/${token}/api/landed?repo=${encodeURIComponent(other)}&phase=4-control-room`);
+  const unwired = await send(bare, `/${tokenOf()}/api/landed?q=H6`);
+  // Assert
+  assert.equal(filtered.status, 200);
+  assert.match(String(filtered.headers["content-type"]), /application\/json/);
+  assert.equal(filtered.headers["cache-control"], "no-store");
+  assert.deepEqual((JSON.parse(filtered.body) as Array<{ id: string }>).map((r) => r.id), ["H6"]);
+  // The unlisted repo is ignored, so the listed repo's rows for the phase come back and Z9 never does
+  assert.deepEqual((JSON.parse(stranger.body) as Array<{ id: string }>).map((r) => r.id), ["H6"]);
+  assert.equal(unwired.status, 404);
+  assert.equal(unwired.body, "");
+});
+
+test("api/story/<id> answers the StoryView, says notFound for an unknown id, refuses non-plain names, and is a 404 without the option", async () => {
+  // Arrange: one listed repo with a merged story
+  const repo = join(dir, "listed-story");
+  const stories = join(repo, ".harness", "initiatives", "alpha", "phases", "1-first", "stories");
+  mkdirSync(stories, { recursive: true });
+  writeFileSync(join(stories, "V1.md"), "---\nid: V1\ntitle: Title of V1\nstatus: merged\npr: 12\nmerge_commit: abcd1234\nmerged_at: 2026-01-01T00:00:00.000Z\n---\n");
+  const storyOf = (params: Record<string, string>) =>
+    resolveStory({
+      repos: [repo],
+      repo: params.repo,
+      initiative: params.initiative,
+      id: params.id,
+      numstat: async () => [{ path: "src/a.ts", added: 3, removed: 1 }],
+      worktreeNumstat: async () => null,
+      live: async () => "live",
+      activity: () => [],
+      card: () => null,
+    });
+  const server = await start(0, { story: storyOf });
+  const bare = await start();
+  const token = tokenOf();
+  const q = `repo=${encodeURIComponent(repo)}&initiative=alpha`;
+  // Act
+  const found = await send(server, `/${token}/api/story/V1?${q}`);
+  const unknown = await send(server, `/${token}/api/story/V99?${q}`);
+  const badId = await send(server, `/${token}/api/story/${encodeURIComponent("../x")}?${q}`);
+  const badInitiative = await send(server, `/${token}/api/story/V1?repo=${encodeURIComponent(repo)}&initiative=${encodeURIComponent("../alpha")}`);
+  const unlisted = await send(server, `/${token}/api/story/V1?repo=${encodeURIComponent(dir)}&initiative=alpha`);
+  const unwired = await send(bare, `/${tokenOf()}/api/story/V1?${q}`);
+  // Assert
+  assert.equal(found.status, 200);
+  assert.match(String(found.headers["content-type"]), /application\/json/);
+  assert.equal(found.headers["cache-control"], "no-store");
+  const view = JSON.parse(found.body);
+  assert.equal(view.header.title, "Title of V1");
+  assert.deepEqual(view.files, [{ path: "src/a.ts", added: 3, removed: 1, untested: null }]);
+  assert.deepEqual(JSON.parse(unknown.body), { notFound: "V99 isn't in this initiative" });
+  for (const refused of [badId, badInitiative, unlisted]) assert.ok(refused.status >= 400 && refused.status < 500, `refused with ${refused.status}`);
+  assert.equal(unwired.status, 404);
+});
+
+test("api/agent-log answers the story's log from the injected reader, refuses a request with no story, and is a 404 without the option", async () => {
+  // Arrange
+  const asked: Array<Record<string, string>> = [];
+  const server = await start(0, {
+    agentLog: async (params) => {
+      asked.push(params);
+      return params.story ? { text: "10:00:00 hello", disabled: null } : null;
+    },
+  });
+  const bare = await start();
+  const token = tokenOf();
+  // Act
+  const found = await send(server, `/${token}/api/agent-log?repo=r&initiative=alpha&story=V1&agentId=evil`);
+  const refused = await send(server, `/${token}/api/agent-log?repo=r&initiative=alpha`);
+  const unwired = await send(bare, `/${tokenOf()}/api/agent-log?story=V1`);
+  // Assert
+  assert.equal(found.status, 200);
+  assert.match(String(found.headers["content-type"]), /application\/json/);
+  assert.equal(found.headers["cache-control"], "no-store");
+  assert.deepEqual(JSON.parse(found.body), { text: "10:00:00 hello", disabled: null });
+  assert.equal(asked[0].story, "V1");
+  assert.equal(refused.status, 400);
+  assert.equal(unwired.status, 404);
 });

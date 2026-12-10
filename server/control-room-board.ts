@@ -195,8 +195,8 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             const open = button(ref, "open-pr", "Open PR", false, { pr, url: prUrl });
             if (meta.conflict_fixer) {
               sentence = "Fixing conflicts";
-              // Nothing in the repo builds a Paseo agent URL yet, so View log is disabled with the agent id as its tooltip.
-              buttons = [{ ...button(ref, "view-log", "View log", true, { agentId: meta.conflict_fixer }), disabled: meta.conflict_fixer }, open, button(ref, "pause-story", "Pause story", false)];
+              // View log reads the story's agent through api/agent-log, so it needs Paseo like the other buttons.
+              buttons = [button(ref, "view-log", "View log", true, { agentId: meta.conflict_fixer }), open, button(ref, "pause-story", "Pause story", false)];
             } else {
               sentence = pr === null ? `The PR conflicts with ${base}.` : `PR #${pr} conflicts with ${base}.`;
               buttons = [{ ...button(ref, "fix-conflicts", "Fix conflicts (agent)…", true), confirm: "conflict" }, open, button(ref, "pause-story", "Pause story", false)];
@@ -230,9 +230,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             ...b,
             disabled: owned
               ? OWNED_BY_FACTORY
-              : b.action === "view-log"
-                ? b.disabled
-                : !inputs.connected && NEEDS_PASEO.has(b.action) && !(b.action === "resume-paused" && meta.status === "todo")
+              : !inputs.connected && (b.action === "view-log" || NEEDS_PASEO.has(b.action)) && !(b.action === "resume-paused" && meta.status === "todo")
                   ? NOT_CONNECTED_REASON
                   : b.action === "open-pr" && !b.input.url
                     ? NO_PR_LINK

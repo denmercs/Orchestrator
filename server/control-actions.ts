@@ -1,10 +1,11 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { controlActInput, type ActResult, type ActionName, type StoryState, type UpdateInfo } from "../shared/control-room";
+import { basename, dirname, join } from "node:path";
+import { controlActInput, type ActResult, type ActionName, type ActivityEntry, type StoryState, type UpdateInfo } from "../shared/control-room";
 import { boardKey } from "../shared/gates";
 import type { LoopHost } from "../shared/loop-host";
 import { baseBranch, conflictBlock, roundLimitBlock } from "../shared/story-method";
+import { appendActivity } from "./activity-log";
 import { createGateActions, type GatePort } from "./gate-actions";
 import { createLoopControlHandlers, type LoopControlPort, type LoopStoryInput } from "./loop-control-actions";
 import { createResumeActions } from "./resume-actions";
@@ -31,6 +32,8 @@ export type ControlContext = {
   connected: () => Promise<boolean>;
   // Where the activity line goes; tests point it at a temp folder.
   activityFile?: string;
+  // The repos the Control Room lists; a story action on one of them is logged in its initiative's activity file.
+  listedRepos?: () => Promise<string[]>;
   now?: () => Date;
   // Whether the loop's hold window is on right now; Resume now confirms before overriding it.
   holdWindow?: boolean;
@@ -215,19 +218,63 @@ export const HANDLERS: Record<ActionName, Handler> = {
   ...loopControl,
 };
 
-function logActivity(ctx: ControlContext, action: unknown, story: unknown, result: ActResult) {
+const PAST: Record<string, string> = {
+  approve: "approved",
+  nudge: "nudged",
+  restart: "restarted",
+  retry: "retried",
+  leave: "left",
+  merge: "merged",
+  "raise-cap": "raised the cap on",
+  "grant-round": "granted another round to",
+  "resume-stuck": "resumed",
+  "resume-paused": "resumed",
+  "fix-conflicts": "fixed conflicts on",
+};
+
+const plainName = (name: unknown): name is string => typeof name === "string" && name !== "" && name === basename(name) && !name.startsWith(".");
+
+// The line in plain words: "You retried V1". A refused action says so; a skipped cap confirm says "(auto-confirmed)".
+function activityText(ctx: ControlContext, raw: Record<string, unknown>, result: ActResult) {
+  const action = typeof raw.action === "string" ? raw.action : "acted";
+  const story = typeof raw.storyId === "string" ? raw.storyId : null;
+  const verb = PAST[action] ?? action.replace(/-/g, " ");
+  const text = story ? `You ${verb} ${story}` : `You ${verb}`;
+  if (!result.ok) return `${text} (refused)`;
+  return action === "raise-cap" && ctx.autoConfirm?.cap && raw.confirmed !== true ? `${text} (auto-confirmed)` : text;
+}
+
+// A story action goes to its initiative's file when the repo is listed and the initiative is a plain folder name;
+// everything else goes to the global file.
+async function logActivity(ctx: ControlContext, raw: Record<string, unknown>, result: ActResult) {
+  const at = (ctx.now?.() ?? new Date()).toISOString();
+  const story = typeof raw.storyId === "string" ? raw.storyId : null;
+  const repo = raw.repo;
+  const initiative = raw.initiative;
+  let listed = false;
+  try {
+    listed = typeof repo === "string" && plainName(initiative) && ((await ctx.listedRepos?.()) ?? []).includes(repo);
+  } catch {
+    listed = false;
+  }
+  if (listed) {
+    const entry: ActivityEntry = { at, who: "you", text: activityText(ctx, raw, result), story, initiative: initiative as string };
+    appendActivity(join(repo as string, ".harness", "initiatives", initiative as string), entry);
+    return;
+  }
   const file = ctx.activityFile ?? ACTIVITY_FILE;
   const line = {
-    at: (ctx.now?.() ?? new Date()).toISOString(),
+    at,
     who: "you",
-    action: typeof action === "string" ? action : null,
-    story: typeof story === "string" ? story : null,
+    action: typeof raw.action === "string" ? raw.action : null,
+    story,
     ok: result.ok,
     error: result.error,
   };
   try {
     mkdirSync(dirname(file), { recursive: true });
-    appendFileSync(file, `${JSON.stringify(line)}\n`);
+    appendFileSync(file, `${JSON.stringify(line)}
+`);
   } catch {
     // The log is a record, not a gate: a full disk must not undo an action.
   }
@@ -255,6 +302,6 @@ export async function dispatch(input: unknown, ctx: ControlContext): Promise<Act
     }
   }
   const raw = (input ?? {}) as Record<string, unknown>;
-  logActivity(ctx, raw.action, raw.storyId, result);
+  await logActivity(ctx, raw, result);
   return result;
 }

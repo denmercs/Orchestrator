@@ -1,8 +1,20 @@
 // The Control Room page: render only. Every sentence, label and ordering comes from the server's board.
 import { html, render, useEffect, useRef, useState } from "./vendor/htm-preact-standalone.module.js";
+import { Landed } from "./sections/landed.js";
+import { Activity, SEEN_KEY, unseenCount } from "./sections/activity.js";
+import { Story, storyHref } from "./sections/story.js";
 
 // Every request goes under the page's own token: the first path segment, whatever deep link the page was opened at.
 const BASE = `/${location.pathname.split("/")[1]}/`;
+
+const NOT_CONNECTED = "Not connected — open the Control Room from Paseo";
+
+// The Story page's address is /<token>/story/<id>?repo=&initiative=; anything else is the board.
+const storyRoute = () => {
+  const [, , area, id] = location.pathname.split("/");
+  const query = new URLSearchParams(location.search);
+  return area === "story" && id ? { id: decodeURIComponent(id), repo: query.get("repo") ?? "", initiative: query.get("initiative") ?? "" } : null;
+};
 
 const STATE_MARK = { done: "✓", active: "▶", held: "⚑", todo: "" };
 
@@ -64,7 +76,7 @@ const livePill = (board) => {
 const Card = ({ card, focused, result, onAct, showFindings, merging, notLive }) => html`
   <article class=${focused ? "card focused" : "card"} tabindex="-1" data-key=${card.key}>
     <header>
-      <strong>${card.kindLabel}${card.story ? ` · ${card.story.storyId} ${card.story.title}` : ""}</strong>
+      <strong>${card.kindLabel}${card.story ? html` · <a href=${storyHref(BASE, card.story.repo, card.story.initiative, card.story.storyId)}>${card.story.storyId}</a> ${card.story.title}` : ""}</strong>
       <span class="meta">${card.story ? `${card.story.phase} · ` : ""}${age(card.since)}</span>
     </header>
     <p>${merging ? "Merging…" : card.sentence}</p>
@@ -100,18 +112,18 @@ const PhaseToggle = ({ p, onRun }) =>
 
 const runKey = (r) => `run:${r.story.storyId}`;
 
-const Running = ({ board, focusKey, onRun }) => html`
+const Running = ({ board, focusKey, onRun, onLog }) => html`
   <section aria-label="Running">
     <h2>Running</h2>
     <${ParallelStepper} loop=${board.loop} onRun=${onRun} />
     ${board.running.length === 0 ? html`<p class="empty">Nothing is running.</p>` : board.running.map((r) => html`
       <article class=${focusKey === runKey(r) ? "card focused" : "card"} aria-label=${`Running ${r.story.storyId}`} tabindex="-1" data-key=${runKey(r)} key=${runKey(r)}>
         <header>
-          <strong>${r.story.storyId} ${r.story.title}</strong>
+          <strong><a href=${storyHref(BASE, r.story.repo, r.story.initiative, r.story.storyId)}>${r.story.storyId}</a> ${r.story.title}</strong>
           <span class="meta">${r.step} · round ${r.round}</span>
         </header>
         <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}${r.pauseAfterStep ? ` · pauses after ${r.step[0].toUpperCase()}${r.step.slice(1)}` : ""}</p>
-        <div class="actions">${r.step === "pr" || r.step === "merge" ? "" : html`<button class="btn" onClick=${() => onRun({ action: "pause-after-step", input: { repo: r.story.repo, initiative: r.story.initiative, storyId: r.story.storyId, on: !r.pauseAfterStep } })}>${r.pauseAfterStep ? "Don't pause" : "Pause after this step"}</button>`}</div>
+        <div class="actions"><button class="btn" disabled=${!board.connected} title=${board.connected ? "" : NOT_CONNECTED} onClick=${() => onLog(r.story)}>View log</button>${r.step === "pr" || r.step === "merge" ? "" : html`<button class="btn" onClick=${() => onRun({ action: "pause-after-step", input: { repo: r.story.repo, initiative: r.story.initiative, storyId: r.story.storyId, on: !r.pauseAfterStep } })}>${r.pauseAfterStep ? "Don't pause" : "Pause after this step"}</button>`}</div>
       </article>`)}
   </section>`;
 
@@ -162,6 +174,16 @@ const Confirm = ({ confirm, onAnswer }) => {
     </div>`;
 };
 
+// The View agent log text, or the reason it can't be read.
+const AgentLog = ({ log, onClose }) => html`
+  <div class="overlay" onClick=${onClose}>
+    <div class="dialog" role="dialog" aria-label="Agent log" onClick=${(e) => e.stopPropagation()}>
+      <h2>Agent log · ${log.storyId}</h2>
+      <pre class="detail">${log.text ?? log.disabled}</pre>
+      <div class="actions"><button class="btn" onClick=${onClose}>Close</button></div>
+    </div>
+  </div>`;
+
 const Toast = ({ text, onUndo }) => html`<div class="toast" role="status">${text}${onUndo ? html` <button class="btn" onClick=${onUndo}>Undo</button>` : ""}</div>`;
 
 // The Loop menu: parallel slots and the override, then Pause or Resume for each initiative, the phases, and the auto-confirm
@@ -203,9 +225,80 @@ const App = () => {
   const toastTimer = useRef(null);
   const search = useRef(null);
   const keys = useRef(null);
+  // Opening a rail section leaves the Story page for the board.
+  const go = (id) => {
+    if (route) { history.pushState(null, "", BASE); setRoute(null); setStoryView(null); }
+    setSection(id);
+  };
   // The `g` of a two-key shortcut waits here, so a board update between the keys does not drop it.
   const pendingG = useRef(false);
   const [lost, setLost] = useState(false);
+  // The Activity log (newest first) and when it was last open; the rail counts what is newer than that.
+  const [activity, setActivity] = useState([]);
+  // The Landed rows, the search text (the top bar) and the phase folder chosen in the rail.
+  const [landed, setLanded] = useState([]);
+  const [query, setQuery] = useState("");
+  const [landedPhase, setLandedPhase] = useState(null);
+  // The Story page: which story the address names, and what the server said about it.
+  const [route, setRoute] = useState(storyRoute);
+  const [storyView, setStoryView] = useState(null);
+  const [log, setLog] = useState(null);
+  const [seen, setSeen] = useState(() => { try { return localStorage.getItem(SEEN_KEY); } catch { return null; } });
+
+  // Refetched with each board update, so a new entry shows in the count without a reload.
+  useEffect(() => {
+    if (!board) return;
+    fetch(`${BASE}api/activity`).then((r) => (r.ok ? r.json() : [])).then(setActivity).catch(() => {});
+  }, [board]);
+
+  // Landed is read on the server (search and phase filter included); refetched as the board or the filters change.
+  useEffect(() => {
+    if (!board || section !== "landed") return;
+    let stale = false;
+    const params = new URLSearchParams();
+    if (landedPhase) params.set("phase", landedPhase);
+    if (query) params.set("q", query);
+    fetch(`${BASE}api/landed?${params}`).then((r) => (r.ok ? r.json() : [])).then((rows) => { if (!stale) setLanded(rows); }).catch(() => {});
+    return () => { stale = true; };
+  }, [board, section, query, landedPhase]);
+
+  // Refetched with each board update, so the card and the trail follow the story.
+  useEffect(() => {
+    if (!board || !route) return;
+    let stale = false;
+    const params = new URLSearchParams({ repo: route.repo, initiative: route.initiative });
+    fetch(`${BASE}api/story/${encodeURIComponent(route.id)}?${params}`).then((r) => (r.ok ? r.json() : { notFound: "This story could not be loaded." })).then((v) => { if (!stale) setStoryView(v); }).catch(() => {});
+    return () => { stale = true; };
+  }, [board, route]);
+
+  // The log is read by story; the server finds the story's own agent.
+  const openLog = async (ref) => {
+    const params = new URLSearchParams({ repo: ref.repo, initiative: ref.initiative, story: ref.storyId });
+    let answer;
+    try {
+      const response = await fetch(`${BASE}api/agent-log?${params}`);
+      answer = response.ok ? await response.json() : { text: null, disabled: "The Control Room refused the request." };
+    } catch {
+      answer = { text: null, disabled: "The Control Room could not be reached." };
+    }
+    setLog({ storyId: ref.storyId, ...answer });
+  };
+
+  const copyTrace = (trace) => {
+    Promise.resolve(navigator.clipboard?.writeText(trace)).then(() => say("Copied the trace"), () => say("Could not copy the trace."));
+  };
+
+  const copyCommit = (commit) => {
+    Promise.resolve(navigator.clipboard?.writeText(commit)).then(() => say(`Copied ${commit.slice(0, 7)}`), () => say("Could not copy the commit."));
+  };
+
+  // While Activity is open everything in it is seen: stamp the visit.
+  useEffect(() => {
+    if (section !== "activity") return;
+    const now = new Date().toISOString();
+    try { localStorage.setItem(SEEN_KEY, now); } catch { /* the count just starts over next time */ }
+    setSeen(now);
+  }, [section, activity]);
 
   useEffect(() => {
     let closed = false;
@@ -290,6 +383,7 @@ const App = () => {
     if (button.action === "show-changes") return setShown((s) => toggle(s, card.key));
     if (button.action === "read-findings") return setShown((s) => toggle(s, card.key));
     if (button.action === "leave-blocked") return setDismissed((d) => new Set(d).add(card.key));
+    if (button.action === "view-log") return openLog(card.story);
     const custom = button.action === "raise-cap" && button.input?.custom === true && card.cap;
     const first = custom ? { kind: "cap", story: { storyId: card.story.storyId, title: card.story.title }, fromUsd: card.cap.capUsd, toUsd: card.cap.nextCapUsd } : null;
     const result = await run(button, first, card.key);
@@ -326,20 +420,21 @@ const App = () => {
 
   // The keys act on what is on screen now; the handler is rebuilt each render and called through a ref.
   const cards = board ? board.needsYou.filter((c) => !dismissed.has(c.key)) : [];
-  const items = board ? (section === "running" ? board.running.map(runKey) : cards.map((c) => c.key)) : [];
+  const items = board ? (route || section === "activity" || section === "landed" ? [] : section === "running" ? board.running.map(runKey) : cards.map((c) => c.key)) : [];
   keys.current = (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const typing = event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
     if (event.key === "Escape") {
-      if (help) setHelp(false);
+      if (log) setLog(null);
+      else if (help) setHelp(false);
       else if (typing) event.target.blur();
       return;
     }
     if (typing) return;
     const pending = pendingG.current;
     pendingG.current = false;
-    if (pending && event.key === "n") return setSection("needs-you");
-    if (pending && event.key === "r") return setSection("running");
+    if (pending && event.key === "n") return go("needs-you");
+    if (pending && event.key === "r") return go("running");
     if (event.key === "g") { pendingG.current = true; return; }
     if (event.key === "?") return setHelp((h) => !h);
     if (event.key === "/") { event.preventDefault(); search.current?.focus(); return; }
@@ -350,7 +445,7 @@ const App = () => {
       setFocusKey(items[next]);
       return;
     }
-    if (event.key === "Enter" && section === "needs-you") {
+    if (event.key === "Enter" && section === "needs-you" && !route) {
       const card = cards.find((c) => c.key === focusKey);
       // Enter on a button or link keeps its own meaning.
       if (!card || (event.target instanceof HTMLElement && /^(BUTTON|A)$/.test(event.target.tagName))) return;
@@ -372,7 +467,7 @@ const App = () => {
   if (!board) return html`<p class="empty">Loading…</p>`;
   const pill = livePill(board);
   const nav = (id, label, n) => html`
-    <button aria-current=${section === id ? "page" : undefined} onClick=${() => setSection(id)}>
+    <button aria-current=${section === id ? "page" : undefined} onClick=${() => go(id)}>
       <span>${label}</span><span>${n}</span>
     </button>`;
   return html`
@@ -381,7 +476,7 @@ const App = () => {
       ${pill ? html`<span class=${`pill ${pill.tone}`} role="status" aria-label="Plugin live status" title=${pill.title}>${pill.text}</span>` : ""}
       <span>Loop: ${board.loop.paused ? "paused" : "running"}</span>
       <button class="btn" aria-expanded=${menu} onClick=${() => setMenu((m) => !m)}>Loop</button>
-      <input ref=${search} type="search" role="searchbox" aria-label="Search" placeholder="Search ( / )" />
+      <input ref=${search} type="search" role="searchbox" aria-label="Search" value=${query} onInput=${(e) => setQuery(e.target.value)} placeholder="Search ( / )" />
     </div>
     ${menu ? html`<${LoopMenu} board=${board} onRun=${run} autoConfirm=${{ ...board.autoConfirm, ...flipped }} onChange=${setAuto} onFetch=${fetchPlugin} />` : ""}
     ${lost ? html`<p class="banner" role="status">Reconnecting…</p>` : ""}
@@ -391,15 +486,18 @@ const App = () => {
       <nav class="rail" aria-label="Sections">
         ${nav("needs-you", "Needs you", board.needsYou.length)}
         ${nav("running", "Running", board.running.length)}
+        ${nav("activity", "Activity", unseenCount(activity, seen))}
+        ${nav("landed", "Landed", "")}
         <h2>Phases</h2>
         ${board.phases.map((p) => html`
           <div class="phase" key=${`${p.repo}/${p.initiative}/${p.id}`}>
-            <span>${p.id} ${STATE_MARK[p.state]}</span><span>${p.state === "active" ? `${p.merged}/${p.total}` : p.state === "held" ? "held" : ""}</span>
+            <button class="chip" aria-label=${`Landed in phase ${p.id}`} aria-pressed=${landedPhase === p.dir} onClick=${() => { setLandedPhase(landedPhase === p.dir ? null : p.dir); go("landed"); }}>${p.id} ${STATE_MARK[p.state]}</button><span>${p.state === "active" ? `${p.merged}/${p.total}` : p.state === "held" ? "held" : ""}</span>
             <${PhaseToggle} p=${p} onRun=${run} />
           </div>`)}
       </nav>
-      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+      <main>${route ? html`<${Story} view=${storyView} repo=${route.repo} initiative=${route.initiative} base=${BASE} onCopyTrace=${copyTrace} card=${storyView?.card ? html`<${Card} card=${storyView.card} focused=${false} result=${results[storyView.card.key]} showFindings=${shown.has(storyView.card.key)} notLive=${board.live?.notLive} merging=${merging.has(storyView.card.key)} onAct=${(b) => act(storyView.card, b)} />` : null} />` : section === "landed" ? html`<${Landed} rows=${landed} base=${BASE} onCopy=${copyCommit} />` : section === "activity" ? html`<${Activity} entries=${activity} initiatives=${board.initiatives} base=${BASE} />` : section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} onLog=${openLog} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
+    ${log ? html`<${AgentLog} log=${log} onClose=${() => setLog(null)} />` : ""}
     ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}
     ${ask ? html`<${Confirm} confirm=${ask.confirm} onAnswer=${ask.resolve} />` : ""}
     ${toast ? html`<${Toast} text=${toast.text} onUndo=${toast.token ? () => undo(toast.token) : null} />` : ""}`;
