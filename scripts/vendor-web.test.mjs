@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -13,6 +14,19 @@ test("the vendored page library is byte for byte the pinned htm build", () => {
   const source = sha256(read("node_modules/htm/preact/standalone.module.js"));
   // Assert: a hand edit or a version drift changes the hash.
   assert.equal(vendored, source);
+});
+
+test("git never converts the vendored files, so a Windows checkout stays byte-exact", () => {
+  // Arrange and act: ask git how it treats the two vendored files.
+  const files = ["web/vendor/htm-preact-standalone.module.js", "web/vendor/LICENSES.txt"];
+  const out = execFileSync("git", ["check-attr", "text", "--", ...files], {
+    cwd: new URL(root),
+    encoding: "utf8",
+  });
+  // Assert: text is unset (-text), so core.autocrlf cannot rewrite line endings.
+  const lines = out.trim().split(/\r?\n/);
+  assert.equal(lines.length, files.length);
+  for (const [i, line] of lines.entries()) assert.equal(line, `${files[i]}: text: unset`);
 });
 
 test("the licence file credits Preact and htm", () => {
