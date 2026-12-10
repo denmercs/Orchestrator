@@ -15,6 +15,10 @@ let skipReason = null;
 let repo;
 let connected = true;
 const posted = [];
+// Waits until the server has seen `count` posts, so a test never asserts while a later request is still in flight.
+const waitForPosts = async (count) => {
+  for (let i = 0; i < 100 && posted.length < count; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+};
 
 // One story per kind that matters here: S1 waits for approval, S5 is step-blocked, S9 runs but has been quiet for an hour.
 function story(phase, id, fields, root = repo) {
@@ -364,7 +368,7 @@ test("the rail marks a held phase and posts Hold phase and Release phase with th
   await page.getByRole("button", { name: "Loop", exact: true }).click();
   await page.getByRole("region", { name: "Loop menu" }).getByRole("button", { name: "Pause Init" }).click();
 
-  await page.waitForFunction(() => document.querySelectorAll("[role=status]").length > 0);
+  await waitForPosts(3);
   assert.deepEqual(posted.map((p) => [p.action, p.phase ?? p.initiative]), [["hold-phase", "1-first"], ["release-phase", "2-next"], ["pause-loop", "init"]]);
 });
 
@@ -439,7 +443,7 @@ test("the Loop menu lists each phase with Hold phase / Release phase… and post
   await menu.getByRole("button", { name: "Hold phase" }).click();
   await menu.getByRole("button", { name: "Release phase…" }).click();
 
-  await page.waitForFunction(() => document.querySelectorAll("[role=status]").length > 0);
+  await waitForPosts(2);
   assert.deepEqual(posted.map((p) => [p.action, p.phase]), [["hold-phase", "1-first"], ["release-phase", "2-next"]]);
 });
 
