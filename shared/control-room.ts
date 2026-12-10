@@ -19,6 +19,8 @@ export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave",
   "undo",
   "pause-loop",
   "resume-loop",
+  "merge",
+  "fix-conflicts",
 ] as const;
 export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
@@ -152,13 +154,16 @@ export type ConfirmStory = { storyId: string; title: string };
 export type ConfirmView =
   | { kind: Exclude<ConfirmKind, "cap" | "round">; message: string; stories: string[] }
   | { kind: "cap"; story: ConfirmStory; fromUsd: number; toUsd: number }
-  | { kind: "round"; story: ConfirmStory; findings: string[]; round: number; limit: number };
+  | { kind: "round"; story: ConfirmStory; findings: string[]; round: number; limit: number }
+  | { kind: "merge"; story: ConfirmStory; pr: number; headSha: string; ci: string }
+  | { kind: "conflict"; story: ConfirmStory; pr: number; branch: string; base: string };
 
 const storyRef = { repo: z.string(), initiative: z.string(), storyId: z.string() };
 // `confirmed` answers a confirm: the same action posted again with it set goes ahead.
 const confirmed = { confirmed: z.boolean().optional() };
 // `capUsd` and `custom` belong to raise-cap: the chosen cap, and whether the person is typing their own.
-const actFields = { ...storyRef, ...confirmed, capUsd: z.number().optional(), custom: z.boolean().optional() };
+// `headSha` belongs to merge: the PR head the person confirmed, so a moved head is refused.
+const actFields = { ...storyRef, ...confirmed, capUsd: z.number().optional(), custom: z.boolean().optional(), headSha: z.string().optional() };
 // Phase actions name a phase folder; undo names the token an earlier action returned.
 const phaseFields = { repo: z.string(), initiative: z.string(), phase: z.string(), ...confirmed };
 // Set parallel names the new count (1 to 4, or null for the Paseo setting) and the count the person saw.
@@ -193,6 +198,8 @@ const actResult = z.object({
       z.object({ kind: z.enum(["parallel", "merge", "conflict", "update", "release", "hold"]), message: z.string(), stories: z.array(z.string()) }),
       z.object({ kind: z.literal("cap"), story: confirmStory, fromUsd: z.number(), toUsd: z.number() }),
       z.object({ kind: z.literal("round"), story: confirmStory, findings: z.array(z.string()), round: z.number(), limit: z.number() }),
+      z.object({ kind: z.literal("merge"), story: confirmStory, pr: z.number(), headSha: z.string(), ci: z.string() }),
+      z.object({ kind: z.literal("conflict"), story: confirmStory, pr: z.number(), branch: z.string(), base: z.string() }),
     ])
     .nullable(),
 });

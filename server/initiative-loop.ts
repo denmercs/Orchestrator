@@ -39,8 +39,8 @@ import {
   writeFrontmatter,
   slugOf,
 } from "./harness-layout";
-import { ciAction } from "./ci-watch";
-import { failureReport, mergePr, prForBranch, prStatus } from "./pr-checks";
+import { ciAction, type CiState } from "./ci-watch";
+import { failureReport, mergePr, prForBranch, prStatus, type PrStatus } from "./pr-checks";
 import {
   MARKERS,
   STEP_LABELS,
@@ -50,6 +50,10 @@ import {
   readFindings,
   roundLimitBlock,
   commitSubject,
+  baseBranch as conflictBase,
+  conflictBlock,
+  conflictFixerPrompt,
+  conflictReason,
   finishedCycles,
   implementStart,
   parseSkills,
@@ -421,7 +425,8 @@ export function createInitiativeLoop(
   // `.orchestrator/pipeline.json` in `cwd` when that checkout exists), else the runner config `readAgentConfig`
   // returns. The same lookup `startStep` uses, so a Plan set to Cursor isn't gated by a Claude window.
   // Null when the runner config can't be read. A model-qualified provider ("cursor/grok-4.7") counts as its provider.
-  async function stepProviderId(
+  // The full agent config a step starts with (the resolution above); null when the runner config can't be read.
+  async function stepAgentConfig(
     loopHost: LoopHost,
     config: LoopConfig,
     step: LoopStep,
@@ -462,8 +467,19 @@ export function createInitiativeLoop(
         // keep earlier config
       }
     }
-    agentConfig = claudeOnlyStepConfig(step, loopRepo ?? root, slug) ?? agentConfig;
-    return agentConfig.provider.split("/")[0] || null;
+    return claudeOnlyStepConfig(step, loopRepo ?? root, slug) ?? agentConfig;
+  }
+
+  async function stepProviderId(
+    loopHost: LoopHost,
+    config: LoopConfig,
+    step: LoopStep,
+    cwd: string | null,
+    loopRepo: string | null = null,
+    slug: string | null = null,
+  ) {
+    const agentConfig = await stepAgentConfig(loopHost, config, step, cwd, loopRepo, slug);
+    return agentConfig?.provider.split("/")[0] || null;
   }
 
   // The plan limit the provider a step will start on is at, or null when it isn't (or its config can't be read).
@@ -786,6 +802,20 @@ export function createInitiativeLoop(
     }
   }
 
+  // A story's PR is merged: record the outcome and the merge commit, archive its workspace, refresh the index.
+  async function recordMerged(loopHost: LoopHost, init: Initiative, story: StoryFile, pr: PrStatus) {
+    recordOutcome(story, { kind: "merged" });
+    writeFrontmatter(story.path, {
+      status: "merged",
+      merged_at: pr.mergedAt || new Date().toISOString(),
+      ...(pr.mergeCommit ? { merge_commit: pr.mergeCommit } : {}),
+      ci: null,
+      agent: null,
+    });
+    if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
+    refreshInitiativeIndex(init.dir);
+  }
+
   // An open story PR: record merges and CI, and start a Fix CI agent for a new failure.
   async function watchPr(loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, story: StoryFile) {
     const { meta } = story;
@@ -799,10 +829,7 @@ export function createInitiativeLoop(
     const watch = { fixedSha: meta.fixed_sha ?? null, attempts: Number(meta.fix_attempts) || 0 };
     const action = ciAction(pr, watch, maxFixes, autoMerge);
     if (action.kind === "merged") {
-      recordOutcome(story, { kind: "merged" });
-      writeFrontmatter(story.path, { status: "merged", merged_at: pr.mergedAt || new Date().toISOString(), ci: null, agent: null });
-      if (meta.workspace) await loopHost.archiveStoryWorkspace(meta.workspace);
-      refreshInitiativeIndex(init.dir);
+      await recordMerged(loopHost, init, story, pr);
       return;
     }
     if (action.kind === "closed") {
@@ -810,7 +837,7 @@ export function createInitiativeLoop(
       return;
     }
     if (pr.conflicting) {
-      block(story, `PR #${pr.number} conflicts with its base: GitHub can't merge it until the branch is updated.`, "pr");
+      block(story, conflictReason(pr.number), "pr");
       writeFrontmatter(story.path, { ci: null });
       return;
     }
@@ -825,6 +852,12 @@ export function createInitiativeLoop(
       try {
         await mergePr(cwd, pr.number, action.headSha);
       } catch (error) {
+        // The PR may have merged meanwhile (a button, GitHub's own auto-merge): that is a merge, not a CI block.
+        const again = await prStatus(cwd, pr.number);
+        if (again?.state === "merged") {
+          await recordMerged(loopHost, init, story, again);
+          return;
+        }
         const why = error instanceof Error ? error.message : String(error);
         block(story, `Auto-merge of PR #${pr.number} failed: ${why}`, "ci");
       }
@@ -1160,7 +1193,7 @@ export function createInitiativeLoop(
     const cwd = isCheckout(meta.worktree) ? meta.worktree : init.root;
     const pr = await prStatus(cwd, meta.pr || "");
     if (!pr || pr.state === "closed" || (pr.state !== "merged" && pr.conflicting)) return;
-    writeFrontmatter(story.path, { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null });
+    writeFrontmatter(story.path, { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null, conflict_fixer: null });
     const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id);
     if (fresh) await watchPr(loopHost, config, init, phaseDir, fresh);
   }
@@ -1415,6 +1448,9 @@ export function createInitiativeLoop(
           stuckSignal: (story.meta.stuck_signal || null) as StuckSignal | null,
           pausedUntil: story.meta.paused_until || null,
           blockedReason: story.meta.blocked_reason || null,
+          pr: story.meta.pr || null,
+          branch: story.meta.branch || null,
+          base: story.meta.base || null,
         };
       });
     },
@@ -1736,14 +1772,114 @@ export function createInitiativeLoop(
       return pr?.state === "closed" ? pr.number : null;
     },
 
+    // The open PR's number, url, head and CI state, for the merge confirm; null when the story has no
+    // PR to read. Read off the chain, like closedPr.
+    async mergeInfo(input: StoryRef): Promise<{ pr: number; url: string; headSha: string; ci: CiState } | null> {
+      const found = await serial(async () => locateStory(input));
+      const target = found ? found.story.meta.pr || found.story.meta.branch : "";
+      if (!found || !target) return null;
+      const pr = await prStatus(found.init.root, target);
+      if (!pr || pr.state === "closed") return null;
+      return { pr: pr.number, url: pr.url, headSha: pr.headSha, ci: pr.state === "no-checks" ? "none" : pr.state === "merged" ? "green" : pr.state };
+    },
+
+    // Merge the head you confirmed. Runs on the chain, so it can't race an auto-merge: whichever runs second
+    // sees the PR merged and just records it. A moved head or a PR that isn't green is refused.
+    mergeStory(input: StoryRef, headSha: string): Promise<{ ok: boolean; error: string | null }> {
+      return serial(async () => {
+        const found = locateStory(input);
+        if (!found) return { ok: false, error: `${input.storyId} isn't on that board.` };
+        const { init, story } = found;
+        const { meta } = story;
+        if (meta.status !== "pr-open" || !meta.pr) return { ok: false, error: `${story.id} has no open PR to merge.` };
+        if (await adopted(init, story)) return { ok: false, error: FACTORY_OWNS(story) };
+        if (!host) return { ok: false, error: "The loop isn't connected to Paseo." };
+        const cwd = isCheckout(meta.worktree) ? meta.worktree : init.root;
+        const pr = await prStatus(cwd, meta.pr);
+        if (!pr) return { ok: false, error: `Couldn't read PR #${meta.pr}.` };
+        if (pr.state === "merged") {
+          await recordMerged(host, init, story, pr);
+          return { ok: true, error: null };
+        }
+        if (pr.state === "closed") return { ok: false, error: `PR #${pr.number} was closed without merging.` };
+        if (pr.headSha !== headSha) return { ok: false, error: `PR #${pr.number} has new commits; check CI again` };
+        if (pr.state !== "green") return { ok: false, error: `PR #${pr.number} isn't green; check CI again` };
+        try {
+          await mergePr(cwd, pr.number, headSha);
+        } catch (error) {
+          // It may have merged meanwhile (GitHub's own auto-merge): that is a merge, not a failure.
+          const again = await prStatus(cwd, pr.number);
+          if (again?.state === "merged") {
+            await recordMerged(host, init, story, again);
+            return { ok: true, error: null };
+          }
+          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+        const merged = await prStatus(cwd, pr.number);
+        if (merged?.state === "merged") await recordMerged(host, init, story, merged);
+        return { ok: true, error: null };
+      });
+    },
+
+    // Start one agent to merge the base into a conflict-blocked story's branch, resolve, test, commit and push.
+    // Runs on the chain; a fixer that is still running refuses a second.
+    fixConflicts(loopHost: LoopHost, input: StoryRef): Promise<{ agentId: string | null; error: string | null }> {
+      return serial(async () => {
+        const fail = (error: string) => ({ agentId: null, error });
+        const found = locateStory(input);
+        if (!found) return fail(`${input.storyId} isn't on that board.`);
+        const { init, story } = found;
+        const { meta } = story;
+        if (meta.status !== "blocked" || meta.block_kind !== "pr" || !conflictBlock(meta.blocked_reason ?? "")) {
+          return fail(`${story.id} isn't blocked on a PR conflict.`);
+        }
+        if (await adopted(init, story)) return fail(FACTORY_OWNS(story));
+        if (!meta.workspace || !meta.worktree || !meta.branch) return fail(`${story.id} has no workspace.`);
+        if (meta.conflict_fixer) {
+          const status = (await loopHost.refreshSession(meta.conflict_fixer))?.status;
+          if (status === "running" || status === "initializing") return fail("A conflict fixer is already running");
+        }
+        const agentConfig = await stepAgentConfig(loopHost, await readConfig(), "fix", meta.worktree, init.root, init.slug);
+        if (!agentConfig) return fail("Couldn't read the agent config.");
+        const base = conflictBase(meta.base);
+        try {
+          const agent = await loopHost.startStepAgent(meta.workspace, {
+            title: `${MARK} ${story.id} · Fix conflicts — ${meta.title || story.id}`.slice(0, 60),
+            config: agentConfig,
+            prompt: conflictFixerPrompt(meta.branch, base),
+            labels: {
+              kind: "conflict-fixer",
+              "loop-repo": init.root,
+              "loop-initiative": init.slug,
+              "loop-phase": basename(dirname(dirname(story.path))),
+              "loop-story": story.id,
+            },
+          });
+          writeFrontmatter(story.path, { conflict_fixer: agent.id });
+          return { agentId: agent.id, error: null };
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error));
+        }
+      });
+    },
+
     onTurnEnded(loopHost: LoopHost, event: LoopTurnEnded) {
       host = loopHost;
-      // You stopped it: the loop leaves it to you.
-      if (event.outcome.kind === "canceled") return Promise.resolve();
       const outcome = event.outcome;
       return serial(async () => {
         const refreshed = (await loopHost.refreshSession(event.agentId)) ?? null;
         const labels = refreshed?.labels ?? {};
+        // A conflict fixer's turn ended, however it ended: the card stops saying "Fixing conflicts" and offers
+        // Fix conflicts again. The story stays blocked; recheckPrBlock reopens it if the push cleared the conflict.
+        if (labels.kind === "conflict-fixer" && labels["loop-repo"] && labels["loop-initiative"]) {
+          const fixerInit = initiativeAt(labels["loop-repo"], labels["loop-initiative"]);
+          const phaseDir = join(fixerInit.dir, PHASES_DIR, labels["loop-phase"] ?? "");
+          const fixed = readStoryFiles(phaseDir).find((item) => item.id === labels["loop-story"]);
+          if (fixed?.meta.conflict_fixer === event.agentId) writeFrontmatter(fixed.path, { conflict_fixer: null });
+          return;
+        }
+        // You stopped it: the loop leaves it to you.
+        if (outcome.kind === "canceled") return;
         // A factory slice's seat is the factory's: index.server.ts hands its turn to factorySeatTurnEnded first.
         if (labels.kind === "factory-seat") return;
         if (labels.kind !== KIND || !labels["loop-repo"] || !labels["loop-initiative"]) return;

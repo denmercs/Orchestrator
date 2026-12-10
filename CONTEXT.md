@@ -347,6 +347,10 @@ The initiative loop keeps the record in the story's frontmatter (`fixed_sha`, `f
 
 _Avoid_: CI babysitter, CI subscriber, retry (that is Loop supervision).
 
+**Merge commit.** `merge_commit` in the story frontmatter is written at every merge the loop records: a watched merge, an auto-merge, or a merge from the Control Room Merge... button. Stories merged earlier have none. When the loop's auto-merge fails because the PR is already merged, the story is recorded as merged, not blocked as `ci`.
+
+**Conflict fixer.** The helper agent started from the Control Room's Fix conflicts button in the story worktree. It uses the Fix CI step's agent config and carries the labels `kind: conflict-fixer` plus the story. It merges the base, resolves the conflicts, runs the brief tests, commits and pushes. `conflict_fixer` in the story frontmatter holds its agent id; `recheckPrBlock` clears it when GitHub stops reporting the conflict.
+
 ## Alerts bell
 
 The bell in the header that lists the current gates, one row per Gate, with a badge showing the gate count. Clicking a row opens that story on the epic board (`gate.board`, `gate.storyId`). Its alerts are gates and nothing else; context-meter warnings stay on the Context pill and are never in the bell.

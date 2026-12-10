@@ -33,6 +33,10 @@ export type GateStory = {
   pausedUntil?: string | null;
   // Why the story is blocked, as written to its block reason.
   blockedReason?: string | null;
+  // The PR number, branch and base as written in the story's frontmatter, for the merge and conflict confirms.
+  pr?: string | null;
+  branch?: string | null;
+  base?: string | null;
 };
 
 export type StoryRef = { board: string; storyId: string };
@@ -73,6 +77,12 @@ export type GatePort = {
   roundInfo(ref: StoryRef): Promise<{ round: number; limit: number; findings: string[] } | null>;
   // Grant one more review round: the loop starts Implement for the next one. Refuses a story not at the limit.
   grantRound(ref: StoryRef): Promise<{ error: string | null }>;
+  // The open PR's number, url, head and CI state for the merge confirm; null when there is no PR to read.
+  mergeInfo(ref: StoryRef): Promise<{ pr: number; url: string; headSha: string; ci: string } | null>;
+  // Merge the PR at the head the person confirmed; refuses a moved head, a PR that isn't green and a story with no open PR.
+  merge(ref: StoryRef, headSha: string): Promise<{ error: string | null }>;
+  // Start a conflict fixer agent on a conflict-blocked story.
+  fixConflicts(ref: StoryRef): Promise<{ agentId: string | null; error: string | null }>;
   // Leave stopped: the block becomes cost-cap-left, so it leaves Needs you.
   leaveStopped(ref: StoryRef): Promise<void>;
   // Whether the story's step marker in state.md is still `<step>-running`.
@@ -216,6 +226,9 @@ type LoopFiles = {
   capInfo(ref: { repo: string; initiative: string; storyId: string }): Promise<{ capUsd: number; baseUsd: number } | null>;
   roundInfo(ref: { repo: string; initiative: string; storyId: string }): Promise<{ round: number; limit: number; findings: string[] } | null>;
   grantRound(host: LoopHost, ref: { repo: string; initiative: string; storyId: string }): Promise<{ error: string | null }>;
+  mergeInfo(ref: { repo: string; initiative: string; storyId: string }): Promise<{ pr: number; url: string; headSha: string; ci: string } | null>;
+  mergeStory(ref: { repo: string; initiative: string; storyId: string }, headSha: string): Promise<{ ok: boolean; error: string | null }>;
+  fixConflicts(host: LoopHost, ref: { repo: string; initiative: string; storyId: string }): Promise<{ agentId: string | null; error: string | null }>;
   leaveStopped(ref: { repo: string; initiative: string; storyId: string }): Promise<void>;
   stepRunning(ref: { repo: string; initiative: string; storyId: string }): Promise<boolean>;
   adopted(ref: { repo: string; initiative: string; storyId: string }): Promise<boolean>;
@@ -295,6 +308,20 @@ export function loopGatePort(loop: LoopFiles, paseo: PaseoApi, contextWatch: Fre
     async grantRound({ board, storyId }) {
       const split = splitBoard(board);
       return split ? loop.grantRound(paseoLoopHost(paseo), { ...split, storyId }) : { error: `${storyId} is not on that board.` };
+    },
+    async mergeInfo({ board, storyId }) {
+      const split = splitBoard(board);
+      return split ? loop.mergeInfo({ ...split, storyId }) : null;
+    },
+    async merge({ board, storyId }, headSha) {
+      const split = splitBoard(board);
+      if (!split) return { error: `${storyId} is not on that board.` };
+      const result = await loop.mergeStory({ ...split, storyId }, headSha);
+      return { error: result.ok ? null : (result.error ?? "refused") };
+    },
+    async fixConflicts({ board, storyId }) {
+      const split = splitBoard(board);
+      return split ? loop.fixConflicts(paseoLoopHost(paseo), { ...split, storyId }) : { agentId: null, error: `${storyId} is not on that board.` };
     },
     async leaveStopped({ board, storyId }) {
       const split = splitBoard(board);

@@ -6,6 +6,10 @@ import {
   MARKERS,
   afterImplement,
   afterReview,
+  baseBranch,
+  conflictBlock,
+  conflictFixerPrompt,
+  conflictReason,
   commitSubject,
   finishedCycles,
   formatSkills,
@@ -804,4 +808,27 @@ test("reviewLimit adds the granted extra rounds to the base, ignoring junk", () 
   assert.equal(reviewLimit(3, undefined), 3);
   assert.equal(reviewLimit(3, -1), 3);
   assert.equal(reviewLimit(3, Number.NaN), 3);
+});
+
+test("conflictBlock recognises the PR conflict reason and no other", () => {
+  assert.equal(conflictBlock(conflictReason(45)), true);
+  assert.equal(conflictBlock("PR #45 was closed without merging."), false);
+  assert.equal(conflictBlock("Implement is blocked; open its session."), false);
+});
+
+test("conflictFixerPrompt names the branch, the base, the tests, the commit and the push", () => {
+  const prompt = conflictFixerPrompt("feature/s1", "main");
+  assert.match(prompt, /feature\/s1/);
+  assert.match(prompt, /git merge origin\/main/);
+  assert.match(prompt, /\.harness\/bin\/brief npm test/);
+  assert.match(prompt, /Commit/);
+  assert.match(prompt, /Push feature\/s1/);
+});
+
+test("baseBranch strips origin/ and defaults to main", () => {
+  assert.equal(baseBranch("origin/develop"), "develop");
+  assert.equal(baseBranch("release/1"), "release/1");
+  assert.equal(baseBranch(undefined), "main");
+  assert.equal(baseBranch(""), "main");
+  assert.equal(baseBranch("origin/"), "main");
 });

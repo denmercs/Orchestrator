@@ -19,7 +19,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function setup(
   story: GateStory | null,
   connected = true,
-  options: { session?: "open" | "ended"; running?: boolean; raiseError?: string | null; autoCap?: boolean; autoRound?: boolean; grantError?: string | null } = {},
+  options: { session?: "open" | "ended"; running?: boolean; raiseError?: string | null; autoCap?: boolean; autoRound?: boolean; grantError?: string | null; mergeError?: string | null; mergeHead?: string } = {},
 ) {
   const calls: string[] = [];
   const boards: string[] = [];
@@ -47,6 +47,15 @@ function setup(
       return { error: options.grantError ?? null };
     },
     closedPr: async () => null,
+    mergeInfo: async () => ({ pr: 7, url: "https://example.test/pull/7", headSha: options.mergeHead ?? "abc123", ci: "green" }),
+    merge: async (_r: unknown, headSha: string) => {
+      calls.push(`merge:${headSha}`);
+      return { error: options.mergeError ?? null };
+    },
+    fixConflicts: async () => {
+      calls.push("fixConflicts");
+      return { agentId: "fixer1", error: null };
+    },
     raiseCap: async () => void calls.push("raiseCap"),
     leaveStopped: async (r: { storyId: string }) => void calls.push(`leave:${r.storyId}`),
     stepRunning: async () => options.running ?? false,
@@ -271,4 +280,80 @@ test("set-auto-confirm writes through the context and logs a line with no story"
   const bad = await dispatch({ action: "set-auto-confirm", kind: "parallel", on: true }, ctx);
   assert.equal(bad.ok, false);
   assert.deepEqual(calls, ["setAutoConfirm:round:true"]);
+});
+
+const prOpen: GateStory = { status: "pr-open", agent: null, waitingOn: null, title: "Demo story", pr: "7" };
+
+test("merge without confirmed asks first: the PR, its head and CI, and merges nothing, even offline", async () => {
+  // Arrange: merge needs no Paseo, so a disconnected context still gets the confirm.
+  const { ctx, calls } = setup(prOpen, false);
+  const result = await dispatch({ action: "merge", ...ref }, ctx);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "confirm");
+  assert.deepEqual(result.confirm, { kind: "merge", story: { storyId: "V1", title: "Demo story" }, pr: 7, headSha: "abc123", ci: "green" });
+  assert.deepEqual(calls, []);
+});
+
+test("merge confirmed passes the head the person saw to the port, and passes a moved-head refusal through", async () => {
+  const ok = setup(prOpen, false);
+  assert.equal((await dispatch({ action: "merge", ...ref, confirmed: true, headSha: "abc123" }, ok.ctx)).ok, true);
+  assert.deepEqual(ok.calls, ["merge:abc123"]);
+
+  const moved = setup(prOpen, true, { mergeError: "PR #7 has new commits; check CI again" });
+  const refused = await dispatch({ action: "merge", ...ref, confirmed: true, headSha: "old999" }, moved.ctx);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, "PR #7 has new commits; check CI again");
+  assert.deepEqual(moved.calls, ["merge:old999"]);
+});
+
+test("merge confirmed without a head refuses, and auto-confirm never skips the merge confirm", async () => {
+  const noHead = setup(prOpen);
+  const refused = await dispatch({ action: "merge", ...ref, confirmed: true }, noHead.ctx);
+  assert.equal(refused.ok, false);
+  assert.deepEqual(noHead.calls, []);
+
+  const auto = setup(prOpen, true, { autoCap: true, autoRound: true });
+  assert.equal((await dispatch({ action: "merge", ...ref }, auto.ctx)).error, "confirm");
+  assert.deepEqual(auto.calls, []);
+});
+
+const conflicting: GateStory = {
+  status: "blocked",
+  agent: null,
+  waitingOn: null,
+  blockKind: "pr",
+  title: "Demo story",
+  blockedReason: "PR #7 conflicts with its base: GitHub can't merge it until the branch is updated.",
+  pr: "7",
+  branch: "story/v1",
+  base: "origin/main",
+};
+
+test("fix-conflicts refuses a story that isn't conflicting, before it checks Paseo", async () => {
+  const { ctx, calls } = setup({ status: "blocked", agent: null, waitingOn: null, blockKind: "pr", blockedReason: "PR #7 checks failed." }, false);
+  const result = await dispatch({ action: "fix-conflicts", ...ref, confirmed: true }, ctx);
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /not blocked on a PR conflict/);
+  assert.deepEqual(calls, []);
+});
+
+test("fix-conflicts refuses with Not connected when Paseo is away", async () => {
+  const { ctx, calls } = setup(conflicting, false);
+  const result = await dispatch({ action: "fix-conflicts", ...ref, confirmed: true }, ctx);
+  assert.equal(result.error, "Not connected — open the Control Room from Paseo");
+  assert.deepEqual(calls, []);
+});
+
+test("fix-conflicts asks first: the branch and the base, and starts nothing; confirmed it returns the agent", async () => {
+  const asked = setup(conflicting, true, { autoCap: true, autoRound: true });
+  const result = await dispatch({ action: "fix-conflicts", ...ref }, asked.ctx);
+  assert.equal(result.error, "confirm");
+  assert.deepEqual(result.confirm, { kind: "conflict", story: { storyId: "V1", title: "Demo story" }, pr: 7, branch: "story/v1", base: "main" });
+  assert.deepEqual(asked.calls, []);
+
+  const ran = setup(conflicting);
+  const started = await dispatch({ action: "fix-conflicts", ...ref, confirmed: true }, ran.ctx);
+  assert.equal(started.ok, true);
+  assert.equal(started.agentId, "fixer1");
+  assert.deepEqual(ran.calls, ["fixConflicts"]);
 });

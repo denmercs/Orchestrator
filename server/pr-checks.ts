@@ -29,6 +29,7 @@ export type PrStatus = {
   headSha: string;
   failing: FailingCheck[];
   mergedAt?: string;
+  mergeCommit?: string;
   // GitHub says the PR can't merge as it stands. UNKNOWN (still computing) doesn't count.
   conflicting?: boolean;
 };
@@ -86,7 +87,7 @@ function latest(rollup: unknown[]) {
 export async function prStatus(cwd: string, pr: number | string): Promise<PrStatus | null> {
   try {
     const out = await gh(
-      ["pr", "view", String(pr), "--json", "number,url,state,headRefOid,statusCheckRollup,mergedAt,mergeable"],
+      ["pr", "view", String(pr), "--json", "number,url,state,headRefOid,statusCheckRollup,mergedAt,mergeable,mergeCommit"],
       cwd,
     );
     const row = JSON.parse(out) as {
@@ -97,6 +98,7 @@ export async function prStatus(cwd: string, pr: number | string): Promise<PrStat
       statusCheckRollup?: unknown[];
       mergedAt?: string | null;
       mergeable?: string;
+      mergeCommit?: { oid?: string } | null;
     };
     const base = {
       number: row.number,
@@ -105,7 +107,7 @@ export async function prStatus(cwd: string, pr: number | string): Promise<PrStat
       failing: [] as FailingCheck[],
       conflicting: row.mergeable === "CONFLICTING",
     };
-    if (row.state === "MERGED") return { ...base, state: "merged", mergedAt: row.mergedAt || undefined };
+    if (row.state === "MERGED") return { ...base, state: "merged", mergedAt: row.mergedAt || undefined, mergeCommit: row.mergeCommit?.oid || undefined };
     if (row.state === "CLOSED") return { ...base, state: "closed" };
     const checks = latest(row.statusCheckRollup ?? []);
     if (checks.length === 0) return { ...base, state: "no-checks" };
