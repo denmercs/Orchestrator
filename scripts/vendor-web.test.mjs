@@ -20,7 +20,7 @@ test("git never converts the vendored files, so a Windows checkout stays byte-ex
   // Arrange and act: ask git how it treats the two vendored files.
   const files = ["web/vendor/htm-preact-standalone.module.js", "web/vendor/LICENSES.txt"];
   const out = execFileSync("git", ["check-attr", "text", "--", ...files], {
-    cwd: new URL(root),
+    cwd: root,
     encoding: "utf8",
   });
   // Assert: text is unset (-text), so core.autocrlf cannot rewrite line endings.
