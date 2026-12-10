@@ -11,7 +11,7 @@ import type { LoopHost } from "../shared/loop-host";
 import { fakeLoopHost, type FakeAgent } from "../test-support/fake-loop-host";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
-import { DEFAULT_PHASES, type SkillSource } from "../shared/pipeline";
+import { DEFAULT_PHASES, STEP_PHASES, type SkillSource } from "../shared/pipeline";
 import { readMarker } from "../shared/story-method";
 import { readOutcome } from "../shared/story-outcome";
 import { gatesOf } from "../shared/gates";
@@ -4424,4 +4424,73 @@ test("reopening a conflict-blocked story whose PR no longer conflicts clears con
   // Assert
   const meta = storyMeta(story);
   assert.deepEqual([meta.status, meta.conflict_fixer], ["pr-open", undefined]);
+});
+
+test("fixConflicts starts the helper on the Fix CI step's profile, not another step's", async () => {
+  // Arrange: only the fix phase has a profile (grok); every other step falls back to claude.
+  const { story, ref, api, created } = conflicted();
+  api.readRunnerProfiles = async () =>
+    ({ daemon: { agentProfiles: [grokProfile] } }) as unknown as Awaited<ReturnType<LoopHost["readRunnerProfiles"]>>;
+  const fixPhase = DEFAULT_PHASES.map((phase) => (phase.id === STEP_PHASES.fix ? { ...phase, profile: "grok" } : phase));
+  const initiative = createInitiativeLoop(async () => DEFAULT_LOOP_CONFIG, async () => ({ provider: "claude" }), async () => ({ phases: fixPhase, sources: [] }));
+  initiative.rememberHost(api);
+
+  // Act
+  const result = await initiative.fixConflicts(api, ref);
+
+  // Assert
+  assert.equal(result.error, null);
+  assert.equal(created[0].config?.provider, "cursor/grok-4.7");
+  assert.equal(storyMeta(story).conflict_fixer, "n1");
+});
+
+test("a conflict fixer's turn ending clears conflict_fixer and keeps the block, however it ended", async (t) => {
+  t.after(() => ghPr(null));
+  for (const kind of ["completed", "failed", "canceled"]) {
+    // Arrange: a fixer was started; the PR still conflicts.
+    const { story, initiative, ref, api } = conflicted();
+    await initiative.fixConflicts(api, ref);
+    assert.equal(storyMeta(story).conflict_fixer, "n1");
+
+    // Act
+    await initiative.onTurnEnded(api, { agentId: "n1", outcome: { kind } } as unknown as Parameters<typeof initiative.onTurnEnded>[1]);
+
+    // Assert: still blocked on the conflict, but Fix conflicts is offered again.
+    const meta = storyMeta(story);
+    assert.deepEqual([kind, meta.status, meta.block_kind, meta.conflict_fixer], [kind, "blocked", "pr", undefined]);
+  }
+});
+
+test("mergeStory refuses a story a factory slice has adopted", async (t) => {
+  t.after(() => ghPr(null));
+  const { story, ref } = prOpen();
+  ghPr("OPEN", [passedCheck]);
+  const adopting = adoptingLoop(story);
+
+  const result = await adopting.mergeStory(ref, "abc");
+
+  assert.deepEqual(result, { ok: false, error: "S1 belongs to a factory slice." });
+  assert.equal(existsSync(ghCalls) ? readFileSync(ghCalls, "utf8") : "", "");
+});
+
+test("mergeStory merges and records without a Paseo host, leaving the workspace for a later sweep", async (t) => {
+  t.after(() => {
+    ghPr(null);
+    rmSync(ghOnMerge, { force: true });
+  });
+  // Arrange: a loop that never saw a host.
+  const { story, ref } = prOpen();
+  const hostless = loop();
+  ghPr("OPEN", [passedCheck]);
+  writeFileSync(
+    ghOnMerge,
+    JSON.stringify({ number: 45, url: "https://pr/45", state: "MERGED", headRefOid: "abc", statusCheckRollup: [], mergedAt: "2026-12-07T06:10:00Z", mergeable: "UNKNOWN", mergeCommit: { oid: "cafe01" } }),
+  );
+
+  // Act
+  const result = await hostless.mergeStory(ref, "abc");
+
+  // Assert
+  assert.deepEqual(result, { ok: true, error: null });
+  assert.deepEqual([storyMeta(story).status, storyMeta(story).merge_commit], ["merged", "cafe01"]);
 });

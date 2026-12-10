@@ -633,6 +633,11 @@ export function conflictBlock(reason: string) {
   return /^PR #[0-9]+ conflicts with its base:/.test(reason);
 }
 
+// The base branch name a conflict names: any `origin/` prefix removed; `main` when none is known.
+export function baseBranch(base: string | null | undefined) {
+  return (base || "main").replace(/^origin\//, "") || "main";
+}
+
 // The Conflict fixer agent's prompt: bring the base into the story branch, resolve, prove, push.
 export function conflictFixerPrompt(branch: string, base: string) {
   return [

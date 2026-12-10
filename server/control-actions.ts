@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { controlActInput, type ActResult, type ActionName, type StoryState } from "../shared/control-room";
 import { boardKey } from "../shared/gates";
-import { conflictBlock, roundLimitBlock } from "../shared/story-method";
+import { baseBranch, conflictBlock, roundLimitBlock } from "../shared/story-method";
 import { createGateActions, type GatePort } from "./gate-actions";
 import { createResumeActions } from "./resume-actions";
 
@@ -140,7 +140,7 @@ const fixConflicts: Handler = async (input, ctx) => {
   if (!(await ctx.connected())) return done(NOT_CONNECTED, await stateOf(input, ctx));
   if (input.confirmed !== true) {
     const pr = Number(story.pr) || Number(/^PR #([0-9]+)/.exec(story.blockedReason ?? "")?.[1]) || 0;
-    const base = (story.base || "main").replace(/^origin\//, "") || "main";
+    const base = baseBranch(story.base);
     const confirm = { kind: "conflict", story: { storyId: input.storyId, title: story.title || input.storyId }, pr, branch: story.branch ?? "", base } as const;
     return { ...done("confirm", await stateOf(input, ctx)), confirm };
   }

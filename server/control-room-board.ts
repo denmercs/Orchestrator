@@ -6,7 +6,7 @@ import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, initiativeTitle, PHASE_FILE, PHASES_DIR, readStoryFiles } from "./harness-layout";
 import { storyCap } from "./initiative-loop";
 import { PLAIN_SIGNAL } from "../shared/stuck";
-import { conflictBlock, readFindings, roundLimitBlock } from "../shared/story-method";
+import { baseBranch, conflictBlock, readFindings, roundLimitBlock } from "../shared/story-method";
 
 // The Control Room's board view (see CONTEXT.md, "Control Room"): pure over story files plus injected readers.
 // Only the story fields read below reach a view; raw frontmatter is never passed through.
@@ -155,7 +155,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
               button(ref, "open-pr", "Open PR", false, { pr, url: prUrl }),
             ];
           } else if (kind === "pr-conflict") {
-            const base = (meta.base ?? "").replace(/^origin\//, "") || "main";
+            const base = baseBranch(meta.base);
             const open = button(ref, "open-pr", "Open PR", false, { pr, url: prUrl });
             if (meta.conflict_fixer) {
               sentence = "Fixing conflicts";

@@ -6,6 +6,7 @@ import {
   MARKERS,
   afterImplement,
   afterReview,
+  baseBranch,
   conflictBlock,
   conflictFixerPrompt,
   conflictReason,
@@ -822,4 +823,12 @@ test("conflictFixerPrompt names the branch, the base, the tests, the commit and 
   assert.match(prompt, /\.harness\/bin\/brief npm test/);
   assert.match(prompt, /Commit/);
   assert.match(prompt, /Push feature\/s1/);
+});
+
+test("baseBranch strips origin/ and defaults to main", () => {
+  assert.equal(baseBranch("origin/develop"), "develop");
+  assert.equal(baseBranch("release/1"), "release/1");
+  assert.equal(baseBranch(undefined), "main");
+  assert.equal(baseBranch(""), "main");
+  assert.equal(baseBranch("origin/"), "main");
 });
