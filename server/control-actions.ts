@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { controlActInput, type ActResult, type ActionName, type StoryState } from "../shared/control-room";
 import { boardKey } from "../shared/gates";
-import { roundLimitBlock } from "../shared/story-method";
+import { conflictBlock, roundLimitBlock } from "../shared/story-method";
 import { createGateActions, type GatePort } from "./gate-actions";
 import { createResumeActions } from "./resume-actions";
 
@@ -27,7 +27,7 @@ export type ControlContext = {
   setAutoConfirm?: (kind: "cap" | "round", on: boolean) => Promise<void>;
 };
 
-type StoryInput = { repo: string; initiative: string; storyId: string; confirmed?: boolean; capUsd?: number; custom?: boolean };
+type StoryInput = { repo: string; initiative: string; storyId: string; confirmed?: boolean; capUsd?: number; custom?: boolean; headSha?: string };
 type Handler = (input: StoryInput, ctx: ControlContext) => Promise<ActResult>;
 
 const done = (error: string | null, state: StoryState | null, agentId: string | null = null): ActResult => ({
@@ -113,6 +113,41 @@ const grantRound: Handler = async (input, ctx) => {
   return done(result.error, await stateOf(input, ctx));
 };
 
+// Merge: no Paseo needed. The confirm shows the PR, its head and CI; the confirmed post carries that head, which the
+// loop checks against the PR's head now. Auto-confirm never covers it.
+const merge: Handler = async (input, ctx) => {
+  const ref = { board: boardKey(input), storyId: input.storyId };
+  const story = await ctx.port.story(ref);
+  if (!story) return done(`${input.storyId} isn't on that board.`, await stateOf(input, ctx));
+  if (input.confirmed !== true) {
+    const info = await ctx.port.mergeInfo(ref);
+    if (!info) return done(`${input.storyId} has no open PR to merge.`, await stateOf(input, ctx));
+    const confirm = { kind: "merge", story: { storyId: input.storyId, title: story.title || input.storyId }, pr: info.pr, headSha: info.headSha, ci: info.ci } as const;
+    return { ...done("confirm", await stateOf(input, ctx)), confirm };
+  }
+  if (!input.headSha) return done("Merge needs the head you confirmed; open the confirm again.", await stateOf(input, ctx));
+  const result = await ctx.port.merge(ref, input.headSha);
+  return done(result.error, await stateOf(input, ctx));
+};
+
+// Fix conflicts: only a story blocked on a PR conflict; a refusal for that comes before Not connected. It starts an
+// agent, so it needs Paseo. Auto-confirm never covers it.
+const fixConflicts: Handler = async (input, ctx) => {
+  const ref = { board: boardKey(input), storyId: input.storyId };
+  const story = await ctx.port.story(ref);
+  const conflicting = story?.status === "blocked" && story.blockKind === "pr" && conflictBlock(story.blockedReason ?? "");
+  if (!story || !conflicting) return done(`${input.storyId} is not blocked on a PR conflict.`, await stateOf(input, ctx));
+  if (!(await ctx.connected())) return done(NOT_CONNECTED, await stateOf(input, ctx));
+  if (input.confirmed !== true) {
+    const pr = Number(story.pr) || Number(/^PR #([0-9]+)/.exec(story.blockedReason ?? "")?.[1]) || 0;
+    const base = (story.base || "main").replace(/^origin\//, "") || "main";
+    const confirm = { kind: "conflict", story: { storyId: input.storyId, title: story.title || input.storyId }, pr, branch: story.branch ?? "", base } as const;
+    return { ...done("confirm", await stateOf(input, ctx)), confirm };
+  }
+  const result = await ctx.port.fixConflicts(ref);
+  return done(result.error, await stateOf(input, ctx), result.agentId);
+};
+
 // Set auto-confirm: a setting for the whole board, so it names no story.
 async function setAutoConfirm(input: { kind: "cap" | "round"; on: boolean }, ctx: ControlContext): Promise<ActResult> {
   if (!ctx.setAutoConfirm) return done("Auto-confirm can't be saved here.", null);
@@ -125,6 +160,8 @@ export const HANDLERS: Record<ActionName, Handler> = {
   "resume-stuck": resumeStuck,
   "resume-paused": resumePaused,
   "raise-cap": raiseCap,
+  merge,
+  "fix-conflicts": fixConflicts,
   approve: gateHandler("approve", true),
   nudge: gateHandler("nudge", true),
   restart: gateHandler("restart", true),

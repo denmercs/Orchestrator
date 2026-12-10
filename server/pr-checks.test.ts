@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeStub } from "../test-support/platform.mjs";
-import { briefCiLog, gh, ghCommands } from "./pr-checks";
+import { briefCiLog, gh, ghCommands, prStatus } from "./pr-checks";
 
 // `gh run view --log-failed` prefixes every line with `<job>\t<step>\t<timestamp> `.
 const prefix = (line: string) => `test\tRun npm test\t2026-10-08T12:00:00.1234567Z ${line}`;
@@ -75,6 +75,30 @@ test("gh fails with ENOENT when GH_BIN points at a missing stub, and tries nothi
   process.env.GH_BIN = join(dir, "missing-gh");
   try {
     await assert.rejects(gh(["--version"], dir), { code: "ENOENT" });
+  } finally {
+    if (before === undefined) delete process.env.GH_BIN;
+    else process.env.GH_BIN = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("prStatus reports the merge commit of a merged PR", async () => {
+  // Arrange: a gh stub that, like gh, only returns the fields asked for in --json.
+  const dir = mkdtempSync(join(tmpdir(), "gh-stub-"));
+  const before = process.env.GH_BIN;
+  process.env.GH_BIN = nodeStub(
+    dir,
+    "gh.mjs",
+    `const asked = process.argv[process.argv.indexOf("--json") + 1].split(",");
+const all = { number: 7, url: "https://example.test/pr/7", state: "MERGED", headRefOid: "head123", mergedAt: "2026-01-01T00:00:00Z", mergeCommit: { oid: "merge456" } };
+process.stdout.write(JSON.stringify(Object.fromEntries(asked.filter((key) => key in all).map((key) => [key, all[key]]))));`,
+  );
+  try {
+    // Act
+    const status = await prStatus(dir, 7);
+    // Assert: the merge commit is exposed next to the state it belongs to.
+    assert.equal(status?.state, "merged");
+    assert.equal(status?.mergeCommit, "merge456");
   } finally {
     if (before === undefined) delete process.env.GH_BIN;
     else process.env.GH_BIN = before;

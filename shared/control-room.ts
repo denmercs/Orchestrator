@@ -4,7 +4,7 @@ import { z } from "zod";
 // The Control Room contract: the shapes the page, the Paseo badge and the action registry share. No Node imports.
 
 // The control actions (see CONTEXT.md, "Control action"). Each takes a story reference.
-export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "raise-cap", "grant-round"] as const;
+export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "raise-cap", "grant-round", "merge", "fix-conflicts"] as const;
 export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
 export type ConfirmKind = "cap" | "round" | "parallel" | "merge" | "conflict" | "update" | "release" | "hold";
@@ -129,12 +129,15 @@ export type ConfirmStory = { storyId: string; title: string };
 export type ConfirmView =
   | { kind: "hold"; message: string }
   | { kind: "cap"; story: ConfirmStory; fromUsd: number; toUsd: number }
-  | { kind: "round"; story: ConfirmStory; findings: string[]; round: number; limit: number };
+  | { kind: "round"; story: ConfirmStory; findings: string[]; round: number; limit: number }
+  | { kind: "merge"; story: ConfirmStory; pr: number; headSha: string; ci: string }
+  | { kind: "conflict"; story: ConfirmStory; pr: number; branch: string; base: string };
 
 const storyRef = { repo: z.string(), initiative: z.string(), storyId: z.string() };
 // `confirmed` answers a confirm: the same action posted again with it set goes ahead.
 // `capUsd` and `custom` belong to raise-cap: the chosen cap, and whether the person is typing their own.
-const actFields = { ...storyRef, confirmed: z.boolean().optional(), capUsd: z.number().optional(), custom: z.boolean().optional() };
+// `headSha` belongs to merge: the PR head the person confirmed, so a moved head is refused.
+const actFields = { ...storyRef, confirmed: z.boolean().optional(), capUsd: z.number().optional(), custom: z.boolean().optional(), headSha: z.string().optional() };
 
 const storyActions = CONTROL_ACTIONS.map((action) => z.object({ action: z.literal(action), ...actFields })) as unknown as [
   z.ZodObject<{ action: z.ZodLiteral<ActionName> } & typeof actFields>,
@@ -159,6 +162,8 @@ const actResult = z.object({
       z.object({ kind: z.literal("hold"), message: z.string() }),
       z.object({ kind: z.literal("cap"), story: confirmStory, fromUsd: z.number(), toUsd: z.number() }),
       z.object({ kind: z.literal("round"), story: confirmStory, findings: z.array(z.string()), round: z.number(), limit: z.number() }),
+      z.object({ kind: z.literal("merge"), story: confirmStory, pr: z.number(), headSha: z.string(), ci: z.string() }),
+      z.object({ kind: z.literal("conflict"), story: confirmStory, pr: z.number(), branch: z.string(), base: z.string() }),
     ])
     .nullable(),
 });

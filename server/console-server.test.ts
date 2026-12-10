@@ -384,3 +384,34 @@ test("raise-cap through POST api/act asks to confirm, the confirmed repost write
   assert.equal(JSON.parse((await post("raise-cap", { ...ref, capUsd: 15 })).body).ok, true);
   assert.match(readFileSync(capped, "utf8"), /cost_cap_usd: 15\b/);
 });
+
+test("merge through POST api/act answers the PR confirm, then the confirmed post with the head merges through the port", async () => {
+  // Arrange: a ready-to-merge story behind a fake port that records the head it is asked to merge.
+  const calls: string[] = [];
+  const port = {
+    story: async () => ({ status: "pr-open", agent: null, waitingOn: null, title: "Demo story", pr: "7" }),
+    mergeInfo: async () => ({ pr: 7, url: "https://example.test/pull/7", headSha: "abc123", ci: "green" }),
+    merge: async (_ref: unknown, headSha: string) => (calls.push(`merge:${headSha}`), { error: null }),
+  } as unknown as GatePort;
+  const ctx = { port, connected: async () => true, activityFile: join(dir, "activity.jsonl") };
+  const server = await startConsoleServer({ port: 0, stateFile, webDir, board: async () => board, act: (input) => dispatch(input, ctx) });
+  stoppers.push(() => server.stop());
+  const token = tokenOf();
+  const post = (body: object) =>
+    send(server, `/${token}/api/act/merge`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: `http://127.0.0.1:${server.port}` },
+      body: JSON.stringify(body),
+    });
+  const ref = { repo: dir, initiative: "i", storyId: "V1" };
+  // Act
+  const asked = JSON.parse((await post(ref)).body);
+  const callsAfterAsk = [...calls];
+  const confirmed = JSON.parse((await post({ ...ref, confirmed: true, headSha: asked.confirm.headSha })).body);
+  // Assert
+  assert.equal(asked.error, "confirm");
+  assert.deepEqual(asked.confirm, { kind: "merge", story: { storyId: "V1", title: "Demo story" }, pr: 7, headSha: "abc123", ci: "green" });
+  assert.deepEqual(callsAfterAsk, []);
+  assert.equal(confirmed.ok, true);
+  assert.deepEqual(calls, ["merge:abc123"]);
+});

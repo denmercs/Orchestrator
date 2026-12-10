@@ -44,28 +44,28 @@ const clock = (iso) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeri
 
 const addressOf = (button) => (typeof button.input?.url === "string" && /^https:/.test(button.input.url) ? button.input.url : null);
 
-const Button = ({ button, onAct }) => {
+const Button = ({ button, onAct, locked }) => {
   const address = addressOf(button);
   if (address) return html`<${ExternalLink} href=${address}>${button.label}<//>`;
-  return html`<button class=${button.primary ? "btn primary" : "btn"} disabled=${button.disabled !== null} title=${button.disabled ?? ""} onClick=${() => onAct(button)}>${button.label}</button>`;
+  return html`<button class=${button.primary ? "btn primary" : "btn"} disabled=${locked || button.disabled !== null} title=${button.disabled ?? ""} onClick=${() => onAct(button)}>${button.label}</button>`;
 };
 
-const Card = ({ card, focused, result, onAct, showFindings }) => html`
+const Card = ({ card, focused, result, onAct, showFindings, merging }) => html`
   <article class=${focused ? "card focused" : "card"} tabindex="-1" data-key=${card.key}>
     <header>
       <strong>${card.kindLabel}${card.story ? ` · ${card.story.storyId} ${card.story.title}` : ""}</strong>
       <span class="meta">${card.story ? `${card.story.phase} · ` : ""}${age(card.since)}</span>
     </header>
-    <p>${card.sentence}</p>
+    <p>${merging ? "Merging…" : card.sentence}</p>
     ${showFindings && card.round ? html`<ul class="findings">${card.round.findings.map((f) => html`<li key=${f}>${f}</li>`)}</ul>` : ""}
-    <div class="actions">${card.buttons.map((b) => html`<${Button} key=${b.label} button=${b} onAct=${onAct} />`)}</div>
+    <div class="actions">${card.buttons.map((b) => html`<${Button} key=${b.label} button=${b} onAct=${onAct} locked=${merging} />`)}</div>
     ${result && !result.ok ? html`<p class="result refused" role="status">${result.error}</p>` : ""}
   </article>`;
 
-const NeedsYou = ({ board, focusKey, results, onAct, shown }) => html`
+const NeedsYou = ({ board, focusKey, results, onAct, shown, merging }) => html`
   <section aria-label="Needs you">
     <h2>Needs you</h2>
-    ${board.needsYou.length === 0 ? html`<p class="empty">Nothing needs you.</p>` : board.needsYou.map((c) => html`<${Card} key=${c.key} card=${c} focused=${focusKey === c.key} result=${results[c.key]} showFindings=${shown.has(c.key)} onAct=${(b) => onAct(c, b)} />`)}
+    ${board.needsYou.length === 0 ? html`<p class="empty">Nothing needs you.</p>` : board.needsYou.map((c) => html`<${Card} key=${c.key} card=${c} focused=${focusKey === c.key} result=${results[c.key]} showFindings=${shown.has(c.key)} merging=${merging.has(c.key)} onAct=${(b) => onAct(c, b)} />`)}
   </section>`;
 
 const runKey = (r) => `run:${r.story.storyId}`;
@@ -105,6 +105,8 @@ const Confirm = ({ confirm, onAnswer }) => {
     <div class="overlay">
       <div class="dialog" role="dialog" aria-label="Confirm">
         ${confirm.kind === "hold" ? html`<p>${confirm.message}</p>` : html`<p><strong>${confirm.story.storyId} ${confirm.story.title}</strong></p>`}
+        ${confirm.kind === "merge" ? html`<p>PR #${confirm.pr} · head ${confirm.headSha.slice(0, 7)} · CI ${confirm.ci}</p><p>This can't be undone from here.</p>` : ""}
+        ${confirm.kind === "conflict" ? html`<p>PR #${confirm.pr}: ${confirm.branch} → ${confirm.base}</p><p>An agent will push to the story branch.</p>` : ""}
         ${confirm.kind === "cap" ? html`
           <p>Cap: $${dollars(confirm.fromUsd)} → $${dollars(Number(capUsd) || 0)}</p>
           <label>New cap in dollars <input ref=${field} type="number" min="0" step="any" value=${capUsd} onInput=${(e) => setCapUsd(e.target.value)} /></label>` : ""}
@@ -153,6 +155,8 @@ const App = () => {
   const [shown, setShown] = useState(new Set());
   const [dismissed, setDismissed] = useState(new Set());
   const [flipped, setFlipped] = useState({});
+  // Cards whose confirmed merge post is in flight.
+  const [merging, setMerging] = useState(new Set());
   const toastTimer = useRef(null);
   const search = useRef(null);
   const keys = useRef(null);
@@ -189,15 +193,21 @@ const App = () => {
 
   // Posts a button; a confirm answer opens the dialog and, if confirmed, reposts with `confirmed: true` (and the chosen cap).
   // `first` is a confirm to ask before posting anything. Returns the final result, or null when the person cancelled.
-  const run = async (button, first = null) => {
+  const run = async (button, first = null, cardKey = null) => {
     let result = first ? null : await post(button);
     const confirm = first ?? (!result.ok && result.error === "confirm" ? result.confirm : null);
     if (confirm) {
       const answer = await new Promise((resolve) => setAsk({ confirm, resolve }));
       setAsk(null);
       if (!answer) return null;
-      const chosen = answer.capUsd === undefined ? {} : { capUsd: answer.capUsd };
-      result = await post({ ...button, input: { ...button.input, ...chosen, confirmed: true } });
+      const chosen = { ...(answer.capUsd === undefined ? {} : { capUsd: answer.capUsd }), ...(confirm.kind === "merge" ? { headSha: confirm.headSha } : {}) };
+      const lock = confirm.kind === "merge" && cardKey !== null;
+      if (lock) setMerging((m) => new Set(m).add(cardKey));
+      try {
+        result = await post({ ...button, input: { ...button.input, ...chosen, confirmed: true } });
+      } finally {
+        if (lock) setMerging((m) => { const next = new Set(m); next.delete(cardKey); return next; });
+      }
       if (result.ok && answer.dontAsk && (confirm.kind === "cap" || confirm.kind === "round")) await setAuto(confirm.kind, true);
     }
     if (result.ok) say(/^resume-/.test(button.action) && button.input?.storyId ? `Resumed ${button.input.storyId}.` : "Done.");
@@ -226,7 +236,7 @@ const App = () => {
     if (button.action === "leave-blocked") return setDismissed((d) => new Set(d).add(card.key));
     const custom = button.action === "raise-cap" && button.input?.custom === true && card.cap;
     const first = custom ? { kind: "cap", story: { storyId: card.story.storyId, title: card.story.title }, fromUsd: card.cap.capUsd, toUsd: card.cap.nextCapUsd } : null;
-    const result = await run(button, first);
+    const result = await run(button, first, card.key);
     setResults((r) => ({ ...r, [card.key]: result }));
   };
 
@@ -327,7 +337,7 @@ const App = () => {
             <span>${p.id} ${STATE_MARK[p.state]}</span><span>${p.state === "active" ? `${p.merged}/${p.total}` : p.state === "held" ? "held" : ""}</span>
           </div>`)}
       </nav>
-      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+      <main>${section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
     ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}
     ${ask ? html`<${Confirm} confirm=${ask.confirm} onAnswer=${ask.resolve} />` : ""}

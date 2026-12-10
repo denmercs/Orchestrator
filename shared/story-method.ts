@@ -623,6 +623,29 @@ export function roundLimitBlock(reason: string) {
   return found ? { blocking: Number(found[1]), rounds: Number(found[2]) } : null;
 }
 
+// The one wording of the PR conflict block reason; conflictBlock recognises it.
+export function conflictReason(pr: number) {
+  return `PR #${pr} conflicts with its base: GitHub can't merge it until the branch is updated.`;
+}
+
+// True for the PR conflict block reason (conflictReason's wording); false for any other block reason.
+export function conflictBlock(reason: string) {
+  return /^PR #[0-9]+ conflicts with its base:/.test(reason);
+}
+
+// The Conflict fixer agent's prompt: bring the base into the story branch, resolve, prove, push.
+export function conflictFixerPrompt(branch: string, base: string) {
+  return [
+    `The PR for branch ${branch} conflicts with ${base}. Resolve the conflicts and push the branch.`,
+    "",
+    `1. Run: git fetch origin && git merge origin/${base}`,
+    "2. Resolve every conflict, keeping the intent of both sides. Do not discard the story's changes.",
+    "3. Run the tests with .harness/bin/brief npm test and fix anything the merge broke.",
+    "4. Commit the merge.",
+    `5. Push ${branch} to origin. Never force-push.`,
+  ].join("\n");
+}
+
 // What follows a Review agent that wrote review-done (or review-failed). The checklist decides, not the
 // marker: any unticked finding, blocking or not, goes to a fresh fix agent until `maxRounds`. At the
 // limit, open blocking findings block the story and open non-blocking ones go into the PR as unfixed.

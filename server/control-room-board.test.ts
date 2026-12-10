@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { clockTime } from "../shared/plan-usage";
 import type { CardView } from "../shared/control-room";
 import type { TelemetryRow } from "./context-telemetry";
+import { conflictReason } from "../shared/story-method";
 import { buildBoard, buildCards, buildRunning } from "./control-room-board";
 
 let repo: string;
@@ -82,12 +83,12 @@ test("each card has exactly one primary button, chosen by kind", () => {
   for (const card of cards) assert.equal(card.buttons.filter((b) => b.primary).length, 1, card.kind);
   assert.deepEqual(labels(byStory(cards, "S1")), ["approve*"]);
   assert.deepEqual(labels(byStory(cards, "S2")), ["raise-cap*", "raise-cap", "leave"]);
-  assert.deepEqual(labels(byStory(cards, "S3")), ["open-pr*"]);
+  assert.deepEqual(labels(byStory(cards, "S3")), ["merge*", "open-pr"]);
   assert.deepEqual(labels(byStory(cards, "S4")), ["resume-stuck*", "restart", "pause-story"]);
   assert.deepEqual(labels(byStory(cards, "S5")), ["retry*", "nudge"]);
   assert.deepEqual(labels(byStory(cards, "S6")), ["retry*", "open-pr"]);
   assert.equal(byStory(cards, "S1").buttons[0].label, "Approve plan");
-  assert.equal(byStory(cards, "S3").buttons[0].input.pr, 7);
+  assert.equal(byStory(cards, "S3").buttons[1].input.pr, 7);
 });
 
 test("the Stuck card offers Resume agent, Restart step and a disabled Pause story, and says why the agent stopped", () => {
@@ -179,7 +180,7 @@ test("not connected disables the buttons that need Paseo, not the ones that don'
   const disabled = (id: string) => byStory(cards, id).buttons.map((b) => [b.action, b.disabled]);
   assert.deepEqual(disabled("S1"), [["approve", "Not connected"]]);
   assert.deepEqual(disabled("S2"), [["raise-cap", "Not connected"], ["raise-cap", "Not connected"], ["leave", null]]);
-  assert.deepEqual(disabled("S3"), [["open-pr", null]]);
+  assert.deepEqual(disabled("S3"), [["merge", null], ["open-pr", null]]);
   assert.deepEqual(disabled("S6"), [["retry", "Not connected"], ["open-pr", null]]);
   assert.deepEqual(disabled("S4"), [
     ["resume-stuck", "Not connected"],
@@ -260,9 +261,9 @@ test("the ready-to-merge and ci-gave-up PR buttons carry the PR link; no repo li
   const linked = build();
   const unlinked = build({ repoUrls: {} });
 
-  assert.equal(byStory(linked, "S3").buttons[0].input.url, "https://github.com/o/r/pull/7");
+  assert.equal(byStory(linked, "S3").buttons[1].input.url, "https://github.com/o/r/pull/7");
   assert.equal(byStory(linked, "S6").buttons[1].input.url, "https://github.com/o/r/pull/9");
-  assert.equal(byStory(unlinked, "S3").buttons[0].disabled, "No GitHub link for this PR");
+  assert.equal(byStory(unlinked, "S3").buttons[1].disabled, "No GitHub link for this PR");
 });
 
 test("usage pause: a story whose reset passed gets a Resume now card; before the reset it stays in Running with pausedUntil and no card", () => {
@@ -372,4 +373,75 @@ test("the board exposes the auto-confirm switches it is given, and all off by de
     round: false,
     parallel: false,
   });
+});
+
+test("a ready-to-merge card has Merge… as its primary with the merge confirm, and Open PR beside it", () => {
+  // Arrange
+  story("1-first", "M1", { status: "pr-open", ci: "green", pr: "7" });
+
+  // Act
+  const card = byStory(build(), "M1");
+
+  // Assert: Merge works without Paseo, so it stays enabled when disconnected.
+  const ref = { repo, initiative: "init", storyId: "M1" };
+  assert.deepEqual(
+    card.buttons.map((b) => [b.action, b.label, b.primary, b.confirm]),
+    [
+      ["merge", "Merge…", true, "merge"],
+      ["open-pr", "Open PR", false, null],
+    ],
+  );
+  assert.deepEqual(card.buttons[0].input, ref);
+  assert.equal(byStory(build({ connected: false }), "M1").buttons[0].disabled, null);
+});
+
+test("a conflict-blocked story makes a pr-conflict card after round-limit, with Fix conflicts (agent)… as its primary", () => {
+  // Arrange: a round-limit card and a conflict block (the conflict reason on a pr block).
+  story("1-first", "R1", {
+    ...blocked("step", "2026-12-01T11:00:00.000Z", { step: "review" }),
+    blocked_reason: "Review still has 2 blocking findings after 3 rounds; see ## Review findings in the worktree.",
+  });
+  story("1-first", "C1", { ...blocked("pr", "2026-12-01T01:00:00.000Z", { pr: "12" }), blocked_reason: conflictReason(12) });
+  story("1-first", "S3", { status: "pr-open", ci: "green", pr: "7" });
+
+  // Act
+  const cards = build();
+  const connectedOff = byStory(build({ connected: false }), "C1");
+
+  // Assert
+  assert.deepEqual(cards.map((c) => c.story?.storyId), ["R1", "C1", "S3"]);
+  const card = byStory(cards, "C1");
+  assert.equal(card.kind, "pr-conflict");
+  assert.equal(card.sentence, "PR #12 conflicts with main.");
+  assert.deepEqual(
+    card.buttons.map((b) => [b.action, b.label, b.primary, b.confirm]),
+    [
+      ["fix-conflicts", "Fix conflicts (agent)…", true, "conflict"],
+      ["open-pr", "Open PR", false, null],
+      ["pause-story", "Pause story", false, null],
+    ],
+  );
+  assert.equal(card.buttons[1].input.url, "https://github.com/o/r/pull/12");
+  // The fixer is an agent, so it needs Paseo.
+  assert.equal(connectedOff.buttons[0].disabled, "Not connected");
+});
+
+test("a conflict card with a conflict_fixer reads Fixing conflicts and swaps the primary for a View log button naming the agent", () => {
+  // Arrange
+  story("1-first", "C2", { ...blocked("pr", "2026-12-01T01:00:00.000Z", { pr: "12", conflict_fixer: "agent-42" }), blocked_reason: conflictReason(12) });
+
+  // Act
+  const card = byStory(build(), "C2");
+
+  // Assert: no Paseo agent URL builder exists, so View log is disabled with the agent id as its tooltip.
+  assert.equal(card.kind, "pr-conflict");
+  assert.equal(card.sentence, "Fixing conflicts");
+  assert.deepEqual(
+    card.buttons.map((b) => [b.action, b.primary, b.disabled]),
+    [
+      ["view-log", true, "agent-42"],
+      ["open-pr", false, null],
+      ["pause-story", false, "comes with loop controls"],
+    ],
+  );
 });

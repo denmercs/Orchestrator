@@ -6,7 +6,7 @@ const ref = { repo: "/work/repo", initiative: "alpha", storyId: "V1" };
 
 test("the control actions are approve, nudge, restart, retry and leave", () => {
   // The registry's names are the contract both entry points share; a rename breaks the page.
-  assert.deepEqual([...CONTROL_ACTIONS], ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "raise-cap", "grant-round"]);
+  assert.deepEqual([...CONTROL_ACTIONS], ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "raise-cap", "grant-round", "merge", "fix-conflicts"]);
 });
 
 test("controlAct input accepts each action with a story reference", () => {
@@ -39,4 +39,21 @@ test("badgeLabel counts what needs you and what runs", () => {
 
 test("cardKey joins repo, initiative, story and kind with newlines", () => {
   assert.equal(cardKey(ref, "stuck"), "/work/repo\nalpha\nV1\nstuck");
+});
+
+test("controlAct input parses a merge with the head sha the person confirmed, and rejects a non-string head", () => {
+  const parsed = controlActInput.safeParse({ action: "merge", ...ref, confirmed: true, headSha: "abc123" });
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.success && "headSha" in parsed.data ? parsed.data.headSha : null, "abc123");
+  assert.equal(controlActInput.safeParse({ action: "merge", ...ref, headSha: 5 }).success, false);
+  assert.equal(controlActInput.safeParse({ action: "fix-conflicts", ...ref, confirmed: true }).success, true);
+});
+
+test("controlAct output carries the merge and conflict confirms", () => {
+  const story = { storyId: "V1", title: "T" };
+  const base = { ok: false, error: "confirm", state: null, agentId: null, undo: null };
+  const merge = controlAct.output.safeParse({ ...base, confirm: { kind: "merge", story, pr: 7, headSha: "abc", ci: "green" } });
+  const conflict = controlAct.output.safeParse({ ...base, confirm: { kind: "conflict", story, pr: 7, branch: "b", base: "main" } });
+  assert.equal(merge.success, true);
+  assert.equal(conflict.success, true);
 });

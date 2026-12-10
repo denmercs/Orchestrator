@@ -183,19 +183,95 @@ test("not connected: the banner shows and action buttons are disabled with the r
   assert.equal(await approve.getAttribute("title"), "Not connected");
 });
 
-test("the ready-to-merge primary is a link to the PR, not a posted action", async (t) => {
+test("the ready-to-merge card has a Merge… button that asks first and an Open PR link to the PR", async (t) => {
   const opened = await open(t, true);
   if (!opened) return;
   const { page } = opened;
   await page.getByRole("heading", { name: "Needs you" }).waitFor();
   posted.length = 0;
 
-  const link = page.locator("article", { hasText: "S3" }).getByRole("link", { name: "Review & merge" });
+  const card = page.locator("article", { hasText: "S3" });
+  const link = card.getByRole("link", { name: "Open PR" });
   await link.waitFor();
 
   assert.equal(await link.getAttribute("href"), "https://github.com/o/r/pull/7");
   assert.equal(await link.getAttribute("target"), "_blank");
+  assert.equal(await card.getByRole("button", { name: "Merge…" }).isEnabled(), true);
+  assert.equal(await card.getByRole("link", { name: "Review & merge" }).count(), 0);
   assert.deepEqual(posted, []);
+});
+
+const MERGE_CONFIRM = { kind: "merge", story: { storyId: "S3", title: "Title of S3" }, pr: 7, headSha: "abc1234def5678", ci: "green" };
+const CONFLICT_CONFIRM = { kind: "conflict", story: { storyId: "K1", title: "Title of K1" }, pr: 9, branch: "story/K1", base: "main" };
+
+function conflictRepo() {
+  const root = mkdtempSync(join(tmpdir(), "page-e2e-conflict-"));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  story("1-first", "K1", { status: "blocked", block_kind: "pr", pr: "9", blocked_at: "2026-12-01T09:00:00.000Z", blocked_reason: "PR #9 conflicts with its base: GitHub can't merge it until the branch is updated." }, root);
+  return root;
+}
+
+test("Merge… shows the PR, head and CI and says it can't be undone; while the confirmed post is pending the card reads Merging… with its buttons disabled; the repost carries the head shown", async (t) => {
+  // Arrange: the confirmed merge post stays pending until released.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const act = async (input) => {
+    if (input.confirmed) { await gate; return OK; }
+    return { ...OK, ok: false, error: "confirm", confirm: MERGE_CONFIRM };
+  };
+  const opened = await open(t, true, "", { act });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+  const card = page.locator("article", { hasText: "S3" });
+
+  // Act 1: ask to merge.
+  await card.getByRole("button", { name: "Merge…" }).click();
+
+  // Assert 1: the dialog names the PR, the head and CI, and the warning.
+  const dialog = page.getByRole("dialog", { name: "Confirm" });
+  await dialog.waitFor();
+  const text = await dialog.innerText();
+  assert.match(text, /PR #7/);
+  assert.match(text, /abc1234/);
+  assert.match(text, /green/);
+  assert.match(text, /can't be undone from here/);
+
+  // Act 2: confirm while the post is held back.
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+
+  // Assert 2: the card shows Merging… and every button is disabled.
+  await card.getByText("Merging…").waitFor();
+  const buttons = card.getByRole("button");
+  for (let i = 0; i < await buttons.count(); i++) assert.equal(await buttons.nth(i).isDisabled(), true);
+  release();
+  await page.getByText("Done.").waitFor();
+  assert.deepEqual(posted.map((p) => [p.action, p.confirmed ?? false, p.headSha ?? ""].join(":")), ["merge:false:", "merge:true:abc1234def5678"]);
+});
+
+test("Fix conflicts (agent)… names the branch and base, and says an agent will push to the story branch", async (t) => {
+  // Arrange
+  const act = async (input) => (input.confirmed ? OK : { ...OK, ok: false, error: "confirm", confirm: CONFLICT_CONFIRM });
+  const opened = await open(t, true, "", { repo: conflictRepo(), act });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  // Act
+  await page.getByRole("button", { name: "Fix conflicts (agent)…" }).click();
+
+  // Assert
+  const dialog = page.getByRole("dialog", { name: "Confirm" });
+  await dialog.waitFor();
+  const text = await dialog.innerText();
+  assert.match(text, /story[/]K1/);
+  assert.match(text, /main/);
+  assert.match(text, /An agent will push to the story branch[.]/);
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await page.getByText("Done.").waitFor();
+  assert.deepEqual(posted.map((p) => `${p.action}:${p.confirmed ?? false}`), ["fix-conflicts:false", "fix-conflicts:true"]);
 });
 
 // A repo with usage pauses: V7 and V8 have passed their reset, V9 is still waiting for its reset (a Running row).

@@ -6,7 +6,7 @@ import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, initiativeTitle, PHASE_FILE, PHASES_DIR, readStoryFiles } from "./harness-layout";
 import { storyCap } from "./initiative-loop";
 import { PLAIN_SIGNAL } from "../shared/stuck";
-import { readFindings, roundLimitBlock } from "../shared/story-method";
+import { conflictBlock, readFindings, roundLimitBlock } from "../shared/story-method";
 
 // The Control Room's board view (see CONTEXT.md, "Control Room"): pure over story files plus injected readers.
 // Only the story fields read below reach a view; raw frontmatter is never passed through.
@@ -35,12 +35,13 @@ export type BoardInputs = {
 };
 
 // H1's kinds, in the order they show.
-const ORDER: CardKind[] = ["plan", "cap", "round-limit", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause"];
+const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause"];
 
 const KIND_LABEL: Partial<Record<CardKind, string>> = {
   plan: "Plan waiting",
   cap: "Cost cap reached",
   "round-limit": "Review round limit",
+  "pr-conflict": "PR conflicts",
   "ready-to-merge": "Ready to merge",
   stuck: "Stuck",
   "step-blocked": "Step blocked",
@@ -65,6 +66,8 @@ function kindOf(meta: Record<string, string>, now: number): CardKind | null {
       return "cap";
     case "step":
       return meta.step === "review" && roundLimitBlock(meta.blocked_reason ?? "") ? "round-limit" : "step-blocked";
+    case "pr":
+      return conflictBlock(meta.blocked_reason ?? "") ? "pr-conflict" : "step-blocked";
     case "stuck":
       return "stuck";
     case "ci":
@@ -91,7 +94,7 @@ function button(
 
 // These actions message or start an agent; leave and open-pr only touch files or the browser.
 // A todo story's Resume now only clears the pause, so it works without Paseo.
-const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "raise-cap", "grant-round"]);
+const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "raise-cap", "grant-round", "fix-conflicts"]);
 // Pause story is a placeholder until the loop controls land.
 const PAUSE_STORY_REASON = "comes with loop controls";
 
@@ -147,7 +150,21 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             ];
           } else if (kind === "ready-to-merge") {
             sentence = pr === null ? "The PR is green on the latest commit." : `PR #${pr} is green on the latest commit.`;
-            buttons = [button(ref, "open-pr", "Review & merge", true, { pr, url: prUrl })];
+            buttons = [
+              { ...button(ref, "merge", "Merge…", true), confirm: "merge" },
+              button(ref, "open-pr", "Open PR", false, { pr, url: prUrl }),
+            ];
+          } else if (kind === "pr-conflict") {
+            const base = (meta.base ?? "").replace(/^origin\//, "") || "main";
+            const open = button(ref, "open-pr", "Open PR", false, { pr, url: prUrl });
+            if (meta.conflict_fixer) {
+              sentence = "Fixing conflicts";
+              // Nothing in the repo builds a Paseo agent URL yet, so View log is disabled with the agent id as its tooltip.
+              buttons = [{ ...button(ref, "view-log", "View log", true, { agentId: meta.conflict_fixer }), disabled: meta.conflict_fixer }, open, button(ref, "pause-story", "Pause story", false)];
+            } else {
+              sentence = pr === null ? `The PR conflicts with ${base}.` : `PR #${pr} conflicts with ${base}.`;
+              buttons = [{ ...button(ref, "fix-conflicts", "Fix conflicts (agent)…", true), confirm: "conflict" }, open, button(ref, "pause-story", "Pause story", false)];
+            }
           } else if (kind === "stuck") {
             const evidence = Object.hasOwn(PLAIN_SIGNAL, meta.stuck_signal) ? PLAIN_SIGNAL[meta.stuck_signal as keyof typeof PLAIN_SIGNAL] : "";
             sentence = evidence ? `The agent stopped and is waiting (${evidence}).` : "The agent stopped and is waiting.";
@@ -171,7 +188,9 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             ...b,
             disabled: owned
               ? OWNED_BY_FACTORY
-              : b.action === "pause-story"
+              : b.action === "view-log"
+                ? b.disabled
+                : b.action === "pause-story"
                 ? PAUSE_STORY_REASON
                 : !inputs.connected && NEEDS_PASEO.has(b.action) && !(b.action === "resume-paused" && meta.status === "todo")
                   ? NOT_CONNECTED_REASON
