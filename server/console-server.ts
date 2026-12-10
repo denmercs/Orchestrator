@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
-import { CONTROL_ACTIONS, type ActResult, type BoardView } from "../shared/control-room";
+import { CONTROL_ACTIONS, PLUGIN_ACTIONS, type ActResult, type BoardView, type LiveStatus } from "../shared/control-room";
 import { checkRequest, MAX_BODY_BYTES, securityHeaders } from "./console-security";
 import { loadControlRoomState, savePort } from "./control-room-state";
 
@@ -13,6 +13,8 @@ export type ConsoleServerOptions = {
   webDir: string;
   board: () => BoardView | Promise<BoardView>;
   act: (input: unknown) => Promise<ActResult>;
+  /** The plugin's live status for GET api/live. Absent means the route is unknown (404). */
+  live?: () => LiveStatus | Promise<LiveStatus>;
   /** How often the board is rebuilt while an event stream is open. Default 2000. */
   pollMs?: number;
   // How often an idle event stream gets a ": ping" comment; tests inject a short one.
@@ -133,7 +135,7 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
     if (rest.startsWith("api/")) res.setHeader("cache-control", "no-store");
     if (req.method === "POST") {
       const name = rest.startsWith("api/act/") ? rest.slice("api/act/".length) : "";
-      if (name !== "set-auto-confirm" && !(CONTROL_ACTIONS as readonly string[]).includes(name)) {
+      if (name !== "set-auto-confirm" && !(CONTROL_ACTIONS as readonly string[]).includes(name) && !(PLUGIN_ACTIONS as readonly string[]).includes(name)) {
         req.resume();
         return reply(res, 404);
       }
@@ -192,6 +194,14 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
           200,
           { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
           JSON.stringify(await options.board()),
+        );
+      }
+      if (rest === "api/live" && options.live) {
+        return reply(
+          res,
+          200,
+          { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+          JSON.stringify(await options.live()),
         );
       }
       if (rest.startsWith("api/")) return reply(res, 404);

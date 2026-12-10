@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
-import type { BoardView } from "../shared/control-room";
+import type { BoardView, LiveStatus } from "../shared/control-room";
 import { startConsoleServer } from "./console-server";
 import { MAX_BODY_BYTES } from "./console-security";
 import { loadControlRoomState } from "./control-room-state";
@@ -48,12 +48,13 @@ after(() => {
   for (const d of temp) rmSync(d, { recursive: true, force: true });
 });
 
-async function start(port = 0) {
+async function start(port = 0, live?: () => LiveStatus | Promise<LiveStatus>) {
   const server = await startConsoleServer({
     port,
     stateFile,
     webDir,
     board: async () => board,
+    live,
     act: async (input) => {
       acted.push(input);
       return { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null };
@@ -143,6 +144,26 @@ test("api/board answers JSON that is never cached", async () => {
   assert.match(String(reply.headers["content-type"]), /application\/json/);
   assert.equal(reply.headers["cache-control"], "no-store");
   assert.deepEqual(JSON.parse(reply.body), board);
+});
+
+test("api/live answers the injected plugin status, never cached, and a wrong token gets a bare 404", async () => {
+  // Arrange: a plugin that is behind, injected (async) the way index.server.ts will
+  const status: LiveStatus = {
+    state: "behind", loaded: "abc123", behind: 2, notLive: ["V1"], reloadNeeded: false, reason: null,
+    head: "abc123", branch: "main", clean: true, defaultBranch: "main", originHead: "def456", ahead: 0, fetchedAt: null,
+    stories: [{ id: "V1", state: "not-live", reason: null }],
+  };
+  const server = await start(0, async () => status);
+  // Act
+  const reply = await send(server, `/${tokenOf()}/api/live`);
+  const wrongToken = await send(server, `/${"0".repeat(48)}/api/live`);
+  // Assert: the payload comes back whole; a wrong token learns nothing
+  assert.equal(reply.status, 200);
+  assert.match(String(reply.headers["content-type"]), /application\/json/);
+  assert.equal(reply.headers["cache-control"], "no-store");
+  assert.deepEqual(JSON.parse(reply.body), status);
+  assert.equal(wrongToken.status, 404);
+  assert.equal(wrongToken.body, "");
 });
 
 test("a wrong token, Host, Origin, content type or an oversized body is refused and nothing changes", async () => {

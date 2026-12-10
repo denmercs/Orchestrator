@@ -25,6 +25,10 @@ export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave",
 export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
 const CONFIRM_KINDS = ["cap", "round", "parallel", "merge", "conflict", "update", "release", "hold"] as const;
+// The plugin actions take no story reference: they act on the plugin's own checkout, with or without Paseo.
+export const PLUGIN_ACTIONS = ["update-plugin", "fetch-plugin"] as const;
+export type PluginActionName = (typeof PLUGIN_ACTIONS)[number];
+
 export type ConfirmKind = (typeof CONFIRM_KINDS)[number];
 
 export type StoryRef = { repo: string; initiative: string; storyId: string };
@@ -32,7 +36,7 @@ export type StepName = "plan" | "implement" | "review" | "pr" | "merge";
 
 export type ButtonView = {
   // read-findings and leave-blocked are client-side: the page toggles or dismisses without posting.
-  action: ActionName | "open-pr" | "open-story" | "view-log" | "pause-story" | "read-findings" | "leave-blocked";
+  action: ActionName | "open-pr" | "open-story" | "view-log" | "pause-story" | "read-findings" | "leave-blocked" | "update-plugin" | "fetch-plugin" | "show-changes";
   label: string;
   primary: boolean;
   confirm: ConfirmKind | null;
@@ -93,10 +97,32 @@ export type RunningView = {
 
 export type LiveView = {
   state: "live" | "behind" | "unknown";
+  // The revision the plugin loaded at; null when it could not be read.
   loaded: string | null;
+  // Commits between the loaded revision and origin/<default> as of the last fetch.
   behind: number;
+  // Merged story ids (of the plugin repo) whose merge commit is not in the loaded revision.
   notLive: string[];
+  // The checkout is ahead of the loaded revision: pulled, but the plugin has not been reloaded.
+  reloadNeeded: boolean;
   reason: string | null;
+};
+
+export type StoryLiveView = { id: string; state: "live" | "not-live" | "unknown"; reason: string | null };
+
+// The api/live payload: the board LiveView plus the checkout state.
+export type LiveStatus = LiveView & {
+  head: string | null;
+  // null when HEAD is detached
+  branch: string | null;
+  clean: boolean | null;
+  defaultBranch: string | null;
+  // origin/<default> as of the last fetch
+  originHead: string | null;
+  ahead: number | null;
+  // mtime of FETCH_HEAD (ISO); null when never fetched
+  fetchedAt: string | null;
+  stories: StoryLiveView[];
 };
 
 export type BoardView = {
@@ -135,6 +161,17 @@ export type BoardView = {
   autoConfirm: { cap: boolean; round: boolean; parallel: boolean };
 };
 
+// What the Update confirm shows: the checkout as it is now, and why a pull must not run (null when it may).
+export type UpdateInfo = {
+  loaded: string | null;
+  branch: string | null;
+  clean: boolean | null;
+  behind: number;
+  // Merged stories that would go live after the pull.
+  stories: string[];
+  refusal: string | null;
+};
+
 // A story's state as re-read from disk, so a refusal can redraw its card.
 export type StoryState = { storyId: string; status: string; blockKind: string };
 
@@ -145,6 +182,8 @@ export type ActResult = {
   state: StoryState | null;
   agentId: string | null;
   undo: { token: string; expiresAt: string } | null;
+  // A follow-up line for the person after an ok (e.g. reload the plugin after Update); absent otherwise.
+  note?: string | null;
   // With `error: "confirm"`: what the person must confirm before the action runs; otherwise null.
   confirm: ConfirmView | null;
 };
@@ -152,11 +191,12 @@ export type ActResult = {
 // What a confirm asks the person: a message with the stories it affects (hold, release, parallel...), a cap raise (dollars), or one more review round.
 export type ConfirmStory = { storyId: string; title: string };
 export type ConfirmView =
-  | { kind: Exclude<ConfirmKind, "cap" | "round">; message: string; stories: string[] }
+  | { kind: Exclude<ConfirmKind, "cap" | "round" | "update">; message: string; stories: string[] }
   | { kind: "cap"; story: ConfirmStory; fromUsd: number; toUsd: number }
   | { kind: "round"; story: ConfirmStory; findings: string[]; round: number; limit: number }
   | { kind: "merge"; story: ConfirmStory; pr: number; headSha: string; ci: string }
-  | { kind: "conflict"; story: ConfirmStory; pr: number; branch: string; base: string };
+  | { kind: "conflict"; story: ConfirmStory; pr: number; branch: string; base: string }
+  | { kind: "update"; update: UpdateInfo };
 
 const storyRef = { repo: z.string(), initiative: z.string(), storyId: z.string() };
 // `confirmed` answers a confirm: the same action posted again with it set goes ahead.
@@ -183,7 +223,10 @@ const storyActions = CONTROL_ACTIONS.map((action) => z.object({ action: z.litera
 // `set-auto-confirm` is a setting, not a story action: it takes no story reference.
 const setAutoConfirmInput = z.object({ action: z.literal("set-auto-confirm"), kind: z.enum(["cap", "round"]), on: z.boolean() });
 
-export const controlActInput = z.discriminatedUnion("action", [...storyActions, setAutoConfirmInput]);
+const updatePluginInput = z.object({ action: z.literal("update-plugin"), ...confirmed });
+const fetchPluginInput = z.object({ action: z.literal("fetch-plugin"), ...confirmed });
+
+export const controlActInput = z.discriminatedUnion("action", [...storyActions, setAutoConfirmInput, updatePluginInput, fetchPluginInput]);
 
 const confirmStory = z.object({ storyId: z.string(), title: z.string() });
 
@@ -193,13 +236,18 @@ const actResult = z.object({
   state: z.object({ storyId: z.string(), status: z.string(), blockKind: z.string() }).nullable(),
   agentId: z.string().nullable(),
   undo: z.object({ token: z.string(), expiresAt: z.string() }).nullable(),
+  note: z.string().nullable().optional(),
   confirm: z
     .union([
-      z.object({ kind: z.enum(["parallel", "merge", "conflict", "update", "release", "hold"]), message: z.string(), stories: z.array(z.string()) }),
+      z.object({ kind: z.enum(["parallel", "merge", "conflict", "release", "hold"]), message: z.string(), stories: z.array(z.string()) }),
       z.object({ kind: z.literal("cap"), story: confirmStory, fromUsd: z.number(), toUsd: z.number() }),
       z.object({ kind: z.literal("round"), story: confirmStory, findings: z.array(z.string()), round: z.number(), limit: z.number() }),
       z.object({ kind: z.literal("merge"), story: confirmStory, pr: z.number(), headSha: z.string(), ci: z.string() }),
       z.object({ kind: z.literal("conflict"), story: confirmStory, pr: z.number(), branch: z.string(), base: z.string() }),
+      z.object({
+        kind: z.literal("update"),
+        update: z.object({ loaded: z.string().nullable(), branch: z.string().nullable(), clean: z.boolean().nullable(), behind: z.number(), stories: z.array(z.string()), refusal: z.string().nullable() }),
+      }),
     ])
     .nullable(),
 });

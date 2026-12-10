@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
-import { buildBoard } from "../server/control-room-board.ts";
+import { buildBoard, withLive } from "../server/control-room-board.ts";
 import { dispatch } from "../server/control-actions.ts";
 import { startConsoleServer } from "../server/console-server.ts";
 
@@ -62,7 +62,7 @@ async function serve(isConnected, options = {}) {
     port: 0,
     stateFile: join(dir, "control-room.json"),
     webDir,
-    board: async () => buildBoard({ repos: [root], connected: isConnected, rows: [], baseCap: 10, adopted: () => false, repoUrls: { [root]: "https://github.com/o/r" }, holdWindow: options.holdWindow, autoConfirm: options.autoConfirm, ...options.boardInputs }),
+    board: async () => { const built = buildBoard({ repos: [root], connected: isConnected, rows: [], baseCap: 10, adopted: () => false, repoUrls: { [root]: "https://github.com/o/r" }, holdWindow: options.holdWindow, autoConfirm: options.autoConfirm, ...options.boardInputs }); return options.live ? withLive(built, options.live) : built; },
     act: (input) => {
       posted.push(input);
       if (options.act) return options.act(input);
@@ -707,4 +707,108 @@ test("a refused auto-confirm change puts the Loop menu switch back", async (t) =
   const deadline = Date.now() + 5000;
   while (await round.isChecked() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
   assert.equal(await round.isChecked(), false);
+});
+
+const LIVE = { state: "live", loaded: "abc1234", behind: 0, notLive: [], reloadNeeded: false, reason: null };
+
+test("the top-bar pill says whether the plugin is live, behind, not connected, waiting for a reload or unknown", async (t) => {
+  const cases = [
+    [true, LIVE, "● Live"],
+    [true, { ...LIVE, state: "behind", behind: 3, notLive: ["S1"] }, "○ 3 behind"],
+    [false, LIVE, "⚠ Not connected"],
+    [true, { ...LIVE, reloadNeeded: true }, "pulled, reload needed"],
+    [true, { ...LIVE, state: "unknown", loaded: null, reason: "not a git checkout" }, "Live: unknown"],
+  ];
+  for (const [isConnected, live, text] of cases) {
+    // Arrange and act: open the page over a board carrying this live view.
+    const opened = await open(t, isConnected, "", { live });
+    if (!opened) return;
+    const { page } = opened;
+    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+    // Assert: the pill shows the matching text; the unknown pill also carries its reason.
+    const pill = page.getByRole("status", { name: "Plugin live status" });
+    assert.equal((await pill.innerText()).trim(), text);
+    if (live.state === "unknown" && isConnected) assert.match((await pill.getAttribute("title")) ?? "", /not a git checkout/);
+  }
+});
+
+test("Show changes lists the not-live stories inside the card without a server call", async (t) => {
+  const live = { ...LIVE, state: "behind", behind: 2, notLive: ["S7", "S8"] };
+  const opened = await open(t, true, "", { live });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+  const card = page.locator("article", { hasText: "2 merged stories are not running yet" });
+  assert.equal(await card.getByText("S7", { exact: true }).count(), 0);
+
+  await card.getByRole("button", { name: "Show changes" }).click();
+  await card.getByText("S7", { exact: true }).waitFor();
+  assert.ok(await card.getByText("S8", { exact: true }).isVisible());
+
+  // The toggle is page-only: nothing was posted.
+  assert.deepEqual(posted, []);
+  await card.getByRole("button", { name: "Show changes" }).click();
+  assert.equal(await card.getByText("S7", { exact: true }).count(), 0);
+});
+
+// Cycle 11: the Update dialog and Fetch.
+const UPDATE = { loaded: "abc1234", branch: "main", clean: true, behind: 2, stories: ["S7", "S8"], refusal: null };
+const updateAct = (update, pulled = OK) => async (input) => (input.action === "update-plugin" && !input.confirmed ? { ...OK, ok: false, error: "confirm", confirm: { kind: "update", update } } : input.action === "update-plugin" ? pulled : OK);
+const BEHIND = { ...LIVE, state: "behind", behind: 2, notLive: ["S7", "S8"] };
+
+test("Update plugin… shows the checkout and the stories that go live; Pull now posts confirmed and shows the reload note", async (t) => {
+  const note = "Pulled. Reload the plugin in Paseo to run the new code.";
+  const opened = await open(t, true, "", { live: BEHIND, act: updateAct(UPDATE, { ...OK, note }) });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  await page.locator("article", { hasText: "2 merged stories are not running yet" }).getByRole("button", { name: "Update plugin…" }).click();
+
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(/abc1234/).waitFor();
+  assert.ok(await dialog.getByText(/main/).isVisible());
+  assert.ok(await dialog.getByText(/clean/i).isVisible());
+  assert.ok(await dialog.getByText(/2 commits behind/).isVisible());
+  assert.ok(await dialog.getByText("S7", { exact: true }).isVisible());
+  assert.ok(await dialog.getByText("S8", { exact: true }).isVisible());
+  await dialog.getByRole("button", { name: "Pull now" }).click();
+
+  await page.getByRole("status").filter({ hasText: note }).waitFor();
+  assert.deepEqual(posted.map((p) => [p.action, p.confirmed ?? false]), [["update-plugin", false], ["update-plugin", true]]);
+});
+
+test("a refused update shows the reason and offers no Pull now", async (t) => {
+  const opened = await open(t, true, "", { live: BEHIND, act: updateAct({ ...UPDATE, clean: false, refusal: "The checkout has uncommitted changes." }) });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  await page.locator("article", { hasText: "2 merged stories are not running yet" }).getByRole("button", { name: "Update plugin…" }).click();
+
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("The checkout has uncommitted changes.").waitFor();
+  assert.ok(await dialog.getByText(/dirty/i).isVisible());
+  assert.equal(await dialog.getByRole("button", { name: "Pull now" }).count(), 0);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.deepEqual(posted.map((p) => p.action), ["update-plugin"]);
+});
+
+test("Fetch in the Loop menu posts fetch-plugin and shows the refusal", async (t) => {
+  const opened = await open(t, true, "", loopOptions({ act: async (input) => (input.action === "fetch-plugin" ? { ...OK, ok: false, error: "Fetched a moment ago; try again in a minute." } : OK) }));
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  posted.length = 0;
+
+  await page.getByRole("button", { name: "Loop", exact: true }).click();
+  await page.getByRole("region", { name: "Loop menu" }).getByRole("button", { name: "Fetch" }).click();
+
+  await page.getByRole("status").filter({ hasText: "Fetched a moment ago; try again in a minute." }).waitFor();
+  assert.deepEqual(posted.map((p) => p.action), ["fetch-plugin"]);
 });

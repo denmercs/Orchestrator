@@ -34,3 +34,12 @@ Asks, so the strip could host the chat itself:
 
 1. A `PluginAgentChat` client component that renders an agent's live chat (timeline plus composer) for a given `agentId`.
 2. Or an agent-chat panel that a screen can host, with the same props.
+
+## Plugin reload
+
+The daemon has `reloadPlugin` and `getPluginSourceStatus`, but `PaseoApi` does not expose them to plugins. So **Update plugin** can pull the checkout but cannot reload it, and cannot ask whether the installed source is stale.
+
+Asks:
+
+1. Expose `reloadPlugin(pluginId)` on `PaseoApi`, so the page could offer a reload button after a pull.
+2. Expose `getPluginSourceStatus` on `PaseoApi`, so the loaded revision and behind count could come from Paseo instead of our own git calls.

@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { clockTime } from "../shared/plan-usage";
-import type { CardView } from "../shared/control-room";
+import type { CardView, LiveView } from "../shared/control-room";
 import type { TelemetryRow } from "./context-telemetry";
 import { conflictReason } from "../shared/story-method";
-import { buildBoard, buildCards, buildRunning } from "./control-room-board";
+import { buildBoard, buildCards, buildRunning, withLive } from "./control-room-board";
 
 let repo: string;
 beforeEach(() => void (repo = mkdtempSync(join(tmpdir(), "control-room-board-"))));
@@ -550,4 +550,64 @@ test("a conflict card with a conflict_fixer reads Fixing conflicts and swaps the
       ["pause-story", false, null],
     ],
   );
+});
+
+// Cycle 5: the Not live card.
+const liveView = (over: Partial<LiveView> = {}): LiveView => ({ state: "behind", loaded: "abc123", behind: 3, notLive: ["S1", "S2"], reloadNeeded: false, reason: null, ...over });
+
+test("a live view with merged stories not running makes one Not live card, last, with a count sentence and Update plugin primary", () => {
+  // Arrange: a plan card exists too, so "last" means something.
+  story("1-first", "P1", { status: "awaiting-approval" });
+
+  // Act
+  const cards = build({ live: liveView() });
+  const card = cards[cards.length - 1];
+
+  // Assert
+  assert.deepEqual(cards.map((c) => c.kind), ["plan", "not-live"]);
+  assert.equal(card.story, null);
+  assert.equal(card.sentence, "2 merged stories are not running yet");
+  assert.deepEqual(
+    card.buttons.map((b) => [b.action, b.label, b.primary, b.confirm, b.disabled]),
+    [
+      ["update-plugin", "Update plugin…", true, null, null],
+      ["show-changes", "Show changes", false, null, null],
+    ],
+  );
+  // The plugin actions take no story ref.
+  assert.deepEqual(card.buttons[0].input, {});
+});
+
+test("the Not live sentence is singular for one story", () => {
+  // Act
+  const cards = build({ live: liveView({ notLive: ["S1"] }) });
+
+  // Assert
+  assert.equal(cards[cards.length - 1].sentence, "1 merged story is not running yet");
+});
+
+test("no Not live card when live, unknown, nothing is not live, or no live view is given", () => {
+  // Arrange: a card from another kind proves cards are still built.
+  story("1-first", "P1", { status: "awaiting-approval" });
+
+  // Act / Assert
+  for (const live of [liveView({ state: "live", notLive: [] }), liveView({ state: "unknown", notLive: [], reason: "not a checkout" }), liveView({ notLive: [] }), null, undefined]) {
+    assert.deepEqual(build({ live }).map((c) => c.kind), ["plan"]);
+  }
+});
+
+test("withLive adds the live view and the Not live card to a board built without it, and drops the card when live", () => {
+  // Arrange
+  story("1-first", "P1", { status: "awaiting-approval" });
+  const board = buildBoard({ repos: [repo], connected: true, rows: [], baseCap: 10, adopted: () => false });
+
+  // Act
+  const behind = withLive(board, liveView());
+  const caughtUp = withLive(behind, liveView({ state: "live", notLive: [] }));
+
+  // Assert
+  assert.equal(board.live, null);
+  assert.deepEqual(behind.needsYou.map((c) => c.kind), ["plan", "not-live"]);
+  assert.equal(behind.live?.behind, 3);
+  assert.deepEqual(caughtUp.needsYou.map((c) => c.kind), ["plan"]);
 });

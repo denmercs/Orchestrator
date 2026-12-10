@@ -32,7 +32,7 @@ import { readBranchInitials } from "./server/git-identity";
 import { getBranchInitials } from "./shared/naming";
 import { createContextWatch, paseoPort } from "./server/context-watch";
 import { createControlRoomConnection } from "./server/control-room-connection";
-import { createGateActions, loopGatePort } from "./server/gate-actions";
+import { createGateActions, loopGatePort, type GatePort } from "./server/gate-actions";
 import { createVoiceResume } from "./server/voice-resume";
 import { createLoopTrees } from "./server/loop-trees";
 import { repoPipelineConfig } from "./server/repo-pipeline";
@@ -42,7 +42,7 @@ import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
 import { gateAct } from "./shared/gates";
 import { controlAct, controlBadge } from "./shared/control-room";
 import { startConsoleServer, type ConsoleServer } from "./server/console-server";
-import { boardSignature, buildBoard } from "./server/control-room-board";
+import { boardSignature, buildBoard, withLive } from "./server/control-room-board";
 import {
   controlRoomFile as defaultControlRoomFile,
   loadControlRoomState,
@@ -50,8 +50,11 @@ import {
   withParallelOverride,
 } from "./server/control-room-state";
 import { withBoardSettings, withControlRoomSettings } from "./server/control-room-wiring";
-import { pluginWebDir } from "./server/plugin-dir";
-import { dispatch } from "./server/control-actions";
+import { findPluginDir, pluginWebDir } from "./server/plugin-dir";
+import { installedPluginDir } from "./server/kit-source";
+import { cachedFor, checkoutStatus, fetchPlugin, liveRepos, liveStatus, pullPlugin, pullRefusal, readLoadedRevision, type PluginLoad } from "./server/plugin-live";
+import { dispatch, type PluginPort } from "./server/control-actions";
+import type { LoopControlPort } from "./server/loop-control-actions";
 import { inHoldWindow } from "./server/usage-limit";
 import { profilesFromConfigGet } from "./shared/agent-profiles";
 import { applyVoiceSession, VOICE_SESSION_ENV, voiceProfileFor } from "./shared/voice-session";
@@ -562,7 +565,58 @@ export default function contribute(
     }
     return [...roots].filter((root) => existsSync(initiativesDir(root)));
   };
+  // The plugin checkout and the revision it was at when this process loaded, read once at load. Never throws.
+  const pluginLoad: Promise<PluginLoad> = (async () => {
+    const dir = findPluginDir(typeof __dirname === "string" ? __dirname : process.cwd()) ?? installedPluginDir();
+    if (!dir) return { dir: "", loaded: null, reason: "no plugin folder was found" };
+    const read = await readLoadedRevision(dir);
+    return "reason" in read ? { dir, loaded: null, reason: read.reason } : { dir, loaded: read.loaded };
+  })().catch((error): PluginLoad => ({ dir: "", loaded: null, reason: String(error) }));
+  // Board polling asks often; git is asked at most every few seconds.
+  const pluginLive = cachedFor(5000, async () => {
+    const plugin = await pluginLoad;
+    try {
+      return await liveStatus({ plugin, repos: await liveRepos(await controlRepos(), githubUrl) });
+    } catch (error) {
+      return await liveStatus({ plugin: { ...plugin, loaded: null, reason: String(error) }, repos: [] });
+    }
+  });
+  // The plugin actions' port: git on the plugin checkout, no Paseo. A pull or fetch drops the cached status.
+  const pluginPort: PluginPort = {
+    info: async () => {
+      const { dir } = await pluginLoad;
+      const live = await pluginLive();
+      const status = dir ? await checkoutStatus(dir) : null;
+      return {
+        loaded: live.loaded,
+        branch: live.branch,
+        clean: live.clean,
+        behind: live.behind,
+        stories: live.notLive,
+        refusal: status ? pullRefusal(status) : "no plugin folder was found",
+      };
+    },
+    pull: async () => {
+      const { dir } = await pluginLoad;
+      if (!dir) return { ok: false, reason: "no plugin folder was found" };
+      const pulled = await pullPlugin(dir);
+      pluginLive.clear();
+      return pulled.ok ? { ok: true, head: pulled.head } : pulled;
+    },
+    fetch: async () => {
+      const { dir } = await pluginLoad;
+      if (!dir) return { ok: false, reason: "no plugin folder was found" };
+      const fetched = await fetchPlugin(dir, Date.now());
+      pluginLive.clear();
+      return fetched.ok ? { ok: true } : fetched;
+    },
+  };
   const controlBoard = async () => {
+    const base = await baseBoard();
+    const live = await pluginLive();
+    return withLive(base, live);
+  };
+  const baseBoard = async () => {
     const repos = await controlRepos();
     const connected = await connection.connected();
     // Rebuild only when a story, phase or worktree file, the connection or the minute changed.
@@ -599,9 +653,15 @@ export default function contribute(
       // Paseo's CJS bundle has __dirname; the ES-module test run starts from the repo folder.
       webDir: pluginWebDir(typeof __dirname === "string" ? __dirname : process.cwd()),
       board: controlBoard,
+      live: pluginLive,
       act: async (input) => {
         // The server only starts from a handler that remembered a handle, so this is a guard.
         const paseo = connection.paseo();
+        // The plugin actions are git only, so they run without Paseo.
+        const action = (input as { action?: unknown } | null)?.action;
+        if (action === "update-plugin" || action === "fetch-plugin") {
+          return dispatch(input, { port: {} as GatePort, loop: {} as LoopControlPort, plugin: pluginPort, connected: connection.connected, activityFile: deps.controlActivityFile });
+        }
         if (!paseo) return { ok: false, error: "Not connected — open the Control Room from Paseo", state: null, agentId: null, undo: null, confirm: null };
         return dispatch(
           input,

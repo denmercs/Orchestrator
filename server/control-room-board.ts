@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { clockTime } from "../shared/plan-usage";
-import { cardKey, type BoardView, type ButtonView, type CardKind, type CardView, type RunningView, type StepName, type StoryRef } from "../shared/control-room";
+import { cardKey, type BoardView, type ButtonView, type CardKind, type CardView, type LiveView, type RunningView, type StepName, type StoryRef } from "../shared/control-room";
 import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, initiativeTitle, PHASE_FILE, PHASES_DIR, readStoryFiles } from "./harness-layout";
 import { activePhase, initiativeAt, phaseHeld, readyStories, storyCap } from "./initiative-loop";
@@ -35,10 +35,12 @@ export type BoardInputs = {
   parallelSetting?: number;
   parallelOverride?: number | null;
   autoConfirm?: BoardView["autoConfirm"];
+  // What the plugin loaded against what is merged; a behind view with not-live stories adds the Not live card.
+  live?: LiveView | null;
 };
 
 // H1's kinds, in the order they show.
-const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause", "new-story", "paused"];
+const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause", "new-story", "paused", "not-live"];
 
 const KIND_LABEL: Partial<Record<CardKind, string>> = {
   plan: "Plan waiting",
@@ -52,6 +54,7 @@ const KIND_LABEL: Partial<Record<CardKind, string>> = {
   "usage-pause": "Usage pause",
   "new-story": "New story",
   paused: "Paused",
+  "not-live": "Not live",
 };
 
 // Which card a story's state makes, or null: stuck → stuck; cost-cap → cap; ci → ci-gave-up; cost-cap-left → none;
@@ -103,6 +106,32 @@ function button(
 // These actions message or start an agent; leave and open-pr only touch files or the browser.
 // A todo story's Resume now only clears the pause, so it works without Paseo.
 const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "resume-manager-pause", "raise-cap", "grant-round", "fix-conflicts", "merge"]);
+
+// The one card for merged stories the loaded plugin does not contain yet; null when live, unknown or nothing is behind.
+// It has no story, and its buttons take no story ref: they only run git on the plugin checkout.
+export function notLiveCard(live: LiveView | null | undefined): CardView | null {
+  if (!live || live.state !== "behind" || live.notLive.length === 0) return null;
+  const n = live.notLive.length;
+  const plugin = (action: ButtonView["action"], label: string, primary: boolean): ButtonView => ({ action, label, primary, confirm: null, disabled: null, input: {} });
+  return {
+    key: "not-live",
+    kind: "not-live",
+    kindLabel: KIND_LABEL["not-live"]!,
+    story: null,
+    since: null,
+    sentence: `${n} merged ${n === 1 ? "story is" : "stories are"} not running yet`,
+    cap: null,
+    round: null,
+    ownedByFactory: false,
+    buttons: [plugin("update-plugin", "Update plugin…", true), plugin("show-changes", "Show changes", false)],
+  };
+}
+
+// A board with the live view set and its Not live card (last) added, or removed when nothing is behind.
+export function withLive(board: BoardView, live: LiveView | null): BoardView {
+  const card = notLiveCard(live);
+  return { ...board, live, needsYou: [...board.needsYou.filter((c) => c.kind !== "not-live"), ...(card ? [card] : [])] };
+}
 
 export function buildCards(inputs: BoardInputs): CardView[] {
   const now = (inputs.now ?? new Date()).getTime();
@@ -237,7 +266,8 @@ export function buildCards(inputs: BoardInputs): CardView[] {
         (a.at || "￿").localeCompare(b.at || "￿") ||
         a.i - b.i,
     )
-    .map((item) => item.card);
+    .map((item) => item.card)
+    .concat(notLiveCard(inputs.live) ?? []);
 }
 
 const RUNNING = new Set(["planning", "implementing", "reviewing", "fixing", "diagnosing"]);
