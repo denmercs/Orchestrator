@@ -34,8 +34,7 @@ function repoWith(edit: (lines: string[]) => string[]): { dir: string; base: str
   git(dir, "add", "-A");
   git(dir, "commit", "-qm", "base");
   const base = git(dir, "rev-parse", "HEAD").trim();
-  const path = join(dir, "src", "shop.ts");
-  writeFileSync(path, edit(readFileSync(path, "utf8").split(/\r?\n/)).join("\n"));
+  writeFileSync(shop, edit(readFileSync(shop, "utf8").split(/\r?\n/)).join("\n"));
   git(dir, "commit", "-qam", "change");
   return { dir, base };
 }
