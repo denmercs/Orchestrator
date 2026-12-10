@@ -120,7 +120,7 @@ function storyIn(repo: string, worktree: string) {
   writeFileSync(join(stories, "H8.md"), `---\nid: H8\nstatus: pr-open\nworktree: ${worktree}\nbase: main\n---\nBody\n`);
 }
 
-test("resolveCoverage picks the live worktree, then the snapshot, then says nothing was recorded; no story means the checkout", withStory("code", async ({ dir, data, initiative }) => {
+test("resolveCoverage picks the live worktree, then the snapshot, then says nothing was recorded; no story means the checkout", withStory("code", async ({ dir, data }) => {
   // Arrange: a map in the worktree, and a story whose worktree is this folder
   withMap(data);
   storyIn(dir, dir);
@@ -145,7 +145,6 @@ test("resolveCoverage picks the live worktree, then the snapshot, then says noth
   const checkout = await resolveCoverage({ repos: [dir], repo: dir });
   assert.equal(checkout.source, "checkout");
   assert.deepEqual(checkout.files.map((f) => f.path), ["src/shop.ts"]);
-  void initiative;
 }));
 
 test("resolveCoverage refuses a repo that is not listed, and with a path returns that file's lines but refuses ../ paths", withStory("code", async ({ dir, data }) => {

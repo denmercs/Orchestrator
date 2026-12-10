@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -224,4 +224,42 @@ test("safeRead reads a file inside the checkout and says why it refuses anything
   } finally {
     rmSync(outside, { force: true });
   }
+}));
+
+test("safeRead refuses a symlink that points outside the checkout, and reads a file in a folder whose name starts with two dots", withCheckout(async (dir) => {
+  // Arrange: a secret outside, a symlink to it inside, and a legitimate folder called ..config
+  const outsideName = `${basename(dir)}-link-secret.txt`;
+  const outside = join(tmpdir(), outsideName);
+  writeFileSync(outside, "secret");
+  mkdirSync(join(dir, "..config"));
+  writeFileSync(join(dir, "..config", "a.ts"), "const a = 1;\n");
+  let linked = true;
+  try {
+    symlinkSync(outside, join(dir, "link.ts"), "file");
+  } catch {
+    linked = false; // this machine may not allow symlinks
+  }
+  try {
+    // Assert
+    if (linked) assert.ok("reason" in (await safeRead(dir, "link.ts")), "a symlink out of the checkout should be refused");
+    assert.deepEqual(await safeRead(dir, "..config/a.ts"), { text: "const a = 1;\n" });
+  } finally {
+    rmSync(outside, { force: true });
+  }
+}));
+
+test("coverageView with a path reads only that file", withCheckout(async (dir, data) => {
+  // Arrange: the fixture map plus a second mapped file
+  const two = JSON.parse(fixture("test-map.json")) as MapData;
+  two.functions["src/other.ts#f"] = { file: "src/other.ts", name: "f", start: 1, end: 1 };
+  writeFileSync(join(data, "test-map.json"), JSON.stringify(two));
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, "src", "shop.ts"), shop);
+  writeFileSync(join(dir, "src", "other.ts"), "f();\n");
+  // Act
+  const one = await coverageView({ checkout: dir, base: null, source: "checkout", path: "src/other.ts" });
+  const all = await coverageView({ checkout: dir, base: null, source: "checkout" });
+  // Assert
+  assert.deepEqual(one.files.map((f) => f.path), ["src/other.ts"]);
+  assert.deepEqual(all.files.map((f) => f.path), ["src/other.ts", "src/shop.ts"]);
 }));

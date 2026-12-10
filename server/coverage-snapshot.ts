@@ -104,7 +104,7 @@ export async function resolveCoverage(opts: { repos: string[]; repo: string; ini
   }
   const view: CoverageAnswer = snapshot
     ? { source, granularity: "function", map: snapshot.map, reason: snapshot.reason, files: snapshot.files }
-    : await coverageView({ checkout, base, source });
+    : await coverageView({ checkout, base, source, path });
   if (path === undefined) return { ...view, files: view.files.map(({ lines: _lines, ...file }) => file) };
   const file = view.files.find((f) => f.path === path);
   return file ? { ...view, files: [file] } : { ...view, reason: view.reason ?? "That file is not in this coverage.", files: [] };

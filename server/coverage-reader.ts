@@ -1,8 +1,8 @@
 // Reads the test orchestrator's JSON files as a data contract. It never imports test-orchestrator/.
 import type { CoverageFile, CoverageLine, CoverageView, Gutter } from "../shared/control-room";
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export type FnRange = { name: string; start: number; end: number };
 export type MapData = {
@@ -114,8 +114,11 @@ export async function safeRead(checkout: string, relPath: string): Promise<SafeR
   const root = resolve(checkout);
   const full = resolve(root, relPath);
   const rel = relative(root, full);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return { reason: "path is outside the checkout" };
+  const outside = (r: string) => r === "" || r === ".." || r.startsWith(".." + sep) || isAbsolute(r);
+  if (outside(rel)) return { reason: "path is outside the checkout" };
   try {
+    // Symlinks are followed by stat and readFile, so check the real paths too.
+    if (outside(relative(await realpath(root), await realpath(full)))) return { reason: "path is outside the checkout" };
     const info = await stat(full);
     if (!info.isFile()) return { reason: "not a regular file" };
     if (info.size > maxReadBytes) return { reason: "file is over 1 MB" };
@@ -175,8 +178,8 @@ const codeExtensions = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".
 const isCodeFile = (path: string) => codeExtensions.has(extname(path).toLowerCase());
 
 /** The coverage view of a checkout: with a `base` (a story) the files of its diff, without one every file the map has functions for. */
-export async function coverageView(opts: { checkout: string; base: string | null; source: CoverageView["source"] }): Promise<CoverageView> {
-  const { checkout, base, source } = opts;
+export async function coverageView(opts: { checkout: string; base: string | null; source: CoverageView["source"]; path?: string }): Promise<CoverageView> {
+  const { checkout, base, source, path: only } = opts;
   const view = (map: CoverageView["map"], reason: string | null, files: CoverageFile[]): CoverageView => ({ source, granularity: "function", map, reason, files });
   const data = await readCoverageData(checkout);
   if ("reason" in data) return view(null, data.reason, []);
@@ -193,6 +196,7 @@ export async function coverageView(opts: { checkout: string; base: string | null
   const paths = base !== null ? [...changed.keys()] : [...new Set(Object.values(map.functions).map((f) => f.file))];
   const files: CoverageFile[] = [];
   for (const path of paths.sort()) {
+    if (only !== undefined && path !== only) continue;
     if (!isCodeFile(path)) {
       files.push({ path, code: false, pct: null, untestedChanged: 0 });
       continue;
