@@ -13,6 +13,8 @@ export type ConsoleServerOptions = {
   webDir: string;
   board: () => BoardView | Promise<BoardView>;
   act: (input: unknown) => Promise<ActResult>;
+  /** The coverage read behind api/coverage and api/coverage/file; without it those routes are 404. */
+  coverage?: (route: "summary" | "file", params: Record<string, string>) => Promise<unknown>;
   /** How often the board is rebuilt while an event stream is open. Default 2000. */
   pollMs?: number;
   // How often an idle event stream gets a ": ping" comment; tests inject a short one.
@@ -193,6 +195,11 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
           { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
           JSON.stringify(await options.board()),
         );
+      }
+      if ((rest === "api/coverage" || rest === "api/coverage/file") && options.coverage) {
+        const params = Object.fromEntries(new URL(req.url ?? "", "http://127.0.0.1").searchParams);
+        const data = await options.coverage(rest === "api/coverage" ? "summary" : "file", params);
+        return reply(res, 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, JSON.stringify(data));
       }
       if (rest.startsWith("api/")) return reply(res, 404);
       if (rest.startsWith("web/")) {

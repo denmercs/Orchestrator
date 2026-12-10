@@ -7,6 +7,9 @@ export type TestMap = {
   version: 1;
   tests: Record<string, { line: number; functions: string[]; layer?: Layer; runner?: string }>;
   functions: Record<string, FunctionEntry>;
+  /** Commit and ISO time the map was last saved at; absent on maps written before freshness was recorded. */
+  commit?: string | null;
+  builtAt?: string;
 };
 export type LoadResult = { map: TestMap } | { reason: string };
 
@@ -52,7 +55,8 @@ export async function loadMap(dataDir: string): Promise<LoadResult> {
   return { map: data as TestMap };
 }
 
-export async function saveMap(dataDir: string, map: TestMap): Promise<void> {
+/** Writes the map; `stamp` records the commit and time it was built so readers can judge its freshness. */
+export async function saveMap(dataDir: string, map: TestMap, stamp?: { commit: string | null; builtAt: string }): Promise<void> {
   await mkdir(dataDir, { recursive: true });
-  await writeFile(join(dataDir, FILE), JSON.stringify(map, null, 2) + "\n");
+  await writeFile(join(dataDir, FILE), JSON.stringify(stamp ? { ...map, ...stamp } : map, null, 2) + "\n");
 }

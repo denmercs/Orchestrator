@@ -225,3 +225,36 @@ export const badgeLabel = (needsYou: number, running: number) =>
   needsYou === 0
     ? "Nothing needs you"
     : `${needsYou} need you · ${running} running → Open Control Room`;
+
+// Coverage view (H8). Times are ISO strings; a null gutter means the line is not code and gets no circle.
+export type Gutter = "tested" | "untested" | "half" | null;
+export type CoverageLine = {
+  n: number;
+  text: string;
+  gutter: Gutter;
+  changed: boolean;
+  fn: string | null;
+  tests: { id: string; layer: "unit" | "e2e"; last: "passed" | "failed" | "skipped" | null; flaky: boolean }[];
+  branches: string | null;
+};
+export type CoverageFile = { path: string; code: boolean; pct: number | null; untestedChanged: number; lines?: CoverageLine[] };
+export type CoverageView = {
+  source: "worktree" | "checkout" | "snapshot";
+  granularity: "function" | "block";
+  map: { commit: string | null; builtAt: string | null } | null;
+  reason: string | null;
+  files: CoverageFile[];
+};
+export type CoverageSnapshot = {
+  version: 1;
+  storyId: string;
+  writtenAt: string;
+  headSha: string | null;
+  base: string | null;
+  map: { commit: string | null; builtAt: string | null } | null;
+  reason: string | null;
+  files: CoverageFile[];
+  tests: { passed: number; total: number } | null;
+  untestedChanged: number;
+};
+export type CoverageSnapshotSummary = Pick<CoverageSnapshot, "tests" | "untestedChanged" | "reason" | "writtenAt" | "headSha">;

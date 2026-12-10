@@ -47,6 +47,26 @@ test("a built map saved to the data dir loads back identical, creating the dir o
   assert.deepEqual(map.functions["cart.js#shippingFee"], { file: "cart.js", name: "shippingFee", start: 5, end: 7 });
 });
 
+test("a map saved with a stamp loads back with its commit and build time, and a map saved without one still loads", async () => {
+  // Arrange: the stamp says which commit and when the map was built, so a reader can judge how fresh it is.
+  const map = buildMap(coverage, ranges);
+  const stamp = { commit: "abc1234", builtAt: "2026-01-02T03:04:05.000Z" };
+
+  // Act
+  await saveMap(dataDir, map, stamp);
+  const stamped = await loadMap(dataDir);
+  await saveMap(dataDir, map);
+  const plain = await loadMap(dataDir);
+
+  // Assert: the stamp round-trips; an unstamped map (as written before freshness existed) loads with neither field.
+  assert.ok("map" in stamped && "map" in plain);
+  assert.equal(stamped.map.commit, "abc1234");
+  assert.equal(stamped.map.builtAt, "2026-01-02T03:04:05.000Z");
+  assert.deepEqual(stamped.map.tests, map.tests);
+  assert.equal(plain.map.commit, undefined);
+  assert.equal(plain.map.builtAt, undefined);
+});
+
 test("a missing, corrupt or wrong-version file loads as no map, with a reason", async () => {
   const missing = await loadMap(dataDir);
   await mkdir(dataDir, { recursive: true });

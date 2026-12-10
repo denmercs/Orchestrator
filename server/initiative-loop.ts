@@ -69,7 +69,8 @@ import { skillPaths } from "./skill-sources";
 import { featureMapFailure, prepareFeatureMap } from "./feature-map";
 import { prepareStepRuntime, runtimeFailure } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
-import { commitStory, failureText, openStoryPr, pushStoryFix, uniqueBranch } from "./story-git";
+import { writeCoverageSnapshot } from "./coverage-snapshot";
+import { commitStory,failureText, openStoryPr, pushStoryFix, uniqueBranch } from "./story-git";
 import { activeBriefRuns, briefRuns, worktreeFingerprint } from "./turn-progress";
 import { clockTime, providerName } from "../shared/plan-usage";
 import type { LoopHost, LoopSession, LoopPermissionRequested, LoopPermissionResolved, LoopTurnEnded } from "../shared/loop-host";
@@ -768,6 +769,12 @@ export function createInitiativeLoop(
       }
       writeFileSync(stateFile(meta.worktree), writeMarker(readText(stateFile(meta.worktree)), `${MARKERS.prDone}\n${pr.url}`), "utf8");
       writeFrontmatter(story.path, { status: "pr-open", step: "pr", round: 1, cycle: null, agent: null, pr: pr.number, ci: "pending" });
+      // The coverage snapshot is a record for Landed and the Story page; failing to write it never blocks the PR.
+      try {
+        await writeCoverageSnapshot({ initiativeDir: init.dir, storyId: story.id, checkout: meta.worktree, base: ctx.base });
+      } catch (error) {
+        console.warn(`Could not write the coverage snapshot for ${story.id}: ${failureText(error)}`);
+      }
     } catch (error) {
       block(story, `Could not open the PR: ${failureText(error)}`, "pr");
     }

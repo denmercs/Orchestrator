@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "tests": {
+    "src/shop.test.ts > total adds prices": { "line": 4, "functions": ["src/shop.ts#total"], "layer": "unit", "runner": "node" },
+    "src/shop.test.ts > discount scales prices": { "line": 9, "functions": ["src/shop.ts#discount"], "layer": "unit", "runner": "node" },
+    "e2e/shop.spec.ts > checkout shows the total": { "line": 3, "functions": ["src/shop.ts#total"], "layer": "e2e", "runner": "playwright" },
+    "src/shop.test.ts > discount rounds": { "line": 14, "functions": ["src/shop.ts#discount"], "layer": "unit", "runner": "node" }
+  },
+  "functions": {
+    "src/shop.ts#total": { "file": "src/shop.ts", "name": "total", "start": 3, "end": 6 },
+    "src/shop.ts#discount": { "file": "src/shop.ts", "name": "discount", "start": 11, "end": 17 },
+    "src/shop.ts#discount.round": { "file": "src/shop.ts", "name": "discount.round", "start": 13, "end": 15 }
+  },
+  "commit": "1111111111111111111111111111111111111111",
+  "builtAt": "2026-01-02T03:04:05.000Z"
+}

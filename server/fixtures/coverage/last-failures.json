@@ -1,0 +1,4 @@
+[
+  { "id": "f2", "file": "e2e/shop.spec.ts", "line": 3, "name": "checkout shows the total" },
+  { "id": "f1", "file": "src/shop.test.ts", "line": 9, "name": "discount scales prices" }
+]
