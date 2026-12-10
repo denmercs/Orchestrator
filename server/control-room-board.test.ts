@@ -180,7 +180,7 @@ test("not connected disables the buttons that need Paseo, not the ones that don'
   const disabled = (id: string) => byStory(cards, id).buttons.map((b) => [b.action, b.disabled]);
   assert.deepEqual(disabled("S1"), [["approve", "Not connected"]]);
   assert.deepEqual(disabled("S2"), [["raise-cap", "Not connected"], ["raise-cap", "Not connected"], ["leave", null]]);
-  assert.deepEqual(disabled("S3"), [["merge", null], ["open-pr", null]]);
+  assert.deepEqual(disabled("S3"), [["merge", "Not connected"], ["open-pr", null]]);
   assert.deepEqual(disabled("S6"), [["retry", "Not connected"], ["open-pr", null]]);
   assert.deepEqual(disabled("S4"), [
     ["resume-stuck", "Not connected"],
@@ -382,7 +382,7 @@ test("a ready-to-merge card has Merge… as its primary with the merge confirm, 
   // Act
   const card = byStory(build(), "M1");
 
-  // Assert: Merge works without Paseo, so it stays enabled when disconnected.
+  // Assert: Merge needs Paseo (it archives the workspace), so it is disabled when disconnected.
   const ref = { repo, initiative: "init", storyId: "M1" };
   assert.deepEqual(
     card.buttons.map((b) => [b.action, b.label, b.primary, b.confirm]),
@@ -392,7 +392,7 @@ test("a ready-to-merge card has Merge… as its primary with the merge confirm, 
     ],
   );
   assert.deepEqual(card.buttons[0].input, ref);
-  assert.equal(byStory(build({ connected: false }), "M1").buttons[0].disabled, null);
+  assert.equal(byStory(build({ connected: false }), "M1").buttons[0].disabled, "Not connected");
 });
 
 test("a conflict-blocked story makes a pr-conflict card after round-limit, with Fix conflicts (agent)… as its primary", () => {

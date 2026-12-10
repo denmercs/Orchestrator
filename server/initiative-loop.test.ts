@@ -4473,24 +4473,17 @@ test("mergeStory refuses a story a factory slice has adopted", async (t) => {
   assert.equal(existsSync(ghCalls) ? readFileSync(ghCalls, "utf8") : "", "");
 });
 
-test("mergeStory merges and records without a Paseo host, leaving the workspace for a later sweep", async (t) => {
-  t.after(() => {
-    ghPr(null);
-    rmSync(ghOnMerge, { force: true });
-  });
+test("mergeStory refuses without a Paseo host and merges nothing", async (t) => {
+  t.after(() => ghPr(null));
   // Arrange: a loop that never saw a host.
   const { story, ref } = prOpen();
   const hostless = loop();
   ghPr("OPEN", [passedCheck]);
-  writeFileSync(
-    ghOnMerge,
-    JSON.stringify({ number: 45, url: "https://pr/45", state: "MERGED", headRefOid: "abc", statusCheckRollup: [], mergedAt: "2026-12-07T06:10:00Z", mergeable: "UNKNOWN", mergeCommit: { oid: "cafe01" } }),
-  );
 
   // Act
   const result = await hostless.mergeStory(ref, "abc");
 
   // Assert
-  assert.deepEqual(result, { ok: true, error: null });
-  assert.deepEqual([storyMeta(story).status, storyMeta(story).merge_commit], ["merged", "cafe01"]);
+  assert.deepEqual(result, { ok: false, error: "The loop isn't connected to Paseo." });
+  assert.equal(storyMeta(story).status, "pr-open");
 });

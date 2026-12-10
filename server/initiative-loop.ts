@@ -759,8 +759,7 @@ export function createInitiativeLoop(
   }
 
   // A story's PR is merged: record the outcome and the merge commit, archive its workspace, refresh the index.
-  // Without a host (a button merge while Paseo is down) the workspace isn't archived; a later sweep does that.
-  async function recordMerged(loopHost: LoopHost | null, init: Initiative, story: StoryFile, pr: PrStatus) {
+  async function recordMerged(loopHost: LoopHost, init: Initiative, story: StoryFile, pr: PrStatus) {
     recordOutcome(story, { kind: "merged" });
     writeFrontmatter(story.path, {
       status: "merged",
@@ -769,7 +768,7 @@ export function createInitiativeLoop(
       ci: null,
       agent: null,
     });
-    if (loopHost && story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
+    if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
     refreshInitiativeIndex(init.dir);
   }
 
@@ -1565,6 +1564,7 @@ export function createInitiativeLoop(
         const { meta } = story;
         if (meta.status !== "pr-open" || !meta.pr) return { ok: false, error: `${story.id} has no open PR to merge.` };
         if (await adopted(init, story)) return { ok: false, error: FACTORY_OWNS(story) };
+        if (!host) return { ok: false, error: "The loop isn't connected to Paseo." };
         const cwd = isCheckout(meta.worktree) ? meta.worktree : init.root;
         const pr = await prStatus(cwd, meta.pr);
         if (!pr) return { ok: false, error: `Couldn't read PR #${meta.pr}.` };

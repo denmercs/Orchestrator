@@ -94,7 +94,7 @@ function button(
 
 // These actions message or start an agent; leave and open-pr only touch files or the browser.
 // A todo story's Resume now only clears the pause, so it works without Paseo.
-const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "raise-cap", "grant-round", "fix-conflicts"]);
+const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "raise-cap", "grant-round", "fix-conflicts", "merge"]);
 // Pause story is a placeholder until the loop controls land.
 const PAUSE_STORY_REASON = "comes with loop controls";
 
