@@ -5,6 +5,7 @@ import type { LoopTree } from "../../shared/loop-tree";
 import type { Phase, SkillSource } from "../../shared/pipeline";
 import type { ManagerPush } from "../manager-push";
 import type { LoopStep } from "../../shared/story-method";
+import { realVerifyDriver, type VerifyDriver } from "../verify-gate";
 import type { Initiative, ReadCost } from "./common";
 
 // The one object `createInitiativeLoop` builds and hands to every concern: the injected readers and
@@ -22,6 +23,8 @@ export type LoopContext = {
   registryFile: string;
   managerPush?: ManagerPush;
   readTree?: (repo: string) => LoopTree | null | undefined;
+  // The Verify runner the PR watch starts and reads; tests inject a fake.
+  verify: VerifyDriver;
   host: LoopHost | null;
   // Providers at their plan limit, from the last read of live plan usage: since when the loop has seen
   // it, and until when it holds. In memory only, so a restart forgets `since` until the next read.
@@ -37,7 +40,7 @@ export type LoopContext = {
   serial: <T>(task: () => Promise<T>) => Promise<T>;
 };
 
-type Injected = Omit<LoopContext, "host" | "limits" | "stepProviders" | "started" | "turnSeen" | "serial">;
+type Injected = Omit<LoopContext, "host" | "limits" | "stepProviders" | "started" | "turnSeen" | "serial" | "verify"> & { verify?: VerifyDriver };
 
 export function createContext(injected: Injected): LoopContext {
   let chain: Promise<unknown> = Promise.resolve();
@@ -48,6 +51,7 @@ export function createContext(injected: Injected): LoopContext {
   };
   return {
     ...injected,
+    verify: injected.verify ?? realVerifyDriver,
     host: null,
     limits: new Map(),
     stepProviders: new Map(),

@@ -37,3 +37,23 @@ export type VerifyState = { state: "running" } | { state: "done"; result: Verify
 
 /** What the runner gets: the job plus its name (`<sha12>-<n>`, also the checkout's folder) and the folders it works under. */
 export type VerifyRunJob = VerifyJob & { jobId: string; home: string; tmp: string };
+
+/** What the merge gate knows about a story's PR: whether the repo has a verify block, the story's `verify` status and the shas it names. */
+export type VerifyGate = {
+  configured: boolean;
+  status: "queued" | "running" | "passed" | "failed" | null;
+  verifySha: string | null;
+  verifiedSha: string | null;
+};
+
+/** May this head merge? Compares shas only: a verified match is ok whatever the status says. */
+export function mergeAllowed(gate: VerifyGate, headSha: string): { ok: true } | { ok: false; why: string } {
+  if (!gate.configured) return { ok: true };
+  if (gate.verifiedSha === headSha) return { ok: true };
+  const short = headSha.slice(0, 7);
+  if (gate.verifySha === headSha) {
+    if (gate.status === "running" || gate.status === "queued") return { ok: false, why: `Verify is running on ${short}` };
+    if (gate.status === "failed") return { ok: false, why: `${short} failed Verify` };
+  }
+  return { ok: false, why: `${short} isn't verified yet` };
+}

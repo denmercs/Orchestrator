@@ -1,0 +1,132 @@
+// Verify at the merge gate: what a repo asks for, what a story's frontmatter records, and the port to the runner.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { baseBranch as conflictBase } from "../shared/story-method";
+import { REPO_PIPELINE_FILE, parseRepoPipeline, verifyOf, type RepoVerify } from "../shared/repo-pipeline";
+import type { VerifyGate, VerifyJob, VerifyRun, VerifyState } from "../shared/verify";
+import { writeFrontmatter } from "./harness-layout";
+import { block, isCheckout, logLoop, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { scopeInputOf } from "./plan-files";
+import { appendVerifyRun, readVerifyRuns } from "./verify-store";
+import { finishVerify, readVerify, startVerify } from "./verify-run";
+
+// The repo's `"verify"` block from `.orchestrator/pipeline.json` with defaults filled in, or null when it sets none
+// (or the file is missing or broken), so only a repo that opts in is gated.
+export function repoVerify(cwd: string | null): RepoVerify | null {
+  if (!cwd) return null;
+  const file = join(cwd, REPO_PIPELINE_FILE);
+  if (!existsSync(file)) return null;
+  return verifyOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
+}
+
+const STATUSES = ["queued", "running", "passed", "failed"] as const;
+
+// The merge gate for a story from its frontmatter (`verify`, `verify_sha`, `verified_sha`). Not configured when the
+// repo has no verify block or no commands.
+export function gateOf(meta: Record<string, string | undefined>, config: RepoVerify | null): VerifyGate {
+  const status = STATUSES.find((value) => value === meta.verify) ?? null;
+  return {
+    configured: Boolean(config && config.commands.length > 0),
+    status,
+    verifySha: meta.verify_sha || null,
+    verifiedSha: meta.verified_sha || null,
+  };
+}
+
+// The runner as the loop sees it, so tests never spawn one.
+export type VerifyDriver = {
+  start: (job: VerifyJob) => Promise<{ jobId: string } | { queued: true }>;
+  read: (jobId: string) => VerifyState;
+  finish: (jobId: string) => Promise<void>;
+};
+
+export const realVerifyDriver: VerifyDriver = {
+  start: (job) => startVerify(job),
+  read: (jobId) => readVerify(jobId),
+  finish: (jobId) => finishVerify(jobId),
+};
+
+const shortSha = (sha: string) => sha.slice(0, 7);
+
+// Starts Verify on `sha` and records it: `running` with the job, or `queued` (no job) when another run holds the repo, so
+// the next tick asks again.
+export async function startStoryVerify(driver: VerifyDriver, init: Initiative, story: StoryFile, config: RepoVerify, sha: string): Promise<void> {
+  const { meta } = story;
+  const worktree = isCheckout(meta.worktree) ? meta.worktree : null;
+  const job: VerifyJob = {
+    repo: worktree ?? init.root,
+    sha,
+    branch: meta.branch,
+    base: `origin/${conflictBase(meta.base)}`,
+    config,
+    storyId: story.id,
+    trigger: "new-head",
+    ...(worktree ? { plan: scopeInputOf(worktree) } : {}),
+  };
+  // A job still recorded here was started for an older head (or is lost): clean it up, as its result is no longer wanted.
+  if (meta.verify_job) await driver.finish(meta.verify_job);
+  const started = await driver.start(job);
+  // The lost-retry count belongs to a head: it is kept when the same head restarts, and cleared on a new head.
+  const lost: Record<string, null> = meta.verify_sha === sha ? {} : { verify_lost: null };
+  if ("jobId" in started) {
+    writeFrontmatter(story.path, { verify: "running", verify_sha: sha, verify_job: started.jobId, ...lost });
+    logLoop(story, `Verify started on ${shortSha(sha)}`);
+  } else {
+    writeFrontmatter(story.path, { verify: "queued", verify_sha: sha, verify_job: null, ...lost });
+  }
+}
+
+// One tick of a started job. A finished run is recorded and its result written; a lost runner is retried once, then blocks.
+export async function ingestVerify(driver: VerifyDriver, init: Initiative, story: StoryFile, config: RepoVerify): Promise<void> {
+  const { meta } = story;
+  const jobId = meta.verify_job;
+  if (!jobId) return;
+  const state = driver.read(jobId);
+  if (state.state === "running") return;
+  if (state.state === "lost") {
+    if (Number(meta.verify_lost) >= 1) {
+      block(story, "Verify runner exited without a result", "step");
+      return;
+    }
+    await startStoryVerify(driver, init, story, config, meta.verify_sha ?? "");
+    writeFrontmatter(story.path, { verify_lost: 1 });
+    return;
+  }
+  const { result } = state;
+  const at = new Date().toISOString();
+  appendVerifyRun(init.dir, story.id, { ...result, storyId: story.id, trigger: "new-head", base: `origin/${conflictBase(meta.base)}`, at });
+  writeFrontmatter(
+    story.path,
+    result.ok
+      ? { verify: "passed", verified_sha: meta.verify_sha ?? result.sha, verified_at: at, verify_job: null, verify_lost: null }
+      : { verify: "failed", verify_job: null, verify_lost: null },
+  );
+  logLoop(story, `Verify ${result.ok ? "passed" : "failed"} on ${shortSha(result.sha)}`);
+  await driver.finish(jobId);
+}
+
+// The Fix CI text for a failed run: the first failing command with its exit and tail, a scope failure with its files and
+// the way out, or else the run's reason.
+export function verifyFailureReport(run: VerifyRun): string {
+  const failed = run.commands.find((command) => command.exit !== 0);
+  if (failed) {
+    const how = failed.exit === null ? "timed out" : `exit ${failed.exit}`;
+    return `\`${failed.cmd}\` failed (${how}):\n${failed.tail}`;
+  }
+  if (typeof run.scope === "object" && run.scope.outOfScope.length > 0) {
+    const files = run.scope.outOfScope.map((file) => `- ${file}`).join("\n");
+    return `These files are outside the story's plan:\n${files}\nTo fix: revert these, or add them under \`## Scope changes\` with a reason.`;
+  }
+  return run.reason ?? "Verify failed";
+}
+
+// The Fix CI text for a head that failed Verify: its recorded run (never GitHub logs), then GitHub's own failing
+// checks if any. With no failed run on record for this head, it still says Verify failed there.
+export function verifyFixReport(init: Initiative, story: StoryFile, headSha: string, githubReport: string): string {
+  const run = readVerifyRuns(init.dir, story.id).find((item) => item.sha === headSha && !item.ok);
+  const verify = `### Verify (${shortSha(headSha)})
+${run ? verifyFailureReport(run) : `Verify failed on ${shortSha(headSha)}; its run is not on record.`}`;
+  return githubReport ? `${verify}
+
+${githubReport}` : verify;
+}

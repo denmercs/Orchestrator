@@ -10,6 +10,7 @@ import type { LoopHost } from "../shared/loop-host";
 import type { ManagerPush } from "./manager-push";
 import type { LoopTree } from "../shared/loop-tree";
 import type { LoopStep } from "../shared/story-method";
+import type { VerifyDriver } from "./verify-gate";
 import { createContext } from "./initiative-loop/context";
 import { turnEndMethods } from "./initiative-loop/turn-end";
 import { sweep, supervisionMethods } from "./initiative-loop/supervision";
@@ -92,8 +93,9 @@ export function createInitiativeLoop(
   // The manager push (server/manager-push.ts): after each tick it tells each repo's factory manager what needs it. Absent, nothing is pushed.
   managerPush?: ManagerPush,
   readTree?: (repo: string) => LoopTree | null | undefined, // The repo's SAVED loop tree; absent, none (the default tree runs live).
+  verify?: VerifyDriver, // The Verify runner; absent, the real one (tests inject a fake).
 ) {
-  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, readTree });
+  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, readTree, verify });
 
   return {
     rememberHost(next: LoopHost) {
