@@ -406,7 +406,7 @@ test("the coverage setup file records, per test, the named repo functions it ran
 
     // Assert: one entry, with the test's id and only the functions it ran; the setup files themselves are not repo code.
     const entries = readFileSync(dump, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(entries, [{ id: "cart.spec.js > cart totals line items", file: "cart.spec.js", line: 0, functions: ["cart.js#total"] }]);
+    assert.deepEqual(entries, [{ id: "cart.spec.js > cart totals line items", file: "cart.spec.js", line: 0, functions: ["cart.js#total"], blocks: [] }]);
   } finally {
     setup?.default.disconnect(); // the setup file leaves its inspector session open otherwise
     delete process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP;

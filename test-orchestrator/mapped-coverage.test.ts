@@ -36,3 +36,10 @@ test("the folded functions come back sorted, whatever order they arrived in", ()
   // Assert
   assert.deepEqual(resolved.functions, ["price.js#formatPrice", "stock.js#inStock"]);
 });
+
+test("resolveMappedLines and parseCoverageDump keep a dump line's blocks", async () => {
+  const { parseCoverageDump } = await import("./json-report.ts");
+  const [entry] = parseCoverageDump(JSON.stringify({ id: "a > b", file: "a", line: 1, functions: [], lines: [], blocks: ["x.js:3-4"] }));
+  assert.deepEqual(entry.blocks, ["x.js:3-4"]);
+  assert.deepEqual(resolveMappedLines(entry, ".").blocks, ["x.js:3-4"]);
+});

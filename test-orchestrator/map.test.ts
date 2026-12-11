@@ -130,3 +130,69 @@ test("the layer of a test's coverage is kept in its map entry, and an entry with
     assert.deepEqual(map.tests["user.spec.js > login"], { line: 4, functions: ["user.js#login"] });
   }
 });
+
+const withBlocks = (id: string, blocks?: string[]): TestCoverage => ({ id, file: "cart.spec.js", line: 1, functions: ["cart.js#applyDiscount"], ...(blocks && { blocks }) });
+
+test("a span no test ran stays unrun in the map, under the file it belongs to", () => {
+  // Arrange: the only test that ran applyDiscount skipped the branch on lines 3-4.
+  // Act
+  const map = buildMap([withBlocks("a > one", ["cart.js:3-4"])], ranges);
+
+  // Assert: the span is kept per file, and the test keeps its own list for later merges.
+  assert.deepEqual(map.blocks, { "cart.js": [[3, 4]] });
+  assert.deepEqual(map.tests["a > one"].blocks, ["cart.js:3-4"]);
+});
+
+test("a span keeps its partial-edge flags in the map", () => {
+  // Act: the block starts after code on line 3 and ends before code on line 4
+  const map = buildMap([withBlocks("a > one", ["cart.js:3-4@se", "cart.js:4-4@s"])], ranges);
+
+  // Assert: 1 = first line ran partly, 2 = last line did
+  assert.deepEqual(map.blocks, { "cart.js": [[3, 4, 3], [4, 4, 1]] });
+});
+
+test("two tests that took opposite branches leave no unrun span, one that skipped the same branch keeps it", () => {
+  // Arrange: one test skipped line 3 and the other skipped line 4 of the same function.
+  const opposite = buildMap([withBlocks("a > one", ["cart.js:3-3"]), withBlocks("a > two", ["cart.js:4-4"])], ranges);
+  const same = buildMap([withBlocks("a > one", ["cart.js:3-3"]), withBlocks("a > two", ["cart.js:3-3"])], ranges);
+
+  // Assert: a span counts as never run only when every test that ran the function skipped it.
+  assert.equal(opposite.blocks, undefined);
+  assert.deepEqual(same.blocks, { "cart.js": [[3, 3]] });
+});
+
+test("a test that ran another function does not hide a span of this one", () => {
+  // Arrange: login ran in a second test, which says nothing about lines inside applyDiscount.
+  const map = buildMap([withBlocks("a > one", ["cart.js:3-3"]), { id: "b > login", file: "b", line: 1, functions: ["user.js#login"], blocks: [] }], ranges);
+
+  // Assert
+  assert.deepEqual(map.blocks, { "cart.js": [[3, 3]] });
+});
+
+test("re-recording one test replaces only its spans, so the merged unrun set follows the new run", () => {
+  // Arrange: both tests skipped line 3, so it is unrun.
+  const map = buildMap([withBlocks("a > one", ["cart.js:3-3"]), withBlocks("a > two", ["cart.js:3-3"])], ranges);
+  assert.deepEqual(map.blocks, { "cart.js": [[3, 3]] });
+
+  // Act: a selected run re-records only "two", and this time it took that branch.
+  const merged = mergeMap(map, [withBlocks("a > two", [])], []);
+
+  // Assert: "one" still lists the span but "two" ran it, so nothing is unrun.
+  assert.equal(merged.blocks, undefined);
+  assert.deepEqual(merged.tests["a > one"].blocks, ["cart.js:3-3"]);
+});
+
+test("a map without blocks loads with version 1 and builds none when no test recorded block data", async () => {
+  // Arrange
+  const map = buildMap(coverage, ranges);
+  await saveMap(dataDir, map);
+
+  // Act
+  const loaded = await loadMap(dataDir);
+
+  // Assert
+  assert.ok("map" in loaded);
+  assert.equal(loaded.map.version, 1);
+  assert.equal("blocks" in loaded.map, false);
+  assert.equal("blocks" in loaded.map.tests["cart.spec.js > discount"], false);
+});

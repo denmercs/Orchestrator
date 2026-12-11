@@ -1153,9 +1153,24 @@ const COVERAGE = {
     { path: "README.md", code: false, pct: null, untestedChanged: 0, lines: [] },
   ],
 };
-const coverageStub = async (route, params) => {
+const coverageStubFor = (answer, seen = []) => async (route, params) => {
   const filters = { scope: params.scope ?? "changed", layer: params.layer ?? "both", sort: params.sort ?? "untested-changed" };
-  return route === "summary" ? coveragePage(COVERAGE, filters) : coverageFile({ ...COVERAGE, files: COVERAGE.files.filter((f) => f.path === params.path) }, filters.layer);
+  if (route === "file") seen.push(params);
+  return route === "summary" ? coveragePage(answer, filters) : coverageFile({ ...answer, files: answer.files.filter((f) => f.path === params.path) }, filters.layer, { half: params.half === "1" });
+};
+const coverageStub = coverageStubFor(COVERAGE);
+// The same map at block level: the half line says which branch never ran, and line 62 is a changed half line.
+const BLOCK_COVERAGE = {
+  ...COVERAGE,
+  granularity: "block",
+  files: [
+    { ...COVERAGE.files[0], lines: [
+      ...COVERAGE.files[0].lines.slice(0, 5),
+      { ...line(61, "export const maybe = a || b;", "half", false, "maybe", [COVERED]), branches: "1 of 2 branches" },
+      { ...line(62, "if (a) b();", "half", true, "maybe", [COVERED]), branches: "1 of 2 branches" },
+    ] },
+    COVERAGE.files[1],
+  ],
 };
 
 test("g c opens Coverage; n focuses the next changed-and-untested gutter cell; Enter opens its popover; click pins it", async (t) => {
@@ -1168,9 +1183,9 @@ test("g c opens Coverage; n focuses the next changed-and-untested gutter cell; E
   await page.keyboard.press("g");
   await page.keyboard.press("c");
   const section = page.getByRole("region", { name: "Coverage" });
-  await section.getByRole("heading", { name: /^Coverage from commit 8f4b544, 20 min ago · function-level$/ }).waitFor();
-  assert.ok(await section.getByText(/needs branch coverage, coming soon/).isVisible());
-  assert.equal(await section.getByLabel("Partly tested", { exact: true }).getAttribute("aria-disabled"), "true");
+  await section.getByRole("heading", { name: /^Coverage from commit 8f4b544, \d+ min ago · function-level$/ }).waitFor();
+  assert.ok(await section.getByText(/needs block coverage/).isVisible());
+  assert.equal(await section.getByLabel("Half tested", { exact: true }).getAttribute("aria-disabled"), "true");
   assert.ok(await section.getByRole("button", { name: /^src\/features\.ts/ }).isVisible());
   await section.getByRole("button", { name: "Changed in story" }).waitFor();
   await section.getByRole("button", { name: "Unit" }).waitFor();
@@ -1234,4 +1249,59 @@ test("hovering a gutter cell opens its popover and leaving closes it", async (t)
   // Assert: moving away closes it
   await page.mouse.move(0, 0);
   await popover.waitFor({ state: "detached" });
+});
+
+test("block coverage enables the yellow legend entry, names half circles, and the toggle makes n stop on changed half lines", async (t) => {
+  const seen = [];
+  const opened = await open(t, true, "", { coverage: coverageStubFor(BLOCK_COVERAGE, seen) });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+  // Act
+  await page.keyboard.press("g");
+  await page.keyboard.press("c");
+  const section = page.getByRole("region", { name: "Coverage" });
+  await section.getByRole("heading", { name: /· block-level$/ }).waitFor();
+  // The legend entry and the toggle follow the map's granularity, so they are there with no file open yet.
+  assert.equal(await section.getByRole("checkbox", { name: "Include half-tested in n/N" }).count(), 1);
+
+  // Assert: the legend entry is on (not greyed out) and the half circle is named with its branches.
+  const legend = section.getByRole("list", { name: "Legend" });
+  assert.equal(await legend.getByLabel("Half tested", { exact: true }).getAttribute("aria-disabled"), null);
+  assert.equal(await legend.getByText(/block coverage/).count(), 0);
+  const half = section.getByRole("button", { name: "Line 61, half tested, 1 of 2 branches, in maybe" });
+  await half.waitFor();
+
+  // The popover says which branches ran.
+  await half.click();
+  await section.getByRole("region", { name: "Line 61 details" }).getByText("Half tested · 1 of 2 branches").waitFor();
+  await page.keyboard.press("Escape");
+
+  // With the toggle off n skips half lines; with it on the page asks for half=1 and n stops on the changed one.
+  const toggle = section.getByRole("checkbox", { name: "Include half-tested in n/N" });
+  assert.equal(await toggle.isChecked(), false);
+  assert.ok(seen.length > 0 && seen.every((p) => p.half === undefined));
+  const asked = page.waitForRequest((r) => r.url().includes("half=1"));
+  await toggle.check();
+  await asked;
+  await section.getByRole("button", { name: /^Line 62,/ }).waitFor();
+  assert.ok(seen.some((p) => p.half === "1"));
+  // (A focused checkbox swallows n, so start from a gutter cell: from line 60 the next stop is the half line 62.)
+  await section.getByRole("button", { name: /^Line 60,/ }).click();
+  await page.keyboard.press("n");
+  await page.locator(":focus").and(section.getByRole("button", { name: /^Line 62,/ })).waitFor();
+});
+
+test("function coverage greys out the yellow legend entry and offers no half toggle", async (t) => {
+  const opened = await open(t, true, "", { coverage: coverageStub });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.keyboard.press("g");
+  await page.keyboard.press("c");
+  const section = page.getByRole("region", { name: "Coverage" });
+  await section.getByRole("heading", { name: /· function-level$/ }).waitFor();
+  assert.equal(await section.getByLabel("Half tested", { exact: true }).getAttribute("aria-disabled"), "true");
+  assert.equal(await section.getByRole("checkbox", { name: /half-tested/ }).count(), 0);
 });
