@@ -1,0 +1,430 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import * as realFs from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import type { RepoVerify } from "../shared/repo-pipeline";
+import type { VerifyJob, VerifyResult, VerifyRunJob } from "../shared/verify";
+import { finishVerify, readVerify, realLauncherPorts, realVerifyPorts, startVerify, verifyCommit, type VerifyLauncherPorts } from "./verify-run";
+import { loadVerifyProgram, type VerifyProgramPorts } from "./verify-program";
+
+const program = loadVerifyProgram(createRequire(join(process.cwd(), "package.json")));
+
+const SHA = "0123456789abcdef0123456789abcdef01234567";
+const REPO = join(tmpdir(), "some-repo");
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+type Spec = { code?: number; output?: string; ms?: number; never?: boolean; onRun?: (cwd: string) => void };
+
+// Fake ports over a real temp home and tmp: git and the commands are scripted, the filesystem is real.
+function harness(options: { platform?: string; git?: (args: string[]) => string | undefined; specs?: Record<string, Spec>; timesOut?: boolean; fs?: Partial<typeof realFs>; onWorktree?: (checkout: string) => void } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "verify-run-"));
+  roots.push(root);
+  const home = join(root, "home");
+  const tmp = join(root, "tmp");
+  const calls = { git: [] as { args: string[]; cwd: string }[], runs: [] as { cmd: string; cwd: string; env: Record<string, string | undefined>; detached: boolean }[], sleeps: [] as number[], exec: [] as [string, string[]][], kills: [] as [number, string][] };
+  let clock = 1_000_000;
+  const ports: VerifyProgramPorts = {
+    platform: options.platform ?? "linux",
+    arch: "x64",
+    nodeVersion: "v22.0.0",
+    pid: 4242,
+    env: { PATH: "/bin", HOME: "/h", PASEO_AGENT_ID: "a1", PASEO_SOCKET: "s", NODE_TEST_CONTEXT: "child-v8", ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--import /loader.mjs", ORCHESTRATOR_HOME: "/o" },
+    home,
+    tmp,
+    fs: { ...realFs, ...options.fs } as typeof realFs,
+    now: () => clock,
+    sleep: async (ms) => void calls.sleeps.push(ms),
+    timer: () => ({ wait: options.timesOut ? Promise.resolve() : new Promise<void>(() => {}), cancel() {} }),
+    git: async (args, cwd) => {
+      calls.git.push({ args, cwd });
+      const answer = options.git?.(args);
+      if (answer === "throw") throw new Error(`git ${args.join(" ")} failed`);
+      if (args[0] === "-c" && args.includes("add")) {
+        const checkout = args[args.length - 2];
+        mkdirSync(checkout, { recursive: true });
+        options.onWorktree?.(checkout);
+      }
+      if (answer !== undefined) return answer;
+      return args[0] === "rev-parse" ? `tree-of-${args[1]}` : "";
+    },
+    run: (cmd, runOptions) => {
+      calls.runs.push({ cmd, cwd: runOptions.cwd, env: runOptions.env, detached: runOptions.detached });
+      const spec = options.specs?.[cmd] ?? {};
+      spec.onRun?.(runOptions.cwd);
+      clock += spec.ms ?? 10;
+      return { pid: 555, output: () => spec.output ?? "", done: spec.never ? new Promise<number>(() => {}) : Promise.resolve(spec.code ?? 0) };
+    },
+    execFile: (file, args) => void calls.exec.push([file, args]),
+    kill: (pid, signal) => void calls.kills.push([pid, signal]),
+  };
+  return { root, home, tmp, ports, calls };
+}
+
+const config = (over: Partial<RepoVerify> = {}): RepoVerify => ({ commands: ["npm test"], timeoutMinutes: 5, scope: "strict", githubStatus: false, ...over });
+const jobOf = (h: { home: string; tmp: string }, over: Partial<VerifyRunJob> = {}): VerifyRunJob => ({
+  repo: REPO, sha: SHA, base: "origin/main", config: config(), storyId: "T2", trigger: "pr", jobId: `${SHA.slice(0, 12)}-1`, home: h.home, tmp: h.tmp, ...over,
+});
+const resultFile = (h: { home: string }, jobId = `${SHA.slice(0, 12)}-1`) => join(h.home, ".orchestrator", "verify-jobs", jobId, "result.json");
+
+test("verifyCommit: a commit the repo does not have is a failed run with that reason, and no checkout is made", async () => {
+  // Arrange: cat-file says the commit is missing
+  const h = harness({ git: (args) => (args[0] === "cat-file" ? "throw" : undefined) });
+  // Act
+  const result = await verifyCommit(jobOf(h), h.ports);
+  // Assert: a result, a reason naming the commit, no worktree, no command run
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", new RegExp(SHA));
+  assert.equal(h.calls.git.some((c) => c.args.includes("worktree")), false);
+  assert.deepEqual(h.calls.runs, []);
+  assert.deepEqual(JSON.parse(readFileSync(resultFile(h), "utf8")), result);
+});
+
+test("verifyCommit: origin is fetched for the branch only when a branch is given, before the commit check", async () => {
+  const withBranch = harness();
+  await verifyCommit(jobOf(withBranch, { branch: "feat/x" }), withBranch.ports);
+  const argsOf = (h: ReturnType<typeof harness>) => h.calls.git.map((c) => c.args.slice(0, 2).join(" "));
+  assert.deepEqual(argsOf(withBranch).slice(0, 2), ["fetch origin", "cat-file -e"]);
+  assert.deepEqual(withBranch.calls.git[0].args, ["fetch", "origin", "feat/x"]);
+  const without = harness();
+  await verifyCommit(jobOf(without), without.ports);
+  assert.equal(argsOf(without).some((a) => a.startsWith("fetch")), false);
+});
+
+test("verifyCommit: the checkout is a detached worktree of the sha under <tmp>/ov/<jobId>, made from the repo root", async () => {
+  const h = harness();
+  await verifyCommit(jobOf(h), h.ports);
+  const add = h.calls.git.find((c) => c.args.includes("worktree"));
+  assert.deepEqual(add?.args, ["-c", "core.longpaths=true", "worktree", "add", "--detach", join(h.tmp, "ov", `${SHA.slice(0, 12)}-1`), SHA]);
+  assert.equal(add?.cwd, REPO);
+});
+
+test("verifyCommit: commands run in order in the checkout and the run stops at the first failure", async () => {
+  // Arrange: the second of three commands fails
+  const h = harness({ specs: { "npm run lint": { code: 3, output: "lint broke" }, "npm run build": { code: 0 } } });
+  const job = jobOf(h, { config: config({ commands: ["npm test", "npm run lint", "npm run build"] }) });
+  // Act
+  const result = await verifyCommit(job, h.ports);
+  // Assert: build never ran; the rows, the reason and the cwd say what happened
+  const checkout = join(h.tmp, "ov", job.jobId);
+  assert.deepEqual(h.calls.runs.map((r) => [r.cmd, r.cwd]), [["npm test", checkout], ["npm run lint", checkout]]);
+  assert.deepEqual(result.commands.map((c) => [c.cmd, c.exit]), [["npm test", 0], ["npm run lint", 3]]);
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /npm run lint/);
+  assert.match(result.reason ?? "", /3/);
+});
+
+test("verifyCommit: result.json holds sha, tree, ok, rows with timing and a 40-line tail of non-empty lines", async () => {
+  // Arrange: 60 numbered lines with blank lines between
+  const output = Array.from({ length: 60 }, (_, i) => `line ${i + 1}\n`).join("\n");
+  const h = harness({ specs: { "npm test": { output, ms: 250 } } });
+  // Act
+  const result = await verifyCommit(jobOf(h), h.ports);
+  // Assert: the file is the returned result, and the tail is lines 21..60
+  const written = JSON.parse(readFileSync(resultFile(h), "utf8")) as VerifyResult;
+  assert.deepEqual(written, result);
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, null);
+  assert.equal(result.sha, SHA);
+  assert.equal(result.tree, `tree-of-${SHA}^{tree}`);
+  const lines = result.commands[0].tail.split("\n");
+  assert.equal(lines.length, 40);
+  assert.equal(lines[0], "line 21");
+  assert.equal(lines[39], "line 60");
+  assert.equal(result.commands[0].ms, 250);
+  assert.equal(readdirSync(join(h.home, ".orchestrator", "verify-jobs", jobOf(h).jobId)).some((f) => f.endsWith(".tmp")), false);
+});
+
+test("verifyCommit: a command that never exits is killed with its whole tree on linux (process group)", async () => {
+  // Arrange: the fake clock fires the timeout at once
+  const h = harness({ timesOut: true, specs: { "npm test": { never: true, output: "still going" } } });
+  // Act
+  const result = await verifyCommit(jobOf(h), h.ports);
+  // Assert: group kill, spawned detached, exit null, the reason names the limit
+  assert.deepEqual(h.calls.kills, [[-555, "SIGKILL"]]);
+  assert.equal(h.calls.runs[0].detached, true);
+  assert.deepEqual(h.calls.exec, []);
+  assert.equal(result.commands[0].exit, null);
+  assert.equal(result.commands[0].tail, "still going");
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "timed out after 5 min");
+});
+
+test("verifyCommit: on win32 a timeout runs taskkill /T /F on the pid, and the command is not detached", async () => {
+  const h = harness({ platform: "win32", timesOut: true, specs: { "npm test": { never: true } } });
+  await verifyCommit(jobOf(h), h.ports);
+  assert.deepEqual(h.calls.exec, [["taskkill", ["/PID", "555", "/T", "/F"]]]);
+  assert.deepEqual(h.calls.kills, []);
+  assert.equal(h.calls.runs[0].detached, false);
+});
+
+test("verifyCommit: the command env is CI=1 and ORCHESTRATOR_VERIFY=1 with the agent host's variables removed", async () => {
+  const h = harness();
+  await verifyCommit(jobOf(h), h.ports);
+  const env = h.calls.runs[0].env;
+  assert.equal(env.CI, "1");
+  assert.equal(env.ORCHESTRATOR_VERIFY, "1");
+  assert.equal(env.PATH, "/bin");
+  assert.deepEqual(Object.keys(env).filter((k) => k.startsWith("PASEO_") || k === "NODE_TEST_CONTEXT" || k === "ELECTRON_RUN_AS_NODE" || k === "NODE_OPTIONS" || k === "ORCHESTRATOR_HOME"), []);
+});
+
+// Dependencies: a lockfile in the checkout, installs done by a fake `npm ci` that leaves a node_modules folder.
+function lockedHarness(over: Parameters<typeof harness>[0] = {}) {
+  const links: [string, string, string | undefined][] = [];
+  const h = harness({
+    ...over,
+    fs: { symlinkSync: ((target: string, path: string, type?: string) => void links.push([target, path, type])) as typeof realFs.symlinkSync, ...over.fs },
+    onWorktree: (checkout) => {
+      writeFileSync(join(checkout, "package.json"), "{}");
+      writeFileSync(join(checkout, "package-lock.json"), '{"lock":1}');
+    },
+    specs: { "npm ci": { onRun: (cwd) => mkdirSync(join(cwd, "node_modules", "dep"), { recursive: true }) }, ...over.specs },
+  });
+  return { ...h, links };
+}
+const cacheDirs = (h: { home: string }) => readdirSync(join(h.home, ".orchestrator", "verify-deps"));
+
+test("dependencies: a cache miss installs once in a temp folder, renames it to the hash and links node_modules in", async () => {
+  const h = lockedHarness();
+  const job = jobOf(h);
+  const result = await verifyCommit(job, h.ports);
+  // Assert: install ran in <hash>.tmp-<pid>, which is now <hash>/ with its marker; the link points into it (dir symlink on linux)
+  const installs = h.calls.runs.filter((r) => r.cmd === "npm ci");
+  assert.equal(installs.length, 1);
+  const [hash] = cacheDirs(h);
+  assert.match(hash, /^[0-9a-f]{32}$/);
+  assert.equal(installs[0].cwd, join(h.home, ".orchestrator", "verify-deps", `${hash}.tmp-4242`));
+  assert.equal(existsSync(join(h.home, ".orchestrator", "verify-deps", hash, ".ok")), true);
+  assert.equal(existsSync(join(h.home, ".orchestrator", "verify-deps", hash, "node_modules", "dep")), true);
+  assert.deepEqual(h.links, [[join(h.home, ".orchestrator", "verify-deps", hash, "node_modules"), join(h.tmp, "ov", job.jobId, "node_modules"), "dir"]]);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.commands.map((c) => c.cmd), ["npm ci", "npm test"]);
+});
+
+test("dependencies: a second run with the same lockfile installs nothing and links the cached folder (a junction on win32)", async () => {
+  const h = lockedHarness({ platform: "win32" });
+  await verifyCommit(jobOf(h), h.ports);
+  h.calls.runs.length = 0;
+  h.links.length = 0;
+  const second = jobOf(h, { jobId: `${SHA.slice(0, 12)}-2` });
+  const result = await verifyCommit(second, h.ports);
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+  assert.equal(h.links.length, 1);
+  assert.equal(h.links[0][2], "junction");
+  assert.equal(result.ok, true);
+  assert.deepEqual(cacheDirs(h).length, 1);
+});
+
+test("dependencies: another install command is another cache entry", async () => {
+  const h = lockedHarness({ specs: { "pnpm i": {} } });
+  await verifyCommit(jobOf(h), h.ports);
+  await verifyCommit(jobOf(h, { jobId: `${SHA.slice(0, 12)}-2`, config: config({ install: "pnpm i" }) }), h.ports);
+  assert.equal(cacheDirs(h).length, 2);
+});
+
+test("dependencies: another node version is another cache entry (native modules are built per ABI)", async () => {
+  const h = lockedHarness();
+  await verifyCommit(jobOf(h), h.ports);
+  await verifyCommit(jobOf(h, { jobId: `${SHA.slice(0, 12)}-2` }), { ...h.ports, nodeVersion: "v24.1.0" });
+  assert.equal(cacheDirs(h).length, 2);
+});
+
+test("dependencies: a cache another run completed while ours installed is kept, not deleted, and linked", async () => {
+  // Arrange: while our install runs, a second run finishes the same entry (marker and a file it is using)
+  const verifyDeps = (h: { home: string }) => join(h.home, ".orchestrator", "verify-deps");
+  const h = lockedHarness({
+    specs: {
+      "npm ci": {
+        onRun: (cwd) => {
+          mkdirSync(join(cwd, "node_modules", "ours"), { recursive: true });
+          const dest = cwd.replace(/\.tmp-4242$/, "");
+          mkdirSync(join(dest, "node_modules", "theirs"), { recursive: true });
+          writeFileSync(join(dest, ".ok"), "ok\n");
+        },
+      },
+    },
+  });
+  // Act
+  const result = await verifyCommit(jobOf(h), h.ports);
+  // Assert: their folder survives intact, our temp folder is gone, and the checkout links to the cache
+  const [hash] = readdirSync(verifyDeps(h));
+  assert.equal(readdirSync(verifyDeps(h)).length, 1);
+  assert.equal(existsSync(join(verifyDeps(h), hash, "node_modules", "theirs")), true);
+  assert.equal(h.links.length, 1);
+  assert.equal(h.links[0][0], join(verifyDeps(h), hash, "node_modules"));
+  assert.equal(result.ok, true);
+});
+
+test("dependencies: a failed install is a failed run with its row, no cache entry and no commands run", async () => {
+  const h = lockedHarness({ specs: { "npm ci": { code: 1, output: "ERESOLVE" } } });
+  const result = await verifyCommit(jobOf(h), h.ports);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "install failed");
+  assert.deepEqual(result.commands.map((c) => [c.cmd, c.exit, c.tail]), [["npm ci", 1, "ERESOLVE"]]);
+  assert.deepEqual(cacheDirs(h), []);
+  assert.deepEqual(h.links, []);
+});
+
+test("dependencies: no lockfile and no install command means no install; an explicit install runs in the checkout", async () => {
+  const none = harness();
+  await verifyCommit(jobOf(none), none.ports);
+  assert.deepEqual(none.calls.runs.map((r) => r.cmd), ["npm test"]);
+  const explicit = harness({ specs: { "make deps": {} } });
+  const job = jobOf(explicit, { config: config({ install: "make deps" }) });
+  await verifyCommit(job, explicit.ports);
+  assert.deepEqual(explicit.calls.runs.map((r) => [r.cmd, r.cwd]), [["make deps", join(explicit.tmp, "ov", job.jobId)], ["npm test", join(explicit.tmp, "ov", job.jobId)]]);
+});
+
+// Cleanup and sweep, through the launcher's own entry points.
+function launcher(h: { home: string; tmp: string }, over: Partial<VerifyLauncherPorts> = {}) {
+  const spawned: { job: VerifyRunJob; log: string }[] = [];
+  const alive = new Set<number>();
+  const ports: VerifyLauncherPorts = { home: h.home, tmp: h.tmp, now: () => Date.now(), spawn: (job, log) => (spawned.push({ job, log }), 700 + spawned.length), alive: (pid) => alive.has(pid), ...over };
+  return { ports, spawned, alive };
+}
+const startJob = (over: Partial<VerifyJob> = {}): VerifyJob => ({ repo: REPO, sha: SHA, base: "origin/main", config: config(), storyId: "T2", trigger: "pr", ...over });
+const age = (path: string, ms: number) => utimesSync(path, new Date(Date.now() - ms), new Date(Date.now() - ms));
+const DAY = 24 * 60 * 60 * 1000;
+
+test("cleanup: a checkout held by EBUSY twice is removed after two 500 ms waits, with the worktree removed and pruned", async () => {
+  // Arrange: a launcher whose program ports have an rm that fails twice
+  const h = harness();
+  const checkout = join(h.tmp, "ov", "job-1");
+  mkdirSync(join(checkout, "src"), { recursive: true });
+  let failures = 2;
+  const ports = realVerifyPorts({
+    home: h.home,
+    tmp: h.tmp,
+    git: h.ports.git,
+    sleep: h.ports.sleep,
+    fs: { ...realFs, rmSync: ((path: string, opts?: realFs.RmOptions) => {
+      if (failures-- > 0) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      realFs.rmSync(path, opts);
+    }) as typeof realFs.rmSync },
+  });
+  // Act: through the program, the way finishVerify calls it
+  const gone = await program.cleanupCheckout(ports, REPO, checkout);
+  // Assert
+  assert.equal(gone, true);
+  assert.equal(existsSync(checkout), false);
+  assert.deepEqual(h.calls.sleeps, [500, 500]);
+  assert.deepEqual(h.calls.git.map((c) => c.args.join(" ")), [`worktree remove --force ${checkout}`, "worktree prune"]);
+});
+
+test("cleanup: five EBUSY failures give up without throwing and say the folder is still there", async () => {
+  const h = harness();
+  const checkout = join(h.tmp, "ov", "job-2");
+  mkdirSync(checkout, { recursive: true });
+  const ports = realVerifyPorts({ home: h.home, tmp: h.tmp, git: h.ports.git, sleep: h.ports.sleep, fs: { ...realFs, rmSync: (() => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); }) as typeof realFs.rmSync } });
+  const gone = await program.cleanupCheckout(ports, REPO, checkout);
+  assert.equal(gone, false);
+  assert.deepEqual(h.calls.sleeps, [500, 500, 500, 500]);
+});
+
+test("startVerify: it writes job.json, starts the runner for the job and returns the job id", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const started = await startVerify(startJob({ branch: "feat/x" }), l.ports);
+  assert.deepEqual(started, { jobId: `${SHA.slice(0, 12)}-1` });
+  assert.equal(l.spawned.length, 1);
+  const dir = join(h.home, ".orchestrator", "verify-jobs", `${SHA.slice(0, 12)}-1`);
+  assert.equal(l.spawned[0].log, join(dir, "runner.log"));
+  assert.equal(l.spawned[0].job.jobId, `${SHA.slice(0, 12)}-1`);
+  const stored = JSON.parse(readFileSync(join(dir, "job.json"), "utf8"));
+  assert.equal(stored.pid, 701);
+  assert.equal(stored.repo, REPO);
+  assert.equal(stored.sha, SHA);
+  assert.equal(stored.branch, "feat/x");
+  assert.equal(stored.checkout, join(h.tmp, "ov", `${SHA.slice(0, 12)}-1`));
+});
+
+test("startVerify: a second start for the same repo while the first runner lives is queued; another repo, or a dead runner, starts", async () => {
+  const h = harness();
+  const l = launcher(h);
+  await startVerify(startJob(), l.ports);
+  l.alive.add(701);
+  // Same repo, runner alive: queued, nothing spawned
+  assert.deepEqual(await startVerify(startJob({ sha: "f".repeat(40) }), l.ports), { queued: true });
+  assert.equal(l.spawned.length, 1);
+  // Another repo: its own runner
+  assert.deepEqual(await startVerify(startJob({ repo: join(tmpdir(), "other-repo") }), l.ports), { jobId: `${SHA.slice(0, 12)}-2` });
+  // Runner for the first repo is gone: it starts again
+  l.alive.clear();
+  assert.deepEqual(await startVerify(startJob({ sha: "f".repeat(40) }), l.ports), { jobId: `${"f".repeat(12)}-1` });
+  assert.equal(l.spawned.length, 3);
+});
+
+test("startVerify: a repo whose runner already wrote its result is not busy even while the process lingers", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const { jobId } = (await startVerify(startJob(), l.ports)) as { jobId: string };
+  l.alive.add(701);
+  writeFileSync(resultFile(h, jobId), JSON.stringify({ sha: SHA, tree: "t", ok: true, commands: [], reason: null }));
+  assert.equal("jobId" in (await startVerify(startJob({ sha: "e".repeat(40) }), l.ports)), true);
+});
+
+test("readVerify: running while the runner lives, done with the result, lost when it died with none", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const { jobId } = (await startVerify(startJob(), l.ports)) as { jobId: string };
+  l.alive.add(701);
+  assert.deepEqual(readVerify(jobId, l.ports), { state: "running" });
+  l.alive.clear();
+  assert.deepEqual(readVerify(jobId, l.ports), { state: "lost" });
+  const result: VerifyResult = { sha: SHA, tree: "t", ok: true, commands: [], reason: null };
+  writeFileSync(resultFile(h, jobId), JSON.stringify(result));
+  assert.deepEqual(readVerify(jobId, l.ports), { state: "done", result });
+  assert.deepEqual(readVerify("nope-1", l.ports), { state: "lost" });
+  assert.deepEqual(readVerify("../escape", l.ports), { state: "lost" });
+});
+
+test("readVerify: a runner that writes its result and exits between the two reads is done, not lost", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const { jobId } = (await startVerify(startJob(), l.ports)) as { jobId: string };
+  const result: VerifyResult = { sha: SHA, tree: "t", ok: true, commands: [], reason: null };
+  // The pid check is where the runner finishes: the result appears just as it reports the process gone
+  const racing: VerifyLauncherPorts = { ...l.ports, alive: () => (writeFileSync(resultFile(h, jobId), JSON.stringify(result)), false) };
+  assert.deepEqual(readVerify(jobId, racing), { state: "done", result });
+});
+
+test("finishVerify: the checkout and the job folder are removed; an unknown job is a no-op", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const { jobId } = (await startVerify(startJob(), l.ports)) as { jobId: string };
+  mkdirSync(join(h.tmp, "ov", jobId, "src"), { recursive: true });
+  await finishVerify(jobId, l.ports);
+  assert.equal(existsSync(join(h.tmp, "ov", jobId)), false);
+  assert.equal(existsSync(join(h.home, ".orchestrator", "verify-jobs", jobId)), false);
+  await finishVerify("never-1", l.ports);
+  await finishVerify("../escape", l.ports);
+});
+
+test("startVerify: the sweep removes ov and job folders older than a day and nothing else", async () => {
+  // Arrange: an old and a fresh folder in each place, plus an old folder that is not ours
+  const h = harness();
+  const jobs = join(h.home, ".orchestrator", "verify-jobs");
+  const folders = [join(h.tmp, "ov", "old"), join(h.tmp, "ov", "fresh"), join(jobs, "old"), join(jobs, "fresh"), join(h.tmp, "other-old")];
+  for (const f of folders) mkdirSync(f, { recursive: true });
+  for (const f of [folders[0], folders[2], folders[4]]) age(f, 2 * DAY);
+  // Act
+  await startVerify(startJob(), launcher(h).ports);
+  // Assert
+  assert.deepEqual(folders.map((f) => existsSync(f)), [false, true, false, true, true]);
+});
+
+test("realLauncherPorts: alive is false for pid 0 and for a pid that is gone, true for this process", async () => {
+  const ports = realLauncherPorts();
+  assert.equal(ports.alive(0), false);
+  assert.equal(ports.alive(process.pid), true);
+  // A child that has exited: its pid is gone
+  const child = spawn(process.execPath, ["-e", "0"], { stdio: "ignore", windowsHide: true });
+  await new Promise((resolve) => child.on("close", resolve));
+  assert.equal(ports.alive(child.pid ?? 0), false);
+});
