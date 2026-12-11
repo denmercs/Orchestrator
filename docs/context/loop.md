@@ -163,3 +163,11 @@ _Avoid_: CI babysitter, CI subscriber, retry (that is Loop supervision).
 **Merge commit.** `merge_commit` in the story frontmatter is written at every merge the loop records: a watched merge, an auto-merge, or a merge from the Control Room Merge... button. Stories merged earlier have none. When the loop's auto-merge fails because the PR is already merged, the story is recorded as merged, not blocked as `ci`.
 
 **Conflict fixer.** The helper agent started from the Control Room's Fix conflicts button in the story worktree. It uses the Fix CI step's agent config and carries the labels `kind: conflict-fixer` plus the story. It merges the base, resolves the conflicts, runs the brief tests, commits and pushes. `conflict_fixer` in the story frontmatter holds its agent id; `recheckPrBlock` clears it when GitHub stops reporting the conflict.
+
+## Verify
+
+How a repo says its work is proven: the `verify` block of `.orchestrator/pipeline.json`. Code: `verify` in `repoPipelineFile`, read with `verifyOf` (`shared/repo-pipeline.ts`). Keys: `commands` (1 to 20, run in order), `install`, `timeoutMinutes` (1 to 120, default 20), `scope` (`"strict"` default, `"warn"` or `"off"`: how a change outside the story's planned files is treated) and `githubStatus` (default false). The block is strict: a misspelt key fails parse and the whole file is ignored, with the key named in the server log line `orchestrator: ignoring …`. Absent means `verifyOf` gives null ("not verified: no verify commands"). Repo-only, like `autoMerge`; nothing reads it yet (the verify runner, scope check and gate come in later phase 2 stories). Plan: `.harness/initiatives/industry-parity/phases/2-trust-the-result/architecture.md`.
+
+## Second review
+
+Which high-risk paths get a second Review: the `secondReview` block of `.orchestrator/pipeline.json`, read with `secondReviewOf`. Keys: `paths` (1 to 50 repo-relative globs; absolute, `~` and `..` are refused) and `profile` (the Paseo agent profile that runs it). Strict, repo-only, null when absent. Nothing reads it yet; the second Review lands in a later phase 2 story. Plan: the same architecture file as **Verify**.

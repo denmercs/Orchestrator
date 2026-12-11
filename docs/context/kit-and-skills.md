@@ -64,6 +64,7 @@ A repo's own Story pipeline: `.orchestrator/pipeline.json` at the repo root, com
 - Top level may set `rules`: a list of bare kit rule names (`["frontend-engineering"]`) the repo's story agents get (see **Kit rules**). Repo-only, like `testingSkill`. A name that isn't lowercase letters, digits and hyphens fails parse, so it can't carry a path.
 - Top level may set `uiGlobs`: the globs that make a story a **UI story**. A non-empty array overrides the default, `false` turns UI detection off for the repo, and an empty array fails parse. Repo-only, like `testingSkill`. `uiGlobsOf` (`shared/repo-pipeline.ts`) returns the default when the repo sets none.
 - Top level may set `appUrl`: the URL the repo's app serves on. `canStartApp` counts it as a way to start the app (see **Runtime evidence**).
+- Top level may set `verify` (commands that prove a story's work) and `secondReview` (high-risk paths and the profile that reviews them): see **Verify** and **Second review**. Both are strict, repo-only and not read by anything yet.
 - Anything left out keeps the host value. A `then` the phase doesn't allow keeps the host's. A missing or broken file is ignored (broken ones log a warning).
 - Skill sources stay host-wide, so a skill ref names a source connected on the host.
 - The initiative loop reads the same file for its steps' extras and model (through `STEP_PHASES`). The host's on/off switch still gates the Story pipeline.

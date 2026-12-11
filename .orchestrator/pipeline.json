@@ -1,0 +1,5 @@
+{
+  "autoMerge": true,
+  "reviewMode": "light",
+  "verify": { "commands": ["npm run typecheck", "npm test"] }
+}
