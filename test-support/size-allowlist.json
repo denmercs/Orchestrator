@@ -1,7 +1,6 @@
 {
   "client/voice/voice-runner.test.ts": 1597,
   "index.server.test.ts": 1793,
-  "index.server.ts": 1330,
   "scripts/paseo-nudger/paseo-nudger.mjs": 1282,
   "server/context-watch.test.ts": 1159,
   "server/factory-phases.ts": 1205,
