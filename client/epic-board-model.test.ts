@@ -242,7 +242,7 @@ test("sectionNote keeps the loop and plan banners as one amber line", () => {
 });
 
 function mk(id: string, status: string, rest: Partial<EpicStory> = {}): EpicStory {
-  return { id, title: id, status, dependsOn: [], ready: false, ci: "", blockKind: "", ...rest } as EpicStory;
+  return { ...story(id), status, ready: false, ci: "", ...rest } as EpicStory;
 }
 
 test("the board's card and gutter sizes are fixed", () => {
