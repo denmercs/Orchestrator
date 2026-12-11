@@ -38,6 +38,8 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Review findings** · docs/context/loop.md · The Review checklist in state.md and the plugin's decision from it. Names: Finding, Review lists only, Fix round, Re-review, Decision, Light review.
 - **Size guard** · docs/context/loop.md · The check that stops a source file passing 1,000 lines. Names: Limit, Allowlist, Raising a ceiling.
 - **CI watch** · docs/context/loop.md · How a story PR's checks are followed to merge: merged, wait, fix, skip, give-up; Merge commit, Conflict fixer.
+- **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work, with timeout, scope and GitHub status.
+- **Second review** · docs/context/loop.md · The repo pipeline file's `secondReview` block: high-risk path globs and the profile that reviews them twice.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.
 - **Sulti panel** · docs/context/voice.md · The Sulti Explorer workspace panel and its session list.
 - **Tighten** · docs/context/context-and-usage.md · The user-facing name of the rephrase feature (code still says Rephrase).
