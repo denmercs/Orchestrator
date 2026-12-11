@@ -81,6 +81,7 @@ test("verifyCommit: a commit the repo does not have is a failed run with that re
   // Assert: a result, a reason naming the commit, no worktree, no command run
   assert.equal(result.ok, false);
   assert.match(result.reason ?? "", new RegExp(SHA));
+  assert.equal(result.scope, "not run");
   assert.equal(h.calls.git.some((c) => c.args.includes("worktree")), false);
   assert.deepEqual(h.calls.runs, []);
   assert.deepEqual(JSON.parse(readFileSync(resultFile(h), "utf8")), result);
@@ -172,6 +173,102 @@ test("verifyCommit: the command env is CI=1 and ORCHESTRATOR_VERIFY=1 with the a
   assert.equal(env.ORCHESTRATOR_VERIFY, "1");
   assert.equal(env.PATH, "/bin");
   assert.deepEqual(Object.keys(env).filter((k) => k.startsWith("PASEO_") || k === "NODE_TEST_CONTEXT" || k === "ELECTRON_RUN_AS_NODE" || k === "NODE_OPTIONS" || k === "ORCHESTRATOR_HOME"), []);
+});
+
+// Scope: the story's changed files against its plan, checked before any checkout is made.
+function scopeGit(changed: string[]) {
+  return (args: string[]) => (args[0] === "merge-base" ? "mb123" : args.includes("diff") ? changed.join("\n") : undefined);
+}
+const gitNames = (h: ReturnType<typeof harness>) => h.calls.git.map((c) => (c.args[0] === "-c" ? c.args.filter((a) => a !== "-c" && !a.includes("=")).slice(0, 2).join(" ") : c.args[0]));
+const plan = (files: string[] | null) => ({ files, explained: [] });
+
+test("scope: strict fails a story that changed files outside its plan, before any checkout or command", async () => {
+  // Arrange: the plan names server/x.ts; the story changed a and b
+  const h = harness({ git: scopeGit(["a", "b"]) });
+  // Act
+  const result = await verifyCommit(jobOf(h, { plan: plan(["server/x.ts"]) }), h.ports);
+  // Assert: the reason lists them, nothing was checked out or run, and the diff was asked from the merge base
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "changed files outside its plan: a, b");
+  assert.deepEqual(result.scope, { outOfScope: ["a", "b"], explained: [] });
+  assert.deepEqual(h.calls.runs, []);
+  assert.equal(h.calls.git.some((c) => c.args.includes("worktree")), false);
+  assert.deepEqual(h.calls.git.find((c) => c.args[0] === "merge-base")?.args, ["merge-base", "origin/main", SHA]);
+  assert.deepEqual(h.calls.git.find((c) => c.args.includes("diff"))?.args, ["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "mb123", SHA]);
+});
+
+test("scope: a change inside the plan passes and records a clean scope", async () => {
+  // Arrange: the story changed only the planned file
+  const h = harness({ git: scopeGit(["server/x.ts"]) });
+  // Act
+  const result = await verifyCommit(jobOf(h, { plan: plan(["server/x.ts"]) }), h.ports);
+  // Assert: it ran and nothing is out of scope
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.scope, { outOfScope: [], explained: [] });
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+});
+
+test("scope: warn runs the commands and records what was outside the plan", async () => {
+  // Arrange: a and b are outside the plan, scope is warn
+  const h = harness({ git: scopeGit(["a", "b"]) });
+  // Act
+  const result = await verifyCommit(jobOf(h, { plan: plan(["server/x.ts"]), config: config({ scope: "warn" }) }), h.ports);
+  // Assert: the run passes and still records the list
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, null);
+  assert.deepEqual(result.scope, { outOfScope: ["a", "b"], explained: [] });
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+});
+
+test("scope: off makes no merge-base or diff call, records off and runs the commands", async () => {
+  // Arrange: scope is off
+  const h = harness({ git: scopeGit(["a"]) });
+  // Act
+  const result = await verifyCommit(jobOf(h, { plan: plan(["server/x.ts"]), config: config({ scope: "off" }) }), h.ports);
+  // Assert: no git call about the diff, the commands ran
+  assert.equal(result.scope, "off");
+  assert.equal(result.ok, true);
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+  assert.equal(gitNames(h).includes("diff"), false);
+  assert.equal(gitNames(h).includes("merge-base"), false);
+  assert.equal(gitNames(h).includes("worktree add"), true);
+});
+
+test("scope: no plan, or a plan with no files, records no plan files and runs the commands", async () => {
+  // Arrange: no plan, a plan without files, and an empty list
+  for (const job of [undefined, plan(null), plan([])]) {
+    const h = harness({ git: scopeGit(["a"]) });
+    // Act
+    const result = await verifyCommit(jobOf(h, { plan: job }), h.ports);
+    // Assert: the check is skipped, not failed
+    assert.equal(result.scope, "no plan files");
+    assert.equal(result.ok, true);
+    assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+    assert.equal(gitNames(h).includes("diff"), false);
+  }
+});
+
+const failingMergeBase = (args: string[]) => (args[0] === "merge-base" ? "throw" : undefined);
+
+test("scope: when git cannot list the changes, strict fails with that reason and runs nothing", async () => {
+  // Arrange: merge-base throws
+  const h = harness({ git: failingMergeBase });
+  // Act
+  const result = await verifyCommit(jobOf(h, { plan: plan(["server/x.ts"]) }), h.ports);
+  // Assert: a failed run naming the cause, no command ran
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /^could not list the story's changes: .*merge-base/);
+  assert.deepEqual(h.calls.runs, []);
+});
+
+test("scope: when git cannot list the changes, warn goes on and records an empty check", async () => {
+  // Arrange: merge-base throws, scope is warn
+  const h = harness({ git: failingMergeBase });
+  // Act
+  const result = await verifyCommit(jobOf(h, { plan: plan(["server/x.ts"]), config: config({ scope: "warn" }) }), h.ports);
+  // Assert: the commands ran and nothing is recorded as out of scope
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.scope, { outOfScope: [], explained: [] });
 });
 
 // Dependencies: a lockfile in the checkout, installs done by a fake `npm ci` that leaves a node_modules folder.
@@ -377,7 +474,7 @@ test("readVerify: running while the runner lives, done with the result, lost whe
   assert.deepEqual(readVerify(jobId, l.ports), { state: "running" });
   l.alive.clear();
   assert.deepEqual(readVerify(jobId, l.ports), { state: "lost" });
-  const result: VerifyResult = { sha: SHA, tree: "t", ok: true, commands: [], reason: null };
+  const result: VerifyResult = { sha: SHA, tree: "t", ok: true, commands: [], reason: null, scope: "off" };
   writeFileSync(resultFile(h, jobId), JSON.stringify(result));
   assert.deepEqual(readVerify(jobId, l.ports), { state: "done", result });
   assert.deepEqual(readVerify("nope-1", l.ports), { state: "lost" });
@@ -388,7 +485,7 @@ test("readVerify: a runner that writes its result and exits between the two read
   const h = harness();
   const l = launcher(h);
   const { jobId } = (await startVerify(startJob(), l.ports)) as { jobId: string };
-  const result: VerifyResult = { sha: SHA, tree: "t", ok: true, commands: [], reason: null };
+  const result: VerifyResult = { sha: SHA, tree: "t", ok: true, commands: [], reason: null, scope: "off" };
   // The pid check is where the runner finishes: the result appears just as it reports the process gone
   const racing: VerifyLauncherPorts = { ...l.ports, alive: () => (writeFileSync(resultFile(h, jobId), JSON.stringify(result)), false) };
   assert.deepEqual(readVerify(jobId, racing), { state: "done", result });

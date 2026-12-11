@@ -109,3 +109,110 @@ test("startVerify runs the detached node runner for real: read until done, then 
     rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+// A repo with main, and a branch that edits files; returns what the scope tests need.
+function scopeRepo() {
+  const f = fixture();
+  const commit = (message: string) => {
+    // Not `add .`: the fixture leaves an untracked stray.txt that must stay out of the commits
+    git(f.repo, "add", "-A", "--", ".", ":!stray.txt");
+    git(f.repo, "commit", "-q", "-m", message);
+  };
+  const write = (file: string, text: string) => {
+    mkdirSync(join(f.repo, file, ".."), { recursive: true });
+    writeFileSync(join(f.repo, file), text);
+  };
+  return { ...f, commit, write };
+}
+
+test("verifyCommit with real git: a merge commit only reports the branch's own files, not what main added since", async () => {
+  const f = scopeRepo();
+  try {
+    // Arrange: the branch edits a planned and an unplanned file, then merges a later main commit that adds other.ts
+    git(f.repo, "checkout", "-q", "-b", "story");
+    f.write("planned.ts", "export const a = 1;\n");
+    f.write("unplanned.ts", "export const b = 1;\n");
+    f.commit("story work");
+    git(f.repo, "checkout", "-q", "main");
+    f.write("other.ts", "export const c = 1;\n");
+    f.commit("main moves on");
+    git(f.repo, "checkout", "-q", "story");
+    git(f.repo, "merge", "-q", "--no-ff", "-m", "merge main", "main");
+    const merge = git(f.repo, "rev-parse", "HEAD");
+    // main then moves on again, so a plain diff against main tip would also list later.ts
+    git(f.repo, "checkout", "-q", "main");
+    f.write("later.ts", "export const d = 1;\n");
+    f.commit("main moves on again");
+    const ports = realVerifyPorts({ home: f.home, tmp: f.tmp });
+    // Act
+    const result = await verifyCommit({ repo: f.repo, sha: merge, base: "main", config: f.config, storyId: "T3", trigger: "test", jobId: "m-1", home: f.home, tmp: f.tmp, plan: { files: ["planned.ts"], explained: [] } }, ports);
+    // Assert: other.ts came from main, so only unplanned.ts is out of scope
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.scope, { outOfScope: ["unplanned.ts"], explained: [] });
+    assert.equal(result.reason, "changed files outside its plan: unplanned.ts");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("verifyCommit with real git: renaming an unplanned file onto a planned path still reports the removed file", async () => {
+  const f = scopeRepo();
+  try {
+    // Arrange: main has shared/stuck.ts; the story moves it to server/x.ts (the plan names server/x.ts)
+    f.write("shared/stuck.ts", "export const stuck = 1;\n");
+    f.commit("main has stuck");
+    git(f.repo, "checkout", "-q", "-b", "story");
+    mkdirSync(join(f.repo, "server"), { recursive: true });
+    git(f.repo, "mv", "shared/stuck.ts", "server/x.ts");
+    f.commit("move it");
+    const sha = git(f.repo, "rev-parse", "HEAD");
+    const ports = realVerifyPorts({ home: f.home, tmp: f.tmp });
+    // Act
+    const result = await verifyCommit({ repo: f.repo, sha, base: "main", config: f.config, storyId: "T3", trigger: "test", jobId: "r-1", home: f.home, tmp: f.tmp, plan: { files: ["server/x.ts"], explained: [] } }, ports);
+    // Assert: the removal is not hidden by rename detection
+    assert.equal(result.reason, "changed files outside its plan: shared/stuck.ts");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("verifyCommit with real git: a planned file with a non-ASCII name is in scope", async () => {
+  const f = scopeRepo();
+  try {
+    // Arrange: git quotes such names by default; the plan names docs/café.md
+    git(f.repo, "checkout", "-q", "-b", "story");
+    f.write("docs/café.md", "hello\n");
+    f.commit("add cafe");
+    const sha = git(f.repo, "rev-parse", "HEAD");
+    const ports = realVerifyPorts({ home: f.home, tmp: f.tmp });
+    // Act
+    const result = await verifyCommit({ repo: f.repo, sha, base: "main", config: f.config, storyId: "T3", trigger: "test", jobId: "u-1", home: f.home, tmp: f.tmp, plan: { files: ["docs/café.md"], explained: [] } }, ports);
+    // Assert: nothing is out of scope
+    assert.deepEqual(result.scope, { outOfScope: [], explained: [] });
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("verifyCommit with real git: an unplanned edit to shared/stuck.ts fails strict before any command runs or checkout is made", async () => {
+  const f = scopeRepo();
+  try {
+    // Arrange: the incident. The plan names server/x.ts; the commit also adds a duplicate function elsewhere.
+    git(f.repo, "checkout", "-q", "-b", "story");
+    f.write("server/x.ts", "export const x = 1;\n");
+    f.write("shared/stuck.ts", "export function stuck() {}\nexport function stuck() {}\n");
+    f.commit("x and a duplicate");
+    const sha = git(f.repo, "rev-parse", "HEAD");
+    const ports = realVerifyPorts({ home: f.home, tmp: f.tmp });
+    const config: RepoVerify = { ...f.config, commands: [`node -e "process.exit(0)"`] };
+    // Act
+    const result = await verifyCommit({ repo: f.repo, sha, base: "main", config, storyId: "T3", trigger: "test", jobId: "i-1", home: f.home, tmp: f.tmp, plan: { files: ["server/x.ts"], explained: [] } }, ports);
+    // Assert: named in the reason, and nothing ran or was checked out
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, "changed files outside its plan: shared/stuck.ts");
+    assert.deepEqual(result.commands, []);
+    assert.equal(existsSync(join(f.tmp, "ov", "i-1")), false);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});

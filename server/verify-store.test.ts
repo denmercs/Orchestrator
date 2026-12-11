@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { VerifyRun } from "../shared/verify";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
 
-const run = (n: number): VerifyRun => ({ sha: `sha${n}`, tree: `tree${n}`, ok: n % 2 === 0, commands: [{ cmd: "npm test", exit: 0, ms: n, tail: "ok" }], reason: null, storyId: "T2", trigger: "pr", base: "origin/main", at: `2026-01-01T00:00:${String(n).padStart(2, "0")}Z` });
+const run = (n: number): VerifyRun => ({ sha: `sha${n}`, tree: `tree${n}`, ok: n % 2 === 0, commands: [{ cmd: "npm test", exit: 0, ms: n, tail: "ok" }], reason: null, scope: "off", storyId: "T2", trigger: "pr", base: "origin/main", at: `2026-01-01T00:00:${String(n).padStart(2, "0")}Z` });
 
 function withDir(body: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), "verify-store-"));

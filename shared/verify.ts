@@ -4,6 +4,9 @@ import type { RepoVerify } from "./repo-pipeline";
 /** One command's row: `exit` is null when it timed out; `tail` is its last 40 non-empty lines. */
 export type VerifyCommand = { cmd: string; exit: number | null; ms: number; tail: string };
 
+/** How the story's changed files compared with its plan: the files outside it, and those listed under Scope changes; or why no check ran. */
+export type VerifyScope = { outOfScope: string[]; explained: string[] } | "no plan files" | "off" | "not run";
+
 /** What the runner writes to result.json. `ok` is true only when every command exited 0. */
 export type VerifyResult = {
   sha: string;
@@ -11,6 +14,7 @@ export type VerifyResult = {
   ok: boolean;
   commands: VerifyCommand[];
   reason: string | null;
+  scope: VerifyScope;
 };
 
 /** What `startVerify` is given. `branch` is fetched from origin first when set. */
@@ -22,6 +26,8 @@ export type VerifyJob = {
   config: RepoVerify;
   storyId: string;
   trigger: string;
+  /** The story's planned files (null when its plan names none) and the changes it explained; absent means no plan. */
+  plan?: { files: string[] | null; explained: { path: string; reason: string }[] };
 };
 
 /** One recorded run, as `verify-store` keeps it. */

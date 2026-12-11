@@ -1,3 +1,5 @@
+import { SCOPE_PROGRAM } from "./verify-scope";
+
 // The Verify runner, as a small Node program kept as source text (the shape of server/pack-guard-program.ts) because the plugin
 // ships as one CJS bundle: there is no script file to point a detached process at, so `startVerify` runs `node -e <program>`.
 //
@@ -10,7 +12,7 @@
 //   3. dependencies: one install per lockfile hash in <home>/.orchestrator/verify-deps/<hash>/, linked in as node_modules;
 //   4. each command, stopping at the first failure, with a scrubbed env and a timeout that kills the whole process tree;
 //   5. <home>/.orchestrator/verify-jobs/<jobId>/result.json, written atomically:
-//        { sha, tree, ok, commands: [{ cmd, exit, ms, tail }], reason }
+//        { sha, tree, ok, commands: [{ cmd, exit, ms, tail }], reason, scope }
 // The checkout is left for the caller; `cleanupCheckout` removes it (`finishVerify`), and `sweep` removes what a dead runner left.
 //
 // No backticks or dollar-brace in the source below: it sits inside a template literal.
@@ -22,6 +24,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const cp = require("node:child_process");
 
+${SCOPE_PROGRAM}
 const TAIL_LINES = 40;
 const OUTPUT_CAP = 512 * 1024;
 const RM_TRIES = 5;
@@ -186,8 +189,10 @@ async function verifyCommit(job, ports) {
   const timeoutMs = job.config.timeoutMinutes * 60 * 1000;
   const commands = [];
   let tree = "";
+  // Recorded on every result. Stays "not run" for a run that failed before the scope step; the step sets it.
+  let scope = "not run";
   const finish = (ok, reason) => {
-    const result = { sha: job.sha, tree, ok, commands, reason };
+    const result = { sha: job.sha, tree, ok, commands, reason, scope };
     writeResult(ports, job.jobId, result);
     return result;
   };
@@ -201,6 +206,27 @@ async function verifyCommit(job, ports) {
       return finish(false, "commit " + job.sha + " is not in the repo");
     }
     tree = await ports.git(["rev-parse", job.sha + "^{tree}"], job.repo);
+    const mode = job.config.scope || "strict";
+    const plan = job.plan;
+    if (mode === "off") {
+      scope = "off";
+    } else if (!plan || !plan.files || plan.files.length === 0) {
+      scope = "no plan files";
+    } else {
+      let changed = null;
+      try {
+        const base = await ports.git(["merge-base", job.base, job.sha], job.repo);
+        const names = await ports.git(["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", base, job.sha], job.repo);
+        changed = names.split(/\r?\n/).filter((line) => line.trim());
+      } catch (error) {
+        if (mode === "strict") return finish(false, "could not list the story's changes: " + errorText(error));
+        scope = { outOfScope: [], explained: [] };
+      }
+      if (changed) {
+        scope = scopeCheck({ changed, planned: plan.files, explained: plan.explained || [] });
+        if (mode === "strict" && scope.outOfScope.length > 0) return finish(false, "changed files outside its plan: " + scope.outOfScope.join(", "));
+      }
+    }
     ports.fs.mkdirSync(path.dirname(checkout), { recursive: true });
     try {
       await ports.git(["-c", "core.longpaths=true", "worktree", "add", "--detach", checkout, job.sha], job.repo);

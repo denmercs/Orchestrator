@@ -7,6 +7,7 @@ import { readCycles, type Cycle } from "../shared/story-method";
 import { excludeHarness } from "./harness-layout";
 import { readHead } from "./head";
 import { kitDir } from "./kit-source";
+import { planFiles } from "./plan-files";
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "ignore"] });
 const lines = (text: string) => text.split(/\r?\n/).filter(Boolean);
@@ -14,15 +15,6 @@ const lines = (text: string) => text.split(/\r?\n/).filter(Boolean);
 function repoOverride(worktree: string): RepoPipeline | null {
   const file = join(worktree, REPO_PIPELINE_FILE);
   return existsSync(file) ? parseRepoPipeline(readFileSync(file, "utf8")).override : null;
-}
-
-// The paths in the `**Files:**` list of `## Plan` in .harness/state.md: the first backticked path of each bullet.
-function planFiles(worktree: string): string[] {
-  const file = join(worktree, ".harness", "state.md");
-  if (!existsSync(file)) return [];
-  const plan = /^## Plan\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readFileSync(file, "utf8"))?.[1] ?? "";
-  const block = /^\*\*Files:\*\*\s*$([\s\S]*?)(?=^\*\*|(?![\s\S]))/m.exec(plan)?.[1] ?? "";
-  return block.split(/\r?\n/).flatMap((line) => /^\s*[-*]\s+`([^`]+)`/.exec(line)?.[1] ?? []);
 }
 
 // What the story changes: `git diff --name-only <base>...HEAD`, uncommitted and untracked files, and the Plan's
