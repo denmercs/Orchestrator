@@ -5,7 +5,7 @@ The working plan lives in `.harness/initiatives/agent-memory/`. That folder is
 git-ignored, so it exists only on the machine that runs the loop. This page is
 the copy in git. Update it whenever a decision changes.
 
-*Last updated: 2026-10-10.*
+*Last updated: 2026-12-11.*
 
 ---
 
@@ -21,8 +21,10 @@ a step starts, plugin code (not a model) picks the 8 to 12 facts that match the
 files the step will touch and puts them at the top of the prompt. The agent
 reads a short brief instead of exploring.
 
-It has to earn its place. A no-memory holdout runs alongside it, and memory
-switches itself off in any repo where it doesn't measurably help.
+It runs on its own: no switches, no approvals, no hand labeling. Memory is on
+in every repo the loop runs in, and a repo without memory is seeded on its
+first step. It has to earn its place: a no-memory holdout runs alongside it,
+and memory switches itself off in any repo where it doesn't measurably help.
 
 ```mermaid
 flowchart LR
@@ -91,7 +93,8 @@ the data supports it (see below).
 Agents never search memory. The plugin matches file paths to areas, checks
 citations by reading local files, and ranks notes. None of that needs a model.
 A model runs in only two places: once per repo when sorting corrections into
-categories (capped at $3) and at merge to rewrite stale notes (capped at $1).
+categories (capped at $3, including the automatic seed on a repo's first step)
+and at merge to rewrite stale notes (capped at $1).
 
 ---
 
@@ -105,17 +108,28 @@ Two layers of plain Markdown files in each repo, under `.harness/memory/`:
   *decisions* (taken from locked `architecture.md`, CONTEXT.md and README),
   and *notes* (facts, and which files change together). Each note cites
   `file:lines#hash`.
-- **Corrections**: mistakes the loop has seen before, sorted into fixed
-  categories (`testing · types · error-handling · conventions · boundaries ·
-  security · ci-env · performance · scope`). If a mistake comes up again, its
-  count goes up; it is never added twice. At ≥2 occurrences plus your yes, it
-  becomes active. If it keeps paying off, it is promoted to a lint rule, test
-  or checklist line and removed from memory.
+- **Corrections**: mistakes the loop has seen before, sorted into a closed
+  list of nine categories (`testing · types · error-handling · conventions ·
+  boundaries · security · ci-env · performance · scope`). Nobody adds new
+  categories, not the model and not a human. If a mistake comes up again, its
+  count goes up; it is never added twice. It becomes active on its own at ≥3
+  occurrences, or ≥2 when both come from mechanical sources (Review findings,
+  failed CI). If it keeps paying off (count ≥5, no failures while loaded), a
+  story to turn it into a lint rule, test or checklist line is created
+  automatically and merges when green like any story; the correction then
+  leaves memory.
+
+Nothing waits for a human. Instead of approvals, the safety net is the
+use-time citation check, the 1-in-4 holdout, auto-off, and retiring a lesson
+after 3 failures. There is an optional weekly veto list on the board
+(activations, rewrites and promotions from the past 7 days, one tap to veto
+each). Ignoring it keeps everything. A veto sets `vetoed:` on the note and
+drops it from briefs.
 
 ```mermaid
 flowchart TB
   subgraph mem[".harness/memory/"]
-    S[SUMMARY.md<br/>area table you can rename/merge]
+    S[SUMMARY.md<br/>area table + what changed this merge]
     AR[areas/*.md<br/>globs per area]
     DE[decisions/*.md]
     NO[notes/*.md<br/>facts, co-change]
@@ -124,8 +138,8 @@ flowchart TB
   AR --- DE
   AR --- NO
   AR --- CO
-  CO -->|"count ≥2 + human yes"| ACT[active lesson]
-  ACT -->|keeps paying off| CHK[lint rule / test / checklist]
+  CO -->|"count ≥3, or ≥2 mechanical"| ACT[active lesson]
+  ACT -->|"count ≥5, 0 failures:<br/>auto todo story, merges when green"| CHK[lint rule / test / checklist]
   ACT -->|fails 3×| RET[retired]
 ```
 
@@ -133,19 +147,19 @@ flowchart TB
 
 ```mermaid
 stateDiagram-v2
-  [*] --> seeded: repo analyzer
-  seeded --> approved: you approve in bulk
+  [*] --> seeded: repo analyzer (auto on first step)
   [*] --> active: learned at merge
-  approved --> unverified: cited lines changed
+  seeded --> unverified: cited lines changed
   active --> unverified: cited lines changed
-  unverified --> active: re-cited / rewritten + approved
+  unverified --> active: re-cited / rewritten, new citations pass
   unverified --> superseded: replaced (kept for history)
-  approved --> expired: not used in 25 stories
+  seeded --> expired: not used in 25 stories
   active --> expired: not used in 25 stories
 ```
 
-Only `active` notes and `seeded` notes you have approved can go into a brief.
-`unverified`, `superseded`, `expired` and (for now) corrections never do.
+`active` and `seeded` notes can go into a brief with no approval; seeded notes
+rank below learned ones. A note with `vetoed:` set never goes in, and neither
+do `unverified`, `superseded`, `expired` or (until Phase 3) corrections.
 
 ### Why
 
@@ -161,8 +175,8 @@ Only `active` notes and `seeded` notes you have approved can go into a brief.
     facts only, no instructions, hard cap.**
   - *"How Memory Management Impacts LLM Agents" (ACL 2026)*: agents copy what
     they retrieve, so bad memories spread. Adding selectively and deleting
-    beat letting memory grow by ~10%. **→ ≥2 occurrences to activate, retire
-    on failure, expiry.**
+    beat letting memory grow by ~10%. **→ ≥3 occurrences to activate (≥2 if
+    both are mechanical), retire on failure, expiry.**
   - *GitHub Copilot Memory*: memories cite code, are checked against the
     current branch when used, and expire when unused. **→ Use-time citation
     check, 25-story expiry.**
@@ -173,8 +187,8 @@ Only `active` notes and `seeded` notes you have approved can go into a brief.
 |---|---|
 | Memory files | `<repo>/.harness/memory/` (each repo keeps its own; nothing leaves it) |
 | Memory code | `server/memory.ts`, `server/repo-analyzer.ts`, `server/repo-facts.ts`, `server/corrections.ts`, `server/correction-*.ts` |
-| Seeding | `scripts/seed-memory.mjs` |
-| Replay | `server/memory-replay.ts`, `server/replay*.ts`, started from ⌘K, or by writing `{"root": "/abs/repo"}` (optional `costCap`, `controls`) to `~/.orchestrator/replay-start.json`; the plugin picks it up within about 5 seconds and writes the outcome to `~/.orchestrator/replay-start.result.json` |
+| Seeding | `scripts/seed-memory.mjs` (and automatically on a repo's first step once S16 ships) |
+| Replay | `server/memory-replay.ts`, `server/replay*.ts`, started by writing `{"root": "/abs/repo"}` (optional `costCap`, `controls`) to `~/.orchestrator/replay-start.json`; the plugin picks it up within about 5 seconds and writes the outcome to `~/.orchestrator/replay-start.result.json` |
 | Measurement | this folder: `report.mjs` → `baseline.md`, `verdict.mjs` → `verdict.md` |
 | Full plan | `.harness/initiatives/agent-memory/` (local only) |
 
@@ -195,6 +209,8 @@ timeline
              : Area names fixed and re-seeded
              : Replay started, blocked on judge API key
              : Judge and classifier moved to the Claude Code CLI, no key needed
+  2026-12-11 : Memory made fully automatic (no approvals, no switch, no hand labels)
+             : Phase 3 and 4 open decisions settled
 ```
 
 ### How
@@ -235,15 +251,17 @@ note that turns out to be wrong.
 | 3 | Look notes up by file path, not by similarity | Steps already know their files; paths are exact | Embeddings |
 | 4 | Briefs hold facts and file pointers only, with a hard cap (Plan 8, Implement 12, Review 12, Fix CI 8 lines) | ETH Zurich result: instructions and overviews hurt | Repo overview, "run X / check Y" lines |
 | 5 | Areas are module slices: CONTEXT.md terms, then files that change together, then folders | Folders are too coarse here (3 flat folders), single files too fine | Folder-only, file-only |
-| 6 | Seeded notes rank below learned ones and need one bulk approval | Analyzer output is a guess until a human looks at it | Trusting seeded notes automatically |
+| 6 | Seeded notes rank below learned ones and are usable without approval; a `vetoed:` key excludes a note (2026-12-11) | The use-time citation check drops stale notes, and the holdout and auto-off catch notes that don't help | One bulk human approval before seeded notes are used |
 | 7 | Citations are checked when a note is used; a failing note is dropped, not partly shown | Stale memory is worse than none | Trusting `verified_at` |
-| 8 | Merge upkeep: code changes apply automatically; model rewrites wait for approval | Mechanical fixes are safe; model text could be wrong | Auto-applying model rewrites |
+| 8 | Merge upkeep: code changes apply automatically; a model rewrite goes live when its new citations pass the use-time check, otherwise the note stays `unverified` (2026-12-11) | The citation check guards model text; every rewrite still shows on the weekly veto list | Holding model rewrites for human approval |
 | 9 | Expire after 25 merged stories, not days | The loop's throughput comes in bursts | Copilot-style 28 days |
-| 10 | A correction needs ≥2 occurrences plus a human yes; it retires after 3 failures | Bad memories spread (ACL 2026) | Activating on first sight |
+| 10 | A correction activates on its own at ≥3 occurrences, or ≥2 when both come from mechanical sources (Review findings, failed CI); it retires after 3 failures (2026-12-11) | Bad memories spread (ACL 2026), so a higher count stands in for the human check; mechanical sources are reliable enough at 2 | Activating on first sight; ≥2 plus a per-merge human yes/no |
 | 11 | Replay past Reviews in 3 arms (none / facts / facts+corrections) before building more | Measure task success, not just tokens | Building first, measuring later |
 | 12 | Replay memory is rebuilt as of each story's base commit | Stops the replay from seeing the answer | Using current memory |
-| 13 | Memory is off by default per repo and needs an approved `SUMMARY.md` to turn on | Opting in is safer, and gives the holdout a switch | On by default |
+| 13 | Memory is on by default in every repo the loop runs in; a repo with no `.harness/memory/` is seeded by the analyzer on its first step ($3 cap on the corrections pass). Only Phase 4 auto-off or the holdout arm turns it off (2026-12-11) | Human gates stalled it; the holdout and auto-off already protect each repo, and the board says why memory is off | Off by default, with an approved `SUMMARY.md` to turn it on |
 | 14 | Phase 2 builds facts only until the replay verdict lands | No evidence for corrections yet (n = 0) | Building corrections on a guess |
+| 15 | Categories are a closed list of the nine starters; anything else is dropped (2026-12-11) | Keeps dedupe and counts meaningful without anyone tidying categories | New categories added by the model or a human |
+| 16 | No human gates: activations, rewrites, promotions and replay labels are all automatic. An optional weekly veto list is the only review, and ignoring it keeps everything (2026-12-11) | The citation check, 1-in-4 holdout, auto-off and retire-after-3-failures do the job approvals were meant to do | Per-merge yes/no, bulk approvals, hand labeling |
 
 **Pass bar.** Memory stays on in a repo only if all four hold against the
 holdout: exploration tokens drop; review rounds drop ≥30% on areas with active
@@ -278,12 +296,14 @@ call:
 - Phase 4: keep corrections-to-checks. The baseline repeat rate is 20%
   (3 of 15 findings, by keyword guess), under the 25% line.
 
-**Next (needs a human):** S12, the real replay. The first run (20 rounds × 3
-arms, $50 cap, 9 rows written) had no judge, so every result is
+**Next:** S12, the real replay. It no longer needs a human. The first run
+(20 rounds × 3 arms, $50 cap, 9 rows written) had no judge, so every result is
 `outcome: null`. The judge and the corrections classifier now call Haiku
-through the signed-in Claude Code CLI, so no API key is needed. To finish:
-stop the old run, reload the plugin, rerun the replay from ⌘K, label
-`new-findings.md` and the dedupe sample, then rerun `verdict.mjs`.
+through the signed-in Claude Code CLI, so no API key is needed. The rerun
+starts by writing `{"root": "<abs repo>"}` to
+`~/.orchestrator/replay-start.json` (not ⌘K). The cheap model labels
+`new-findings.md` and the dedupe sample through the same CLI, and each file
+records `labeled_by: model`. Then `verdict.mjs` is rerun.
 
 ---
 
@@ -295,7 +315,7 @@ The full picture, including work that may never ship if the data says no.
 
 | Story | What | Status |
 |---|---|---|
-| S12 | Run the replay here and in `lifeway-discipleship`, rewrite the verdict | ready to rerun |
+| S12 | Run the replay here and in `lifeway-discipleship` with model labels, rewrite the verdict | ready to rerun |
 | S16 | Date baseline stories by `merged_at` | implementing |
 | S17 | Backfill `merged_at` on stories merged before S15 | todo |
 | S18 | Cut agent transcripts at the baseline cutoff | PR open |
@@ -305,46 +325,62 @@ The full picture, including work that may never ship if the data says no.
 
 | Story | What |
 |---|---|
-| S14 | `liveBrief`: only approved notes whose citations still hold, capped per step |
+| S14 | `liveBrief`: `active` and `seeded` notes (no approval; `vetoed:` excluded) whose citations still hold, capped per step |
 | S15 | `stepPaths` / `planTerms`: which files each step's brief covers |
-| S16 | Add `## Memory brief` to live prompts; record loaded notes; on/off setting per repo |
+| S16 | Add `## Memory brief` to live prompts; record loaded notes; memory on automatically, seeding a repo with no memory on its first step |
 | S17 | Merge upkeep: re-cite, mark unverified, expire, refresh seeded facts |
-| S18 | A cheap model rewrites unverified notes (unapproved until you approve them) |
+| S18 | A cheap model rewrites unverified notes; a rewrite goes live when its new citations pass the check, otherwise the note stays `unverified` |
 
-Human tasks outside the loop: approve the seeded notes in bulk (none approved
-yet), and re-seed so corrections exist before Phase 3.
+No human tasks outside the loop. A repo is seeded on its first step, and there
+is nothing to approve.
 
 Open decisions: note eligibility (d1), paths per step (d3), what happens when
-a citation fails (d4), recording loaded notes (d5), the on switch (d8),
-defaults (d9).
+a citation fails (d4), recording loaded notes (d5), defaults (d9). The on
+switch (d8) was settled on 2026-12-11: memory is on automatically.
 
 ### Phase 3: Corrections list (gated on S12)
 
 - **Capture** mistakes mechanically from Review findings, failed CI checks,
-  review rounds, blocked reasons and Plan corrections.
+  review rounds, blocked reasons and Plan corrections. The category must be
+  one of the nine; anything else is dropped.
 - **Dedupe** at merge within the same category and area: count up, or add a
   new candidate.
-- **Activate** at ≥2 plus your yes/no on the board.
+- **Activate** automatically at ≥3, or ≥2 when both occurrences come from
+  mechanical sources (Review findings, failed CI). There is no yes/no; each
+  activation shows on the optional weekly veto list.
 - **Inject** active corrections into the brief, labelled with category and
   count.
 - **Score**: if the finding comes back while its lesson was loaded, that
   counts as a failure; 3 failures retire it.
 
-Open: canonical phrase format, where the yes/no lives in the UI, cap on
-candidates per area.
+Decided 2026-12-11 (no longer open):
+
+- Phrase format: `category | area | lowercase verb-first phrase, ≤80 chars,
+  no file names or line numbers`. Dedupe is an exact match on category and
+  area, then the cheap model merges near-duplicates within that bucket only.
+- No yes/no UI: one weekly veto list on the board, one tap to veto each.
+  Silence means keep.
+- Cap: 5 candidates per area; the oldest lowest-count candidate is pruned
+  first.
 
 ### Phase 4: Proof and promotion (gated on S12)
 
-- **Holdout**: about 1 in 4 stories runs without memory; a dashboard card
-  compares task success first, then tokens, rounds and CI fixes.
+- **Holdout**: 1 in 4 stories runs without memory; a dashboard card compares
+  task success first, then tokens, rounds and CI fixes.
 - **Auto-off** in any repo that misses the pass bar.
 - **Use tracking**: a loaded note whose files the agent reads again anyway
   isn't saving anything, so it gets flagged.
 - **Promotion**: corrections that keep paying off become lint rules, tests,
   types or Review checklist lines, and leave memory.
 
-Open: holdout ratio and how it's chosen, minimum sample before auto-off,
-whether promotions become stories automatically.
+Decided 2026-12-11 (no longer open):
+
+- Holdout: 1 in 4 stories, chosen at random per story (seeded by story id so
+  a rerun keeps the same arm), recorded in story frontmatter.
+- Minimum sample before auto-off: 12 merged stories per arm in that repo.
+- Promotion: count ≥5 and 0 failures while loaded. It becomes a `todo` story
+  automatically, runs through the normal loop and merges when green like any
+  story. Nobody reviews the proposal.
 
 ### Ideas considered and parked
 
@@ -363,7 +399,11 @@ whether promotions become stories automatically.
 - **Brief**: the `## Memory brief` section the plugin adds to a step's prompt.
 - **Area**: a named slice of the code with file globs. Rename or merge areas
   by editing `SUMMARY.md`.
-- **Seeded**: written by the repo analyzer. Unused until you approve it.
+- **Seeded**: written by the repo analyzer. Usable without approval, ranked
+  below learned notes.
+- **Veto list**: an optional weekly list on the board of activations,
+  rewrites and promotions from the past 7 days. A veto sets `vetoed:`;
+  ignoring the list keeps everything.
 - **Citation**: `path:from-to#hash`, the first 8 hex characters of a sha1
   over the cited lines.
 - **Holdout**: stories that run without memory, used for comparison.
