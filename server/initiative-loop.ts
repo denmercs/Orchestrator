@@ -81,6 +81,7 @@ import { clockTime, providerName } from "../shared/plan-usage";
 import type { LoopHost, LoopSession, LoopPermissionRequested, LoopPermissionResolved, LoopTurnEnded } from "../shared/loop-host";
 import { inHoldWindow, limitNotice, planLimitUntil, usageLimitResumeAt } from "./usage-limit";
 import { maybeRoundNudge } from "./round-nudge";
+import type { ManagerPush, PushTarget } from "./manager-push";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeLine, roundNudgeDue } from "../shared/round-nudge";
 
 // How long a parent may sit waiting on a subagent before the tick counts it as stalled: a subagent that
@@ -350,6 +351,9 @@ export function createInitiativeLoop(
   onRoundNudge?: (agentId: string, line: string, spend?: string) => boolean | Promise<boolean>,
   // The registry of started repos the tick sweeps. Absent, `~/.orchestrator/initiative-loops.json`; tests pass a temp file.
   registryFile: string = initiativeLoopsFile(),
+  // The manager push (server/manager-push.ts): after each tick it tells each repo's factory manager what needs it.
+  // Absent, nothing is pushed; the `managerPush` loop setting turns it off.
+  managerPush?: ManagerPush,
 ) {
   let host: LoopHost | null = null;
   // Providers at their plan limit, from the last read of live plan usage: since when the loop has seen
@@ -2058,15 +2062,32 @@ export function createInitiativeLoop(
       return serial(async () => {
         const config = await readConfig();
         await refreshLimits(loopHost);
+        const swept: Initiative[] = [];
         for (const root of readRegistry(registryFile)) {
           for (const slug of dirsIn(initiativesDir(root))) {
             try {
               const init = initiativeAt(root, slug);
               if (initiativeLoopState(init.dir) === "off" && !hasOpenPr(init)) continue;
+              swept.push(init);
               await sweep(loopHost, config, init);
             } catch (error) {
               console.warn("orchestrator: initiative loop tick", root, slug, error);
             }
+          }
+        }
+        if (managerPush && config.managerPush !== false) {
+          // The stories as the sweep left them, minus the factory's own (the factory tick tells the manager about those).
+          // The push runs off the chain: a slow or failing send never holds this tick or the next.
+          try {
+            const targets: PushTarget[] = [];
+            for (const init of swept) {
+              const owned = await adoptedSet(init);
+              const stories = phaseDirs(init).flatMap((dir) => readStoryFiles(dir)).filter((story) => !owned.has(storyKey(story.path)));
+              targets.push({ root: init.root, slug: init.slug, stories });
+            }
+            void managerPush.schedule(loopHost, targets);
+          } catch (error) {
+            console.warn("orchestrator: manager push", error);
           }
         }
       });

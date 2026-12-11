@@ -22,6 +22,7 @@ test("stored loop settings without profiles or maxRetries still parse, with the 
     holdUntil: null,
     profiles: emptyProfiles,
     subagentCycles: true,
+    managerPush: true,
   });
 });
 

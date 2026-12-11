@@ -25,6 +25,7 @@ import { createLoopAdvance } from "./server/loop-advance";
 import { pollTick } from "./server/poll-tick";
 import { factorySeatTurnEnded } from "./server/factory-slice-stuck";
 import { createInitiativeLoop, initiativeLoopsFile, readRegistry, type ReadCost } from "./server/initiative-loop";
+import { createManagerPush, managerPushFile } from "./server/manager-push";
 import { coverageView } from "./server/coverage-reader";
 import { createRerunRegistry } from "./server/coverage-rerun";
 import { serveCoverage, startRerun } from "./server/coverage-snapshot";
@@ -82,7 +83,7 @@ import { LOOP_START_FILE, LOOP_START_POLL_MS, tickLoopStart } from "./server/loo
 import { ORBIT_FILE, ORBIT_POLL_MS, tickOrbit } from "./server/orbit-trigger";
 import { FACTORY_TICK_FILE, FACTORY_TICK_POLL_MS, tickFactoryTickFile } from "./server/factory-tick-trigger";
 import { noteFactoryAgents } from "./server/factory-agents";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
@@ -382,6 +383,8 @@ export default function contribute(
       return true;
     },
     deps.initiativeLoopsFile,
+    // Manager push: what needs the human goes to the repo's factory manager; its record sits beside the registry.
+    createManagerPush(deps.initiativeLoopsFile ? join(dirname(deps.initiativeLoopsFile), "manager-push.json") : managerPushFile()),
   );
   // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
   const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });
