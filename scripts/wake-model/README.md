@@ -1,6 +1,6 @@
 # Wake model: "hey sulti"
 
-`train.sh` builds the acoustic wake word classifier the Mac's hands-free wake uses (`client/voice-ears.ts`). It trains
+`train.sh` builds the acoustic wake word classifier the Mac's hands-free wake uses (`client/voice/voice-ears.ts`). It trains
 an openWakeWord classifier (16 embeddings in, one score out) on synthetic Piper speech of "hey sulti" and "sulti"
 against openWakeWord's precomputed negative features, and installs it as
 `$HOME/.orchestrator/voice/models/wake/hey_sulti.onnx`.

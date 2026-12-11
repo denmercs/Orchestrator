@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@getpaseo/plugin/client/react-native";
 import { createRephraseRun, type RephraseCall } from "./rephrase-run";
-import { editText, IDLE_REPHRASE, type RephraseState } from "./sulti-panel-model";
+import { editText, IDLE_REPHRASE, type RephraseState } from "./voice/sulti-panel-model";
 
 export function useRephrase(call: RephraseCall) {
   const toast = useToast();

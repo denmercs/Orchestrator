@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import contribute from "./index.server";
-import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
+import { speakRepliesSet, speakRepliesState } from "./shared/voice/speak-replies";
 import { startMemoryReplay } from "./shared/replay-rpc";
 import { defaultTree } from "./shared/loop-tree";
 import { pipelineSettings } from "./shared/pipeline";
-import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
-import { voiceEvents, voiceHelperStart, voiceHelperStop, voiceHelperSwitch, voiceInterpret, voiceSpeak, voiceStatus } from "./shared/voice-rpc";
+import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "./shared/voice/sulti-strip";
+import { voiceEvents, voiceHelperStart, voiceHelperStop, voiceHelperSwitch, voiceInterpret, voiceSpeak, voiceStatus } from "./shared/voice/voice-rpc";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readFactory } from "./server/factory-layout";
-import { SULTI_DENIED_TOOLS } from "./server/sulti-session";
+import { SULTI_DENIED_TOOLS } from "./server/voice/sulti-session";
 
 // Every plugin here gets its own initiative loop registry, so no tick sweeps (or start writes) ~/.orchestrator's.
 const tempLoops = () => join(mkdtempSync(join(tmpdir(), "loops-registry-")), "initiative-loops.json");

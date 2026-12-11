@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRephraseRun, type RephraseHost } from "./rephrase-run";
-import { editText, IDLE_REPHRASE, type RephraseState } from "./sulti-panel-model";
+import { editText, IDLE_REPHRASE, type RephraseState } from "./voice/sulti-panel-model";
 
 /** A host holding one text box, with every write and failure recorded. */
 function box(text = "pls look", call: RephraseHost["call"] = async () => ({ text: "REWRITTEN" })) {
