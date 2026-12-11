@@ -6,9 +6,10 @@ import { phaseLabel, type HarnessTracker } from "../shared/orchestration";
 import { ARCHITECTURE_METHOD } from "./architecture-method";
 import { refreshPlanFromJira, syncPlanFromStories } from "./plan-status";
 import { withMcpScope } from "./mcp-scope";
-import { PHASE_FILE, epicDirFor, frontmatter, initiativeTitle, initiativeTracker, initiativesDir } from "./harness-layout";
+import { PHASE_FILE, createHarnessEpic, epicDirFor, frontmatter, initiativeTitle, initiativeTracker, initiativesDir } from "./harness-layout";
 import { createAgentInFolder } from "../shared/folder-agent";
 import { claudeOnlyStepConfig } from "./factory-manager";
+import { pathKey } from "./repo-picker";
 
 // The plugin's own architecture step. Creating a phase starts one agent in the repo that
 // explores the code, writes the phase's architecture.md and a story file per stage, then
@@ -113,4 +114,20 @@ export async function startPhaseArchitect(
   } catch (cause) {
     return { ok: false, error: cause instanceof Error ? cause.message : String(cause), agentId: null };
   }
+}
+
+// Plan an initiative, from the Control Room's empty-repo view: the initiative and its first phase's files, then that
+// phase's architecture session (the same step a new phase starts). Refused for a repo the Control Room does not list.
+export async function startInitiativeArchitect(
+  paseo: PaseoApi,
+  input: { repo: string; title: string; phase: string },
+  listed: string[],
+  agentConfig: (repo: string) => Promise<AgentCreateConfig>,
+) {
+  const root = resolve(input.repo);
+  if (!listed.some((repo) => pathKey(repo) === pathKey(root))) return { ok: false, error: "That repo is not listed in the Control Room.", epic: null, agentId: null };
+  const created = await createHarnessEpic({ repo: root, initiative: "", initiativeTitle: input.title, epicTitle: input.phase || input.title });
+  if (!created.ok || !created.epic) return { ok: false, error: created.error, epic: null, agentId: null };
+  const started = await startPhaseArchitect(paseo, { repo: root, epic: created.epic }, await agentConfig(root));
+  return { ok: started.ok, error: started.error, epic: created.epic, agentId: started.agentId };
 }

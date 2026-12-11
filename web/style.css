@@ -109,3 +109,7 @@ kbd { font: 12px ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1p
 
 .mini-bar { display: inline-block; width: 60px; height: 6px; background: var(--border); border-radius: 3px; vertical-align: middle; overflow: hidden; }
 .mini-bar > span { display: block; height: 100%; background: var(--accent); }
+.repo-select { max-width: 360px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); font: inherit; }
+.plan-form { display: grid; gap: 10px; max-width: 520px; }
+.plan-form label { display: grid; gap: 4px; color: var(--muted); }
+.plan-form input { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); font: inherit; }

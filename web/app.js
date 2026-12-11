@@ -1,9 +1,10 @@
 // The Control Room page: render only. Every sentence, label and ordering comes from the server's board.
-import { html, render, useEffect, useRef, useState } from "./vendor/htm-preact-standalone.module.js";
+import { html, render, useEffect, useMemo, useRef, useState } from "./vendor/htm-preact-standalone.module.js";
 import { Landed } from "./sections/landed.js";
 import { Activity, SEEN_KEY, unseenCount } from "./sections/activity.js";
 import { Story, storyHref } from "./sections/story.js";
 import { Coverage } from "./sections/coverage.js";
+import { boardHref, EmptyRepo, pickedRepo, RepoSelect, scopeBoard, shownRepo } from "./sections/repos.js";
 
 // Every request goes under the page's own token: the first path segment, whatever deep link the page was opened at.
 const BASE = `/${location.pathname.split("/")[1]}/`;
@@ -219,7 +220,15 @@ const UsageBanner = ({ loop, onResume }) => {
 };
 
 const App = () => {
-  const [board, setBoard] = useState(null);
+  const [fullBoard, setBoard] = useState(null);
+  // The repo the person picked (kept in the address), and the server's default held from the first board so a
+  // later poll never switches the repo under them.
+  const [picked, setPicked] = useState(pickedRepo);
+  const [heldDefault, setHeldDefault] = useState(null);
+  const repo = shownRepo(fullBoard?.picker, picked, heldDefault);
+  useEffect(() => { if (heldDefault === null && fullBoard?.picker?.defaultRepo) setHeldDefault(fullBoard.picker.defaultRepo); }, [fullBoard]);
+  const board = useMemo(() => (fullBoard && fullBoard.picker ? scopeBoard(fullBoard, repo) : fullBoard), [fullBoard, repo]);
+  const repoOption = fullBoard?.picker?.repos.find((r) => r.root === repo) ?? null;
   const [section, setSection] = useState(() => (coverageRoute() ? "coverage" : "needs-you"));
   // The Coverage page: which repo, story and file the address names, and the stops of n / N in the open file.
   const [cov, setCov] = useState(coverageRoute);
@@ -241,8 +250,8 @@ const App = () => {
   const keys = useRef(null);
   // Opening a rail section leaves the Story page for the board.
   const go = (id) => {
-    if (route) { history.pushState(null, "", BASE); setRoute(null); setStoryView(null); }
-    if (id !== "coverage" && section === "coverage") history.pushState(null, "", BASE);
+    if (route) { history.pushState(null, "", boardHref(BASE, picked)); setRoute(null); setStoryView(null); }
+    if (id !== "coverage" && section === "coverage") history.pushState(null, "", boardHref(BASE, picked));
     if (id === "coverage") {
       const next = coverageRoute() ?? { repo: board?.initiatives[0]?.repo ?? "", initiative: "", story: "", path: null };
       history.pushState(null, "", `${BASE}coverage?${new URLSearchParams({ repo: next.repo })}`);
@@ -270,7 +279,7 @@ const App = () => {
   const [route, setRoute] = useState(storyRoute);
   // Back from the Story page (or forward to it) follows the address.
   useEffect(() => {
-    const onPop = () => { const next = storyRoute(); setRoute(next); if (!next) setStoryView(null); };
+    const onPop = () => { const next = storyRoute(); setRoute(next); if (!next) setStoryView(null); const named = pickedRepo(); if (named) setPicked(named); };
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
   }, []);
@@ -353,6 +362,16 @@ const App = () => {
     events.addEventListener("error", () => { dropTimer ??= setTimeout(() => setLost(true), 10000); });
     return () => { closed = true; clearTimeout(dropTimer); events.close(); };
   }, []);
+
+  // Picking a repo puts it in the address (refresh and bookmarks keep it) and shows its board.
+  const pickRepo = (root) => {
+    setPicked(root);
+    history.pushState(null, "", boardHref(BASE, root));
+    setRoute(null);
+    setStoryView(null);
+    setFocusKey(null);
+    if (section === "coverage") setSection("needs-you");
+  };
 
   const count = board ? board.needsYou.length : 0;
   useEffect(() => {
@@ -521,6 +540,7 @@ const App = () => {
   return html`
     <div class="topbar">
       <h1>Orchestrator</h1>
+      ${fullBoard.picker && fullBoard.picker.repos.length > 0 ? html`<${RepoSelect} picker=${fullBoard.picker} repo=${repo} needsYou=${fullBoard.needsYou} onPick=${pickRepo} />` : ""}
       ${pill ? html`<span class=${`pill ${pill.tone}`} role="status" aria-label="Plugin live status" title=${pill.title}>${pill.text}</span>` : ""}
       <span>Loop: ${board.loop.paused ? "paused" : "running"}</span>
       <button class="btn" aria-expanded=${menu} onClick=${() => setMenu((m) => !m)}>Loop</button>
@@ -544,7 +564,7 @@ const App = () => {
             <${PhaseToggle} p=${p} onRun=${run} />
           </div>`)}
       </nav>
-      <main>${route ? html`<${Story} view=${storyView} repo=${route.repo} initiative=${route.initiative} base=${BASE} onCopyTrace=${copyTrace} card=${storyView?.card ? html`<${Card} card=${storyView.card} focused=${false} result=${results[storyView.card.key]} showFindings=${shown.has(storyView.card.key)} notLive=${board.live?.notLive} merging=${merging.has(storyView.card.key)} onAct=${(b) => act(storyView.card, b)} />` : null} />` : section === "coverage" ? html`<${Coverage} base=${BASE} route=${cov} onPath=${pickPath} onTargets=${(j) => { covJumps.current = j; }} />` : section === "landed" ? html`<${Landed} rows=${landed} base=${BASE} onCopy=${copyCommit} />` : section === "activity" ? html`<${Activity} entries=${activity} initiatives=${board.initiatives} base=${BASE} />` : section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} onLog=${openLog} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+      <main>${!route && repoOption && !repoOption.hasInitiatives ? html`<${EmptyRepo} key=${repoOption.root} option=${repoOption} base=${BASE} connected=${board.connected} notConnected=${NOT_CONNECTED} onDone=${(r) => say(r.agentId ? "The architect started in Paseo." : "Planned; the architect did not start.")} />` : route ? html`<${Story} view=${storyView} repo=${route.repo} initiative=${route.initiative} base=${BASE} onCopyTrace=${copyTrace} card=${storyView?.card ? html`<${Card} card=${storyView.card} focused=${false} result=${results[storyView.card.key]} showFindings=${shown.has(storyView.card.key)} notLive=${board.live?.notLive} merging=${merging.has(storyView.card.key)} onAct=${(b) => act(storyView.card, b)} />` : null} />` : section === "coverage" ? html`<${Coverage} base=${BASE} route=${cov} onPath=${pickPath} onTargets=${(j) => { covJumps.current = j; }} />` : section === "landed" ? html`<${Landed} rows=${landed} base=${BASE} onCopy=${copyCommit} />` : section === "activity" ? html`<${Activity} entries=${activity} initiatives=${board.initiatives} base=${BASE} />` : section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} onLog=${openLog} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
     ${log ? html`<${AgentLog} log=${log} onClose=${() => setLog(null)} />` : ""}
     ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}

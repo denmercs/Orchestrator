@@ -159,7 +159,26 @@ export type BoardView = {
   running: RunningView[];
   live: LiveView | null;
   autoConfirm: { cap: boolean; round: boolean; parallel: boolean };
+  // The repo dropdown: every Paseo project, initiatives or not. Absent when the server sent none.
+  picker?: RepoPicker;
 };
+
+// One repo in the dropdown. `agents` counts its running agents (worktrees included); `active` is agents > 0.
+export type RepoOption = {
+  root: string;
+  name: string;
+  hasInitiatives: boolean;
+  active: boolean;
+  agents: number;
+  // The newest activity of any of its open agents (ISO), or null when none.
+  lastActivityAt: string | null;
+};
+
+// Active repos first, then the rest; `defaultRepo` is the one with the newest agent activity.
+export type RepoPicker = { repos: RepoOption[]; defaultRepo: string | null };
+
+// What POST api/plan-initiative answers: the architect's agent id, or why it did not start.
+export type PlanInitiativeResult = { ok: boolean; error: string | null; epic: string | null; agentId: string | null };
 
 // What the Update confirm shows: the checkout as it is now, and why a pull must not run (null when it may).
 export type UpdateInfo = {
