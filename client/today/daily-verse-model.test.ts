@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { DailyVerse } from "../shared/orchestration";
+import type { DailyVerse } from "../../shared/orchestration";
 import { verseLine } from "./daily-verse-model";
 
 function verse(rest: Partial<DailyVerse> = {}): DailyVerse {

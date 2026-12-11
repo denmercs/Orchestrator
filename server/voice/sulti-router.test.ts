@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { InterpretOutcome } from "../../shared/voice/voice-interpreter";
 import { CONFIRM_TIMEOUT_MS, type VoiceSession } from "../../shared/voice/voice-loop";
 import { DIDNT_CATCH_NOTE, NOTHING_TO_CONFIRM, notTargetLine, pickFirstLine, SENT_NOTE, SLEEP_LINE, STOPPED_NOTE, WAKE_LINE } from "../../shared/voice/voice-lines";
-import type { BriefData } from "../../shared/morning-brief";
+import type { BriefData } from "../../shared/today/morning-brief";
 import type { StatusAgent } from "../../shared/voice/voice-status";
 import { VOICE_ROUTING_PREAMBLE, VOICE_SESSION_ENV } from "../../shared/voice/voice-session";
 import { createSultiRouter, DASHBOARD_ROUTER, MAC_ROUTER, voiceSessionCreator, type SultiInterpreter } from "./sulti-router";

@@ -2,8 +2,8 @@ import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { RpcOutput } from "@getpaseo/plugin";
-import type { getProdPulseAutomation } from "../shared/orchestration";
-import { runPaseo } from "./orchestration";
+import type { getProdPulseAutomation } from "../../shared/orchestration";
+import { runPaseo } from "../orchestration";
 
 type Automation = RpcOutput<typeof getProdPulseAutomation>;
 type ScheduleStatus = Automation["schedules"][number];

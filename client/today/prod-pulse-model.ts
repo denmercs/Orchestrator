@@ -1,4 +1,4 @@
-import type { ProdPulse } from "../shared/orchestration";
+import type { ProdPulse } from "../../shared/orchestration";
 
 export type PulseTabState =
   | { kind: "loading" }

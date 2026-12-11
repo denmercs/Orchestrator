@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { listOrchestrationMergedPrs } from "../shared/orchestration";
 import { ghCommands } from "./pr-checks";
-import { formatDate, splitTicket } from "./standup-note";
+import { formatDate, splitTicket } from "./today/standup-note";
 
 const execFileAsync = promisify(execFile);
 

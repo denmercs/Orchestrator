@@ -1,6 +1,6 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import type { RpcInput } from "@getpaseo/plugin";
-import { loadDailyVerse } from "./server/bible-verse";
+import { loadDailyVerse } from "./server/today/bible-verse";
 import { listMergedPrs } from "./server/github-prs";
 import { pickMcpServers, readHostMcpServers } from "./server/host-mcp";
 import { voiceNudgeLive } from "./server/round-nudge";
@@ -121,7 +121,7 @@ import { claudeCli, CLI_ENV, runClaudeWith, type Ask } from "./server/claude-cli
 import { MODEL } from "./server/corrections";
 import { createRephrase, REPHRASE_TIMEOUT_MS } from "./server/voice/sulti-rephrase";
 import { createSultiRouter, MAC_ROUTER, voiceSessionCreator } from "./server/voice/sulti-router";
-import { createMorningBrief, fetchWeather } from "./server/morning-brief";
+import { createMorningBrief, fetchWeather } from "./server/today/morning-brief";
 import { splitSessions, type VoiceEvent } from "./shared/voice/voice-loop";
 
 import { contextAct, contextSessionsRpc, contextSettings, contextSummaryRpc, DEFAULT_CONTEXT_CONFIG, storyContextRpc } from "./shared/context";
@@ -134,12 +134,12 @@ import {
 import { addSource, checkSource, loadCatalog, removeSourceCheckout } from "./server/skill-sources";
 import { attachSkills } from "./server/skill-attach";
 import { searchSkillsSh } from "./server/skills-sh";
-import { loadProdPulse } from "./server/prod-pulse";
-import { applyProdPulseAutomation, loadProdPulseAutomation } from "./server/prod-pulse-schedule";
+import { loadProdPulse } from "./server/today/prod-pulse";
+import { applyProdPulseAutomation, loadProdPulseAutomation } from "./server/today/prod-pulse-schedule";
 import { PR_POLL_MS } from "./shared/timing";
 import { detectObsidian, listTemplates } from "./server/obsidian";
 import { listParents, listSchedules } from "./server/orchestration";
-import { listFolders, listStandupTodos, saveStandupTodos, upsertStandupNote } from "./server/standup";
+import { listFolders, listStandupTodos, saveStandupTodos, upsertStandupNote } from "./server/today/standup";
 import {
   createHarnessEpicRpc,
   startTicketRpc,

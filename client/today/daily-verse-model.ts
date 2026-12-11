@@ -1,4 +1,4 @@
-import type { DailyVerse } from "../shared/orchestration";
+import type { DailyVerse } from "../../shared/orchestration";
 
 // The header's one verse line: the quote (the view truncates it) and the reference
 // after it. Reference-only sources get no quote and no translation. Copyright is

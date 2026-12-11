@@ -7,9 +7,9 @@ import {
   listOrchestrationStandupTodos,
   saveOrchestrationStandupTodos,
   upsertOrchestrationStandupNote,
-} from "../shared/orchestration";
-import { listMergedPrs } from "./github-prs";
-import { listMyWorkStories } from "./jira";
+} from "../../shared/orchestration";
+import { listMergedPrs } from "../github-prs";
+import { listMyWorkStories } from "../jira";
 import {
   applyObsidianTemplate,
   buildStandupNote,

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Text, View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { loadingVerse } from "./loading-verse-model";
+import { loadingVerse } from "./today/loading-verse-model";
 
 type Theme = PluginSurfaceProps["theme"];
 
