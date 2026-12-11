@@ -103,7 +103,7 @@ export function matchesGlob(glob: string, path: string): boolean {
 
 // One area per `##` term of CONTEXT.md whose section cites tracked paths or globs in backticks.
 // A token counts as a path when it has a `/` or a file extension; it is kept only if some tracked file matches.
-export function termAreas(contextText: string, files: string[], verifiedAt: string): Note[] {
+export function termAreas(contextText: string, files: string[], verifiedAt: string, path = "CONTEXT.md"): Note[] {
   const sections: { title: string; line: number; body: string[] }[] = [];
   contextText.split("\n").forEach((line, i) => {
     const heading = /^##\s+(.*?)\s*$/.exec(line);
@@ -121,7 +121,7 @@ export function termAreas(contextText: string, files: string[], verifiedAt: stri
     if (globs.length === 0 || slug === "") continue;
     const note = emptyNote(slug, "area", verifiedAt);
     note.globs = globs;
-    note.citations = [{ path: "CONTEXT.md", from: section.line, to: section.line, hash: citationHash([section.body[0]]) }];
+    note.citations = [{ path, from: section.line, to: section.line, hash: citationHash([section.body[0]]) }];
     areas.push(note);
   }
   return areas;
@@ -456,7 +456,18 @@ export type Snapshot = {
   areaNames?: Map<string, string>;
 };
 
-const DOCS = /^(?:README\.md|CONTEXT\.md|AGENTS\.md|docs\/adr\/[^/]+\.md)$/;
+const TERM_DOC = /^(?:CONTEXT\.md|docs\/context\/[^/]+\.md)$/;
+const DOCS = /^(?:README\.md|CONTEXT\.md|AGENTS\.md|docs\/adr\/[^/]+\.md|docs\/context\/[^/]+\.md)$/;
+
+// Index lines look like `- **Term** · docs/context/<area>.md · <gist>`; the slug of each term, in index order.
+function indexOrder(indexText: string): Map<string, number> {
+  const order = new Map<string, number>();
+  for (const m of indexText.matchAll(/^-\s+\*\*(.+?)\*\*\s+·/gm)) {
+    const slug = kebab(m[1], Infinity);
+    if (!order.has(slug)) order.set(slug, order.size);
+  }
+  return order;
+}
 
 // Every seeded note for a snapshot, plus the SUMMARY.md text. Areas and facts are built under the analyzer's ids,
 // then renamed: areas sharing a name become one area (globs and citations unioned) and each note's `area` follows.
@@ -464,14 +475,22 @@ export function seedNotes(snapshot: Snapshot): { notes: Note[]; summary: string 
   const { files, commits, harnessDocs, verifiedAt } = snapshot;
   const paths = files.map((f) => f.path);
   const context = files.find((f) => f.path === "CONTEXT.md");
-  const terms = context ? termAreas(context.text, paths, verifiedAt) : [];
+  const order = indexOrder(context?.text ?? "");
+  // Terms in index order (stable, so a lone CONTEXT.md keeps its own order); unindexed terms stay first.
+  const terms = files
+    .filter((f) => TERM_DOC.test(f.path))
+    .sort((x, y) => byPath(x.path === "CONTEXT.md" ? "" : x.path, y.path === "CONTEXT.md" ? "" : y.path))
+    .flatMap((f) => termAreas(f.text, paths, verifiedAt, f.path))
+    .map((note, i) => ({ note, i }))
+    .sort((x, y) => (order.get(x.note.slug) ?? -1) - (order.get(y.note.slug) ?? -1) || x.i - y.i)
+    .map((x) => x.note);
   const { areas, primaryArea } = assignAreas(paths, terms, commits, verifiedAt);
 
   const termSlugs = new Set(terms.map((t) => t.slug));
   const areaOfDoc = (doc: SourceFile) => {
     const lines = doc.text.split("\n");
     return (line: string, lineNo: number): string | null => {
-      if (doc.path === "CONTEXT.md") {
+      if (TERM_DOC.test(doc.path)) {
         for (let i = lineNo - 1; i >= 0; i--) {
           const title = /^##\s+(.*?)\s*$/.exec(lines[i])?.[1];
           if (title === undefined) continue;

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { citationHash, type Note } from "./memory";
 import { assignAreas, coChangePairs, dependencyFacts, docDecisions, enforcedRules, historyFacts, matchesGlob, readAreaNames, renderSummary, seedNotes, termAreas, type Commit } from "./repo-facts";
@@ -296,6 +298,93 @@ test("seedNotes composes the cycles, applies area names and merges areas that sh
   assert.equal(notes.find((n) => n.type === "decision" && n.body.startsWith("Shown"))?.area, "pill");
   assert.deepEqual([...readAreaNames(summary)], [["pill", "pill"], ["client", "ui"], ["root", "root"], ["server", "backend"], ["shared", "ui"]]);
   assert.deepEqual(seedNotes({ ...snapshot, areaNames: names }), { notes, summary });
+});
+
+test("seedNotes reads an index CONTEXT.md plus docs/context area files like one CONTEXT.md, citing the area file", () => {
+  const src = (path: string, ...lines: string[]) => ({ path, text: lines.join("\n") });
+  const code = [
+    src("server/a.ts", "export const a = 1;"),
+    src("server/b.ts", "export const b = 1;"),
+    src("client/c.ts", "export const c = 1;"),
+  ];
+  const alpha = ["## Alpha", "Alpha owns `server/*.ts`.", "Also `client/c.ts`."];
+  const beta = ["## Beta", "Beta owns `server/b.ts`."];
+  // Index order is Beta then Alpha, so Beta claims server/b.ts first, as in the single file.
+  const single = { files: [src("CONTEXT.md", "# Context", ...beta, ...alpha), ...code], commits: [], harnessDocs: [], verifiedAt: "2026-03-01" };
+  const split = {
+    files: [
+      src("CONTEXT.md", "# Context", "- **Beta** · docs/context/b.md · beta gist", "- **Alpha** · docs/context/a.md · alpha gist"),
+      src("docs/context/a.md", "# A", ...alpha),
+      src("docs/context/b.md", "# B", ...beta),
+      ...code,
+    ],
+    commits: [],
+    harnessDocs: [],
+    verifiedAt: "2026-03-01",
+  };
+
+  const one = seedNotes(single).notes;
+  const many = seedNotes(split).notes;
+
+  // Same term areas, globs and order; each citation names the file holding its section.
+  const areas = (notes: Note[]) => notes.filter((n) => n.type === "area" && ["alpha", "beta"].includes(n.slug));
+  assert.deepEqual(areas(many).map((n) => [n.slug, n.globs]), areas(one).map((n) => [n.slug, n.globs]));
+  assert.deepEqual(areas(many).map((n) => n.slug), ["beta", "alpha"]);
+  assert.deepEqual(areas(many).map((n) => n.citations[0].path), ["docs/context/b.md", "docs/context/a.md"]);
+  assert.deepEqual(areas(one).map((n) => n.citations[0].path), ["CONTEXT.md", "CONTEXT.md"]);
+
+  // primaryArea is unchanged, seen through where prose decisions land.
+  const decisionArea = (notes: Note[], start: string) => notes.find((n) => n.type === "decision" && n.body.startsWith(start))?.area;
+  assert.equal(decisionArea(many, "Beta owns"), "beta");
+  assert.equal(decisionArea(many, "Alpha owns"), "alpha");
+  assert.equal(decisionArea(many, "Also"), decisionArea(one, "Also"));
+  const alphaLine = many.find((n) => n.type === "decision" && n.body.startsWith("Alpha owns"));
+  assert.equal(alphaLine?.citations[0].path, "docs/context/a.md");
+  // The split tree also holds docs/ files, which add a directory area of their own.
+  assert.deepEqual(many.filter((n) => n.type === "area" && n.slug !== "docs").map((n) => n.slug), one.filter((n) => n.type === "area").map((n) => n.slug));
+});
+
+test("this repo's split vocabulary seeds the same term areas and primary areas as the old single CONTEXT.md", () => {
+  // Arrange: rebuild the old single file from the area files, in the order the index lists their terms.
+  const index = readFileSync("CONTEXT.md", "utf8").replace(/\r\n/g, "\n");
+  const areaFiles = readdirSync("docs/context").filter((f) => f.endsWith(".md")).sort();
+  const sections = new Map<string, string>();
+  for (const f of areaFiles) {
+    const text = readFileSync(`docs/context/${f}`, "utf8").replace(/\r\n/g, "\n");
+    // Drop the two header lines (title and pointer note); each section runs to the next "## ".
+    for (const part of text.slice(text.indexOf("\n## ") + 1).split(/^(?=## )/m)) sections.set(part.split("\n")[0].slice(3).trim(), part.trimEnd());
+  }
+  const terms = [...index.matchAll(/^-\s+\*\*(.+?)\*\*\s+·/gm)].map((m) => m[1]);
+  assert.ok(terms.length > 20, "the index lists the terms");
+  assert.deepEqual([...sections.keys()].sort(), [...terms].sort(), "every section has one index line");
+  const old = [index.slice(0, index.indexOf("## Terms")).trimEnd(), ...terms.map((t) => sections.get(t))].join("\n\n") + "\n";
+
+  const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n").filter((p) => p !== "" && !p.startsWith("docs/context/"));
+  const code = tracked.filter((p) => !/^(?:CONTEXT|README|AGENTS)\.md$/.test(p) && !p.startsWith("docs/adr/")).map((path) => ({ path, text: "" }));
+  const base = { commits: [], harnessDocs: [], verifiedAt: "2026-03-01" };
+  const single = { ...base, files: [{ path: "CONTEXT.md", text: old }, ...code] };
+  const split = {
+    ...base,
+    files: [
+      { path: "CONTEXT.md", text: index },
+      ...areaFiles.map((f) => ({ path: `docs/context/${f}`, text: readFileSync(`docs/context/${f}`, "utf8") })),
+      ...code,
+    ],
+  };
+
+  // Act
+  const termAreasOf = (snapshot: typeof single) =>
+    seedNotes(snapshot).notes.filter((n) => n.type === "area" && n.citations.some((c) => c.path === "CONTEXT.md" || c.path.startsWith("docs/context/")));
+  const one = termAreasOf(single);
+  const many = termAreasOf(split);
+
+  // Assert: same term slugs, globs and order (the extra "docs" directory area is not a term).
+  assert.ok(one.length > 20);
+  assert.deepEqual(many.map((n) => [n.slug, n.globs]), one.map((n) => [n.slug, n.globs]));
+  // Assert: every tracked path lands in the same primary area, so the first claiming term is unchanged.
+  const primary = (notes: Note[]) => assignAreas(tracked, notes, [], "2026-03-01").primaryArea;
+  const [primaryOne, primaryMany] = [primary(one), primary(many)];
+  for (const p of tracked) assert.equal(primaryMany(p), primaryOne(p), p);
 });
 
 test("docDecisions skips frontmatter, horizontal rules and HTML comments", () => {

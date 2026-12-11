@@ -80,7 +80,7 @@ Convention: keep a dedicated main clone at `~/.orchestrator/kit` and point the g
 
 There is no `commands/` folder: the old slash commands are retired.
 
-Detail is in [`CONTEXT.md`](CONTEXT.md) under **Kit**.
+Detail is in [`docs/context/kit-and-skills.md`](docs/context/kit-and-skills.md) under **Kit**.
 
 ## The dashboard
 

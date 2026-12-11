@@ -1,0 +1,18 @@
+# Memory
+
+Part of the vocabulary; index in CONTEXT.md.
+
+## Memory
+
+What the harness has learned about a repo, kept as plain files in `.harness/memory/`. One **note** per file; the folder says what kind: `areas/<area>.md` (a part of the repo, with `globs` that match its files), `decisions/<slug>.md`, `notes/<slug>.md` (facts), `corrections/<category>/<slug>.md` (a known mistake with a `count` and `evidence`), plus `SUMMARY.md` at the root. A note's **id** is its path without `.md` (`decisions/no-provider-branches`); `area` holds just the area name and `learned_in` holds story ids.
+
+- **Frontmatter**: `type`, `steps` (empty = every step), `area`, `files`, `citations`, `verified_at`, `last_used`, `status`, and the typed links `learned_in`, `supports`, `supersedes`, `superseded_by`. Lists are block lists (`  - item`) or `[]`. Unknown keys, such as a human's `approved:`, are kept in order.
+- **Citation**: `path:from-to#hash`, where the hash is the first 8 hex chars of sha1 over the cited lines, each trimmed. A citation whose hash no longer matches the file is stale.
+- **Status**: `seeded` (written by the analyzer, ranked below learned notes), `active`, `unverified`, `superseded`, `expired`. A seeded-only write never overwrites a note that has moved past `seeded`.
+- **Backlinks**: worked out when memory is read from every `area`, `supports`, `supersedes` and `superseded_by` link. Never written to disk.
+- **Brief**: at most `cap` lines for one step and a set of paths: the matching area lines, then their facts and decisions (active before seeded), then their corrections by count. Facts and file pointers only; notes with no area, and `unverified`, `superseded` or `expired` notes, are left out.
+- **Repo analyzer**: seeds memory on day one from git, with no model. It reads a commit (`HEAD`, or the last one at or before `asOf`), never the working tree, and writes `status: seeded` notes: areas (CONTEXT.md terms that cite paths, then co-change clusters, then `<folder>/**`, with top-level files listed by name in `entry` for source and `root` for the rest), import dependencies between areas, hotspot, co-change and re-fixed files from `git log`, decisions (one per prose or bullet line of README, CONTEXT, AGENTS, `docs/adr/` and locked `architecture.md`, verbatim and cited), and the rules lint, tsconfig, scripts and CI already enforce. Git facts cite short commit shas instead of a line. `SUMMARY.md` lists the areas; renaming a row, or giving two rows one name, is read back on the next run. A re-run is a no-op on an unchanged repo and never touches a learned note or `corrections/`. A second pass reads what went wrong and files it with a cheap model (Haiku): past review comments on merged PRs, story `## Outcome` entries and failed CI checks. Each observation gets a category and an area, and duplicates merge into one seeded `corrections/` note with a count; `SUMMARY.md` ends with the top ten. The pass has a cost cap, $3 by default (`--cap N`), printed first, and the run stops at it and keeps what it has. Each filing is cached in `.harness/memory/.cache/filings.jsonl`, so a re-run costs nothing. `asOf` drops later observations and `excludeStory` drops one story's own. Run it with `node --import ./test-support/register.mjs scripts/seed-memory.mjs [--as-of D] [--cap 3] [--exclude S]`.
+
+Code: `server/memory.ts` (`parseNote`, `formatNote`, `notePath`, `writeNote`, `readMemory`, `briefFor`, citation helpers). Pure: no Paseo imports, no model. The analyzer is `server/repo-facts.ts` (pure) and `server/repo-analyzer.ts` (git and writes); its corrections pass is `server/corrections.ts`, `server/correction-sources.ts` and `server/correction-classifier.ts`.
+
+_Avoid_: knowledge base, lessons (for the folder).
