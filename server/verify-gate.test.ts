@@ -134,12 +134,18 @@ const writeStory = (extra: string) => {
   writeFileSync(join(init.dir, "phase", "epic", "stories", "s1.md"), `---\nid: s1\nstatus: pr-open\nbranch: story/s1\nbase: origin/dev\n${extra}---\nBody\n`);
   return readStoryFiles(join(init.dir, "phase", "epic"))[0];
 };
-const fake = (opts: { start?: { jobId: string } | { queued: true }; state?: VerifyState } = {}) => {
-  const calls = { started: [] as VerifyJob[], finished: [] as string[] };
+const fake = (opts: { start?: { jobId: string } | { queued: true }; state?: VerifyState; snapshot?: string | null | Error } = {}) => {
+  const calls = { started: [] as VerifyJob[], finished: [] as string[], snapshots: [] as unknown[], order: [] as string[] };
   const driver: VerifyDriver = {
     start: async (job) => (calls.started.push(job), opts.start ?? { jobId: "job-1" }),
     read: () => opts.state ?? { state: "running" },
-    finish: async (id) => void calls.finished.push(id),
+    finish: async (id) => void (calls.order.push("finish"), calls.finished.push(id)),
+    snapshot: async (id, snap) => {
+      calls.order.push("snapshot");
+      calls.snapshots.push({ id, ...snap });
+      if (opts.snapshot instanceof Error) throw opts.snapshot;
+      return opts.snapshot === undefined ? `coverage/${snap.storyId}.json` : opts.snapshot;
+    },
   };
   return { driver, calls };
 };
@@ -179,6 +185,25 @@ test("a passing run is recorded and the head becomes verified", async () => {
   assert.equal(meta.verify_lost, undefined);
   assert.deepEqual(calls.finished, ["job-1"]);
   assert.equal(readVerifyRuns(init.dir, "s1")[0].ok, true);
+});
+
+test("a passing run calls snapshot before finish and records `coverage: coverage/<id>.json`; a failing run takes no snapshot; a snapshot error records null", async () => {
+  const meta = `verify: running\nverify_sha: ${sha}\nverify_job: job-1\n`;
+  const pass = fake({ state: { state: "done", result: okResult } });
+  await ingestVerify(pass.driver, init, writeStory(meta), runConfig);
+  assert.deepEqual(pass.calls.snapshots, [{ id: "job-1", initiativeDir: init.dir, storyId: "s1", base: "origin/dev" }]);
+  assert.deepEqual(pass.calls.order, ["snapshot", "finish"]);
+  assert.equal(readVerifyRuns(init.dir, "s1")[0].coverage, "coverage/s1.json");
+
+  rmSync(join(init.dir, "verify"), { recursive: true, force: true });
+  const fail = fake({ state: { state: "done", result: { ...okResult, ok: false, reason: "boom" } } });
+  await ingestVerify(fail.driver, init, writeStory(meta), runConfig);
+  assert.deepEqual(fail.calls.snapshots, []);
+
+  const broken = fake({ state: { state: "done", result: okResult }, snapshot: new Error("disk full") });
+  await ingestVerify(broken.driver, init, writeStory(meta), runConfig);
+  assert.equal(readVerifyRuns(init.dir, "s1").at(-1)?.coverage, null);
+  assert.deepEqual(broken.calls.finished, ["job-1"]);
 });
 
 test("a failing run is recorded as failed and keeps the earlier verified head", async () => {

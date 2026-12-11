@@ -1,4 +1,5 @@
 import { SCOPE_PROGRAM } from "./verify-scope";
+import { TESTORCH_PROGRAM } from "./verify-testorch";
 
 // The Verify runner, as a small Node program kept as source text (the shape of server/pack-guard-program.ts) because the plugin
 // ships as one CJS bundle: there is no script file to point a detached process at, so `startVerify` runs `node -e <program>`.
@@ -25,6 +26,7 @@ const crypto = require("node:crypto");
 const cp = require("node:child_process");
 
 ${SCOPE_PROGRAM}
+${TESTORCH_PROGRAM}
 const TAIL_LINES = 40;
 const OUTPUT_CAP = 512 * 1024;
 const RM_TRIES = 5;
@@ -191,8 +193,10 @@ async function verifyCommit(job, ports) {
   let tree = "";
   // Recorded on every result. Stays "not run" for a run that failed before the scope step; the step sets it.
   let scope = "not run";
+  // The last testorch result read after a testorch command; null when none was readable.
+  let testorch = null;
   const finish = (ok, reason) => {
-    const result = { sha: job.sha, tree, ok, commands, reason, scope };
+    const result = { sha: job.sha, tree, ok, commands, reason, scope, testorch };
     writeResult(ports, job.jobId, result);
     return result;
   };
@@ -236,10 +240,23 @@ async function verifyCommit(job, ports) {
     const deps = await installDeps(ports, job, checkout, commands, timeoutMs);
     if (deps) return finish(false, deps.reason);
     for (const cmd of job.config.commands) {
+      const startedMs = ports.now();
       const ran = await runCommand(ports, cmd, checkout, timeoutMs);
       commands.push(ran.row);
       if (ran.timedOut) return finish(false, "timed out after " + job.config.timeoutMinutes + " min");
-      if (ran.row.exit !== 0) return finish(false, cmd + " exited with " + ran.row.exit);
+      const read = isTestorchCommand(cmd) ? readTestorch(ports.fs, checkout, startedMs) : null;
+      if (read) testorch = read;
+      if (ran.row.exit !== 0) {
+        // Exit 2 is never overridden; otherwise a readable result decides: only flaky tests left is a pass.
+        if (read && ran.row.exit !== 2) {
+          if (read.failed === 0 && read.flaky.length > 0) {
+            ran.row.passedAs = "flaky";
+            continue;
+          }
+          if (read.groups.length > 0) return finish(false, "\x60" + cmd + "\x60 failed: " + read.groups.length + (read.groups.length === 1 ? " root cause" : " root causes"));
+        }
+        return finish(false, cmd + " exited with " + ran.row.exit);
+      }
     }
     return finish(true, null);
   } catch (error) {

@@ -2,7 +2,7 @@
 import type { RepoVerify } from "./repo-pipeline";
 
 /** One command's row: `exit` is null when it timed out; `tail` is its last 40 non-empty lines. */
-export type VerifyCommand = { cmd: string; exit: number | null; ms: number; tail: string };
+export type VerifyCommand = { cmd: string; exit: number | null; ms: number; tail: string; passedAs?: "flaky" };
 
 /** How the story's changed files compared with its plan: the files outside it, and those listed under Scope changes; or why no check ran. */
 export type VerifyScope = { outOfScope: string[]; explained: string[] } | "no plan files" | "off" | "not run";
@@ -15,6 +15,8 @@ export type VerifyResult = {
   commands: VerifyCommand[];
   reason: string | null;
   scope: VerifyScope;
+  /** The last testorch result read after a testorch command; null when none was readable. */
+  testorch?: { flaky: string[]; groups: { cause: string; tests: string[] }[]; failed: number } | null;
 };
 
 /** What `startVerify` is given. `branch` is fetched from origin first when set. */
@@ -31,7 +33,7 @@ export type VerifyJob = {
 };
 
 /** One recorded run, as `verify-store` keeps it. */
-export type VerifyRun = VerifyResult & { storyId: string; trigger: string; base: string; at: string };
+export type VerifyRun = VerifyResult & { storyId: string; trigger: string; base: string; at: string; coverage?: string | null };
 
 export type VerifyState = { state: "running" } | { state: "done"; result: VerifyResult } | { state: "lost" };
 

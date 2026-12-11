@@ -46,6 +46,8 @@ export async function openPr(ctx: LoopContext, init: Initiative, phaseDir: strin
     writeFrontmatter(story.path, { status: "pr-open", step: prPhaseId(treeOf(meta.worktree)), round: 1, cycle: null, agent: null, pr: pr.number, ci: "pending" });
     logLoop(story, `Loop opened PR #${pr.number} for ${story.id}`);
     // The coverage snapshot is a record for Landed and the Story page; failing to write it never blocks the PR.
+    // A repo with verify commands gets its snapshot from the Verify run instead, so this is only the fallback.
+    if (repoVerify(meta.worktree)?.commands.length) return;
     try {
       await writeCoverageSnapshot({ initiativeDir: init.dir, storyId: story.id, checkout: meta.worktree, base: storyCtx.base });
     } catch (error) {
