@@ -33,7 +33,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Step bar** · docs/context/loop.md · The five-segment bar showing where a story is. Names: Track, blockedFrom, Context bar, Initiative badge.
 - **Diagnose track** · docs/context/loop.md · How a bug story starts: a Diagnose step instead of Plan.
 - **LoopHost** · docs/context/loop.md · The host port the initiative loop uses for agents and workspaces.
-- **Loop supervision** · docs/context/control-room.md · How the loop keeps a step moving unwatched. Names: Control Room, Activity log, Landed, Story page, Coverage view, Gutter circle, Control Room token, Phase hold, Manager pause, Parallel override, Control action, Connected, Resume agent, stuck_signal, stuck_ack, Resume now, Plan auto-approve, Stalled, Dead session, Worktree gone, Retry, Stuck, Permission wait.
+- **Loop supervision** · docs/context/control-room.md · How the loop keeps a step moving unwatched. Names: Control Room, Repo picker, Activity log, Landed, Story page, Coverage view, Gutter circle, Control Room token, Phase hold, Manager pause, Parallel override, Control action, Connected, Resume agent, stuck_signal, stuck_ack, Resume now, Plan auto-approve, Stalled, Dead session, Worktree gone, Retry, Stuck, Permission wait.
 - **Manager push** · docs/context/loop.md · The loop telling a repo's factory manager what needs the human.
 - **Review findings** · docs/context/loop.md · The Review checklist in state.md and the plugin's decision from it. Names: Finding, Review lists only, Fix round, Re-review, Decision, Light review.
 - **Size guard** · docs/context/loop.md · The check that stops a source file passing 1,000 lines. Names: Limit, Allowlist, Raising a ceiling.
