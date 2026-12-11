@@ -22,7 +22,10 @@ import { installedPluginDir } from "../kit-source";
 import { gitOrigin, liveRepos, liveStatus, normalizeRemote, pluginPort, pluginStamp, readLoadedRevision, storyLive, type PluginLoad } from "../plugin-live";
 import { mergeNumstat, resolveLanded, worktreeNumstat } from "../landed";
 import { resolveAgentLog, resolveStory } from "../story-view";
-import { ACTIVITY_FILE, dispatch, pluginOnlyContext, type RerunPort } from "../control-actions";
+import { ACTIVITY_FILE, NOT_CONNECTED, dispatch, pluginOnlyContext, type RerunPort } from "../control-actions";
+import { buildRepoPicker, createRepoResolver, type PickerAgent } from "../repo-picker";
+import { startInitiativeArchitect } from "../harness-architect";
+import type { RepoPicker } from "../../shared/control-room";
 import { activityFile, readActivity } from "../activity-log";
 import { inHoldWindow } from "../usage-limit";
 import { readTelemetry } from "../context-telemetry";
@@ -84,7 +87,8 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
   // The Control Room: one loopback server, started the first time the badge asks, stopped by the cleanup below.
   let projectRoots: { at: number; roots: string[] } | null = null;
   let lastBoard: { signature: string; board: Awaited<ReturnType<typeof buildBoard>> } | null = null;
-  const controlRepos = async () => {
+  // Every repo the Control Room knows: Paseo's projects, the registry and the harness repo, initiatives or not.
+  const allRepos = async () => {
     if (deps.controlRoom.repos) return deps.controlRoom.repos();
     const roots = new Set<string>(readRegistry(deps.controlRoom.initiativeLoopsFile ?? initiativeLoopsFile()));
     const { repo } = await readHarness();
@@ -101,7 +105,35 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
       }
       for (const root of projectRoots?.roots ?? []) roots.add(root);
     }
-    return [...roots].filter((root) => existsSync(initiativesDir(root)));
+    return [...roots];
+  };
+  // The repos whose initiatives the board, coverage, landed and story reads walk.
+  const controlRepos = async () => {
+    if (deps.controlRoom.repos) return deps.controlRoom.repos();
+    return (await allRepos()).filter((root) => existsSync(initiativesDir(root)));
+  };
+  // The repo dropdown: Paseo's open agents are asked at most every 15 s; each agent cwd's repo is cached by the resolver.
+  let heldAgents: { at: number; agents: PickerAgent[] } | null = null;
+  const resolveRepo = createRepoResolver();
+  const repoPicker = async (): Promise<RepoPicker | undefined> => {
+    try {
+      let agents: PickerAgent[] = [];
+      if (await connection.connected()) {
+        if (!heldAgents || Date.now() - heldAgents.at > 15_000) {
+          try {
+            const listed = await connection.paseo()?.agents.list({ filter: { includeArchived: false }, page: { limit: 200 } });
+            heldAgents = { at: Date.now(), agents: (listed?.entries ?? []).map((entry) => entry.agent) };
+          } catch {
+            // The dropdown still lists every repo, none marked active.
+          }
+        }
+        agents = heldAgents?.agents ?? [];
+      }
+      const { repo } = await readHarness();
+      return await buildRepoPicker({ roots: await allRepos(), agents, resolveRepo, current: repo || null });
+    } catch {
+      return undefined;
+    }
   };
   // The plugin checkout and the revision it was at when this process loaded, read once at load. Never throws.
   const pluginLoad: Promise<PluginLoad> = (async () => {
@@ -148,8 +180,8 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
   };
   const controlBoard = async () => {
     const base = await baseBoard();
-    const live = await pluginLive();
-    return withLive(base, live);
+    const [live, picker] = await Promise.all([pluginLive(), repoPicker()]);
+    return { ...withLive(base, live), ...(picker ? { picker } : {}) };
   };
   const baseBoard = async () => {
     const repos = await controlRepos();
@@ -232,6 +264,12 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
           story: params.story,
           tail: paseo && (await connection.connected()) ?(agent, options) => paseoLoopHost(paseo).timelineTail(agent, options) : null,
         });
+      },
+      // Plan an initiative, from the empty-repo view: the same architecture step a new phase starts.
+      planInitiative: async (input) => {
+        const paseo = connection.paseo();
+        if (!paseo || !(await connection.connected())) return { ok: false, error: NOT_CONNECTED, epic: null, agentId: null };
+        return startInitiativeArchitect(paseo, input, await allRepos(), (repo) => deps.readLoopStepAgentConfig(paseo, repo, "plan"));
       },
       activity: async ({ who, limit }) => {
         // Every listed repo's initiative files plus the global file that holds H1-era and unlisted-repo lines.
