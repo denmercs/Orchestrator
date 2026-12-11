@@ -52,7 +52,7 @@ function unrunBlocks(tests: TestMap["tests"], functions: TestMap["functions"]): 
   for (const t of entries) for (const key of new Set(t.functions)) ranBy.set(key, [...(ranBy.get(key) ?? []), t]);
   const out: Record<string, [number, number, number?][]> = {};
   for (const span of [...spans].sort()) {
-    const parsed = /^(.+):(\d+)-(\d+)(?:@([se]+))?(?:~\d+:\d+-\d+:\d+)?$/.exec(span);
+    const parsed = /^(.+?):(\d+)-(\d+)(?:@([se]+))?(?:~\d+:\d+-\d+)?$/.exec(span);
     if (!parsed) continue;
     const file = parsed[1];
     const start = Number(parsed[2]);

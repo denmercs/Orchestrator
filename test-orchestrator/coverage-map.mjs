@@ -121,9 +121,10 @@ export function blocksOf(scripts, { root, sourceMapOf }) {
         const startLine = lineOf(startOffset);
         const endLine = lineOf(endOffset - 1);
         const flags = (source.slice(starts[startLine], startOffset).trim() === "" ? "" : "s") + (source.slice(endOffset, lineEnd(endLine)).trim() === "" ? "" : "e");
-        // `~line:col-line:col` (original start and last character) is the block's identity: two blocks on one line, such as the arms
-        // of a ternary, must not share a key, and one block must get the same key in every runner, whatever its generated offsets.
-        const tailOf = (a, b) => `${flags ? `@${flags}` : ""}~${a.line + 1}:${a.column}-${b.line + 1}:${b.column}`;
+        // `~line:col-line` (original start, and original end line) is the block's identity. Two blocks on one line, such as the arms
+        // of a ternary, start at different columns, so they never share a key. The end column is left out: a transform's source map is
+        // token-grained and moves it, while a block's start is a token start in every map. One block gets one key in every runner.
+        const tailOf = (a, b) => `${flags ? `@${flags}` : ""}~${a.line + 1}:${a.column}-${b.line + 1}`;
         if (!sourceMap) {
           const tail = tailOf({ line: startLine, column: startOffset - starts[startLine] }, { line: endLine, column: endOffset - 1 - starts[endLine] });
           spans.add(`${plainFile}:${startLine + 1}-${endLine + 1}${tail}`);

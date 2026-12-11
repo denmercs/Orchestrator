@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Session } from "node:inspector";
 import { dirname, join } from "node:path";
@@ -12,7 +12,7 @@ import { blocksFromCoverage, blocksOf, hitsOf, type V8Script } from "./coverage-
 const root = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "blocks").replaceAll("\\", "/");
 const fixture = join(root, "branch.js");
 const original = readFileSync(fixture, "utf8");
-// The spans end in `~line:col-line:col` (the block identity); the line spans are what these tests compare.
+// The spans end in `~line:col-line` (the block identity: start line:column and end line); the line spans are what these tests compare.
 const plain = (spans: string[]) => spans.map((s) => s.replace(/~.*$/, ""));
 
 // Runs the fixture in this process under real V8 detailed coverage: pick(1) and sign(1) run, never() does not.
@@ -236,4 +236,35 @@ test("the same unrun arm recorded raw and through a source map over shifted code
   // Assert: both runners name the block alike, so neither test ran it and the line stays half tested
   assert.deepEqual(mapped, raw);
   assert.equal(fileLines("ternary.js", source, merged as unknown as MapData)[1].gutter, "half");
+});
+
+test("the same unrun arm recorded raw and through typescript.transpileModule's token-grained map is one span after merging", async () => {
+  // Arrange: t(1) leaves the "big" arm unrun in both recordings; the second runs ES5 output (other columns and token boundaries).
+  const file = join(root, "ternary.js");
+  const source = readFileSync(file, "utf8");
+  const ranges = [{ file: "ternary.js", name: "t", start: 1, end: 3 }];
+  const ts = (await import("typescript")).default;
+  const { outputText } = ts.transpileModule(source, {
+    fileName: "ternary.js",
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES5, inlineSourceMap: true, allowJs: true },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "block-keys-"));
+  try {
+    const transformed = join(dir, "ternary.mjs");
+    writeFileSync(transformed, outputText);
+    const raw = blocksOf(await record(file, (mod) => mod.t(1)), { root });
+    const [script] = await record(transformed, (mod) => mod.t(1));
+    const mapped = blocksOf([{ ...script, url: pathToFileURL(file).href }], { root });
+    const test = (id: string, blocks: string[]) => ({ id, file: "ternary.spec.js", line: 1, functions: ["ternary.js#t"], blocks });
+
+    // Act
+    const merged = buildMap([test("e2e > t", raw), test("vitest > t", mapped)], ranges);
+
+    // Assert: both runners name the arm alike, so neither test ran it and the line stays half tested
+    assert.ok(raw.length > 0 && mapped.length > 0);
+    assert.deepEqual(mapped, raw);
+    assert.equal(fileLines("ternary.js", source, merged as unknown as MapData)[1].gutter, "half");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
