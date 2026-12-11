@@ -22,7 +22,10 @@
     "testorch:mcp": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test-orchestrator/mcp.ts",
     "test:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test test-orchestrator/vitest.live.ts test-orchestrator/jest.live.ts test-orchestrator/playwright.live.ts test-orchestrator/maestro.live.ts test-orchestrator/maestro-tv.live.ts skills/implement/run-the-app/scripts/run-on-device.live.mjs",
     "harness:push": "node scripts/harness-sync.mjs push",
-    "harness:pull": "node scripts/harness-sync.mjs pull"
+    "harness:pull": "node scripts/harness-sync.mjs pull",
+    "harness:sync": "node scripts/harness-sync.mjs sync",
+    "harness:autosync:install": "node scripts/harness-autosync-task.mjs install",
+    "harness:autosync:uninstall": "node scripts/harness-autosync-task.mjs uninstall"
   },
   "devDependencies": {
     "@getpaseo/plugin": ">=0.11.1",

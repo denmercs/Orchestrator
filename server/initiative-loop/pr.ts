@@ -8,6 +8,7 @@ import { MARKERS, commitSubject, conflictBlock, conflictFixerPrompt, conflictRea
 import { prPhaseId, fixPhase, treeOf } from "../story-tree";
 import { initiativeLoopState, readStoryFiles, refreshInitiativeIndex, writeFrontmatter } from "../harness-layout";
 import { failureReport, mergePr, prStatus, type PrStatus } from "../pr-checks";
+import { requestHarnessSync } from "../harness-autosync";
 import { repoAutoMerge, repoMaxFixes } from "../repo-pipeline";
 import { MARK } from "../story-steps";
 import { failureText, openStoryPr, pushStoryFix } from "../story-git";
@@ -79,6 +80,8 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   });
   if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
   refreshInitiativeIndex(init.dir);
+  // Back the .harness up in the background; it never holds up or fails the merge.
+  requestHarnessSync(init.root, init.dir);
 }
 
 // An open story PR: record merges and CI, and start a Fix CI agent for a new failure.
