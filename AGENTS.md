@@ -9,7 +9,7 @@
 
 ## Vocabulary
 
-`CONTEXT.md` defines the names the code uses and is long (over 130 KB). Search it for the term you need and read only that section; never read it whole.
+`CONTEXT.md` is a short index of the names the code uses: one line per term, naming its file in `docs/context/`. Look the term up in the index, then open that file and read only that section; never read a whole area file.
 
 ## Checks
 

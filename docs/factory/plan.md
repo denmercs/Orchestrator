@@ -4,7 +4,7 @@ One agent the human talks to. Seats do the work. A tick walks the plan. The huma
 
 This is the software-factory shape discussed for Orchestrator: Sulti, one global manager session that is the persistent front door across every repo, and in each repo a factory with a work tree (project, mission, slice) with spec, proof, refocus, and a ceremony check. The initiative loop becomes the machinery inside a slice. Sulti is a model session in its own folder, `~/.orchestrator/sulti`, and the only session the human talks to, by voice or typed chat. A deterministic Voice loop stays in front of it. The design does not add a second harness, a second daemon, or seats that message each other.
 
-Later work should reuse the names in this file. When code adds one of these concepts, update `CONTEXT.md` in the same change.
+Later work should reuse the names in this file. When code adds one of these concepts, update the term's file in `docs/context/` and its index line in `CONTEXT.md` in the same change.
 
 ## Names
 

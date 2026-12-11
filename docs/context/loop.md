@@ -1,0 +1,165 @@
+# Loop
+
+Part of the vocabulary; index in CONTEXT.md.
+
+## Loop step skills
+
+The skills an initiative loop step loads: the extras of the Skills drawer phase that the step maps to. plan and diagnose → Plan, implement and fix → Implement, review → Review, pr → Done. Code: `LoopStep` in `shared/initiative-loop.ts` names the steps; the extras come from `Phase.extras`, with `required` ones added back through `phaseSkills`, as for the pipeline. They reach the loop agent by the Worktree copy into the story worktree, and the step prompt names them with "Also use these skills: …", left out when there are none. A ref that can't be found is a warning on the story, never a failed step.
+
+`Phase.runs` is pipeline-only. The skill a phase runs carries its own `.harness/state.md` contract, which would fight the step prompt, so a loop step loads only the extras. The pipeline switch (`enabled`) does not affect loop step skills: they load whether the Story pipeline is on or off.
+
+Review is an audit container. No skill is forced into it by default; the loop's review step loads whatever the user adds to the drawer's Review phase.
+
+A repo in light review mode drops peer-review, review-patterns and story-review from Review at round 2 and later (see **Light review**).
+
+_Avoid_: loop skills, step extras.
+
+## Loop tree
+
+A repo's own loop as a graph of phases, saved per repo. Nothing in the loop reads it yet: it is stored and checked, so later work can run it. Code: `LoopTree`, `TreePhase`, `defaultTree`, `parseTree`, `validateTree` in `shared/loop-tree.ts`; the store in `server/loop-trees.ts`.
+
+- A **tree phase** has `id` (kebab-case), `label`, `kind` (`plan`, `diagnose`, `implement`, `review`, `custom`, `open-pr`, `fix-ci`), `runs` (a Skill ref or null), `extras`, optional `profile` and `role`, `onPass` and `onFail` (a phase id, or null to end the run) and an optional `retries`. A tree also has `start: { story, bug }`, the phase a story begins at and the phase a bug story begins at. Tree and phase are strict: an unknown key such as `maxFixes` is refused. `maxFixes`, `reviewRounds`, `closeOnMerge` and `testingSkill` stay in the repo's pipeline file. `retries` is an override only: absent means the repo file's limit (`reviewRounds` for review, `maxFixes` for fix), and `defaultTree` never sets it, so a saved tree holds no copy. `runs` is data only for now: the loop still runs extras.
+- **Default tree**: `defaultTree(config)` is the built-in loop (plan, diagnose, implement, review, pr, fix) with `start: { story: "plan", bug: "diagnose" }`, mirroring `reconcile`: plan and diagnose both pass to implement, implement to review, review to pr, and each step's skills and profile taken through `STEP_PHASES` and `phaseSkills`, so team-required extras stay. Review fails back to implement, a failed PR goes to fix and back. Its `config` is the host pipeline settings with the repo's `.orchestrator/pipeline.json` applied (`repoPipelineConfig`), as the loop's stories get them.
+- **Validation rules**: ids are unique and kebab-case; `kind` is one of the list; every edge points at a phase; both `start` entries name phases and the pass path from each reaches an `open-pr` phase; and every cycle contains at least one `onFail` edge (the default's review loop and pr/fix loop are valid; a loop of `onPass` edges alone is refused). The cycle rule is the lead's reading, awaiting Den's confirmation. Each message names the phase it is about.
+- **Store**: `~/.orchestrator/loop-trees.json`, `{ [absoluteRepoPath]: tree }`, written through a temp file and rename. Repo paths are resolved (`path.resolve`) before keying, and writes are queued so two saves at once both land; a write failure returns `{ ok: false, error }`. A repo with no saved tree gets its default computed from its config. A file that can't be read, or an entry that is invalid, reads as the default with an error and is never rewritten; saving over an unreadable file is refused until it is fixed or deleted. Copy from a repo with no saved tree copies its computed default. RPCs: `orchestration.loop-tree.{get,save,reset,export,import,copy}`; save and import validate first and return `{ ok, error }`.
+
+_Avoid_: pipeline (that is the Story pipeline and its drawer phases), workflow.
+
+## Worktree copy
+
+How drawer skills reach a new story agent, whether a Story pipeline phase or an initiative loop step starts it. `installSkills` copies each non-`installed` Skill ref from its source into the story worktree: for a pipeline phase the `runs` skill and the extras, for a loop step only the extras of its phase (see Loop step skills).
+
+- a skill folder goes to `.claude/skills/<folder>`, `.cursor/skills/<folder>`, `.agents/skills/<folder>` and `.kiro/skills/<folder>`, named after its folder, not its frontmatter `name`;
+- a command goes to `.claude/commands/<folder>.md` and `.cursor/commands/<folder>.md`.
+
+The copied paths are added to the worktree's `info/exclude` so they never show up in git. A path the repo already commits is left alone. `installed` refs are skipped because those skills are already global. When two refs in one phase resolve to different skills with the same folder (two sources that both have `review/`, or `engineering/review` and `personal/review` in one source), the first one in ref order keeps the folder and the second is skipped with a warning naming both; the same skill listed twice is copied once, quietly. This copy is the only way skills are "installed", and it happens per worktree.
+
+_Avoid_: install (on its own, which reads as global), sync, deploy.
+
+## Gate
+
+A point where an agent is paused waiting on you. A story has at most one gate, decided by its status alone:
+
+- **plan**: `awaiting-approval`. Text "Plan awaiting approval".
+- **merge**: `pr-open` with CI `green`. Text "PR #N ready to merge", or "PR ready to merge" with no PR number. Pending or failing CI is not a gate.
+- **stuck**: `blocked`. Text is the blocked reason, or "Blocked" when there is none. Loop supervision blocks a story once its retries run out, when the evidence says it is stuck (see **Stuck**), or while its session waits on a permission request.
+
+Each gate carries `board` (the board's selection key, `boardKey(board)`: `repo` + `"\n"` + `initiative`), `storyId`, and `where` (initiative title and phase label, "Orchestration Redesign · Phase 1"). `gatesOf(boards)` lists them in board order, then story order. A board whose state is null or failed to load has none. `needsYou(story)` is "has a gate", and the epic board's "Needs you" group and badges use it. Gates carry no time: stories have no timestamp. Code: `shared/gates.ts`.
+
+_Avoid_: blocker (for any gate), task, todo, action item.
+
+**Gate action**: acting on a story's gate from outside its session (`gateAct`, `orchestration.gates.act`, with the board key, story id and action). Seven actions, each belonging to one gate:
+
+- **approve** (plan): sends "Approved. Go ahead." to the story's agent. Frontmatter is untouched; the planner's own `plan-done` moves the story on.
+- **changes** (plan): sends nothing and returns the agent id, so you can open the session and say what to change.
+- **nudge** (stuck): sends the nudge message, then reopens the story.
+- **restart** (stuck): Start fresh on the agent (the context watch's fresh adapter), then reopens the story; the new session's id comes back. The fresh adapter's own refusals pass through.
+- **retry** (stuck): what it does depends on the story's `block_kind`, which every block writes:
+  - `start` (could not start), `pr` (PR failed to open, closed, or missing), `ci` (CI fix limit or a failed fix push): reopen only, and the loop picks the story up again. `ci` also clears `fix_attempts` and `fixed_sha`.
+  - `retry-limit`, `stuck`, `step` (implement-blocked, an unticked cycle after implement-done, the review-failed limit), or none (older blocks): session open → reopen, then send the retry message; session ended or gone → the loop starts the same step, round and cycle in a fresh session, whose id comes back. With no agent set, reopen only.
+  - Refused while an open session waits on a permission, and for a `pr` block whose PR is still closed (reopen it on GitHub first).
+  - If the retry message can't be sent, the story stays reopened and the error comes back.
+
+  The retry button sits on a blocked story's inline panel and in its Details drawer.
+- **continue** (cost): raises the story's **Cost cap** by the base cap and reopens it. Marker running and session open → sends the continue message; session ended → the loop starts the same step in a fresh session; marker already done → nothing more. Refused off a cost-cap block. Retry on a `cost-cap-left` block behaves the same.
+- **leave** (cost): marks a `cost-cap` block as `cost-cap-left`: it stays blocked on the board but drops out of Needs you. Refused off a cost-cap block.
+
+Reopen puts the story back to `blocked_from` and clears `blocked_reason`, `blocked_from`, `block_kind`, `waiting_on`, `stalled`, `retries`, `idle_turns`, `fail_tests`, `fail_runs`, `ceremony_turns`, `fail_edits` and `stuck_nudged` (a `step` block also sets its state.md marker back to `<step>-running`), so the loop's marker flow and supervision pick it up again. An action is refused, with nothing sent, when the story is not on that board, its status no longer matches the action's gate ("S12 is now implementing, not awaiting approval."), it is waiting on a permission (answer it in the session), or it has no live agent (none set, unknown, or archived; a closed or errored session counts too, except for restart, which can start fresh from one, and retry, which follows its own rules above). There is no action for the merge gate. Code: `server/gate-actions.ts`.
+
+## Step bar
+
+The five-segment bar that shows where a story is: **Plan**, **Implement**, **Review**, **PR**, **CI watch**. Each segment is `done` (finished), `now` (running), `gate` (waiting on you) or `todo` (not reached). Steps before the current one are `done`, steps after it `todo`. With it come a node sub-label (`sub`), a panel line (`detail`) and a button label (`cta`, a label only).
+
+| status | bar | sub |
+|---|---|---|
+| `todo` | todo ×5 | "Ready to start" if `ready`, else "after S0" (first dependency not merged in the board) |
+| `planning` | now on Plan | "Planning" |
+| `awaiting-approval` | gate on Plan | "Plan awaiting approval" |
+| `implementing` | now on Implement | "Implementing" |
+| `reviewing` | now on Review (the loop's PR step also runs here) | "Reviewing" |
+| `pr-open`, CI pending, `""` or `none` | done ×4, now on CI watch | "CI running" |
+| `pr-open`, CI `failing` | done ×4, now on CI watch | "CI failing" |
+| `pr-open`, CI `green` | done ×4, gate on CI watch | "Ready to merge" |
+| `blocked` | gate on the `blockedFrom` step (Plan when empty or unknown) | "Stuck · no progress"; `detail` is the blocked reason or "Blocked" |
+| `merged` | done ×5 | "Merged #N", or "Merged" with no PR |
+| anything else | todo ×5 | the status text |
+
+- **Track**: `plan` or `diagnose`, which first step the story runs. On `diagnose` the first label is **Diagnose** instead of Plan, and the planning texts read "Diagnosing" / "Diagnosis awaiting approval". The bar itself is the same. It comes from the story's `track:` frontmatter (`EpicStory.track`, read by `readStories`); anything other than `diagnose` is `plan`. See Diagnose track.
+- **blockedFrom**: the status a blocked story was blocked from, read from its `blocked_from` frontmatter (written by `block()` in `server/initiative-loop.ts`), `""` when unset.
+- **Context bar** (`$`): a second bar under a board node's step bar, shown only for a running or `blocked` story with an `agent` (`planning`, `implementing`, `reviewing`, `pr-open`, `blocked`). It fills to the session's context used / max, coloured by level (ok green, amber, red), with a red **act marker** at the red threshold / max. No reading (no used or max, gone agent, failed call) means no bar. Code: `contextAgents` and `nodeContext` in `client/epic-board-model.ts`, read through `contextSessionsRpc`.
+- **Initiative badge**: one badge per board, first match wins: **Needs plan** (no stories, no plan), **Planning** (no stories, a plan), **Done** (every story merged), **Needs you** (any story with a gate), **In progress** (any story planning, implementing, reviewing or `pr-open`), **Ready** (any `ready` story), otherwise **In progress**. It uses `needsYou`, so it agrees with the gate queue.
+
+Code: `shared/story-steps.ts`, `stepBar(story, track, stories?)` (`stories` is the board, to name the dependency a todo story waits on) and `initiativeStatus(state)` (an `EpicBoardState`).
+
+_Avoid_: progress bar, pipeline, stepper (for the bar); stage, phase (for a step); status pill (for the initiative badge).
+
+## Diagnose track
+
+The way a bug story starts: a Diagnose step instead of Plan. A story whose frontmatter says `track: diagnose` starts on the `diagnose` loop step (`startStory`). The bug's Jira key and link come from frontmatter `jira:` and `jira_url:` (`StoryContext.ticketKey`, `ticketUrl`), and the step prompt names both under `## Bug`. The Diagnose agent reproduces the bug, finds the cause, and writes `## Plan` and `## Cycles` into `.harness/state.md`, the first cycle a failing regression test. Then it sets `diagnose-done` without asking anyone.
+
+There is no gate. `reconcile` hands `diagnose-done` straight to Implement, as it does `plan-done`, so Implement, Review, PR and CI watch run unchanged and the story is never `awaiting-approval`. `diagnose-blocked` blocks the story with the reason on the next line. A turn that ends with neither marker is stalled and nudged by Loop supervision, since nobody is waiting on it. While it runs the story's status is `planning` (the first step of the bar, labelled **Diagnose**). Diagnose loads the Plan phase's extras (`STEP_PHASES.diagnose = "plan"`) and runs on the Plan step's profile, Opus when unset; it has no profile row of its own. On product repos (every checkout except Orchestrator and gihimo) Diagnose is forced to `cursor/grok-4.7` instead: Opus is strictly Plan (Den, 2026-11-15). Code: `STEPS.diagnose` and `MARKERS` in `shared/story-method.ts`, the diagnose branch of `reconcile` in `server/initiative-loop.ts`.
+
+_Avoid_: bugfix track, triage (for the track); diagnosing (as a status).
+
+## LoopHost
+
+The host port the initiative loop uses for agents and workspaces instead of calling Paseo types directly. Code: the `LoopHost` type in `shared/loop-host.ts`, with no Paseo imports, and `paseoLoopHost` in `server/loop-host-paseo.ts`. The loop names what it needs: list step agents, refresh a session, send or steer a nudge, read a recent timeline, create, refresh and archive a story worktree, start a step agent, and read plan usage and runner profiles. Turns and permissions reach the loop as `LoopTurnEnded`, `LoopPermissionRequested` and `LoopPermissionResolved`, and `index.server.ts` maps Paseo's hook events onto them (`loopTurnEnded` and friends in `server/loop-host-paseo.ts`). `server/initiative-loop.ts` imports nothing from `@getpaseo`; a test asserts it.
+
+Paseo is the default and the only path run day to day: `index.server.ts` wraps the plugin's `paseo` handle with `paseoLoopHost(paseo)` at each call into the loop. Runner profiles are read through `RunnerProfiles` (`{ config: { get() } }`), which Paseo satisfies. Tests use `fakeLoopHost` in `test-support/fake-loop-host.ts`, and `server/loop-host.contract.test.ts` drives a story step on it alone.
+
+Factory slice seats stay on Paseo: `factorySeatTurnEnded` in `server/factory-slice-stuck.ts` runs first on every turn end, and the loop ignores `factory-seat` agents.
+
+Later work, still on Paseo calls: architecture sessions (`server/harness-architect.ts`), the factory tick and its manager, and the Board.
+
+_Avoid_: Paseo adapter (for the interface name alone; say LoopHost or host port in loop code).
+
+## Manager push
+
+The initiative loop telling a repo's factory manager what needs the human, so nobody has to run a poller. After each tick, off the loop's chain, it reads the loop's own stories (not the ones a factory slice owns) and sends the manager one `[system]` steer per new event: a story blocked (with `block_kind` and reason, and what to do, by the Control Room board's card rule, so Leave stopped and a manager pause stay quiet), a story waiting on permission, a PR opened, a story merged (only within a day of `merged_at`), and the story's current step agent in `error`. Each event has a key (the block's `blocked_at`, the PR number, the agent id), and keys already told are kept in `~/.orchestrator/manager-push.json` (beside the loop registry), so a tick or a restart never resends one. With no record (the first run) or one that won't parse (logged), the pass seeds it with what is true now and sends nothing; the record is written to a temp file and renamed into place. When the manager has heard nothing for 45 minutes while loop stories run, it gets one heartbeat line listing them and their steps.
+
+The manager for a repo is, in order: a live session labelled `loop-manager: <repo root>` (so any session can be named the manager), the id in `.harness/factory/manager.md` while Paseo still has it, else a live `kind: factory-manager` session (not a mission's) whose folder is the repo root. Never a step, conflict-fixer or seat session, and the push never creates one: no manager, no send. A send that throws is logged and left untold, so the next tick tries again. One that takes over 20 seconds is "maybe delivered": its manager gets nothing more until it settles, and if it lands it counts as told, so a slow resume never gets the line twice. The agent list and session refreshes time out after 20 seconds too, so a pass always ends, and one repo whose manager can't be read doesn't stop the others. Paths match case-blind and slash-blind. The `managerPush` loop setting (on by default; the drawer's "Tell manager" row) turns it off. Code: `server/manager-push.ts`, wired in `tick` in `server/initiative-loop.ts`.
+
+_Avoid_: watcher, poller (for this; those were the hand-run shell scripts it replaces).
+
+## Review findings
+
+The checklist a Review agent writes under `## Review findings` in `.harness/state.md`, and the plain-code decision the plugin makes from it. Code: `readFindings` and `afterReview` in `shared/story-method.ts`, used by both the initiative loop and the Story pipeline.
+
+- **Finding**: one checklist line, `- [ ] blocking: file:line — what is wrong — what would fix it` or `- [ ] non-blocking: …`. **Blocking** means it is wrong: an acceptance check not met, a bug, a security gap, a failing test, lint or build. **Non-blocking** means it works but should improve: naming, readability, a missing edge-case test, a repo convention. An untagged checklist line counts as blocking. "follow-up:" lines are not findings.
+- **Review lists only**: the reviewer writes every finding, blocking and non-blocking, and never fixes: it edits no source or tests, only `.harness/state.md`, `.harness/pr-body.md` and any follow-up story file it files. It still runs the full gate and writes `## Preview` and the PR body. A fresh agent on the Implement profile fixes the unticked lines in the fix round, and the next review checks them. Review asks for no commit subject; the plugin commits the fixes under the fix round's own.
+- **Fix round**: the Implement step at round > 1. It fixes every unticked finding, blocking and non-blocking, and ticks each one. It may tick a non-blocking line it judges wrong with "— won't fix: <why>".
+- **Re-review**: Review at round > 1. It checks each ticked line, unticks any that isn't fixed, and adds only new blocking lines, so the rounds settle instead of finding new nits each time. It lists only and fixes nothing, as the first review does.
+- **Decision** (`afterReview`), on `review-done`: no unticked finding opens the PR. Otherwise a fix round (the initiative loop records it, and a block, as a `Review round` entry in the story's `## Outcome`), until `reviewRounds`. At the limit, an open blocking finding blocks the story (the pipeline writes `review-blocked`). Open non-blocking ones go to the PR as **unfixed**, listed under "Not fixed in review (non-blocking)" in its body (`openStoryPr`'s `unfixed`). The reviewer's marker doesn't choose; an older reviewer's `review-failed` with no checklist still gets a fix round.
+
+- **Light review**: a repo's opt-in Review, `"reviewMode": "light"` in `.orchestrator/pipeline.json`, for repos that run lint, type-check, the full suite and build themselves before they merge. Round 1 is the same review with the same extras (peer-review and review-patterns when the repo adds them), but it runs only the story's own test commands (`**Commands:**` in `## Plan` and the `## Cycles` lines), not the full gate. Both light prompts (`LIGHT_LINT`) also run the repo's lint on only the files changed in the diff and its light type-check, each only when the repo's AGENTS.md gives that command (a changed-files lint command, a light type-check command), and any lint or type error is a blocking finding; the full suite, full lint and build are left to the pre-merge check. Rounds 2 and later get a short fix check (`LIGHT_REREVIEW` in `shared/story-method.ts`): read only `## Review findings` and the diff, check each ticked fix is in place, run the story test that covers it, the changed-files lint and the light type-check, untick what isn't fixed, add only blocking lines for something a fix broke, and keep `## Preview` and the PR body. Those rounds don't load `LIGHT_REVIEW_SKIPS` (peer-review, review-patterns, story-review; `reviewRoundSkills` in `shared/pipeline.ts`), so the skills aren't copied or named. Severities, `reviewRounds`, the markers, the decision, supervision, the rules block and the testing guidelines are the same in both modes. The findings-only prompts are not reused: they re-review the whole diff and must not write the PR body. `findingsOnly` (the memory replay) wins over light. Code: `StepExtra.light`.
+
+_Avoid_: nits, must-fix, severity levels beyond these two.
+
+## Size guard
+
+The check that stops a source file growing past 1,000 lines. Code: `test-support/size-guard.ts` (rules), `test-support/size-guard.test.ts` (tests, run by `npm test`), `test-support/size-allowlist.json` (ceilings).
+
+- **Limit**: 1,000 lines. It counts every `.ts`, `.tsx`, `.js`, `.mjs` and `.cjs` file that git tracks or that is untracked and not ignored, except under `node_modules/`, `web/vendor/` and `test-orchestrator/fixtures/`. CRLF counts as LF, so Windows and CI agree. A file of exactly 1,000 lines passes.
+- **Allowlist**: a flat `{ path: ceiling }` map of the files already over the limit. Ceilings only go down.
+- **It fails when**: an unlisted file is over the limit (split it); a listed file is over its ceiling; a listed file is at or under 1,000 lines or is gone (remove its entry); a listed file is 50 or more lines under its ceiling (lower the ceiling to its size). Each message names the file, its size and the fix.
+- **Raising a ceiling** needs a reason in the PR body. A raised ceiling with no reason is a blocking finding in Review.
+
+_Avoid_: exemption, baseline.
+
+## CI watch
+
+How a story PR's checks are followed until they pass, with no agent watching. Code: `ciAction` in `server/ci-watch.ts`, used by both the initiative loop (`watchPr`) and the Story pipeline (`watchPipelinePrs`), each on the 30-second tick. `prStatus` in `server/pr-checks.ts` reads the PR; `ciAction` decides from it, the **CI watch record** (`fixedSha`, `attempts`) and the `maxFixes` setting:
+
+- **merged** or **closed**: the watch ends.
+- **wait**: CI is pending, green or has no checks, or the head that failed already has a Fix CI agent (`fixedSha` is the head).
+- **fix**: a failing head not tried yet starts a fresh **Fix CI** agent with the failure report (`failureReport`: the failed checks and their trimmed logs). Its `fix-done` makes the plugin commit and push, which gives CI a new head to check.
+- **skip**: `maxFixes` is 0, so a failing head starts no agent. The head is stored as `fixedSha` (the loop also writes `ci_fix: skipped`) so it is noted once, the skip is logged, and the story stays open waiting for the merge.
+- **give-up**: a new failing head after `maxFixes` attempts. The initiative loop blocks the story; the pipeline writes `ci-failed` and the reason to `## Status`.
+
+The initiative loop keeps the record in the story's frontmatter (`fixed_sha`, `fix_attempts`) and its `maxFixes` in the repo pipeline file, else the loop settings (default 3). The pipeline keeps it in the worktree's `.harness/ci.json` (`pr`, `url`, `fixedSha`, `attempts`, and `done` once the watch ends), written when the plugin opens the PR, and its `maxFixes` in the repo pipeline file, else the pipeline settings (default 3, on the drawer's Done row). Fix CI is not a drawer phase: its agent is labelled `phase: fix` and loads the Implement phase's extras.
+
+_Avoid_: CI babysitter, CI subscriber, retry (that is Loop supervision).
+
+**Merge commit.** `merge_commit` in the story frontmatter is written at every merge the loop records: a watched merge, an auto-merge, or a merge from the Control Room Merge... button. Stories merged earlier have none. When the loop's auto-merge fails because the PR is already merged, the story is recorded as merged, not blocked as `ci`.
+
+**Conflict fixer.** The helper agent started from the Control Room's Fix conflicts button in the story worktree. It uses the Fix CI step's agent config and carries the labels `kind: conflict-fixer` plus the story. It merges the base, resolves the conflicts, runs the brief tests, commits and pushes. `conflict_fixer` in the story frontmatter holds its agent id; `recheckPrBlock` clears it when GitHub stops reporting the conflict.
