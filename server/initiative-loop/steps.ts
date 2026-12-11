@@ -1,0 +1,312 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { storyKey } from "../factory-layout";
+import type { AgentCreateConfig } from "../../shared/agent-runner";
+import { type LoopConfig } from "../../shared/initiative-loop";
+import { branchName } from "../../shared/naming";
+import { phaseLabel } from "../../shared/orchestration";
+import { DEFAULT_PHASES, STEP_PHASES, stepSkills } from "../../shared/pipeline";
+import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "../agent-runner";
+import { claudeOnlyStepConfig, isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "../factory-manager";
+import { repoReviewMode } from "../repo-pipeline";
+import { excludeHarness, initiativeLoopState, readStoryFiles, writeFrontmatter, slugOf } from "../harness-layout";
+import { STEP_LABELS, parseSkills, seedState, type Cycle, type LoopStep } from "../../shared/story-method";
+import { MARK, launchStep, repoPhases } from "../story-steps";
+import { skillPaths } from "../skill-sources";
+import { uniqueBranch } from "../story-git";
+import { clockTime, providerName } from "../../shared/plan-usage";
+import type { LoopHost } from "../../shared/loop-host";
+import { inHoldWindow, planLimitUntil } from "../usage-limit";
+import { beginStory, snapshotPhase } from "../story-tree";
+import { type StoryFile, type Initiative, KIND, ACTIVE, PERMISSION, profilesOf, phaseMeta, baseBranch, storyContext, stateFile, logLoop, block } from "./common";
+import { activePhase, phaseHeld, readyStories, adoptedSet } from "./registry";
+import type { LoopContext } from "./context";
+
+// Brings `limits` up to date from Paseo's live plan usage. A daemon that can't answer leaves it as it
+// was, except that a limit whose reset has passed is dropped: nothing can renew it.
+export async function refreshLimits(ctx: LoopContext, loopHost: LoopHost) {
+  ctx.stepProviders.clear();
+  const { providers } = await loopHost.readPlanUsage();
+  if (!providers) {
+    for (const [id, limit] of [...ctx.limits]) if (limit.until <= Date.now()) ctx.limits.delete(id);
+    return;
+  }
+  const now = new Date();
+  const limited = new Set<string>();
+  for (const usage of providers) {
+    const until = planLimitUntil(usage, now);
+    if (!until) continue;
+    limited.add(usage.providerId);
+    const since = ctx.limits.get(usage.providerId)?.since ?? now.getTime();
+    ctx.limits.set(usage.providerId, { since, until: until.getTime() });
+  }
+  for (const id of [...ctx.limits.keys()]) if (!limited.has(id)) ctx.limits.delete(id);
+}
+
+// The provider a step will start on: the pipeline phase's profile (the host phases, then the repo's
+// `.orchestrator/pipeline.json` in `cwd` when that checkout exists), else the runner config `readAgentConfig`
+// returns. The same lookup `startStep` uses, so a Plan set to Cursor isn't gated by a Claude window.
+// Null when the runner config can't be read. A model-qualified provider ("cursor/grok-4.7") counts as its provider.
+// The full agent config a step starts with (the resolution above); null when the runner config can't be read.
+export async function stepAgentConfig(
+  ctx: LoopContext,
+  loopHost: LoopHost,
+  config: LoopConfig,
+  step: LoopStep,
+  cwd: string | null,
+  loopRepo: string | null = null,
+  slug: string | null = null,
+) {
+  let fallback: AgentCreateConfig;
+  try {
+    fallback = await ctx.readAgentConfig(loopHost, step, config);
+  } catch {
+    return null;
+  }
+  const piped = await ctx.readPipeline().catch(() => ({ phases: DEFAULT_PHASES, sources: [] }));
+  const phases = repoPhases(piped.phases, cwd);
+  let agentConfig = await loadPhaseConfig(
+    profilesOf(loopHost),
+    phases.find((phase) => phase.id === STEP_PHASES[step])?.profile,
+    fallback,
+  );
+  const root = loopRepoRoot(cwd, loopRepo);
+  if (root && usesProductPlanReviewDefaults(root)) {
+    try {
+      agentConfig = withProductPlanReviewStepConfig(
+        true,
+        step,
+        profilesFromConfigGet(await loopHost.readRunnerProfiles()),
+        agentConfig,
+      );
+    } catch {
+      // keep pipeline / loop fallback
+    }
+  }
+  if (root && isOrchestratorRepo(root)) {
+    try {
+      agentConfig = await orchestratorStepConfig(step, root, profilesOf(loopHost), agentConfig);
+    } catch {
+      // keep earlier config
+    }
+  }
+  return claudeOnlyStepConfig(step, loopRepo ?? root, slug) ?? agentConfig;
+}
+
+export async function stepProviderId(
+  ctx: LoopContext,
+  loopHost: LoopHost,
+  config: LoopConfig,
+  step: LoopStep,
+  cwd: string | null,
+  loopRepo: string | null = null,
+  slug: string | null = null,
+) {
+  const agentConfig = await stepAgentConfig(ctx, loopHost, config, step, cwd, loopRepo, slug);
+  return agentConfig?.provider.split("/")[0] || null;
+}
+
+// The plan limit the provider a step will start on is at, or null when it isn't (or its config can't be read).
+// `cwd` is the checkout whose pipeline file applies: the repo for a story that has no worktree yet, the
+// worktree once it does. A model-qualified provider ("claude/opus") is gated by its provider's limit.
+export async function limitFor(
+  ctx: LoopContext,
+  loopHost: LoopHost,
+  config: LoopConfig,
+  step: LoopStep,
+  cwd: string | null = null,
+  loopRepo: string | null = null,
+  slug: string | null = null,
+) {
+  if (!ctx.limits.size) return null;
+  const key = `${step}\0${cwd ?? ""}\0${loopRepo ?? ""}\0${slug ?? ""}`;
+  if (!ctx.stepProviders.has(key)) ctx.stepProviders.set(key, await stepProviderId(ctx, loopHost, config, step, cwd, loopRepo, slug));
+  const provider = ctx.stepProviders.get(key);
+  const limit = provider ? ctx.limits.get(provider) : undefined;
+  // A limit that has reset no longer gates, even if the usage read hasn't confirmed it yet.
+  return provider && limit && limit.until > Date.now() ? { provider, since: limit.since, until: new Date(limit.until) } : null;
+}
+
+export async function loopAgents(ctx: LoopContext, loopHost: LoopHost) {
+  return (await loopHost.listStepAgents()).filter((agent) => agent.labels?.kind === KIND);
+}
+
+// A resumed agent's skills line: the first prompt's, saved as `step_skills`. A story started
+// before that field existed looks the paths up again, without copying.
+export async function resumeSkills(ctx: LoopContext, step: LoopStep, meta: StoryFile["meta"], round: number) {
+  if (meta.step_skills) return parseSkills(meta.step_skills);
+  const piped = await ctx.readPipeline().catch(() => ({ phases: DEFAULT_PHASES, sources: [] }));
+  const { sources } = piped;
+  const phases = repoPhases(piped.phases, meta.worktree || null);
+  const extras = stepSkills(step, phases, { mode: repoReviewMode(meta.worktree || null), round });
+  if (!meta.worktree) return extras.map((skill) => ({ name: skill.name }));
+  return skillPaths(meta.worktree, extras, sources);
+}
+
+export async function startStep(
+  ctx: LoopContext,
+  loopHost: LoopHost,
+  config: LoopConfig,
+  init: Initiative,
+  phaseDir: string,
+  story: StoryFile,
+  step: LoopStep,
+  round: number,
+  // attempt: a supervised restart of a step whose session died; it keeps the story's retry count.
+  // retry: a Retry from the board, labelled with its time so a closed earlier session doesn't match.
+  extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; retry?: string; phase?: string } = {},
+) {
+  const { workspace, worktree } = story.meta;
+  if (!workspace || !worktree) throw new Error(`${story.id} has no workspace.`);
+  const phase = snapshotPhase(worktree, extra.phase ?? step), labels: Record<string, string> = {
+    kind: KIND,
+    "loop-repo": init.root,
+    "loop-initiative": init.slug,
+    "loop-phase": basename(phaseDir),
+    "loop-story": story.id,
+    "loop-step": phase?.id ?? step, ...(phase ? { "loop-kind": phase.kind } : {}),
+    "loop-round": String(round),
+    ...(extra.cycle ? { "loop-cycle": String(extra.cycle.number) } : {}),
+    ...(extra.cycles ? { "loop-cycles": "subagents" } : {}),
+    ...(extra.attempt ? { "loop-attempt": String(extra.attempt) } : {}),
+    ...(extra.retry ? { "loop-retry": extra.retry } : {}),
+  };
+  const key = Object.values(labels).join("|");
+  if (ctx.started.has(key)) return null;
+  const existing = (await loopAgents(ctx, loopHost)).some((agent) =>
+    Object.entries(labels).every(([name, value]) => agent.labels?.[name] === value),
+  );
+  if (existing) return null;
+  ctx.started.add(key);
+  try {
+    const storyCtx = storyContext(init, phaseDir, story);
+    const agentId = await launchStep({
+      api: profilesOf(loopHost),
+      storyFile: story.path,
+      worktree,
+      ctx: storyCtx,
+      step,
+      phase,
+      round,
+      labels,
+      readPipeline: ctx.readPipeline,
+      readAgentConfig: () => ctx.readAgentConfig(loopHost, step, config),
+      create: (spec) => loopHost.startStepAgent(workspace, spec),
+      failing: extra.failing,
+      cycle: extra.cycle,
+      cycles: extra.cycles,
+      attempt: extra.attempt,
+    });
+    logLoop(story, `${STEP_LABELS[step]} started ${story.id}`);
+    return agentId;
+  } catch (error) {
+    ctx.started.delete(key);
+    throw error;
+  }
+}
+
+// Creates (or reuses) the story's worktree workspace and starts its first step: Diagnose on the diagnose track, else Plan.
+export async function startStory(ctx: LoopContext, loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, story: StoryFile) {
+  const base = story.meta.base || (await baseBranch(init));
+  const branch =
+    story.meta.branch ||
+    (await uniqueBranch(init.root, branchName({ initials: await ctx.readInitials(), title: story.meta.title || story.id })));
+  const title = `${MARK} ${story.id} — ${story.meta.title || story.id}`.slice(0, 60);
+
+  let workspaceId = story.meta.workspace || "";
+  let worktree = story.meta.worktree || "";
+  const reusable = workspaceId ? await loopHost.refreshStoryWorkspace(workspaceId) : null;
+  if (!reusable || !worktree || !existsSync(worktree)) {
+    // Saved first: if Paseo makes the branch and then fails, the retry reuses it instead of adding -2.
+    if (!story.meta.branch) writeFrontmatter(story.path, { branch });
+    const projects = await loopHost.listProjects();
+    const project = projects.find((item) => resolve(item.projectRootPath) === init.root);
+    const created = await loopHost.createStoryWorkspace({
+      title,
+      repoRoot: init.root,
+      ...(project ? { projectId: project.projectId } : {}),
+      baseBranch: base,
+      branchName: branch,
+      worktreeSlug: slugOf(`${init.slug}-${story.id}`),
+    });
+    workspaceId = created.id;
+    worktree = created.directory;
+  }
+  await excludeHarness(init.root);
+  mkdirSync(join(worktree, ".harness"), { recursive: true });
+  writeFrontmatter(story.path, { branch, base, workspace: workspaceId, worktree });
+  const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
+  if (!existsSync(stateFile(worktree))) writeFileSync(stateFile(worktree), seedState(storyContext(init, phaseDir, fresh)), "utf8");
+  const { step, phase, blocked } = beginStory(worktree, ctx.readTree?.(init.root), fresh.meta.track === "diagnose" ? "bug" : "story"); // recheck the limit here: the gate in advance ran against the repo root
+  if (blocked) return block(fresh, blocked, "step"), null;
+  const limit = await limitFor(ctx, loopHost, config, step, worktree, init.root, init.slug);
+  if (limit) {
+    writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider });
+    logLoop(story, `Loop paused ${story.id} (usage limit)`);
+    return null;
+  }
+  logLoop(story, `Loop started ${story.id}`);
+  return startStep(ctx, loopHost, config, init, phaseDir, fresh, step, 1, { phase: phase?.id });
+}
+
+
+export async function advance(ctx: LoopContext, loopHost: LoopHost, config: LoopConfig, init: Initiative, owned?: Set<string>) {
+  const startedNow: { story: string; agentId: string }[] = [];
+  if (initiativeLoopState(init.dir) !== "on") return { started: startedNow, reason: "the loop is off" };
+  const { phaseDir, reason, done } = activePhase(init);
+  if (done) {
+    writeFrontmatter(join(init.dir, "initiative.md"), { loop: "done" });
+    return { started: startedNow, reason };
+  }
+  if (!phaseDir) return { started: startedNow, reason };
+  if (inHoldWindow(config.holdFrom, config.holdUntil, new Date())) {
+    return { started: startedNow, reason: `holding new stories from ${config.holdFrom}:00 to ${config.holdUntil}:00` };
+  }
+  if (phaseHeld(phaseDir)) {
+    return { started: startedNow, reason: `${phaseLabel(phaseMeta(phaseDir).phase ?? "")} is held` };
+  }
+  const stories = readStoryFiles(phaseDir);
+  // A step stopped by the plan's usage limit in its reply says the next one would stop too. A pause
+  // from live usage names its provider, and the gate below holds only stories on that provider.
+  if (stories.some((story) => !story.meta.paused_for && Date.parse(story.meta.paused_until ?? "") > Date.now())) {
+    return { started: startedNow, reason: "paused until the usage limit resets" };
+  }
+  // Adopted stories belong to the factory tick: they neither start nor take a parallel slot.
+  const mine = owned ?? (await adoptedSet(ctx, init));
+  const ours = stories.filter((story) => !mine.has(storyKey(story.path)));
+  // A story blocked on a permission request still has its session open, so it keeps its slot.
+  const inFlight = ours.filter(
+    (story) => ACTIVE.has(story.meta.status ?? "") || story.meta.waiting_on === PERMISSION,
+  ).length;
+  const ready = readyStories(init, phaseDir, mine);
+  let paused = "";
+  for (const story of ready.slice(0, Math.max(0, config.parallel - inFlight))) {
+    // Its first step's provider is at its plan limit: starting it would only hit the wall.
+    // No worktree yet: the repo's pipeline file is the one this story will branch off with.
+    const limit = await limitFor(ctx, loopHost, config, story.meta.track === "diagnose" ? "diagnose" : "plan", init.root, null, init.slug);
+    if (limit) {
+      paused = `paused for the ${providerName(limit.provider)} limit until ${clockTime(limit.until)}`;
+      continue;
+    }
+    try {
+      const agentId = await startStory(ctx, loopHost, config, init, phaseDir, story);
+      if (agentId) startedNow.push({ story: story.id, agentId });
+      else {
+        const held = readStoryFiles(phaseDir).find((item) => item.id === story.id);
+        const until = Date.parse(held?.meta.paused_until ?? "");
+        if (held?.meta.paused_for && until > Date.now()) {
+          paused = `paused for the ${providerName(held.meta.paused_for)} limit until ${clockTime(new Date(until))}`;
+        }
+      }
+    } catch (error) {
+      block(story, `Could not start: ${error instanceof Error ? error.message : String(error)}`, "start");
+    }
+  }
+  const running = inFlight + startedNow.length;
+  if (paused && !startedNow.length) return { started: startedNow, reason: paused };
+  const label = phaseLabel(phaseMeta(phaseDir).phase ?? "");
+  return {
+    started: startedNow,
+    reason: running > 0 ? `${label}: ${running} ${running === 1 ? "story" : "stories"} in flight` : `${label}: nothing ready (blocked or waiting on dependencies)`,
+  };
+}

@@ -117,7 +117,7 @@ Also planned: Kiro and Cursor as first-class providers.
 
 | Concern | File |
 |---|---|
-| Loop engine | `server/initiative-loop.ts` |
+| Loop engine | `server/initiative-loop.ts` (entry), `server/initiative-loop/` (steps, PR, turn-end, supervision, controls) |
 | Start files (loop, replay) | `server/start-file.ts`, `server/loop-trigger.ts`, `server/replay-trigger.ts` |
 | How each step works (prompts) | `shared/story-method.ts` |
 | How architecture sessions plan | `server/architecture-method.ts` |
