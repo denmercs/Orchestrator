@@ -1,0 +1,58 @@
+import type { AgentCreateConfig } from "../../shared/agent-runner";
+import type { LoopConfig } from "../../shared/initiative-loop";
+import type { LoopHost } from "../../shared/loop-host";
+import type { LoopTree } from "../../shared/loop-tree";
+import type { Phase, SkillSource } from "../../shared/pipeline";
+import type { ManagerPush } from "../manager-push";
+import type { LoopStep } from "../../shared/story-method";
+import type { Initiative, ReadCost } from "./common";
+
+// The one object `createInitiativeLoop` builds and hands to every concern: the injected readers and
+// callbacks, the registry file, the manager push and the tree reader, plus the loop's mutable state.
+export type LoopContext = {
+  readConfig: () => Promise<LoopConfig>;
+  readAgentConfig: (host: LoopHost, step: LoopStep, loop: LoopConfig) => Promise<AgentCreateConfig>;
+  readPipeline: () => Promise<{ phases: Phase[]; sources: SkillSource[] }>;
+  readInitials: () => Promise<string | null>;
+  readCost?: ReadCost;
+  onCostCap?: (agentId: string) => void;
+  readAdopted: (init: Initiative) => Set<string> | Promise<Set<string>>;
+  readFactoryRoot: () => Promise<string | null>;
+  onRoundNudge?: (agentId: string, line: string, spend?: string) => boolean | Promise<boolean>;
+  registryFile: string;
+  managerPush?: ManagerPush;
+  readTree?: (repo: string) => LoopTree | null | undefined;
+  host: LoopHost | null;
+  // Providers at their plan limit, from the last read of live plan usage: since when the loop has seen
+  // it, and until when it holds. In memory only, so a restart forgets `since` until the next read.
+  limits: Map<string, { since: number; until: number }>;
+  // Each step's provider for one checkout, read once per tick; null when its config can't be read.
+  // The key is the step plus the directory the pipeline file was read from, so two repos don't share one.
+  stepProviders: Map<string, string | null>;
+  // Steps started by this process, so a repeated event can't start one twice before its label shows.
+  started: Set<string>;
+  // The turn each running agent was last seen on, and when.
+  turnSeen: Map<string, { turnId: string; at: number }>;
+  // One loop action at a time: Start, turn ends and the tick all read and write the same story files.
+  serial: <T>(task: () => Promise<T>) => Promise<T>;
+};
+
+type Injected = Omit<LoopContext, "host" | "limits" | "stepProviders" | "started" | "turnSeen" | "serial">;
+
+export function createContext(injected: Injected): LoopContext {
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = chain.then(task, task);
+    chain = run.catch(() => undefined);
+    return run;
+  };
+  return {
+    ...injected,
+    host: null,
+    limits: new Map(),
+    stepProviders: new Map(),
+    started: new Set(),
+    turnSeen: new Map(),
+    serial,
+  };
+}
