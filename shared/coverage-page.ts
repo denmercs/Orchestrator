@@ -102,7 +102,7 @@ export const coveragePage = (answer: CoverageAnswer | null, filters: CoverageFil
 
 const pageOf = (answer: CoverageAnswer | null, filters: CoverageFilters, run: RerunView, now: Date): CoveragePageView => {
   const rerun: RerunView = run;
-  const base = { header: "Coverage", message: null, note: null, builtAt: null, filters, rows: [], rerun };
+  const base = { header: "Coverage", message: null, note: null, granularity: "function" as const, builtAt: null, filters, rows: [], rerun };
   if (!answer) return { ...base, state: "loading", message: "Loading coverage…" };
   if (!answer.map) {
     const missing = answer.reason === null || answer.reason === "test map missing";
@@ -111,7 +111,7 @@ const pageOf = (answer: CoverageAnswer | null, filters: CoverageFilters, run: Re
   const commit = answer.map.commit;
   const builtAt = answer.map.builtAt;
   const header = `Coverage from ${commit ? "commit " + commit.slice(0, 7) : "an unknown commit"}${builtAt ? ", " + ago(builtAt, now) : ""} · ${answer.granularity}-level`;
-  const shown = { ...base, header, note: noteFor(answer.granularity), builtAt: answer.map.builtAt, rows: coverageRows(answer.files, filters) };
+  const shown = { ...base, header, note: noteFor(answer.granularity), granularity: answer.granularity, builtAt: answer.map.builtAt, rows: coverageRows(answer.files, filters) };
   if (answer.source === "snapshot") return { ...shown, rerun: { ...rerun, disabled: "worktree archived" }, state: "archived", message: "Archived snapshot: the worktree is gone, so this cannot be rerun." };
   if (answer.files.every((f) => !f.code)) return { ...shown, state: "no-code-changes", message: "No code changes in this story" };
   if (answer.files.some((f) => f.stale)) return { ...shown, state: "stale", message: "Map is stale: a file changed after the map's commit" };

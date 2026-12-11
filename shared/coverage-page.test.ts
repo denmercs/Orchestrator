@@ -271,6 +271,8 @@ test("block maps say block-level, explain half circles and show yellow; function
   const blockFile = coverageFile(answer({ granularity: "block", files }));
   // Assert
   assert.match(block.header, /· block-level$/);
+  assert.equal(block.granularity, "block");
+  assert.equal(coveragePage(answer({ granularity: "function", files }), undefined, undefined, new Date("2026-12-10T10:20:00Z")).granularity, "function");
   assert.match(block.note ?? "", /half/i);
   assert.doesNotMatch(block.note ?? "", /means the function ran/);
   assert.deepEqual(blockFile.cells.map((c) => c.gutter), ["tested", "half"]);

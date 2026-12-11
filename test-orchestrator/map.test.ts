@@ -143,6 +143,14 @@ test("a span no test ran stays unrun in the map, under the file it belongs to", 
   assert.deepEqual(map.tests["a > one"].blocks, ["cart.js:3-4"]);
 });
 
+test("a span keeps its partial-edge flags in the map", () => {
+  // Act: the block starts after code on line 3 and ends before code on line 4
+  const map = buildMap([withBlocks("a > one", ["cart.js:3-4@se", "cart.js:4-4@s"])], ranges);
+
+  // Assert: 1 = first line ran partly, 2 = last line did
+  assert.deepEqual(map.blocks, { "cart.js": [[3, 4, 3], [4, 4, 1]] });
+});
+
 test("two tests that took opposite branches leave no unrun span, one that skipped the same branch keeps it", () => {
   // Arrange: one test skipped line 3 and the other skipped line 4 of the same function.
   const opposite = buildMap([withBlocks("a > one", ["cart.js:3-3"]), withBlocks("a > two", ["cart.js:4-4"])], ranges);

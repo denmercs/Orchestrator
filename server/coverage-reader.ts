@@ -11,8 +11,8 @@ export type MapData = {
   functions: Record<string, { file: string; name: string; start: number; end: number }>;
   commit?: string | null;
   builtAt?: string;
-  /** Never-run line spans per file, 1-based and inclusive (block coverage). */
-  blocks?: Record<string, [number, number][]>;
+  /** Never-run line spans per file, 1-based and inclusive (block coverage). Flags: 1 = the first line ran partly, 2 = the last line did. */
+  blocks?: Record<string, [number, number, number?][]>;
 };
 // Re-declared from test-orchestrator/types.ts (history.jsonl and last-failures.json are a data contract, not an import).
 export type HistoryResult = { testId: string; status: "passed" | "failed" | "skipped"; failureId?: string };
@@ -103,9 +103,16 @@ export function fileLines(path: string, text: string, map: MapData, history: His
       .filter(([, t]) => t.functions.includes(fn.key))
       .map(([id, t]): LineTest => ({ id, layer: t.layer ?? "unit", last: last.get(id) ?? null, flaky: flaky.has(id) }));
     if (tests.length === 0) return { n, text: lineText, gutter: "untested", fn: fn.name, tests };
-    // Block level: a span over the whole line never ran; a span starting or ending on it leaves the line half tested.
-    if (spans.some(([a, b]) => (a < n && n < b) || (a === n && b === n))) return { n, text: lineText, gutter: "untested", fn: fn.name, tests };
-    const touching = spans.filter(([a, b]) => a === n || b === n).length;
+    // Block level: a line every unrun block covers is untested; a line an unrun block only starts or ends on part-way is half tested.
+    let touching = 0;
+    let whole = false;
+    for (const [a, b, flags = 0] of spans) {
+      if (n < a || n > b) continue;
+      const partial = (n === a && (flags & 1) !== 0) || (n === b && (flags & 2) !== 0);
+      if (partial) touching++;
+      else whole = true;
+    }
+    if (whole) return { n, text: lineText, gutter: "untested", fn: fn.name, tests };
     if (touching > 0) return { n, text: lineText, gutter: "half", fn: fn.name, tests, branches: `1 of ${touching + 1} branches` };
     return { n, text: lineText, gutter: "tested", fn: fn.name, tests };
   });

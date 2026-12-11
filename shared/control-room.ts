@@ -314,8 +314,10 @@ export type CoveragePageView = {
   header: string;
   /** What the page says for a state other than ready; null when ready. */
   message: string | null;
-  /** The granularity note under the header; null at block level. */
+  /** The granularity note under the header; a function-level map says it cannot show half-tested lines, a block map says how they are counted. */
   note: string | null;
+  /** What the map records: the legend's yellow entry and the n/N toggle follow it, before any file is open. */
+  granularity: CoverageView["granularity"];
   /** When the map was built (ISO), for the page's "20 min ago". */
   builtAt: string | null;
   filters: CoverageFilters;

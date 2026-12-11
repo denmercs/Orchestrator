@@ -5,6 +5,8 @@ import { Session } from "node:inspector";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileLines, type MapData } from "../server/coverage-reader.ts";
+import { buildMap } from "./map.ts";
 import { blocksFromCoverage, blocksOf, hitsOf, type V8Script } from "./coverage-map.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "blocks").replaceAll("\\", "/");
@@ -12,7 +14,7 @@ const fixture = join(root, "branch.js");
 const original = readFileSync(fixture, "utf8");
 
 // Runs the fixture in this process under real V8 detailed coverage: pick(1) and sign(1) run, never() does not.
-async function record(): Promise<V8Script[]> {
+async function record(file = fixture, run: (mod: any) => void = (mod) => (mod.pick(1), mod.sign(1))): Promise<V8Script[]> {
   const session = new Session();
   session.connect();
   const call = (method: string, params?: object) =>
@@ -21,17 +23,16 @@ async function record(): Promise<V8Script[]> {
     await call("Profiler.enable");
     await call("Debugger.enable");
     await call("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
-    const url = `${pathToFileURL(fixture).href}?run=${Math.random()}`;
+    const url = `${pathToFileURL(file).href}?run=${Math.random()}`;
     const mod = await import(url);
-    mod.pick(1);
-    mod.sign(1);
+    run(mod);
     const { result } = await call("Profiler.takePreciseCoverage");
     const scripts: V8Script[] = [];
     for (const script of result) {
       if (script.url !== url) continue;
       const { scriptSource } = await call("Debugger.getScriptSource", { scriptId: script.scriptId });
       // Report the script under its plain file URL, as it would be without the cache-busting query.
-      scripts.push({ ...script, url: pathToFileURL(fixture).href, source: scriptSource });
+      scripts.push({ ...script, url: pathToFileURL(file).href, source: scriptSource });
     }
     await call("Profiler.stopPreciseCoverage");
     return scripts;
@@ -48,7 +49,7 @@ test("the untaken branch of a function that ran is a line span, and a function t
   const blocks = blocksOf(scripts, { root });
 
   // Assert: 1-based inclusive original lines; nothing for never() (lines 17-22).
-  assert.deepEqual(blocks, ["branch.js:11-13", "branch.js:4-5"]);
+  assert.deepEqual(blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
 });
 
 test("the same spans come out through an inline source map, in original lines", async () => {
@@ -69,7 +70,7 @@ test("the same spans come out through an inline source map, in original lines", 
   const blocks = blocksOf([mapped], { root });
 
   // Assert
-  assert.deepEqual(blocks, ["branch.js:11-13", "branch.js:4-5"]);
+  assert.deepEqual(blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
 });
 
 test("hitsOf carries the blocks, and gives none when the ranges are function-only", async () => {
@@ -78,7 +79,7 @@ test("hitsOf carries the blocks, and gives none when the ranges are function-onl
   const functionOnly = { ...script, functions: script.functions.map((fn) => ({ ...fn, ranges: fn.ranges.slice(0, 1) })) };
 
   // Act / Assert
-  assert.deepEqual(hitsOf([script], { root }).blocks, ["branch.js:11-13", "branch.js:4-5"]);
+  assert.deepEqual(hitsOf([script], { root }).blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
   assert.deepEqual(hitsOf([functionOnly], { root }).blocks, []);
 });
 
@@ -108,7 +109,7 @@ test("the Jest coverage setup writes the never-run blocks of the functions a tes
     // Assert: the functions it ran, and the unrun spans inside them (nothing for never(), which did not run).
     const [entry] = readFileSync(dump, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(entry.functions, ["branch.js#pick", "branch.js#sign"]);
-    assert.deepEqual(entry.blocks, ["branch.js:11-13", "branch.js:4-5"]);
+    assert.deepEqual(entry.blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
   } finally {
     setup?.default.disconnect();
     delete process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP;
@@ -129,6 +130,36 @@ test("blocksFromCoverage fetches a script's source once per script id and only f
   const blocks = await blocksFromCoverage([{ ...bare, scriptId: "7" }, noBlocks], { root, getSource: async (id: string) => (asked.push(id), source!) });
 
   // Assert
-  assert.deepEqual(blocks, ["branch.js:11-13", "branch.js:4-5"]);
+  assert.deepEqual(blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
   assert.deepEqual(asked, ["7"]);
+});
+
+// Real V8 output all the way to the gutter: blocksOf -> buildMap -> fileLines.
+async function gutters(file: string, name: string, run: (mod: any) => void, fns: [string, number, number][]) {
+  const blocks = blocksOf(await record(join(root, file), run), { root });
+  const ranges = fns.map(([fn, start, end]) => ({ file, name: fn, start, end }));
+  const map = buildMap([{ id: `${name} > t`, file: name, line: 1, functions: ranges.filter((r) => r.name !== "never").map((r) => `${file}#${r.name}`), blocks }], ranges);
+  return fileLines(file, readFileSync(join(root, file), "utf8"), map as unknown as MapData);
+}
+
+test("an if with one branch taken is half on the if line and untested on the untaken branch, from real V8 output", async () => {
+  // Act: pick(1) takes the if; the fall-through return never runs. sign(1) skips its else.
+  const lines = await gutters("branch.js", "branch.spec.js", (mod) => (mod.pick(1), mod.sign(1)), [["pick", 1, 6], ["sign", 8, 14], ["never", 16, 21]]);
+
+  // Assert: pick: the closing brace of the if ran, the fall-through return did not
+  assert.deepEqual(lines.slice(0, 6).map((l) => l.gutter), ["tested", "tested", "tested", "half", "untested", "tested"]);
+  assert.equal(lines[3].branches, "1 of 2 branches");
+  // Assert: sign: the else line ran its condition, its body did not
+  assert.deepEqual(lines.slice(7, 14).map((l) => l.gutter), ["tested", "tested", "tested", "half", "untested", "untested", "tested"]);
+  // Assert: never() did not run, so nothing is half
+  assert.equal(lines[17].gutter, "untested");
+});
+
+test("a one-line if and a ternary with an arm skipped are half tested, not untested", async () => {
+  // Act: early(1) takes neither the early return nor the "big" arm
+  const lines = await gutters("inline.js", "inline.spec.js", (mod) => mod.early(1), [["early", 1, 5]]);
+
+  // Assert: both lines ran, so both are half
+  assert.deepEqual(lines.slice(0, 5).map((l) => l.gutter), ["tested", "half", "half", "tested", "tested"]);
+  assert.equal(lines[1].branches, "1 of 2 branches");
 });

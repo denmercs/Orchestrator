@@ -33,9 +33,23 @@ const repoSource = (url, root) => {
   return repoFile(url, root);
 };
 
+// Per-source facts reused across calls (the same script is folded after every test): its source-map reference and its line-start offsets.
+const facts = new Map();
+const factsOf = (source) => {
+  let got = facts.get(source);
+  if (!got) {
+    const starts = [0];
+    for (let at = source.indexOf("\n"); at >= 0; at = source.indexOf("\n", at + 1)) starts.push(at + 1);
+    got = { ref: /\/\/[#@] sourceMappingURL=(\S+)\s*$/.exec(source)?.[1], starts };
+    if (facts.size >= 16) facts.delete(facts.keys().next().value);
+    facts.set(source, got);
+  }
+  return got;
+};
+
 // The payload of a script's source map (loaded by the caller, or inlined as a `data:` URL) and the URL its `sources` resolve against.
 const mapOf = (script, sourceMapOf) => {
-  const ref = /\/\/[#@] sourceMappingURL=(\S+)\s*$/.exec(script.source ?? "")?.[1];
+  const ref = factsOf(script.source ?? "").ref;
   try {
     const loaded = sourceMapOf?.(script);
     if (loaded) return { payload: typeof loaded === "string" ? JSON.parse(loaded) : loaded, base: ref && !ref.startsWith("data:") ? new URL(ref, script.url).href : script.url };
@@ -76,7 +90,8 @@ function mappedLines(script, { payload, base }, root) {
 
 // Original `file:start-end` line spans (1-based, inclusive) of the never-run blocks inside functions that did run:
 // each `ranges[i]` with i > 0 and count 0, in a function whose `ranges[0].count > 0`. Same map and repo-file rules as `mappedLines`;
-// with no map the lines are counted in `script.source`.
+// with no map the lines are counted in `script.source`. A span whose block starts after code on its first line, or ends before code
+// on its last line, carries `@s` / `@e` / `@se`: that edge line ran partly, so it is half tested, not untested.
 export function blocksOf(scripts, { root, sourceMapOf }) {
   const spans = new Set();
   for (const script of scripts) {
@@ -86,23 +101,33 @@ export function blocksOf(scripts, { root, sourceMapOf }) {
     const prefix = map?.payload.sourceRoot ? map.payload.sourceRoot.replace(/\/?$/, "/") : "";
     const plainFile = map ? undefined : repoFile(script.url, root);
     if (!map && !plainFile) continue;
-    // 0-based line and column of an offset in the generated source.
-    const position = (offset) => {
-      const before = source.slice(0, offset).split("\n");
-      return [before.length - 1, before.at(-1).length];
+    // An offset's 0-based line is found by binary search in the cached line starts.
+    const { starts } = factsOf(source);
+    const lineOf = (offset) => {
+      let lo = 0;
+      let hi = starts.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (starts[mid] <= offset) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo;
     };
+    const lineEnd = (line) => (line + 1 < starts.length ? starts[line + 1] - 1 : source.length);
     for (const fn of script.functions) {
       if (fn.ranges[0].count <= 0) continue;
       for (const { startOffset, endOffset, count } of fn.ranges.slice(1)) {
         if (count !== 0 || endOffset <= startOffset) continue;
-        const [startLine, startCol] = position(startOffset);
-        const [endLine, endCol] = position(endOffset - 1);
+        const startLine = lineOf(startOffset);
+        const endLine = lineOf(endOffset - 1);
+        const flags = (source.slice(starts[startLine], startOffset).trim() === "" ? "" : "s") + (source.slice(endOffset, lineEnd(endLine)).trim() === "" ? "" : "e");
+        const tail = flags ? `@${flags}` : "";
         if (!sourceMap) {
-          spans.add(`${plainFile}:${startLine + 1}-${endLine + 1}`);
+          spans.add(`${plainFile}:${startLine + 1}-${endLine + 1}${tail}`);
           continue;
         }
-        const start = sourceMap.findEntry(startLine, startCol);
-        const end = sourceMap.findEntry(endLine, endCol);
+        const start = sourceMap.findEntry(startLine, startOffset - starts[startLine]);
+        const end = sourceMap.findEntry(endLine, endOffset - 1 - starts[endLine]);
         if (!start?.originalSource || !end) continue;
         let url;
         try {
@@ -111,7 +136,7 @@ export function blocksOf(scripts, { root, sourceMapOf }) {
           continue;
         }
         const file = repoSource(url, root);
-        if (file) spans.add(`${file}:${start.originalLine + 1}-${Math.max(start.originalLine, end.originalLine) + 1}`);
+        if (file) spans.add(`${file}:${start.originalLine + 1}-${Math.max(start.originalLine, end.originalLine) + 1}${tail}`);
       }
     }
   }

@@ -75,13 +75,13 @@ const blockMap = (blocks?: MapData["blocks"]): MapData => ({
 
 test("fileLines with blocks gives half on the span's edge lines, untested inside it and tested elsewhere", () => {
   // Act: one unrun span, the if body, lines 2 to 5
-  const lines = fileLines("src/branchy.ts", branchy, blockMap({ "src/branchy.ts": [[2, 5]] }));
+  const lines = fileLines("src/branchy.ts", branchy, blockMap({ "src/branchy.ts": [[2, 5, 3]] }));
   // Assert: the if line ran and lost one branch; the lines inside never ran; the closing edge is half too; the rest is tested
   assert.deepEqual(lines.map((l) => l.gutter), ["tested", "half", "untested", "untested", "half", "tested", "tested"]);
   assert.equal(lines[1].branches, "1 of 2 branches");
   assert.equal(lines[2].branches ?? null, null);
   // Assert: two spans starting on one line make three branches
-  const two = fileLines("src/branchy.ts", branchy, blockMap({ "src/branchy.ts": [[2, 3], [2, 5]] }));
+  const two = fileLines("src/branchy.ts", branchy, blockMap({ "src/branchy.ts": [[2, 3, 1], [2, 5, 3]] }));
   assert.equal(two[1].branches, "1 of 3 branches");
   // Assert: a span exactly on one line makes it untested
   assert.equal(fileLines("src/branchy.ts", branchy, blockMap({ "src/branchy.ts": [[3, 3]] }))[2].gutter, "untested");
@@ -101,7 +101,7 @@ test("coverageView with blocks is block granularity, counts half as tested and o
   runGit(dir, "checkout", "-b", "feature");
   writeFileSync(join(dir, "src", "branchy.ts"), branchy.replace("x > 0", "x > 1").replace("a();", "c();"));
   runGit(dir, "commit", "-am", "change");
-  writeFileSync(join(data, "test-map.json"), JSON.stringify(blockMap({ "src/branchy.ts": [[2, 5]] })));
+  writeFileSync(join(data, "test-map.json"), JSON.stringify(blockMap({ "src/branchy.ts": [[2, 5, 3]] })));
   // Act
   const view = await coverageView({ checkout: dir, base: "main", source: "worktree" });
   // Assert: block granularity, 5 of 7 lines tested or half, one untested changed line

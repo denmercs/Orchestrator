@@ -1263,6 +1263,8 @@ test("block coverage enables the yellow legend entry, names half circles, and th
   await page.keyboard.press("c");
   const section = page.getByRole("region", { name: "Coverage" });
   await section.getByRole("heading", { name: /· block-level$/ }).waitFor();
+  // The legend entry and the toggle follow the map's granularity, so they are there with no file open yet.
+  assert.equal(await section.getByRole("checkbox", { name: "Include half-tested in n/N" }).count(), 1);
 
   // Assert: the legend entry is on (not greyed out) and the half circle is named with its branches.
   const legend = section.getByRole("list", { name: "Legend" });
@@ -1280,8 +1282,9 @@ test("block coverage enables the yellow legend entry, names half circles, and th
   const toggle = section.getByRole("checkbox", { name: "Include half-tested in n/N" });
   assert.equal(await toggle.isChecked(), false);
   assert.ok(seen.length > 0 && seen.every((p) => p.half === undefined));
+  const asked = page.waitForRequest((r) => r.url().includes("half=1"));
   await toggle.check();
-  await page.waitForFunction(() => true);
+  await asked;
   await section.getByRole("button", { name: /^Line 62,/ }).waitFor();
   assert.ok(seen.some((p) => p.half === "1"));
   // (A focused checkbox swallows n, so start from a gutter cell: from line 60 the next stop is the half line 62.)

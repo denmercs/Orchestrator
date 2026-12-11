@@ -9,7 +9,7 @@ export type TestMap = {
   tests: Record<string, { line: number; functions: string[]; layer?: Layer; runner?: string; blocks?: string[] }>;
   functions: Record<string, FunctionEntry>;
   /** Per file, the line spans no test ran inside functions that ran; present only when a test recorded block data. */
-  blocks?: Record<string, [number, number][]>;
+  blocks?: Record<string, [number, number, number?][]>;
   /** Commit and ISO time the map was last saved at; absent on maps written before freshness was recorded. */
   commit?: string | null;
   builtAt?: string;
@@ -43,17 +43,27 @@ export function mergeMap(map: TestMap, coverage: TestCoverage[], ranges: Functio
 
 /** A span is never run when every test that ran the function around it also lists it as unrun. */
 function unrunBlocks(tests: TestMap["tests"], functions: TestMap["functions"]): TestMap["blocks"] | undefined {
-  const entries = Object.values(tests);
-  const spans = new Set(entries.flatMap((t) => t.blocks ?? []));
-  const out: Record<string, [number, number][]> = {};
+  const entries = Object.values(tests).map((t) => ({ blocks: new Set(t.blocks ?? []), functions: t.functions }));
+  const spans = new Set(entries.flatMap((t) => [...t.blocks]));
+  if (!spans.size) return undefined;
+  const byFile = new Map<string, FunctionEntry[]>();
+  for (const f of Object.values(functions)) byFile.set(f.file, [...(byFile.get(f.file) ?? []), f]);
+  const ranBy = new Map<string, (typeof entries)[number][]>();
+  for (const t of entries) for (const key of new Set(t.functions)) ranBy.set(key, [...(ranBy.get(key) ?? []), t]);
+  const out: Record<string, [number, number, number?][]> = {};
   for (const span of [...spans].sort()) {
     const at = span.lastIndexOf(":");
     const file = span.slice(0, at);
-    const [start, end] = span.slice(at + 1).split("-").map(Number);
-    const around = innermost(start, Object.values(functions).filter((f) => f.file === file));
-    const ran = entries.filter((t) => (around ? t.functions.includes(`${file}#${around.name}`) : t.blocks?.includes(span)));
-    if (!ran.length || !ran.every((t) => t.blocks?.includes(span))) continue;
-    (out[file] ??= []).push([start, end]);
+    const parsed = /^(\d+)-(\d+)(?:@([se]+))?$/.exec(span.slice(at + 1));
+    if (!parsed) continue;
+    const start = Number(parsed[1]);
+    const end = Number(parsed[2]);
+    const around = innermost(start, byFile.get(file) ?? []);
+    const ran = around ? (ranBy.get(`${file}#${around.name}`) ?? []) : entries.filter((t) => t.blocks.has(span));
+    if (!ran.length || !ran.every((t) => t.blocks.has(span))) continue;
+    // Flags: 1 when the first line ran partly (the block starts after code on it), 2 when the last line did.
+    const flags = (parsed[3]?.includes("s") ? 1 : 0) + (parsed[3]?.includes("e") ? 2 : 0);
+    (out[file] ??= []).push(flags ? [start, end, flags] : [start, end]);
   }
   return Object.keys(out).length ? out : undefined;
 }

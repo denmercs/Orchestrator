@@ -216,7 +216,7 @@ test("a rerun is refused when the story's base is not a plain git ref", withStor
 test("the file route reads half=1 so n and N stop on changed half-tested lines", withStory("code", async ({ dir, data }) => {
   // Arrange: a block map where the changed line 5 of `total` ran but a branch starting on it did not (half)
   storyIn(dir, dir);
-  writeFileSync(join(data, "test-map.json"), JSON.stringify({ ...JSON.parse(fixture("test-map.json")), blocks: { "src/shop.ts": [[5, 6]] } }));
+  writeFileSync(join(data, "test-map.json"), JSON.stringify({ ...JSON.parse(fixture("test-map.json")), blocks: { "src/shop.ts": [[5, 6, 1]] } }));
   type Reply = ReturnType<typeof coverageFile>;
   const ask = (half: Record<string, string>) => serveCoverage({ repos: [dir], route: "file", params: { repo: dir, initiative: "init", story: "H8", path: "src/shop.ts", ...half } }) as Promise<Reply>;
   // Act

@@ -89,7 +89,7 @@ export const Coverage = ({ base, route, onPath, onTargets }) => {
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, []);
-  const block = file?.granularity === "block";
+  const block = summary.granularity === "block";
   const shown = pinned ?? open;
   const cell = (file?.cells ?? []).find((c) => c.n === shown) ?? null;
   const groups = [["code", "Code"], ["not code", "Not code"]].map(([id, title]) => [title, summary.rows.filter((r) => r.group === id)]).filter(([, rows]) => rows.length > 0);
