@@ -320,11 +320,11 @@ test("a block TypeScript reformats gets the same key and edge flags as the raw r
 });
 
 test("a block whose end line has no mapping of its own takes its end edge from the nearest earlier entry, without a distance", () => {
-  // Arrange: the block runs from `{` on generated line 1 to `}` on line 3. Line 3 has no mapping, so the end entry sits on line 2, at the end of
-  // its original line (`    g();`). Nothing follows the block in the original, so only the start edge (code before the `{`) is partial.
+  // Arrange: the block runs from `{` on generated line 1 to `}` on line 3. Line 3 has no mapping, so the end entry sits on line 2, at the token `g`
+  // (column 4). Nothing follows the block in the original, so only the start edge (code before the `{`) is partial.
   const generated = "function f(n) {\n  if (n) {\n    g();\n  }\n}\n";
   const originalText = "function f(n) {\n  if (n) {\n    g();\n  }\n}\n";
-  const mappings = `;${vlq(2)}${vlq(0)}${vlq(1)}${vlq(2)},${vlq(7)}${vlq(0)}${vlq(0)}${vlq(7)};${vlq(8)}${vlq(0)}${vlq(1)}${vlq(-1)};;`;
+  const mappings = `;${vlq(2)}${vlq(0)}${vlq(1)}${vlq(2)},${vlq(7)}${vlq(0)}${vlq(0)}${vlq(7)};${vlq(4)}${vlq(0)}${vlq(1)}${vlq(-5)};;`;
   const map = { version: 3, sources: ["branch.js"], sourcesContent: [originalText], names: [], mappings };
   const open = generated.indexOf("{", generated.indexOf("if"));
   const closeAt = generated.indexOf("}", open) + 1;
@@ -337,7 +337,7 @@ test("a block whose end line has no mapping of its own takes its end edge from t
   // Act
   const spans = blocksOf([script], { root });
 
-  // Assert: `@s` only; a distance measured from the wrong line would read the tail of `g();` and add a false `e`
+  // Assert: `@s` only; reading the original at the earlier entry's column would keep `g();` as code after the block and add a false `e`
   assert.deepEqual(spans, ["branch.js:2-3@s~2:9-3"]);
 });
 
@@ -372,7 +372,7 @@ test("an unrun block that ends in a multi-character token with nothing after it 
 test("a block whose original line cannot be found keeps the edge flags worked out on the generated text", () => {
   // Arrange: the same hand-built map, but the embedded original is one line long, so original lines 2-3 are missing.
   const generated = "function f(n) {\n  if (n) {\n    g();\n  }\n}\n";
-  const mappings = `;${vlq(2)}${vlq(0)}${vlq(1)}${vlq(2)},${vlq(7)}${vlq(0)}${vlq(0)}${vlq(7)};${vlq(8)}${vlq(0)}${vlq(1)}${vlq(-1)};;`;
+  const mappings = `;${vlq(2)}${vlq(0)}${vlq(1)}${vlq(2)},${vlq(7)}${vlq(0)}${vlq(0)}${vlq(7)};${vlq(4)}${vlq(0)}${vlq(1)}${vlq(-5)};;`;
   const map = { version: 3, sources: ["branch.js"], sourcesContent: ["function f(n) {"], names: [], mappings };
   const open = generated.indexOf("{", generated.indexOf("if"));
   const script: V8Script = {
