@@ -450,7 +450,7 @@ test("Fix CI still says Verify failed when the run is missing from the record", 
   await tickOf(fake().driver, host)();
 
   assert.match(host.created[0].prompt ?? "", /Verify failed on bbbbbbb/);
-  assert.match(readFileSync(storyPath(), "utf8"), /Verify/);
+  assert.match(readFileSync(storyPath(), "utf8"), /- failing: Verify$/m);
 });
 
 test("a repo with no verify block merges a green head as before", async () => {
