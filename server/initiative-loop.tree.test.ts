@@ -74,6 +74,10 @@ async function startFixture(track: "story" | "diagnose", readTree?: (repo: strin
   return {
     snapshot: join(root, "wt", ".harness", "loop-tree.json"),
     step: frontmatter(readFileSync(story, "utf8")).step,
+    meta: frontmatter(readFileSync(story, "utf8")),
+    loop,
+    fake,
+    story,
     labels: fake.created[0]?.labels ?? {},
     prompt: fake.created[0]?.prompt ?? "",
   };
@@ -144,7 +148,7 @@ test("the default tree starts with the step id as loop-step and no loop-kind lab
 
 // A story mid-run in a worktree whose snapshot is `tree`, with its agent's turn just ended and `state` on disk.
 // `tree` null leaves the worktree without a snapshot (a story started before snapshots existed).
-async function walkSetup(tree: LoopTree | null, meta: Record<string, string>, state: string, readTree?: (repo: string) => LoopTree | null | undefined) {
+async function walkSetup(tree: LoopTree | null, meta: Record<string, string>, state: string, readTree?: (repo: string) => LoopTree | null | undefined, kind?: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-walk-")));
   const worktree = join(root, "wt");
   mkdirSync(join(worktree, ".harness"), { recursive: true });
@@ -172,12 +176,12 @@ async function walkSetup(tree: LoopTree | null, meta: Record<string, string>, st
   const registry = initiativeLoopsFile(home);
   mkdirSync(dirname(registry), { recursive: true });
   writeFileSync(registry, JSON.stringify([root]), "utf8");
-  const labels = { kind: "initiative-loop", "loop-repo": root, "loop-initiative": "demo", "loop-phase": "1-meter", "loop-story": "S1", "loop-step": meta.step, "loop-round": fields.round };
+  const labels = { kind: "initiative-loop", "loop-repo": root, "loop-initiative": "demo", "loop-phase": "1-meter", "loop-story": "S1", "loop-step": meta.step, ...(kind ? { "loop-kind": kind } : {}), "loop-round": fields.round };
   const fake = fakeLoopHost([{ id: "a1", labels }]);
   fake.host.refreshSession = async (id) => (id === "a1" ? { id, labels, status: "idle" } : null);
   const loop = createInitiativeLoop(async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, pipeline, async () => "dm", undefined, undefined, undefined, undefined, undefined, registry, undefined, readTree);
   const result = () => ({ meta: frontmatter(readFileSync(story, "utf8")), started: fake.created.map((c) => [c.labels["loop-step"], c.labels["loop-kind"], c.labels["loop-round"]]) });
-  return { loop, fake, worktree, result, story };
+  return { loop, fake, worktree, result, story, labels, root };
 }
 
 async function walkFixture(tree: LoopTree | null, meta: Record<string, string>, state: string, readTree?: (repo: string) => LoopTree | null | undefined) {
@@ -212,6 +216,7 @@ test("a saved tree moves on the markers through its own edges: scope, build, che
   // A clean review hands to ship, an open-pr phase; nothing is ahead of main, so the story ends as no change.
   const reviewed = await walkFixture(tree, { status: "reviewing", step: "check" }, "# S1\n\n## Status\nreview-done\n");
   assert.equal(reviewed.meta.status, "merged");
+  assert.equal(reviewed.meta.step, "ship");
   assert.deepEqual(reviewed.started, []);
 });
 
@@ -329,4 +334,77 @@ test("a failing PR starts the open-pr phase's onFail phase, and its retries repl
   } finally {
     rmSync(ghReply, { force: true });
   }
+});
+
+test("a repair agent's completed turn with fix-done pushes the CI fix, as the fix step does", async () => {
+  // Arrange: a story with an open PR whose fix phase is `repair`; the agent left a change in the worktree.
+  const { loop, fake, worktree, root, result } = await walkSetup(renamed(), { status: "pr-open", step: "pr", pr: "45", ci: "pending" }, "# S1\n\n## Status\nfix-done\nFix the failing check\n", undefined, "fix-ci");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, encoding: "utf8" }).trim();
+  git("push", "-q", "-u", "origin", "feature/s1");
+  const origin = () => execFileSync("git", ["rev-parse", "feature/s1"], { cwd: join(root, "origin.git"), encoding: "utf8" }).trim();
+  const before = origin();
+  writeFileSync(join(worktree, "fix.txt"), "fixed\n", "utf8");
+  const labels = { kind: "initiative-loop", "loop-repo": root, "loop-initiative": "demo", "loop-phase": "1-meter", "loop-story": "S1", "loop-step": "repair", "loop-kind": "fix-ci" };
+  fake.host.refreshSession = async (id) => ({ id, labels, status: "idle" });
+
+  // Act
+  await loop.onTurnEnded(fake.host, { agentId: "a1", outcome: { kind: "completed" } } as Parameters<typeof loop.onTurnEnded>[1]);
+
+  // Assert: the fix reached the remote, and the story is not blocked.
+  assert.notEqual(origin(), before);
+  assert.equal(result().meta.status, "pr-open");
+});
+
+test("a renamed phase's labels resume as its kind's step and stay active while that step's marker runs", async () => {
+  // Arrange: a `build` agent (kind implement) whose marker is implement-running.
+  const { loop, labels } = await walkSetup(renamed(), { status: "implementing", step: "build" }, "# S1\n\n## Status\nimplement-running\n", undefined, "implement");
+
+  // Act / Assert: the implement prompt is rebuilt, and the context watch still sees the step as active.
+  const prompt = await loop.resumePrompt(labels);
+  assert.match(prompt ?? "", /## This step: implement the story/);
+  assert.equal(await loop.stepActive(labels, "a1"), true);
+});
+
+test("a saved tree whose start phase is custom blocks the story instead of starting plan", async () => {
+  const saved = renamed();
+  saved.phases.push({ id: "audit", label: "Audit", kind: "custom", runs: null, extras: [], onPass: "build", onFail: null });
+  saved.start.story = "audit";
+
+  const run = await startFixture("story", () => saved);
+
+  assert.deepEqual([run.meta.status, run.meta.block_kind], ["blocked", "step"]);
+  assert.match(run.meta.blocked_reason ?? "", /Audit/);
+  assert.equal(run.labels["loop-step"], undefined);
+});
+
+test("an extra review round on a renamed tree starts check's onFail phase under its own id and kind", async () => {
+  // Arrange: a story blocked at the round limit on the check phase, whose onFail edge goes back to scope (a plan phase).
+  const reason = "Review still has 1 blocking finding after 3 rounds; give it more rounds or take over.";
+  const { loop, fake, result, root } = await walkSetup(renamed((p) => (p.id === "check" ? { ...p, onFail: "scope" } : p)), { status: "blocked", block_kind: "step", step: "check", round: "3", blocked_reason: reason }, "# S1\n\n## Status\nreview-failed\n", undefined, "review");
+
+  // Act
+  const granted = await loop.grantRound(fake.host, { repo: root, initiative: "demo", phase: "1-meter", storyId: "S1" } as Parameters<typeof loop.grantRound>[1]);
+
+  // Assert: the next round runs as scope, the plan kind the edge names, not always as implement.
+  assert.equal(granted.error, null);
+  assert.deepEqual(result().started, [["scope", "plan", "4"]]);
+  assert.match(fake.created[0]?.prompt ?? "", /plan-done/);
+});
+
+test("a story started on one saved tree keeps it when the repo saves another before the turn ends", async () => {
+  // Arrange: the repo's tree is the renamed one at start, so the story snapshots it and begins on scope.
+  let current: LoopTree = renamed();
+  const run = await startFixture("story", () => current);
+  assert.equal(run.step, "scope");
+
+  // Act: the repo then saves a tree whose plan phase hands to review, not implement; plan is done under the snapshot.
+  const other = builtIn();
+  other.phases = other.phases.map((p) => (p.id === "plan" ? { ...p, onPass: "review" } : p));
+  current = other;
+  writeFileSync(join(dirname(run.snapshot), "state.md"), "# S1\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
+  await run.loop.onTurnEnded(run.fake.host, { agentId: "n1", outcome: { kind: "completed" } } as Parameters<typeof run.loop.onTurnEnded>[1]);
+
+  // Assert: the story followed the tree it started on (scope -> build), not the repo's current one (plan -> review).
+  const next = run.fake.created[1]?.labels;
+  assert.deepEqual([next?.["loop-step"], next?.["loop-kind"]], ["build", "implement"]);
 });

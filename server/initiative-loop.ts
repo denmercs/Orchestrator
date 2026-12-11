@@ -82,7 +82,7 @@ import type { LoopHost, LoopSession, LoopPermissionRequested, LoopPermissionReso
 import { inHoldWindow, limitNotice, planLimitUntil, usageLimitResumeAt } from "./usage-limit";
 import { maybeRoundNudge } from "./round-nudge";
 import type { ManagerPush, PushTarget } from "./manager-push";
-import { beginStory, behaviourStep, edge, fixPhase, phaseOf, snapshotPhase, stepOf, treeOf } from "./story-tree";
+import { beginStory, behaviourStep, edge, fixPhase, labelStep, phaseOf, prPhaseId, snapshotPhase, stepOf, treeOf } from "./story-tree";
 import type { LoopTree, PhaseKind, TreePhase } from "../shared/loop-tree";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeLine, roundNudgeDue } from "../shared/round-nudge";
 
@@ -631,7 +631,8 @@ export function createInitiativeLoop(
     writeFrontmatter(story.path, { branch, base, workspace: workspaceId, worktree });
     const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
     if (!existsSync(stateFile(worktree))) writeFileSync(stateFile(worktree), seedState(storyContext(init, phaseDir, fresh)), "utf8");
-    const { step, phase } = beginStory(worktree, readTree?.(init.root), fresh.meta.track === "diagnose" ? "bug" : "story"); // recheck the limit here: the gate in advance ran against the repo root
+    const { step, phase, blocked } = beginStory(worktree, readTree?.(init.root), fresh.meta.track === "diagnose" ? "bug" : "story"); // recheck the limit here: the gate in advance ran against the repo root
+    if (blocked) return block(fresh, blocked, "step"), null;
     const limit = await limitFor(loopHost, config, step, worktree, init.root, init.slug);
     if (limit) {
       writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider });
@@ -741,7 +742,7 @@ export function createInitiativeLoop(
       const id = edge(tree, meta.step ?? "", outcome.kind);
       const to = id ? phaseOf(tree, id) : null;
       if (!to) block(story, `Phase ${phase?.label} ended the run without opening a PR`, "step");
-      else if (to.kind === "open-pr") on && (await openPr(init, phaseDir, story, outcome.kind === "pass" ? outcome.unfixed : undefined));
+      else if (to.kind === "open-pr") { if (on) await openPr(init, phaseDir, story, outcome.kind === "pass" ? outcome.unfixed : undefined); }
       else if (to.kind === "custom") block(story, `Phase ${to.label} is a custom phase; custom phases run from S4`, "step");
       else if (to.kind === "fix-ci") block(story, `Phase ${to.label} runs from the PR's CI, not from a step.`, "step");
       else if (outcome.kind === "pass" && to.kind === "implement") await nextImplement(to, round);
@@ -792,7 +793,7 @@ export function createInitiativeLoop(
         writeFrontmatter(story.path, {
           status: "merged",
           merged_at: new Date().toISOString(),
-          step: "pr",
+          step: prPhaseId(treeOf(meta.worktree)),
           round: 1,
           cycle: null,
           agent: null,
@@ -802,7 +803,7 @@ export function createInitiativeLoop(
         return;
       }
       writeFileSync(stateFile(meta.worktree), writeMarker(readText(stateFile(meta.worktree)), `${MARKERS.prDone}\n${pr.url}`), "utf8");
-      writeFrontmatter(story.path, { status: "pr-open", step: "pr", round: 1, cycle: null, agent: null, pr: pr.number, ci: "pending" });
+      writeFrontmatter(story.path, { status: "pr-open", step: prPhaseId(treeOf(meta.worktree)), round: 1, cycle: null, agent: null, pr: pr.number, ci: "pending" });
       logLoop(story, `Loop opened PR #${pr.number} for ${story.id}`);
       // The coverage snapshot is a record for Landed and the Story page; failing to write it never blocks the PR.
       try {
@@ -1399,7 +1400,7 @@ export function createInitiativeLoop(
       const found = loopStory
         ? { story: loopStory.story, ctx: storyContext(loopStory.init, loopStory.phaseDir, loopStory.story) }
         : await sliceStory(readFactoryRoot, labels);
-      const step = labels["loop-step"] as LoopStep | undefined;
+      const step = labelStep(labels) as LoopStep;
       if (!found || !step || !(step in STEP_LABELS)) return null;
       const { ctx } = found;
       const state = found.story.meta.worktree ? readText(stateFile(found.story.meta.worktree)) : "";
@@ -1460,7 +1461,7 @@ export function createInitiativeLoop(
         const step = labels["loop-step"];
         const worktree = found?.story.meta.worktree;
         if (!found || !step || !worktree || found.story.meta.agent !== agentId) return false;
-        return readMarker(readText(stateFile(worktree))).marker === `${step}-running`;
+        return readMarker(readText(stateFile(worktree))).marker === `${labelStep(labels)}-running`;
       });
     },
 
@@ -1718,9 +1719,8 @@ export function createInitiativeLoop(
         // never counts a round the person didn't get.
         writeFrontmatter(story.path, { extra_rounds: before + 1 });
         try {
-          const agentId = await startStep(loopHost, await readConfig(), init, phaseDir, story, "implement", round, {
-            phase: (meta.worktree && edge(treeOf(meta.worktree), meta.step ?? "", "fail")) || undefined,
-          });
+          const tree = meta.worktree ? treeOf(meta.worktree) : null, to = tree && phaseOf(tree, edge(tree, meta.step ?? "", "fail") ?? "");
+          const agentId = await startStep(loopHost, await readConfig(), init, phaseDir, story, (to && behaviourStep(to.kind)) || "implement", round, { phase: to?.id });
           if (agentId) return { error: null };
           writeFrontmatter(story.path, { extra_rounds: before });
           return { error: `${story.id}'s Implement is already starting.` };
@@ -1926,7 +1926,7 @@ export function createInitiativeLoop(
         const story = readStoryFiles(phaseDir).find((item) => item.id === labels["loop-story"]);
         if (!story) return;
         if (await adopted(init, story)) return;
-        if (labels["loop-step"] === "fix") {
+        if (labelStep(labels) === "fix") {
           if (outcome.kind === "completed") await finishFix(story);
           return;
         }
