@@ -75,15 +75,20 @@ async function serve(isConnected, options = {}) {
       return dispatch(input, { port, connected: async () => isConnected, activityFile: join(dir, "activity.jsonl") });
     },
   });
-  cleanups.push(() => server.stop());
   return server;
 }
 
+// Each test's page and server go when the test ends. Kept to the end of the file, every server went on
+// rebuilding its board every 2 s for its still-open page, so late tests (Coverage) ran behind dozens of idle ones.
 async function open(t, isConnected, path = "", options = {}) {
   if (skipReason) return t.skip(skipReason), null;
   const server = await serve(isConnected, options);
-  const context = await browser.newContext();
-  cleanups.push(() => context.close());
+  let context = null;
+  t.after(async () => {
+    await context?.close();
+    await server.stop();
+  });
+  context = await browser.newContext();
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const origin = new URL(server.url).origin;
