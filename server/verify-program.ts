@@ -247,14 +247,8 @@ async function verifyCommit(job, ports) {
       const read = isTestorchCommand(cmd) ? readTestorch(ports.fs, checkout, startedMs) : null;
       if (read) testorch = read;
       if (ran.row.exit !== 0) {
-        // Exit 2 is never overridden; otherwise a readable result decides: only flaky tests left is a pass.
-        if (read && ran.row.exit !== 2) {
-          if (read.failed === 0 && read.flaky.length > 0) {
-            ran.row.passedAs = "flaky";
-            continue;
-          }
-          if (read.groups.length > 0) return finish(false, "\x60" + cmd + "\x60 failed: " + read.groups.length + (read.groups.length === 1 ? " root cause" : " root causes"));
-        }
+        // A readable result with root-cause groups names them; otherwise the exit code decides.
+        if (read && ran.row.exit !== 2 && read.groups.length > 0) return finish(false, "\x60" + cmd + "\x60 failed: " + read.groups.length + (read.groups.length === 1 ? " root cause" : " root causes"));
         return finish(false, cmd + " exited with " + ran.row.exit);
       }
     }

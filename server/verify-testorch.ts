@@ -18,6 +18,8 @@ function readTestorch(fs, checkout, startedMs) {
     s.failures.forEach(function (f) { byId[f.id] = f; });
     var grouped = {};
     var groups = [];
+    var anchors = {};
+    s.rootCauses.forEach(function (rc) { if (byId[rc.failure]) anchors[rc.failure] = true; });
     s.rootCauses.forEach(function (rc) {
       var anchor = byId[rc.failure];
       if (!anchor) return;
@@ -25,7 +27,7 @@ function readTestorch(fs, checkout, startedMs) {
       grouped[anchor.id] = true;
       (rc.links || []).forEach(function (l) {
         var f = byId[l.failure];
-        if (f) { tests.push(label(f)); grouped[f.id] = true; }
+        if (f && !grouped[f.id] && !anchors[f.id]) { tests.push(label(f)); grouped[f.id] = true; }
       });
       groups.push({ cause: label(anchor), tests: tests });
     });

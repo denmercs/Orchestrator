@@ -187,21 +187,43 @@ test("a passing run is recorded and the head becomes verified", async () => {
   assert.equal(readVerifyRuns(init.dir, "s1")[0].ok, true);
 });
 
-test("a passing run calls snapshot before finish and records `coverage: coverage/<id>.json`; a failing run takes no snapshot; a snapshot error records null", async () => {
-  const meta = `verify: running\nverify_sha: ${sha}\nverify_job: job-1\n`;
+const runningMeta = `verify: running\nverify_sha: ${sha}\nverify_job: job-1\n`;
+
+test("a passing run takes the snapshot before the checkout is finished", async () => {
+  // Arrange
   const pass = fake({ state: { state: "done", result: okResult } });
-  await ingestVerify(pass.driver, init, writeStory(meta), runConfig);
+  // Act
+  await ingestVerify(pass.driver, init, writeStory(runningMeta), runConfig);
+  // Assert
   assert.deepEqual(pass.calls.snapshots, [{ id: "job-1", initiativeDir: init.dir, storyId: "s1", base: "origin/dev" }]);
   assert.deepEqual(pass.calls.order, ["snapshot", "finish"]);
+});
+
+test("a passing run's record names the coverage snapshot file", async () => {
+  // Arrange
+  const pass = fake({ state: { state: "done", result: okResult } });
+  // Act
+  await ingestVerify(pass.driver, init, writeStory(runningMeta), runConfig);
+  // Assert
   assert.equal(readVerifyRuns(init.dir, "s1")[0].coverage, "coverage/s1.json");
+});
 
-  rmSync(join(init.dir, "verify"), { recursive: true, force: true });
+test("a failing run takes no snapshot", async () => {
+  // Arrange
   const fail = fake({ state: { state: "done", result: { ...okResult, ok: false, reason: "boom" } } });
-  await ingestVerify(fail.driver, init, writeStory(meta), runConfig);
+  // Act
+  await ingestVerify(fail.driver, init, writeStory(runningMeta), runConfig);
+  // Assert: no snapshot, and the failure was still recorded
   assert.deepEqual(fail.calls.snapshots, []);
+  assert.equal(readVerifyRuns(init.dir, "s1")[0].ok, false);
+});
 
+test("a snapshot error records coverage null and still finishes the checkout", async () => {
+  // Arrange
   const broken = fake({ state: { state: "done", result: okResult }, snapshot: new Error("disk full") });
-  await ingestVerify(broken.driver, init, writeStory(meta), runConfig);
+  // Act
+  await ingestVerify(broken.driver, init, writeStory(runningMeta), runConfig);
+  // Assert
   assert.equal(readVerifyRuns(init.dir, "s1").at(-1)?.coverage, null);
   assert.deepEqual(broken.calls.finished, ["job-1"]);
 });
