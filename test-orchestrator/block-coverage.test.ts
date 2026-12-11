@@ -12,6 +12,8 @@ import { blocksFromCoverage, blocksOf, hitsOf, type V8Script } from "./coverage-
 const root = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "blocks").replaceAll("\\", "/");
 const fixture = join(root, "branch.js");
 const original = readFileSync(fixture, "utf8");
+// The spans end in `~start.end` (the block identity); the line spans are what these tests compare.
+const plain = (spans: string[]) => spans.map((s) => s.replace(/~.*$/, ""));
 
 // Runs the fixture in this process under real V8 detailed coverage: pick(1) and sign(1) run, never() does not.
 async function record(file = fixture, run: (mod: any) => void = (mod) => (mod.pick(1), mod.sign(1))): Promise<V8Script[]> {
@@ -49,7 +51,7 @@ test("the untaken branch of a function that ran is a line span, and a function t
   const blocks = blocksOf(scripts, { root });
 
   // Assert: 1-based inclusive original lines; nothing for never() (lines 17-22).
-  assert.deepEqual(blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
+  assert.deepEqual(plain(blocks), ["branch.js:11-13@s", "branch.js:4-5@s"]);
 });
 
 test("the same spans come out through an inline source map, in original lines", async () => {
@@ -70,7 +72,7 @@ test("the same spans come out through an inline source map, in original lines", 
   const blocks = blocksOf([mapped], { root });
 
   // Assert
-  assert.deepEqual(blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
+  assert.deepEqual(plain(blocks), ["branch.js:11-13@s", "branch.js:4-5@s"]);
 });
 
 test("hitsOf carries the blocks, and gives none when the ranges are function-only", async () => {
@@ -79,7 +81,7 @@ test("hitsOf carries the blocks, and gives none when the ranges are function-onl
   const functionOnly = { ...script, functions: script.functions.map((fn) => ({ ...fn, ranges: fn.ranges.slice(0, 1) })) };
 
   // Act / Assert
-  assert.deepEqual(hitsOf([script], { root }).blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
+  assert.deepEqual(plain(hitsOf([script], { root }).blocks), ["branch.js:11-13@s", "branch.js:4-5@s"]);
   assert.deepEqual(hitsOf([functionOnly], { root }).blocks, []);
 });
 
@@ -109,7 +111,7 @@ test("the Jest coverage setup writes the never-run blocks of the functions a tes
     // Assert: the functions it ran, and the unrun spans inside them (nothing for never(), which did not run).
     const [entry] = readFileSync(dump, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(entry.functions, ["branch.js#pick", "branch.js#sign"]);
-    assert.deepEqual(entry.blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
+    assert.deepEqual(plain(entry.blocks), ["branch.js:11-13@s", "branch.js:4-5@s"]);
   } finally {
     setup?.default.disconnect();
     delete process.env.TEST_ORCHESTRATOR_COVERAGE_DUMP;
@@ -130,7 +132,7 @@ test("blocksFromCoverage fetches a script's source once per script id and only f
   const blocks = await blocksFromCoverage([{ ...bare, scriptId: "7" }, noBlocks], { root, getSource: async (id: string) => (asked.push(id), source!) });
 
   // Assert
-  assert.deepEqual(blocks, ["branch.js:11-13@s", "branch.js:4-5@s"]);
+  assert.deepEqual(plain(blocks), ["branch.js:11-13@s", "branch.js:4-5@s"]);
   assert.deepEqual(asked, ["7"]);
 });
 
@@ -162,4 +164,23 @@ test("a one-line if and a ternary with an arm skipped are half tested, not untes
   // Assert: both lines ran, so both are half
   assert.deepEqual(lines.slice(0, 5).map((l) => l.gutter), ["tested", "half", "half", "tested", "tested"]);
   assert.equal(lines[1].branches, "1 of 2 branches");
+});
+
+test("two tests that took opposite arms of a one-line ternary leave the line tested, while one test alone leaves it half", async () => {
+  // Arrange: real V8 output of t(1) (the "big" arm unrun) and of t(9) (the "small" arm unrun), recorded in separate runs.
+  const file = join(root, "ternary.js");
+  const ranges = [{ file: "ternary.js", name: "t", start: 1, end: 3 }];
+  const source = readFileSync(file, "utf8");
+  const small = blocksOf(await record(file, (mod) => mod.t(1)), { root });
+  const big = blocksOf(await record(file, (mod) => mod.t(9)), { root });
+  const test = (id: string, blocks: string[]) => ({ id, file: "ternary.spec.js", line: 1, functions: ["ternary.js#t"], blocks });
+
+  // Act
+  const both = buildMap([test("a > small", small), test("a > big", big)], ranges);
+  const one = buildMap([test("a > small", small)], ranges);
+
+  // Assert: the arms differ, so no test left both unrun; alone, the small test leaves the "big" arm unrun
+  assert.notDeepEqual(small, big);
+  assert.equal(fileLines("ternary.js", source, both as unknown as MapData)[1].gutter, "tested");
+  assert.equal(fileLines("ternary.js", source, one as unknown as MapData)[1].gutter, "half");
 });

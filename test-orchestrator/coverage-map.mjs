@@ -121,7 +121,8 @@ export function blocksOf(scripts, { root, sourceMapOf }) {
         const startLine = lineOf(startOffset);
         const endLine = lineOf(endOffset - 1);
         const flags = (source.slice(starts[startLine], startOffset).trim() === "" ? "" : "s") + (source.slice(endOffset, lineEnd(endLine)).trim() === "" ? "" : "e");
-        const tail = flags ? `@${flags}` : "";
+        // `~start.end` (generated offsets) is the block's identity: two blocks on one line, such as the arms of a ternary, must not share a key.
+        const tail = `${flags ? `@${flags}` : ""}~${startOffset}.${endOffset}`;
         if (!sourceMap) {
           spans.add(`${plainFile}:${startLine + 1}-${endLine + 1}${tail}`);
           continue;

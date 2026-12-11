@@ -54,7 +54,7 @@ function unrunBlocks(tests: TestMap["tests"], functions: TestMap["functions"]): 
   for (const span of [...spans].sort()) {
     const at = span.lastIndexOf(":");
     const file = span.slice(0, at);
-    const parsed = /^(\d+)-(\d+)(?:@([se]+))?$/.exec(span.slice(at + 1));
+    const parsed = /^(\d+)-(\d+)(?:@([se]+))?(?:~[\d.]+)?$/.exec(span.slice(at + 1));
     if (!parsed) continue;
     const start = Number(parsed[1]);
     const end = Number(parsed[2]);
