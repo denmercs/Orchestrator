@@ -6,6 +6,8 @@ export type LoopSession = {
   id: string;
   status?: string;
   archivedAt?: string;
+  // The session's working folder, when the host reports it (the manager push matches a factory manager by it).
+  cwd?: string;
   lastError?: string;
   labels: Record<string, string>;
   activeTurn?: { turnId: string; startedAt: string | null } | null;

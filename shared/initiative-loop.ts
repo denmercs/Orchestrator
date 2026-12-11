@@ -57,6 +57,10 @@ const loopValues = z.object({
   // Round-1 Implement with a cycle checklist: one agent that runs each cycle in a subagent, not one
   // agent per cycle.
   subagentCycles: z.boolean().default(true),
+  // Manager push: each "needs you" event on a loop story (blocked, waiting on permission, PR opened, merged, step agent
+  // errored) goes to the repo's factory manager as one [system] line, plus a heartbeat after 45 quiet minutes.
+  // False turns it off. See CONTEXT.md, "Manager push".
+  managerPush: z.boolean().default(true),
 });
 
 export type LoopConfig = z.infer<typeof loopValues>;

@@ -61,7 +61,7 @@ const KIND_LABEL: Partial<Record<CardKind, string>> = {
 export const pauseOver = (meta: Record<string, string>, now: number) =>
   meta.status !== "blocked" && meta.status !== "merged" && Date.parse(meta.paused_until ?? "") <= now;
 
-function kindOf(meta: Record<string, string>, now: number): CardKind | null {
+export function kindOf(meta: Record<string, string>, now: number): CardKind | null {
   if (meta.status === "awaiting-approval") return "plan";
   if (meta.status === "pr-open" && meta.ci === "green") return "ready-to-merge";
   if (meta.status === "todo" && meta.discovered_from && !meta.discovered_seen && meta.hold?.trim().toLowerCase() !== "true") return "new-story";
