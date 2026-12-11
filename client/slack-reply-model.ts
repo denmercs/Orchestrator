@@ -3,7 +3,7 @@
 // The hook (use-slack-reply.ts) holds the store and wires the real effects; Rephrase runs through the shared useRephrase.
 import { itemKey, type SlackItem } from "../shared/slack-drawer";
 import { isHttps, whereLine } from "./slack-drawer-model";
-import { editText, IDLE_REPHRASE, type RephraseState } from "./sulti-panel-model";
+import { editText, IDLE_REPHRASE, type RephraseState } from "./voice/sulti-panel-model";
 
 export const REPLY_FOOTER = "Paseo never posts to Slack. Copy and send it yourself.";
 /** How long the Copy button reads "Copied". */

@@ -37,12 +37,12 @@ import { getBranchInitials } from "./shared/naming";
 import { createContextWatch, paseoPort } from "./server/context-watch";
 import { createControlRoomConnection } from "./server/control-room-connection";
 import { createGateActions, loopGatePort } from "./server/gate-actions";
-import { createVoiceResume } from "./server/voice-resume";
+import { createVoiceResume } from "./server/voice/voice-resume";
 import { createLoopTrees } from "./server/loop-trees";
 import { repoPipelineConfig } from "./server/repo-pipeline";
-import { createSpeakReplies, speakRoute } from "./server/speak-replies";
+import { createSpeakReplies, speakRoute } from "./server/voice/speak-replies";
 import { copyLoopTree, exportLoopTree, getLoopTree, importLoopTree, resetLoopTree, saveLoopTree } from "./shared/loop-tree";
-import { speakRepliesSet, speakRepliesState } from "./shared/speak-replies";
+import { speakRepliesSet, speakRepliesState } from "./shared/voice/speak-replies";
 import { gateAct } from "./shared/gates";
 import { PLUGIN_ACTIONS, controlAct, controlBadge } from "./shared/control-room";
 import { startConsoleServer, type ConsoleServer } from "./server/console-server";
@@ -63,7 +63,7 @@ import { ACTIVITY_FILE, dispatch, pluginOnlyContext, type RerunPort } from "./se
 import { activityFile, readActivity } from "./server/activity-log";
 import { inHoldWindow } from "./server/usage-limit";
 import { profilesFromConfigGet } from "./shared/agent-profiles";
-import { applyVoiceSession, VOICE_SESSION_ENV, voiceProfileFor } from "./shared/voice-session";
+import { applyVoiceSession, VOICE_SESSION_ENV, voiceProfileFor } from "./shared/voice/voice-session";
 import { readTelemetry, summariseTelemetry } from "./server/context-telemetry";
 import { loadStoryContext } from "./server/story-context";
 import { kiroUsageSource } from "./server/kiro-usage";
@@ -73,11 +73,11 @@ import { createMemoryReplay, DEFAULT_COST_CAP_USD } from "./server/memory-replay
 import { readArms, readCorpus, readCostCap, readRunName, realReplayPorts } from "./server/replay-start";
 import { askUnavailable, defaultAsk } from "./server/ask";
 import { startMemoryReplay } from "./shared/replay-rpc";
-import { createTranscriber, realTranscribePorts } from "./server/voice-transcribe";
-import { createWakeModelLoader, realWakeModelPorts } from "./server/voice-wake-models";
-import { createLocalVoice, realLocalPorts, type LocalPorts } from "./server/voice-local";
-import { createSpeaker, DEFAULT_REFERENCE_CLIP, resolveReferenceClip, type SpeakerPorts } from "./server/voice-speaker";
-import { realSpeakerPorts } from "./server/voice-speaker-workers";
+import { createTranscriber, realTranscribePorts } from "./server/voice/voice-transcribe";
+import { createWakeModelLoader, realWakeModelPorts } from "./server/voice/voice-wake-models";
+import { createLocalVoice, realLocalPorts, type LocalPorts } from "./server/voice/voice-local";
+import { createSpeaker, DEFAULT_REFERENCE_CLIP, resolveReferenceClip, type SpeakerPorts } from "./server/voice/voice-speaker";
+import { realSpeakerPorts } from "./server/voice/voice-speaker-workers";
 import { REPLAY_START_FILE, REPLAY_START_POLL_MS, tickReplayStart } from "./server/replay-trigger";
 import { LOOP_START_FILE, LOOP_START_POLL_MS, tickLoopStart } from "./server/loop-trigger";
 import { ORBIT_FILE, ORBIT_POLL_MS, tickOrbit } from "./server/orbit-trigger";
@@ -87,7 +87,7 @@ import { dirname, join, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
-import { createVoiceHelper, paseoVoiceHelperPorts, VOICE_HELPER_CWD } from "./server/voice-helper";
+import { createVoiceHelper, paseoVoiceHelperPorts, VOICE_HELPER_CWD } from "./server/voice/voice-helper";
 import {
   transcribeVoice,
   voiceBrief,
@@ -99,30 +99,30 @@ import {
   voiceSpeak,
   voiceStatus,
   voiceWakeModel,
-} from "./shared/voice-rpc";
-import { createReplySummary } from "./server/reply-summary";
-import { createVoiceInterpret } from "./server/voice-interpret";
+} from "./shared/voice/voice-rpc";
+import { createReplySummary } from "./server/voice/reply-summary";
+import { createVoiceInterpret } from "./server/voice/voice-interpret";
 import { permissionEvents, turnEvents } from "./server/turn-events";
-import { createVoiceHub, realHubPorts, type HubPorts } from "./server/voice-turns";
-import { createMicOffGate } from "./server/mic-off-gate";
-import { createSultiProvider, type SultiConnection } from "./server/sulti-provider";
+import { createVoiceHub, realHubPorts, type HubPorts } from "./server/voice/voice-turns";
+import { createMicOffGate } from "./server/voice/mic-off-gate";
+import { createSultiProvider, type SultiConnection } from "./server/voice/sulti-provider";
 import { type Filed, fileInitiative, fileSlice } from "./server/factory-file";
 import { fileInitiativeRpc, fileSliceRpc } from "./shared/factory-file";
 import { applyFactoryManager, hearthplayStepConfig, orchestratorStepConfig, steerManager } from "./server/factory-manager";
-import { applySultiSession, ensureSulti, readSultiId, steerSulti } from "./server/sulti-session";
+import { applySultiSession, ensureSulti, readSultiId, steerSulti } from "./server/voice/sulti-session";
 import { isDead, runFactoryTick, type TickPaseo } from "./server/factory-tick";
 import { factoryStatus } from "./server/factory-status";
 import { commitStory } from "./server/story-git";
 import { MARK } from "./server/story-steps";
 import { namedStories, storyKey } from "./server/factory-layout";
-import { createSultiStrip } from "./server/sulti-strip";
-import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "./shared/sulti-strip";
+import { createSultiStrip } from "./server/voice/sulti-strip";
+import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "./shared/voice/sulti-strip";
 import { claudeCli, CLI_ENV, runClaudeWith, type Ask } from "./server/claude-cli";
 import { MODEL } from "./server/corrections";
-import { createRephrase, REPHRASE_TIMEOUT_MS } from "./server/sulti-rephrase";
-import { createSultiRouter, MAC_ROUTER, voiceSessionCreator } from "./server/sulti-router";
+import { createRephrase, REPHRASE_TIMEOUT_MS } from "./server/voice/sulti-rephrase";
+import { createSultiRouter, MAC_ROUTER, voiceSessionCreator } from "./server/voice/sulti-router";
 import { createMorningBrief, fetchWeather } from "./server/morning-brief";
-import { splitSessions, type VoiceEvent } from "./shared/voice-loop";
+import { splitSessions, type VoiceEvent } from "./shared/voice/voice-loop";
 
 import { contextAct, contextSessionsRpc, contextSettings, contextSummaryRpc, DEFAULT_CONTEXT_CONFIG, storyContextRpc } from "./shared/context";
 import {
@@ -949,7 +949,7 @@ export default function contribute(
   const voice = voiceSetting;
   let phoneAudio = false;
   let referenceClip = "";
-  // Ignore me: closed until the saved value is known, open if it can't be read (see server/mic-off-gate.ts).
+  // Ignore me: closed until the saved value is known, open if it can't be read (see server/voice/mic-off-gate.ts).
   const micOffGate = createMicOffGate(() => voice.read());
   const syncVoice = (state: Awaited<ReturnType<typeof voice.read>>) => {
     phoneAudio = state.status === "ready" && state.values.phoneAudio;
@@ -1195,7 +1195,7 @@ export default function contribute(
   };
   const sulti = createSultiRouter({
     sessions: async () => splitSessions(await liveAgents()),
-    // "Status": the same live agents; the line itself is built in shared/voice-status.ts.
+    // "Status": the same live agents; the line itself is built in shared/voice/voice-status.ts.
     status: liveAgents,
     send: (sessionId, text) => sultiPaseo().agents.ref(sessionId).send(text, { activeTurnBehavior: "steer" }),
     interpreter: voiceInterpretService,

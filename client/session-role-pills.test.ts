@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { contributeSessionRolePills } from "./session-role-pills";
-import { createVoiceRunner } from "./voice-runner";
+import { createVoiceRunner } from "./voice/voice-runner";
 
 type Menu = { kind: string; items?: { kind: string; id: string; behavior?: { onPress(): unknown } }[] };
 type Button = { label: string; behavior: Menu };

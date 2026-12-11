@@ -46,7 +46,7 @@ batch_n_per_class:
   "adversarial_negative": 50
   "positive": 50
 
-# The default classifier: 16 embeddings in, one score out, the shape client/voice-wake-model.ts feeds.
+# The default classifier: 16 embeddings in, one score out, the shape client/voice/voice-wake-model.ts feeds.
 model_type: "dnn"
 layer_size: 32
 

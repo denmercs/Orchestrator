@@ -1,6 +1,6 @@
 // The Rephrase run, without React: one text box, a run id, a guard against late replies, and the failure message.
 // `useRephrase` wraps it for the Sulti box and the Slack reply box, so there is one flow.
-import { applyRewrite, rephraseFailed, type RephraseState, startRephrase, undoRephrase } from "./sulti-panel-model";
+import { applyRewrite, rephraseFailed, type RephraseState, startRephrase, undoRephrase } from "./voice/sulti-panel-model";
 
 export type RephraseCall = (input: { text: string; context?: string }) => Promise<{ text: string }>;
 

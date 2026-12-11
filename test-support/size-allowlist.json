@@ -1,6 +1,6 @@
 {
   "client/standup-section.tsx": 1229,
-  "client/voice-runner.test.ts": 1597,
+  "client/voice/voice-runner.test.ts": 1597,
   "index.server.test.ts": 1793,
   "index.server.ts": 1330,
   "scripts/paseo-nudger/paseo-nudger.mjs": 1282,

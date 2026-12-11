@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import type { SlackItem } from "../shared/slack-drawer";
-import { sultiRephrase } from "../shared/sulti-strip";
+import { sultiRephrase } from "../shared/voice/sulti-strip";
 import {
   clearStaleCopied,
   closeDraft,
@@ -21,7 +21,7 @@ import {
   type ReplyStore,
   viewDraft,
 } from "./slack-reply-model";
-import { IDLE_REPHRASE } from "./sulti-panel-model";
+import { IDLE_REPHRASE } from "./voice/sulti-panel-model";
 import { useRephrase } from "./use-rephrase";
 
 export function useSlackReply(items: readonly SlackItem[]) {
