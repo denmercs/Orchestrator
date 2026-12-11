@@ -156,13 +156,16 @@ export function blocksOf(scripts, { root, sourceMapOf }) {
         }
         const file = repoSource(url, root);
         if (!file) continue;
-        // The end entry is token-grained: a coarse map's entry may sit before the block, so both columns are moved by the generated distance from the entry.
+        // The entry is token-grained: a coarse map's entry may sit before the offset, so a column is moved by the generated distance from the entry.
+        // An entry on an earlier generated line (the block's line has no mapping of its own) gives no distance, only its own original column.
         const original = originalLines(file, start.originalSource);
-        const endColumn = end.originalColumn + (endOffset - (starts[endLine] + end.generatedColumn));
-        const startColumn = start.originalColumn + (startOffset - (starts[startLine] + start.generatedColumn));
-        const before = (original[start.originalLine] ?? "").slice(0, startColumn);
-        const after = (original[end.originalLine] ?? "").slice(endColumn);
-        const tail = tailOf({ line: start.originalLine, column: start.originalColumn }, { line: end.originalLine, column: end.originalColumn }, (before.trim() === "" ? "" : "s") + (after.trim() === "" ? "" : "e"));
+        const moved = (entry, line, offset) => entry.originalColumn + (entry.generatedLine === line ? offset - (starts[line] + entry.generatedColumn) : 0);
+        const before = original[start.originalLine]?.slice(0, moved(start, startLine, startOffset));
+        const after = original[end.originalLine]?.slice(moved(end, endLine, endOffset));
+        // A line the original can't supply keeps the flag worked out on the generated text.
+        const sFlag = before === undefined ? flags.includes("s") : before.trim() !== "";
+        const eFlag = after === undefined ? flags.includes("e") : after.trim() !== "";
+        const tail = tailOf({ line: start.originalLine, column: start.originalColumn }, { line: end.originalLine, column: end.originalColumn }, (sFlag ? "s" : "") + (eFlag ? "e" : ""));
         spans.add(`${file}:${start.originalLine + 1}-${Math.max(start.originalLine, end.originalLine) + 1}${tail}`);
       }
     }
