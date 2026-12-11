@@ -1,3 +1,4 @@
+import type { VerifyResult } from "../shared/verify";
 import type { ScopeExplained } from "./plan-files";
 
 // A lockfile is in scope when the manifest it belongs to (same folder) is planned.
@@ -65,7 +66,7 @@ function loadScopeCheck(): (input: ScopeCheckInput) => ScopeResult {
 export const scopeCheck = loadScopeCheck();
 
 // Appends the fix hint to a scope failure only.
-export function scopeReasonForAgent(result: { reason?: string; scope?: unknown }): string {
+export function scopeReasonForAgent(result: Pick<VerifyResult, "reason">): string {
   const reason = result.reason ?? "";
   return reason.startsWith("changed files outside its plan:") ? `${reason} ${SCOPE_FIX_HINT}` : reason;
 }

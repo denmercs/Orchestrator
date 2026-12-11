@@ -5,7 +5,7 @@ import type { RepoVerify } from "./repo-pipeline";
 export type VerifyCommand = { cmd: string; exit: number | null; ms: number; tail: string };
 
 /** How the story's changed files compared with its plan: the files outside it, and those listed under Scope changes; or why no check ran. */
-export type VerifyScope = { outOfScope: string[]; explained: string[] } | "no plan files" | "off";
+export type VerifyScope = { outOfScope: string[]; explained: string[] } | "no plan files" | "off" | "not run";
 
 /** What the runner writes to result.json. `ok` is true only when every command exited 0. */
 export type VerifyResult = {

@@ -189,8 +189,8 @@ async function verifyCommit(job, ports) {
   const timeoutMs = job.config.timeoutMinutes * 60 * 1000;
   const commands = [];
   let tree = "";
-  // Recorded on every result. Stays "off" for a run that failed before the scope step; the step sets it.
-  let scope = "off";
+  // Recorded on every result. Stays "not run" for a run that failed before the scope step; the step sets it.
+  let scope = "not run";
   const finish = (ok, reason) => {
     const result = { sha: job.sha, tree, ok, commands, reason, scope };
     writeResult(ports, job.jobId, result);
@@ -216,7 +216,7 @@ async function verifyCommit(job, ports) {
       let changed = null;
       try {
         const base = await ports.git(["merge-base", job.base, job.sha], job.repo);
-        const names = await ports.git(["diff", "--name-only", base, job.sha], job.repo);
+        const names = await ports.git(["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", base, job.sha], job.repo);
         changed = names.split(/\r?\n/).filter((line) => line.trim());
       } catch (error) {
         if (mode === "strict") return finish(false, "could not list the story's changes: " + errorText(error));

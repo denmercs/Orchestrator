@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { scopeChanges } from "./plan-files";
+import type { VerifyResult } from "../shared/verify";
 import { LOCKFILES, SCOPE_FIX_HINT, scopeCheck, scopeReasonForAgent } from "./verify-scope";
 
 const check = (changed: string[], planned: string[], explained: string[] = []) =>
@@ -39,8 +40,14 @@ test("a lockfile is in scope only when its package.json is planned", () => {
 });
 
 test("the fix hint is added only to a scope failure", () => {
-  const scope = { outOfScope: ["a"], explained: [] };
-  const failed = scopeReasonForAgent({ reason: "changed files outside its plan: a", scope });
+  const failed = scopeReasonForAgent({ reason: "changed files outside its plan: a" });
   assert.equal(failed, `changed files outside its plan: a ${SCOPE_FIX_HINT}`);
-  assert.equal(scopeReasonForAgent({ reason: "tests failed", scope }), "tests failed");
+  assert.equal(scopeReasonForAgent({ reason: "tests failed" }), "tests failed");
+});
+
+test("a passing VerifyResult, whose reason is null, gets an empty hand-off reason", () => {
+  // Arrange: what the runner records for a run that passed
+  const result: VerifyResult = { sha: "s", tree: "t", ok: true, commands: [], reason: null, scope: { outOfScope: [], explained: [] } };
+  // Act + Assert: the real result type is accepted and nothing is added
+  assert.equal(scopeReasonForAgent(result), "");
 });

@@ -155,6 +155,45 @@ test("verifyCommit with real git: a merge commit only reports the branch's own f
   }
 });
 
+test("verifyCommit with real git: renaming an unplanned file onto a planned path still reports the removed file", async () => {
+  const f = scopeRepo();
+  try {
+    // Arrange: main has shared/stuck.ts; the story moves it to server/x.ts (the plan names server/x.ts)
+    f.write("shared/stuck.ts", "export const stuck = 1;\n");
+    f.commit("main has stuck");
+    git(f.repo, "checkout", "-q", "-b", "story");
+    mkdirSync(join(f.repo, "server"), { recursive: true });
+    git(f.repo, "mv", "shared/stuck.ts", "server/x.ts");
+    f.commit("move it");
+    const sha = git(f.repo, "rev-parse", "HEAD");
+    const ports = realVerifyPorts({ home: f.home, tmp: f.tmp });
+    // Act
+    const result = await verifyCommit({ repo: f.repo, sha, base: "main", config: f.config, storyId: "T3", trigger: "test", jobId: "r-1", home: f.home, tmp: f.tmp, plan: { files: ["server/x.ts"], explained: [] } }, ports);
+    // Assert: the removal is not hidden by rename detection
+    assert.equal(result.reason, "changed files outside its plan: shared/stuck.ts");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("verifyCommit with real git: a planned file with a non-ASCII name is in scope", async () => {
+  const f = scopeRepo();
+  try {
+    // Arrange: git quotes such names by default; the plan names docs/café.md
+    git(f.repo, "checkout", "-q", "-b", "story");
+    f.write("docs/café.md", "hello\n");
+    f.commit("add cafe");
+    const sha = git(f.repo, "rev-parse", "HEAD");
+    const ports = realVerifyPorts({ home: f.home, tmp: f.tmp });
+    // Act
+    const result = await verifyCommit({ repo: f.repo, sha, base: "main", config: f.config, storyId: "T3", trigger: "test", jobId: "u-1", home: f.home, tmp: f.tmp, plan: { files: ["docs/café.md"], explained: [] } }, ports);
+    // Assert: nothing is out of scope
+    assert.deepEqual(result.scope, { outOfScope: [], explained: [] });
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test("verifyCommit with real git: an unplanned edit to shared/stuck.ts fails strict before any command runs or checkout is made", async () => {
   const f = scopeRepo();
   try {
