@@ -2081,9 +2081,14 @@ export function createInitiativeLoop(
           try {
             const targets: PushTarget[] = [];
             for (const init of swept) {
-              const owned = await adoptedSet(init);
-              const stories = phaseDirs(init).flatMap((dir) => readStoryFiles(dir)).filter((story) => !owned.has(storyKey(story.path)));
-              targets.push({ root: init.root, slug: init.slug, stories });
+              // One unreadable initiative doesn't keep the others' events from their managers.
+              try {
+                const owned = await adoptedSet(init);
+                const stories = phaseDirs(init).flatMap((dir) => readStoryFiles(dir)).filter((story) => !owned.has(storyKey(story.path)));
+                targets.push({ root: init.root, slug: init.slug, stories });
+              } catch (error) {
+                console.warn("orchestrator: manager push skipped an initiative", init.root, init.slug, error);
+              }
             }
             void managerPush.schedule(loopHost, targets);
           } catch (error) {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -34,7 +34,13 @@ function repo(stories: Record<string, string>[], manager: string | null = "m1") 
   return { root, phase, targets };
 }
 
-const stateFile = () => join(mkdtempSync(join(tmpdir(), "push-state-")), "manager-push.json");
+// A record that exists (empty), so a pass sends rather than seeding; `fresh` gives a path with no file yet.
+const freshFile = () => join(mkdtempSync(join(tmpdir(), "push-state-")), "manager-push.json");
+const stateFile = () => {
+  const file = freshFile();
+  writeFileSync(file, "{}", "utf8");
+  return file;
+};
 const linesTo = (sent: { id: string; text: string }[], id = "m1") => sent.filter((item) => item.id === id).map((item) => item.text);
 
 const capped = { id: "H10", title: "Cost meter", status: "blocked", block_kind: "cost-cap", blocked_reason: "cost cap ($5.89 of $5)", blocked_from: "implementing", blocked_at: "2026-12-10T11:00:00Z" };
@@ -153,6 +159,7 @@ test("the heartbeat fires only after 45 quiet minutes while stories run, then wa
 // The loop's tick, with its registry in a temp folder and the push next to it.
 function tickLoop(registry: string, root: string, enabled: boolean, push = createManagerPush(join(registry, "..", "manager-push.json"))) {
   writeFileSync(registry, JSON.stringify([root]), "utf8");
+  writeFileSync(join(registry, "..", "manager-push.json"), "{}", "utf8");
   const loop = createInitiativeLoop(
     async () => ({ ...DEFAULT_LOOP_CONFIG, managerPush: enabled }),
     async () => FALLBACK_AGENT_CONFIG,
@@ -216,4 +223,145 @@ test("a send that throws doesn't break the tick, and is tried again on the next 
   await push.settled();
   assert.equal(delivered.length, 1);
   assert.match(delivered[0], /^m1: \[system\] demo H10/);
+});
+
+// Runs `work` with console.warn captured, so expected failures stay out of the test output and can be checked.
+async function quietly<T>(work: () => Promise<T>): Promise<{ result: T; warnings: string[] }> {
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(" "));
+  try {
+    return { result: await work(), warnings };
+  } finally {
+    console.warn = warn;
+  }
+}
+
+test("a send that outlasts its timeout and then lands is delivered only once", async () => {
+  const { targets } = repo([capped]);
+  const bag = fakeLoopHost([MANAGER]);
+  const calls: string[] = [];
+  const host = {
+    ...bag.host,
+    sendToStep: (id: string, text: string) => {
+      calls.push(`${id}: ${text}`);
+      return new Promise<void>((done) => setTimeout(done, 80));
+    },
+  };
+  const push = createManagerPush(stateFile(), () => NOW, { sendMs: 10 });
+  const first = await quietly(() => push.schedule(host, targets()));
+  assert.equal(calls.length, 1);
+  assert.ok(first.warnings.some((line) => /no answer/.test(line)), "the timeout is logged");
+
+  // While it may still land, its manager gets nothing more.
+  await push.schedule(host, targets());
+  assert.equal(calls.length, 1);
+
+  await push.drained();
+  await push.schedule(host, targets());
+  await push.schedule(host, targets());
+  assert.equal(calls.length, 1, "the late delivery counts as told");
+});
+
+test("a send that times out and then fails is tried again once it settles", async () => {
+  const { targets } = repo([capped]);
+  const bag = fakeLoopHost([MANAGER]);
+  let calls = 0;
+  const host = {
+    ...bag.host,
+    sendToStep: () => {
+      calls += 1;
+      return calls === 1 ? new Promise<void>((_, fail) => setTimeout(() => fail(new Error("gone")), 40)) : Promise.resolve();
+    },
+  };
+  const push = createManagerPush(stateFile(), () => NOW, { sendMs: 10 });
+  await quietly(() => push.schedule(host, targets()));
+  await push.drained();
+  await push.schedule(host, targets());
+  assert.equal(calls, 2);
+  await push.schedule(host, targets());
+  assert.equal(calls, 2);
+});
+
+test("a hung agent list ends the pass with a warning and doesn't stop the next one", async () => {
+  const { targets } = repo([capped]);
+  const bag = fakeLoopHost([MANAGER]);
+  let hang = true;
+  const host = {
+    ...bag.host,
+    listStepAgents: () => (hang ? new Promise<never>(() => undefined) : bag.host.listStepAgents()),
+  };
+  const push = createManagerPush(stateFile(), () => NOW, { daemonMs: 10 });
+  const first = await quietly(() => push.schedule(host, targets()));
+  assert.deepEqual(bag.sent, []);
+  assert.ok(first.warnings.some((line) => /listStepAgents: no answer/.test(line)));
+
+  hang = false;
+  await push.schedule(host, targets());
+  assert.equal(linesTo(bag.sent).length, 1);
+});
+
+test("with no record yet, what is already true is seeded without sending; a later block is sent", async () => {
+  const { phase, targets } = repo([capped, { id: "H12", title: "PR story", status: "pr-open", pr: "45", ci: "pending" }]);
+  const file = freshFile();
+  const bag = fakeLoopHost([MANAGER]);
+  await createManagerPush(file, () => NOW).schedule(bag.host, targets());
+  assert.deepEqual(bag.sent, [], "no burst on the first run");
+  assert.ok(JSON.parse(readFileSync(file, "utf8")).sent, "the record now exists");
+
+  writeFileSync(
+    join(phase, "stories", "03-story.md"),
+    "---\nid: H13\ntitle: Later\nstatus: blocked\nblock_kind: step\nblocked_reason: implement failed\nblocked_at: 2026-12-10T11:59:00Z\n---\n",
+    "utf8",
+  );
+  await createManagerPush(file, () => NOW).schedule(bag.host, targets());
+  assert.deepEqual(linesTo(bag.sent), ["[system] demo H13 (Later) blocked (step): implement failed — retry or nudge it from the Control Room."]);
+});
+
+test("a corrupt record is logged and seeded afresh, with no burst", async () => {
+  const { phase, targets } = repo([capped]);
+  const file = freshFile();
+  writeFileSync(file, "{not json", "utf8");
+  const bag = fakeLoopHost([MANAGER]);
+  const run = await quietly(() => createManagerPush(file, () => NOW).schedule(bag.host, targets()));
+  assert.deepEqual(bag.sent, []);
+  assert.ok(run.warnings.some((line) => /unreadable/.test(line)));
+  assert.doesNotThrow(() => JSON.parse(readFileSync(file, "utf8")));
+
+  writeFileSync(
+    join(phase, "stories", "01-story.md"),
+    "---\nid: H10\ntitle: Cost meter\nstatus: pr-open\npr: 46\nci: pending\n---\n",
+    "utf8",
+  );
+  await createManagerPush(file, () => NOW).schedule(bag.host, targets());
+  assert.equal(linesTo(bag.sent).length, 1);
+});
+
+test("a repo whose manager can't be read doesn't stop another repo's push", async () => {
+  const bad = repo([capped], "unknown");
+  const good = repo([capped], "m1");
+  const bag = fakeLoopHost([MANAGER]);
+  const host = {
+    ...bag.host,
+    refreshSession: async (id: string) => {
+      if (id === "unknown") throw new Error("daemon hiccup");
+      return bag.host.refreshSession(id);
+    },
+  };
+  const run = await quietly(() => createManagerPush(stateFile(), () => NOW).schedule(host, [...bad.targets(), ...good.targets()]));
+  assert.deepEqual(bag.sent.map((item) => item.id), ["m1"]);
+  assert.ok(run.warnings.some((line) => /couldn't find the manager/.test(line)));
+});
+
+test("a label or folder that differs from the repo root only in case or slash direction still matches", async () => {
+  const flip = (path: string) => (path.includes("\\") ? path.replace(/\\/g, "/") : path.replace(/\//g, "\\")).toUpperCase();
+  const labelled = repo([capped], null);
+  const byLabel = fakeLoopHost([{ id: "human", status: "idle", labels: { [LOOP_MANAGER_LABEL]: `${flip(labelled.root)}/` } }]);
+  await createManagerPush(stateFile(), () => NOW).schedule(byLabel.host, labelled.targets());
+  assert.deepEqual(byLabel.sent.map((item) => item.id), ["human"]);
+
+  const folder = repo([capped], "gone");
+  const byCwd = fakeLoopHost([{ id: "m9", status: "idle", cwd: flip(folder.root), labels: { kind: "factory-manager" } }]);
+  await createManagerPush(stateFile(), () => NOW).schedule(byCwd.host, folder.targets());
+  assert.deepEqual(byCwd.sent.map((item) => item.id), ["m9"]);
 });
