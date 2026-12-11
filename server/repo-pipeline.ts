@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { PipelineConfig, ReviewMode } from "../shared/pipeline";
+import { basename, join } from "node:path";
+import type { PipelineConfig, RepoPipelineErrorEntry, ReviewMode } from "../shared/pipeline";
 import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, parseRepoPipeline, reviewModeOf } from "../shared/repo-pipeline";
 
 // The repo's own Fix CI limit from `.orchestrator/pipeline.json`, or null when it sets none (or the file is
@@ -40,4 +40,30 @@ export function repoAutoMerge(cwd: string | null): boolean {
   const file = join(cwd, REPO_PIPELINE_FILE);
   if (!existsSync(file)) return false;
   return autoMergeOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
+}
+
+// One repo whose `.orchestrator/pipeline.json` is ignored: the repo's folder name, the file's path and why.
+export type RepoPipelineError = RepoPipelineErrorEntry;
+
+// Why the repo's `.orchestrator/pipeline.json` is ignored, or null when it is good, empty or missing.
+export function repoPipelineError(cwd: string): RepoPipelineError | null {
+  const file = join(cwd, REPO_PIPELINE_FILE);
+  if (!existsSync(file)) return null;
+  let error: string | null;
+  try {
+    error = parseRepoPipeline(readFileSync(file, "utf8")).error;
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  return error ? { repo: basename(cwd), file, error } : null;
+}
+
+// The broken pipeline files among these repo roots, one entry per root however often it is listed.
+export function repoPipelineErrors(roots: readonly string[]): RepoPipelineError[] {
+  const found: RepoPipelineError[] = [];
+  for (const root of new Set(roots)) {
+    const entry = repoPipelineError(root);
+    if (entry) found.push(entry);
+  }
+  return found;
 }

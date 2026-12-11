@@ -44,6 +44,7 @@ const EXPECTED_RPC_NAMES: string[] = [
   "orchestration.parents",
   "orchestration.pipeline.catalog",
   "orchestration.pipeline.registry.search",
+  "orchestration.pipeline.repo-errors",
   "orchestration.pipeline.source.add",
   "orchestration.pipeline.source.check",
   "orchestration.pipeline.source.remove",
@@ -109,11 +110,11 @@ function registeredRpcNames(): string[] {
   return names;
 }
 
-test("contribute registers exactly the 73 known RPCs, each once", () => {
+test("contribute registers exactly the 74 known RPCs, each once", () => {
   const names = registeredRpcNames();
   const duplicates = names.filter((n, i) => names.indexOf(n) !== i);
   assert.deepEqual(duplicates, [], "registered twice");
-  assert.equal(EXPECTED_RPC_NAMES.length, 73);
+  assert.equal(EXPECTED_RPC_NAMES.length, 74);
   assert.deepEqual([...names].sort(), EXPECTED_RPC_NAMES);
 });
 

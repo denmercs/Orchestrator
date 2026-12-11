@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_PHASES, MACHINE_SOURCE, type Phase, type SkillSource, type SourceStatus } from "../shared/pipeline";
-import { ADD_MODES, DRAWER_TABS, draftKind, handoffChip, handoffChips, nextOpen, phaseSummary, repoHint, SCOPE_LABEL, sourceRows, THEN_OPTION_LABEL } from "./pipeline-drawer-model";
+import { ADD_MODES, DRAWER_TABS, draftKind, handoffChip, handoffChips, nextOpen, phaseSummary, repoHint, repoPipelineNotice, SCOPE_LABEL, sourceRows, THEN_OPTION_LABEL } from "./pipeline-drawer-model";
 
 function phase(id: Phase["id"], rest: Partial<Phase> = {}): Phase {
   const base = DEFAULT_PHASES.find((p) => p.id === id) as Phase;
@@ -172,4 +172,11 @@ test("ADD_MODES: Connect repo then Search skills.sh", () => {
     { id: "repo", label: "Connect repo" },
     { id: "search", label: "Search skills.sh" },
   ]);
+});
+
+test("repoPipelineNotice names the repo, the file and why it is ignored", () => {
+  assert.equal(
+    repoPipelineNotice({ repo: "my-repo", file: "/work/my-repo/.orchestrator/pipeline.json", error: "verify.commands: Too small" }),
+    "my-repo: .orchestrator/pipeline.json is ignored — verify.commands: Too small",
+  );
 });

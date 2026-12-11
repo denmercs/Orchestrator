@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import {
+  getRepoPipelineErrors,
   getSkillCatalog,
   pipelineSettings,
   type CatalogSkill,
   type PipelineConfig,
   type SourceStatus,
+  type RepoPipelineErrorEntry,
 } from "../../shared/pipeline";
 
 export function usePipeline(open: boolean) {
   const settings = useSettings(pipelineSettings);
   const loadCatalog = useRpc(getSkillCatalog);
+  const loadRepoErrors = useRpc(getRepoPipelineErrors);
   const [catalog, setCatalog] = useState<CatalogSkill[]>([]);
   const [statuses, setStatuses] = useState<SourceStatus[]>([]);
+  const [repoErrors, setRepoErrors] = useState<RepoPipelineErrorEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,15 +27,18 @@ export function usePipeline(open: boolean) {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await loadCatalog({});
-      setCatalog(result.skills);
-      setStatuses(result.sources);
+      // Independent loads, started together: a failure or delay in one must not hide or hold back the other.
+      const [catalogResult, repoResult] = await Promise.allSettled([loadCatalog({}), loadRepoErrors({})]);
+      setRepoErrors(repoResult.status === "fulfilled" ? repoResult.value.repos : []);
+      if (catalogResult.status === "rejected") throw catalogResult.reason;
+      setCatalog(catalogResult.value.skills);
+      setStatuses(catalogResult.value.sources);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load skills.");
     } finally {
       setLoading(false);
     }
-  }, [loadCatalog]);
+  }, [loadCatalog, loadRepoErrors]);
 
   useEffect(() => {
     if (open) {
@@ -52,6 +59,6 @@ export function usePipeline(open: boolean) {
     return saved;
   }
 
-  return { values, settingsError, catalog, statuses, loading, error, setError, reload, save };
+  return { values, settingsError, catalog, statuses, repoErrors, loading, error, setError, reload, save };
 }
 export type Pipeline = ReturnType<typeof usePipeline>;
