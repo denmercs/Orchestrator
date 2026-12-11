@@ -11,6 +11,7 @@ import type { ContextConfig } from "../../shared/context";
 import type { LoopConfig } from "../../shared/initiative-loop";
 import type { LoopStep } from "../../shared/story-method";
 import type { createInitiativeLoop, ReadCost } from "../initiative-loop";
+import type { createLoopTrees } from "../loop-trees";
 import type { VoiceEvent } from "../../shared/voice/voice-loop";
 import type { HubPorts } from "../voice/voice-turns";
 import type { LocalPorts } from "../voice/voice-local";
@@ -92,8 +93,8 @@ export type RpcDeps = {
   };
   readLoopStepAgentConfig: (paseo: Parameters<typeof loadRunnerConfig>[0], repo: string, step: LoopStep) => ReturnType<typeof loadRunnerConfig>;
   initiativeLoop: ReturnType<typeof createInitiativeLoop>;
-  // Where the per-repo loop trees are kept; tests move it.
-  loopTreesFile?: string;
+  // The per-repo loop trees (one store, shared with the loop through `readSaved`).
+  loopTrees: ReturnType<typeof createLoopTrees>;
   // What `contribute(server, deps)` was given by tests: stand-ins for the replay runner, the model check and the Slack drawer.
   testHooks: {
     replay?: ReturnType<typeof createMemoryReplay>;

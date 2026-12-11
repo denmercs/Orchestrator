@@ -82,6 +82,8 @@ import type { LoopHost, LoopSession, LoopPermissionRequested, LoopPermissionReso
 import { inHoldWindow, limitNotice, planLimitUntil, usageLimitResumeAt } from "./usage-limit";
 import { maybeRoundNudge } from "./round-nudge";
 import type { ManagerPush, PushTarget } from "./manager-push";
+import { beginStory, behaviourStep, edge, fixPhase, phaseOf, snapshotPhase, stepOf, treeOf } from "./story-tree";
+import type { LoopTree, PhaseKind, TreePhase } from "../shared/loop-tree";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeLine, roundNudgeDue } from "../shared/round-nudge";
 
 // How long a parent may sit waiting on a subagent before the tick counts it as stalled: a subagent that
@@ -165,6 +167,10 @@ const STEP_DONE: Record<string, string[]> = {
   review: [MARKERS.reviewDone, MARKERS.reviewFailed],
   pr: [MARKERS.prDone],
 };
+// How a phase's handler says it ended: pass or fail follow the tree's edge, again restarts the phase on its next cycle.
+type Outcome = { kind: "pass"; unfixed?: string[] } | { kind: "fail"; round: number } | { kind: "again" } | { kind: "stay" } | { kind: "block"; reason: string; at?: BlockKind };
+const PASS: Outcome = { kind: "pass" };
+const STAY: Outcome = { kind: "stay" };
 const PERMISSION = "permission";
 // How long before the loop first saw a plan limit a retry-limit block can be and still be put down to it.
 const LIMIT_GRACE_MS = 30 * 60 * 1000;
@@ -346,14 +352,13 @@ export function createInitiativeLoop(
   readAdopted: (init: Initiative) => Set<string> | Promise<Set<string>> = (init) => namedStories(init.root),
   // The repo whose factory a slice agent's labels point into (the harness repo). Absent, slice agents' stories aren't found.
   readFactoryRoot: () => Promise<string | null> = async () => null,
-  // Told when a story's review is about to start round 3 (and again each tick until it says it reached someone),
-  // with the agent whose turn it is and the line to say. Returns true once the line was delivered (Voice is live).
+  // Told when a story's review is about to start round 3 (and again each tick until it says it reached someone), with the agent and the line to say. Returns true once delivered.
   onRoundNudge?: (agentId: string, line: string, spend?: string) => boolean | Promise<boolean>,
   // The registry of started repos the tick sweeps. Absent, `~/.orchestrator/initiative-loops.json`; tests pass a temp file.
   registryFile: string = initiativeLoopsFile(),
-  // The manager push (server/manager-push.ts): after each tick it tells each repo's factory manager what needs it.
-  // Absent, nothing is pushed; the `managerPush` loop setting turns it off.
+  // The manager push (server/manager-push.ts): after each tick it tells each repo's factory manager what needs it. Absent, nothing is pushed.
   managerPush?: ManagerPush,
+  readTree?: (repo: string) => LoopTree | null | undefined, // The repo's SAVED loop tree; absent, none (the default tree runs live).
 ) {
   let host: LoopHost | null = null;
   // Providers at their plan limit, from the last read of live plan usage: since when the loop has seen
@@ -543,17 +548,17 @@ export function createInitiativeLoop(
     round: number,
     // attempt: a supervised restart of a step whose session died; it keeps the story's retry count.
     // retry: a Retry from the board, labelled with its time so a closed earlier session doesn't match.
-    extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; retry?: string } = {},
+    extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; retry?: string; phase?: string } = {},
   ) {
     const { workspace, worktree } = story.meta;
     if (!workspace || !worktree) throw new Error(`${story.id} has no workspace.`);
-    const labels: Record<string, string> = {
+    const phase = snapshotPhase(worktree, extra.phase ?? step), labels: Record<string, string> = {
       kind: KIND,
       "loop-repo": init.root,
       "loop-initiative": init.slug,
       "loop-phase": basename(phaseDir),
       "loop-story": story.id,
-      "loop-step": step,
+      "loop-step": phase?.id ?? step, ...(phase ? { "loop-kind": phase.kind } : {}),
       "loop-round": String(round),
       ...(extra.cycle ? { "loop-cycle": String(extra.cycle.number) } : {}),
       ...(extra.cycles ? { "loop-cycles": "subagents" } : {}),
@@ -575,6 +580,7 @@ export function createInitiativeLoop(
         worktree,
         ctx,
         step,
+        phase,
         round,
         labels,
         readPipeline,
@@ -625,9 +631,7 @@ export function createInitiativeLoop(
     writeFrontmatter(story.path, { branch, base, workspace: workspaceId, worktree });
     const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
     if (!existsSync(stateFile(worktree))) writeFileSync(stateFile(worktree), seedState(storyContext(init, phaseDir, fresh)), "utf8");
-    const step = fresh.meta.track === "diagnose" ? "diagnose" : "plan";
-    // The worktree's pipeline file is the one this step runs with. Recheck here: the gate in advance
-    // ran before this checkout existed, against the repo root.
+    const { step, phase } = beginStory(worktree, readTree?.(init.root), fresh.meta.track === "diagnose" ? "bug" : "story"); // recheck the limit here: the gate in advance ran against the repo root
     const limit = await limitFor(loopHost, config, step, worktree, init.root, init.slug);
     if (limit) {
       writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider });
@@ -635,7 +639,7 @@ export function createInitiativeLoop(
       return null;
     }
     logLoop(story, `Loop started ${story.id}`);
-    return startStep(loopHost, config, init, phaseDir, fresh, step, 1);
+    return startStep(loopHost, config, init, phaseDir, fresh, step, 1, { phase: phase?.id });
   }
 
   // The round 3 nudge for a story whose review round is `round`: the line carries its spend against the cap when
@@ -658,8 +662,10 @@ export function createInitiativeLoop(
     if (!meta.worktree || !ACTIVE.has(meta.status ?? "") || meta.status === "pr-open") return;
     const state = readText(stateFile(meta.worktree));
     if (!state) return;
+    const tree = treeOf(meta.worktree), phase = phaseOf(tree, meta.step ?? "");
+    const step = stepOf(meta.worktree, meta.step) as LoopStep;
     // A round 3 nudge nobody received is still pending: each tick tries again while the review round stays at 3 or more.
-    if ((meta.step === "implement" || meta.step === "review") && meta.agent && Number(meta.round) >= ROUND_NUDGE_AT) {
+    if (["implement", "review"].includes(step) && meta.agent && Number(meta.round) >= ROUND_NUDGE_AT) {
       await roundNudge(init, story, Number(meta.round), meta.agent);
     }
     // The tick can see a marker an agent wrote mid-turn. Wait for its turn to end before committing
@@ -669,86 +675,81 @@ export function createInitiativeLoop(
       if (status === "running" || status === "initializing") return;
     }
     const { marker, detail } = readMarker(state);
-    const step = meta.step as LoopStep;
-    const round = Number(meta.round) || 1;
-    const on = initiativeLoopState(init.dir) === "on";
-    const next = (to: LoopStep, nextRound: number, cycle?: Cycle) =>
-      on ? startStep(loopHost, config, init, phaseDir, story, to, nextRound, { cycle }) : null;
-    // Round 1 with cycles left: one parent that runs them in subagents, or the next cycle's own agent
-    // with `subagentCycles` off.
-    const nextImplement = (round: number) => {
-      const start = implementStart(state, round, config.subagentCycles && on);
-      return "cycles" in start
-        ? startStep(loopHost, config, init, phaseDir, story, "implement", 1, { cycles: start.cycles })
-        : next("implement", round, start.cycle);
+    const [round, on] = [Number(meta.round) || 1, initiativeLoopState(init.dir) === "on"];
+    const go = (to: TreePhase, nextRound: number, more: { cycle?: Cycle; cycles?: Cycle[] } = {}) =>
+      on ? startStep(loopHost, config, init, phaseDir, story, behaviourStep(to.kind) as LoopStep, nextRound, { ...more, phase: to.id }) : null;
+    // Round 1 with cycles left: one subagents parent, or (`subagentCycles` off) the next cycle's own agent.
+    const nextImplement = (to: TreePhase, from: number) => {
+      const start = implementStart(state, from, config.subagentCycles && on);
+      return "cycles" in start ? go(to, 1, { cycles: start.cycles }) : go(to, from, { cycle: start.cycle });
     };
-
-    // The person asked to pause after this step: stop at its boundary. The marker stays `-done`, so Resume
-    // puts the status back and the next reconcile commits and starts the next step.
+    // Pause after this step was asked: stop at its boundary; Resume puts the status back and the next reconcile moves on.
     if (meta.pause_after_step === "true" && step !== "pr" && marker && STEP_DONE[step]?.includes(marker)) {
       block(story, `Paused after ${STEP_LABELS[step]}, as you asked.`, "manager-pause", false);
       writeFrontmatter(story.path, { pause_after_step: null });
       return;
     }
-
-    if (step === "plan") {
-      if (marker === MARKERS.planDone) await nextImplement(1);
-      // An initiative with `approve: auto` approves its plans itself, once per story: the planner ended its turn (or the
-      // story already waits at the gate) and gets the same message the Approve button sends. A second ask after that
-      // waits for you, so a planner that keeps asking can't loop.
-      else if (
-        on &&
-        meta.agent &&
-        !meta.auto_approved &&
-        autoApprovesPlans(init) &&
-        ((turnEnded && meta.status === "planning") || meta.status === "awaiting-approval")
-      ) {
-        await loopHost.sendToStep(meta.agent, APPROVE_MESSAGE);
-        writeFrontmatter(story.path, { status: "planning", auto_approved: "plan" });
-      }
-      // The planner ended its turn without approval: it is asking you.
-      else if (turnEnded && meta.status === "planning") writeFrontmatter(story.path, { status: "awaiting-approval" });
-    } else if (step === "diagnose") {
+    // One handler per phase kind acts on the marker and says how the phase ended; the tree's edges say where next. fix-ci (the CI watcher's) and custom have none.
+    const blocked = (reason: string): Outcome => ({ kind: "block", reason });
+    const handlers: Partial<Record<PhaseKind, () => Promise<Outcome>>> = {
+      plan: async () => {
+        if (marker === MARKERS.planDone) return PASS;
+        // `approve: auto` approves a plan once per story, with the Approve button's message; a second ask waits for you.
+        const asked = (turnEnded && meta.status === "planning") || meta.status === "awaiting-approval";
+        if (on && meta.agent && !meta.auto_approved && autoApprovesPlans(init) && asked) {
+          await loopHost.sendToStep(meta.agent, APPROVE_MESSAGE);
+          writeFrontmatter(story.path, { status: "planning", auto_approved: "plan" });
+        } else if (turnEnded && meta.status === "planning") writeFrontmatter(story.path, { status: "awaiting-approval" });
+        return STAY;
+      },
       // No gate: Diagnose hands its plan straight to Implement. A turn end without a marker is a stall.
-      if (marker === MARKERS.diagnoseDone) await nextImplement(1);
-      else if (marker === MARKERS.diagnoseBlocked) block(story, detail || "Diagnose is blocked; open its session.", "step");
-    } else if (step === "implement") {
-      if (marker === MARKERS.implementDone) {
+      diagnose: async () =>
+        marker === MARKERS.diagnoseDone ? PASS : marker === MARKERS.diagnoseBlocked ? blocked(detail || "Diagnose is blocked; open its session.") : STAY,
+      implement: async () => {
+        if (marker === MARKERS.implementBlocked) return blocked(detail || "Implement is blocked; open its session.");
+        if (marker !== MARKERS.implementDone) return STAY;
         // A parent that ran the cycles in subagents must have ticked them all.
         const finished = finishedCycles(meta);
         const after = afterImplement(state, finished);
-        if (after.kind === "blocked") block(story, after.reason, "step");
-        else {
-          const cycle = typeof finished === "number" ? (readCycles(state).find((item) => item.number === finished) ?? null) : null;
-          const fallback = cycle ? cycle.name : round > 1 ? "Fix review findings" : story.meta.title || story.id;
-          await commitStory(meta.worktree, commitSubject(state, fallback));
-          if (after.kind === "cycle") await nextImplement(round);
-          else await next("review", round);
-        }
-      } else if (marker === MARKERS.implementBlocked) block(story, detail || "Implement is blocked; open its session.", "step");
-    } else if (step === "review") {
-      if (marker === MARKERS.reviewDone || marker === MARKERS.reviewFailed) {
-        // The checklist under ## Review findings decides, not the marker (afterReview).
-        const after = afterReview(state, marker, round, reviewLimit(config.reviewRounds, meta.extra_rounds));
-        if (after.kind !== "pr") {
-          recordOutcome(story, { kind: "review-failed", round, findings: readSection(state, "Review findings").split("\n") });
-        }
-        if (after.kind === "fix") {
-          // Round 2 has ended and round 3 is about to start: tell the human before it spends anything.
-          if (on && meta.agent && round + 1 === ROUND_NUDGE_AT) await roundNudge(init, story, round + 1, meta.agent);
-          await next("implement", round + 1);
-        }
-        else if (after.kind === "blocked") block(story, after.reason, "step");
-        else if (on) await openPr(init, phaseDir, story, after.unfixed);
-      }
-    } else if (step === "pr" && marker === MARKERS.prDone) {
-      const pr = await prForBranch(meta.worktree, meta.branch ?? "");
-      if (pr) writeFrontmatter(story.path, { status: "pr-open", pr: pr.number, ci: "pending" });
-      else if (turnEnded) block(story, `Open PR finished but there is no open PR for ${meta.branch}.`, "pr");
+        if (after.kind === "blocked") return blocked(after.reason);
+        const cycle = typeof finished === "number" ? readCycles(state).find((item) => item.number === finished) : undefined;
+        await commitStory(meta.worktree as string, commitSubject(state, cycle?.name ?? (round > 1 ? "Fix review findings" : story.meta.title || story.id)));
+        return after.kind === "cycle" ? { kind: "again" } : PASS;
+      },
+      review: async () => {
+        if (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed) return STAY;
+        // The checklist under ## Review findings decides (afterReview); the phase's `retries` replaces the repo's rounds.
+        const after = afterReview(state, marker, round, reviewLimit(phase?.retries ?? config.reviewRounds, meta.extra_rounds));
+        if (after.kind !== "pr") recordOutcome(story, { kind: "review-failed", round, findings: readSection(state, "Review findings").split("\n") });
+        if (after.kind === "blocked") return blocked(after.reason);
+        if (after.kind === "pr") return { kind: "pass", unfixed: after.unfixed };
+        if (on && meta.agent && round + 1 === ROUND_NUDGE_AT) await roundNudge(init, story, round + 1, meta.agent);
+        return { kind: "fail", round: round + 1 };
+      },
+      "open-pr": async () => {
+        if (marker !== MARKERS.prDone) return STAY;
+        const pr = await prForBranch(meta.worktree as string, meta.branch ?? "");
+        if (pr) writeFrontmatter(story.path, { status: "pr-open", pr: pr.number, ci: "pending" });
+        else if (turnEnded) return { kind: "block", reason: `Open PR finished but there is no open PR for ${meta.branch}.`, at: "pr" };
+        return STAY;
+      },
+    };
+    const outcome = (await handlers[phase?.kind as PhaseKind]?.()) ?? STAY;
+    if (outcome.kind === "block") block(story, outcome.reason, outcome.at ?? "step");
+    else if (outcome.kind === "again" && phase) await nextImplement(phase, round);
+    else if (outcome.kind === "pass" || outcome.kind === "fail") {
+      const id = edge(tree, meta.step ?? "", outcome.kind);
+      const to = id ? phaseOf(tree, id) : null;
+      if (!to) block(story, `Phase ${phase?.label} ended the run without opening a PR`, "step");
+      else if (to.kind === "open-pr") on && (await openPr(init, phaseDir, story, outcome.kind === "pass" ? outcome.unfixed : undefined));
+      else if (to.kind === "custom") block(story, `Phase ${to.label} is a custom phase; custom phases run from S4`, "step");
+      else if (to.kind === "fix-ci") block(story, `Phase ${to.label} runs from the PR's CI, not from a step.`, "step");
+      else if (outcome.kind === "pass" && to.kind === "implement") await nextImplement(to, round);
+      else await go(to, outcome.kind === "fail" ? outcome.round : round);
     }
     // A step that finished and got the story moving has moved it past any Blocked note an earlier try left in
     // ## Outcome. A step whose own transition blocked the story again has not.
-    if (marker && STEP_DONE[meta.step ?? ""]?.includes(marker)) {
+    if (marker && STEP_DONE[step]?.includes(marker)) {
       const current = readStoryFiles(phaseDir).find((item) => item.id === story.id);
       // The pr step moves the story only once it found the PR; until then its Blocked note still stands.
       const moved = step === "pr" ? current?.meta.status === "pr-open" : current?.meta.status !== "blocked";
@@ -762,7 +763,7 @@ export function createInitiativeLoop(
     const { meta } = story;
     if (meta.status !== "blocked" || meta.block_kind !== "retry-limit" || !meta.worktree) return story;
     const marker = readMarker(readText(stateFile(meta.worktree))).marker ?? "";
-    if (!STEP_ANSWERS[meta.step ?? ""]?.includes(marker)) return story;
+    if (!STEP_ANSWERS[stepOf(meta.worktree, meta.step)]?.includes(marker)) return story;
     writeFrontmatter(story.path, {
       status: meta.blocked_from ?? null,
       blocked_reason: null,
@@ -848,8 +849,8 @@ export function createInitiativeLoop(
     const cwd = isCheckout(meta.worktree) ? meta.worktree : init.root;
     const pr = await prStatus(cwd, meta.pr || meta.branch || "");
     if (!pr) return;
-    // The repo's `.orchestrator/pipeline.json` maxFixes wins over the host loop setting.
-    const maxFixes = repoMaxFixes(cwd) ?? config.maxFixes;
+    // The fix phase's retries win over the repo's `.orchestrator/pipeline.json` maxFixes, which wins over the host setting.
+    const fix = fixPhase(treeOf(cwd)), maxFixes = fix?.retries ?? repoMaxFixes(cwd) ?? config.maxFixes;
     // autoMerge is read from the repo's own checkout too, so a story branched before it was turned on still gets it.
     const autoMerge = repoAutoMerge(init.root) || repoAutoMerge(cwd);
     const watch = { fixedSha: meta.fixed_sha ?? null, attempts: Number(meta.fix_attempts) || 0 };
@@ -900,7 +901,7 @@ export function createInitiativeLoop(
     recordOutcome(story, { kind: "fix", attempt: action.attempt, checks: pr.failing.map((check) => check.name) });
     writeFrontmatter(story.path, { fixed_sha: action.headSha });
     const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
-    await startStep(loopHost, config, init, phaseDir, fresh, "fix", action.attempt, { failing: await failureReport(cwd, pr.failing) });
+    await startStep(loopHost, config, init, phaseDir, fresh, "fix", action.attempt, { failing: await failureReport(cwd, pr.failing), phase: fix?.id });
   }
 
   // Fills free slots in the active phase with ready stories.
@@ -993,7 +994,7 @@ export function createInitiativeLoop(
     const kind = story.meta.block_kind;
     if (kind === "step" && story.meta.step && story.meta.worktree) {
       const state = readText(stateFile(story.meta.worktree));
-      if (state) writeFileSync(stateFile(story.meta.worktree), writeMarker(state, `${story.meta.step}-running`), "utf8");
+      if (state) writeFileSync(stateFile(story.meta.worktree), writeMarker(state, `${stepOf(story.meta.worktree, story.meta.step)}-running`), "utf8");
     }
     writeFrontmatter(story.path, {
       status: story.meta.blocked_from,
@@ -1016,7 +1017,7 @@ export function createInitiativeLoop(
   async function supervise(loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, story: StoryFile, owned?: Set<string>) {
     if (await adopted(init, story, owned)) return;
     const { meta } = story;
-    const step = meta.step as LoopStep;
+    const step = stepOf(meta.worktree, meta.step) as LoopStep;
     if (!meta.worktree || !meta.agent || !SUPERVISED.has(meta.status ?? "") || !SUPERVISED_STEPS.has(step)) return;
     if (!isCheckout(meta.worktree)) {
       await worktreeGone(loopHost, config, init, phaseDir, story);
@@ -1078,11 +1079,7 @@ export function createInitiativeLoop(
     const cycle = meta.cycle ? readCycles(state).find((item) => String(item.number) === meta.cycle) : undefined;
     // A subagent-cycles parent comes back as a parent, with the cycles still open.
     const cycles = meta.cycles === "subagents" ? readCycles(state).filter((item) => !item.done) : undefined;
-    await startStep(loopHost, config, init, phaseDir, fresh, step, Number(meta.round) || 1, {
-      cycle,
-      cycles,
-      attempt: retries + 1,
-    });
+    await startStep(loopHost, config, init, phaseDir, fresh, step, Number(meta.round) || 1, { cycle, cycles, attempt: retries + 1, phase: meta.step });
   }
 
   // When each agent's running turn was first seen, for a turn whose start time Paseo didn't report.
@@ -1195,7 +1192,7 @@ export function createInitiativeLoop(
   // story is recovered once per limit (limit_recovered), so a long weekly limit can't loop it.
   async function recoverLimitBlock(loopHost: LoopHost, config: LoopConfig, init: Initiative, story: StoryFile) {
     const { meta } = story;
-    const step = meta.step as LoopStep;
+    const step = stepOf(meta.worktree, meta.step) as LoopStep;
     if (meta.status !== "blocked" || meta.block_kind !== "retry-limit" || !SUPERVISED_STEPS.has(step)) return false;
     const blockedAt = Date.parse(meta.blocked_at ?? "");
     const limit = Number.isNaN(blockedAt) ? null : await limitFor(loopHost, config, step, meta.worktree || null, init.root, init.slug);
@@ -1501,7 +1498,7 @@ export function createInitiativeLoop(
       return serial(async () => {
         const meta = findStory(input)?.meta;
         if (!meta?.step || !meta.worktree) return false;
-        return readMarker(readText(stateFile(meta.worktree))).marker === `${meta.step}-running`;
+        return readMarker(readText(stateFile(meta.worktree))).marker === `${stepOf(meta.worktree, meta.step)}-running`;
       });
     },
 
@@ -1541,7 +1538,7 @@ export function createInitiativeLoop(
         const status = story.meta.status ?? null;
         if (!ACTIVE.has(status ?? "")) return { error: `${story.id} is now ${status ?? "unknown"}, not running.`, status };
         // reconcile never pauses at the PR step, so a mark there would only linger into a later fix round.
-        if (on && (story.meta.step === "pr" || status === "pr-open")) return { error: `${story.id} is at its PR step, which can't be paused after.`, status };
+        if (on && (stepOf(story.meta.worktree, story.meta.step) === "pr" || status === "pr-open")) return { error: `${story.id} is at its PR step, which can't be paused after.`, status };
         writeFrontmatter(story.path, { pause_after_step: on ? "true" : null });
         return { error: null, status };
       });
@@ -1711,7 +1708,7 @@ export function createInitiativeLoop(
         if (!found) return { error: `${input.storyId} isn't on that board.` };
         const { init, phaseDir, story } = found;
         const { meta } = story;
-        if (meta.status !== "blocked" || meta.block_kind !== "step" || meta.step !== "review" || !roundLimitBlock(meta.blocked_reason ?? "")) {
+        if (meta.status !== "blocked" || meta.block_kind !== "step" || stepOf(meta.worktree, meta.step) !== "review" || !roundLimitBlock(meta.blocked_reason ?? "")) {
           return { error: `${story.id} isn't blocked at the review round limit.` };
         }
         if (await adopted(init, story)) return { error: FACTORY_OWNS(story) };
@@ -1721,7 +1718,9 @@ export function createInitiativeLoop(
         // never counts a round the person didn't get.
         writeFrontmatter(story.path, { extra_rounds: before + 1 });
         try {
-          const agentId = await startStep(loopHost, await readConfig(), init, phaseDir, story, "implement", round);
+          const agentId = await startStep(loopHost, await readConfig(), init, phaseDir, story, "implement", round, {
+            phase: (meta.worktree && edge(treeOf(meta.worktree), meta.step ?? "", "fail")) || undefined,
+          });
           if (agentId) return { error: null };
           writeFrontmatter(story.path, { extra_rounds: before });
           return { error: `${story.id}'s Implement is already starting.` };
@@ -1765,8 +1764,8 @@ export function createInitiativeLoop(
           return { ok: false, error: `${story.id} is blocked on ${meta.block_kind || "something else"}, not stuck.`, agentId: null };
         }
         const stuckAck = options.stuckOnly ? ((meta.stuck_signal || null) as StuckSignal | null) : (options.stuckAck ?? null);
-        const step = meta.step as LoopStep | undefined;
-        if (!step || !SUPERVISED_STEPS.has(step)) {
+        const step = stepOf(meta.worktree, meta.step) as LoopStep;
+        if (!SUPERVISED_STEPS.has(step)) {
           return { ok: false, error: `${story.id} has no step to start again.`, agentId: null };
         }
         // A cost-cap block raises its cap first, so the fresh step isn't blocked again on its first turn end.
@@ -1790,6 +1789,7 @@ export function createInitiativeLoop(
             cycle,
             cycles,
             retry: new Date().toISOString(),
+            phase: meta.step,
           });
           if (!agentId) return { ok: false, error: `${story.id}'s ${STEP_LABELS[step]} is already starting.`, agentId: null };
           if (stuckAck) writeFrontmatter(story.path, { stuck_ack: stuckAck });
@@ -1974,8 +1974,8 @@ export function createInitiativeLoop(
           after?.meta.agent === event.agentId &&
           after.meta.worktree &&
           SUPERVISED.has(after.meta.status ?? "") &&
-          SUPERVISED_STEPS.has(after.meta.step ?? "") &&
-          readMarker(state).marker === `${after.meta.step}-running`
+          SUPERVISED_STEPS.has(stepOf(after.meta.worktree, after.meta.step)) &&
+          readMarker(state).marker === `${stepOf(after.meta.worktree, after.meta.step)}-running`
         ) {
           const turn = turnItems(event.timeline);
           // A parent that ticked a cycle since the last turn end is making progress: its retries start

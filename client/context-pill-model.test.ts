@@ -232,3 +232,17 @@ test("requestSequence: an older status fetch for an agent is stale once a newer 
   assert.equal(requests.isLatest("b2", first), true);
   assert.equal(requests.isLatest("a1", second), true);
 });
+
+test("stepTiles: a custom phase id is listed by its id, after the built-in steps", () => {
+  const tiles = stepTiles({
+    ...emptySummary,
+    byStep: {
+      build: { turns: 2, tokens: 20_000, models: ["sonnet"] },
+      implement: { turns: 1, tokens: 5_000, models: ["sonnet"] },
+    },
+  });
+  assert.deepEqual(tiles, [
+    { label: "implement", value: "5k · 1 turn · sonnet" },
+    { label: "build", value: "20k · 2 turns · sonnet" },
+  ]);
+});
