@@ -503,7 +503,10 @@ export function seedNotes(snapshot: Snapshot): { notes: Note[]; summary: string 
       return cited === undefined ? null : primaryArea(cited);
     };
   };
-  const docs = files.filter((f) => DOCS.test(f.path)).sort((x, y) => byPath(x.path, y.path));
+  // An index CONTEXT.md lists terms as pointer lines; blank them (keeping line numbers) so they seed no decisions.
+  const withoutIndexLines = (f: SourceFile): SourceFile =>
+    f.path === "CONTEXT.md" && order.size > 0 ? { ...f, text: f.text.replace(/^-\s+\*\*(.+?)\*\*\s+·.*$/gm, "") } : f;
+  const docs = files.filter((f) => DOCS.test(f.path)).map(withoutIndexLines).sort((x, y) => byPath(x.path, y.path));
   const decisions = [
     ...docs.flatMap((d) => docDecisions(d.path, d.text, { locked: false, verifiedAt, areaOf: areaOfDoc(d) })),
     ...[...harnessDocs].sort((x, y) => byPath(x.path, y.path)).flatMap((d) => docDecisions(d.path, d.text, { locked: true, verifiedAt })),

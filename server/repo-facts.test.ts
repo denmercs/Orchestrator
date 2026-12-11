@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { citationHash, type Note } from "./memory";
 import { assignAreas, coChangePairs, dependencyFacts, docDecisions, enforcedRules, historyFacts, matchesGlob, readAreaNames, renderSummary, seedNotes, termAreas, type Commit } from "./repo-facts";
 
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OPTS = { locked: false, verifiedAt: "2026-03-01" };
 
 test("docDecisions gives one seeded decision per prose or bullet line, verbatim and cited", () => {
@@ -333,6 +336,9 @@ test("seedNotes reads an index CONTEXT.md plus docs/context area files like one 
   assert.deepEqual(areas(many).map((n) => n.citations[0].path), ["docs/context/b.md", "docs/context/a.md"]);
   assert.deepEqual(areas(one).map((n) => n.citations[0].path), ["CONTEXT.md", "CONTEXT.md"]);
 
+  // Index term lines are pointers, not decisions: none is seeded from CONTEXT.md.
+  assert.deepEqual(many.filter((n) => n.type === "decision" && n.body.includes("gist")), []);
+
   // primaryArea is unchanged, seen through where prose decisions land.
   const decisionArea = (notes: Note[], start: string) => notes.find((n) => n.type === "decision" && n.body.startsWith(start))?.area;
   assert.equal(decisionArea(many, "Beta owns"), "beta");
@@ -346,11 +352,11 @@ test("seedNotes reads an index CONTEXT.md plus docs/context area files like one 
 
 test("this repo's split vocabulary seeds the same term areas and primary areas as the old single CONTEXT.md", () => {
   // Arrange: rebuild the old single file from the area files, in the order the index lists their terms.
-  const index = readFileSync("CONTEXT.md", "utf8").replace(/\r\n/g, "\n");
-  const areaFiles = readdirSync("docs/context").filter((f) => f.endsWith(".md")).sort();
+  const index = readFileSync(join(root, "CONTEXT.md"), "utf8").replace(/\r\n/g, "\n");
+  const areaFiles = readdirSync(join(root, "docs/context")).filter((f) => f.endsWith(".md")).sort();
   const sections = new Map<string, string>();
   for (const f of areaFiles) {
-    const text = readFileSync(`docs/context/${f}`, "utf8").replace(/\r\n/g, "\n");
+    const text = readFileSync(join(root, "docs/context", f), "utf8").replace(/\r\n/g, "\n");
     // Drop the two header lines (title and pointer note); each section runs to the next "## ".
     for (const part of text.slice(text.indexOf("\n## ") + 1).split(/^(?=## )/m)) sections.set(part.split("\n")[0].slice(3).trim(), part.trimEnd());
   }
@@ -359,7 +365,7 @@ test("this repo's split vocabulary seeds the same term areas and primary areas a
   assert.deepEqual([...sections.keys()].sort(), [...terms].sort(), "every section has one index line");
   const old = [index.slice(0, index.indexOf("## Terms")).trimEnd(), ...terms.map((t) => sections.get(t))].join("\n\n") + "\n";
 
-  const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n").filter((p) => p !== "" && !p.startsWith("docs/context/"));
+  const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8", cwd: root }).split("\n").filter((p) => p !== "" && !p.startsWith("docs/context/"));
   const code = tracked.filter((p) => !/^(?:CONTEXT|README|AGENTS)\.md$/.test(p) && !p.startsWith("docs/adr/")).map((path) => ({ path, text: "" }));
   const base = { commits: [], harnessDocs: [], verifiedAt: "2026-03-01" };
   const single = { ...base, files: [{ path: "CONTEXT.md", text: old }, ...code] };
@@ -367,7 +373,7 @@ test("this repo's split vocabulary seeds the same term areas and primary areas a
     ...base,
     files: [
       { path: "CONTEXT.md", text: index },
-      ...areaFiles.map((f) => ({ path: `docs/context/${f}`, text: readFileSync(`docs/context/${f}`, "utf8") })),
+      ...areaFiles.map((f) => ({ path: `docs/context/${f}`, text: readFileSync(join(root, "docs/context", f), "utf8") })),
       ...code,
     ],
   };
