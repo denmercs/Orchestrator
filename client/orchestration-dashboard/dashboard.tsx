@@ -54,7 +54,7 @@ import { StatsStrip } from "../needs-you";
 import type { DrawerTab } from "../pipeline-drawer-model";
 import { SkillsDrawer, StoryPipelineButton } from "../skills-drawer/drawer";
 import { startJiraSession } from "../start-jira-session";
-import { StandupSection } from "../today/standup-section";
+import { StandupSection } from "../today/standup/standup-section";
 import { StartInput } from "../start-input";
 import { useOrchestrationCatalog } from "../use-orchestration-catalog";
 
