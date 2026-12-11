@@ -52,7 +52,7 @@ import { ProdPulsePanel, ProdPulseSkeleton, useProdPulse } from "../today/prod-p
 import { pulseTabState } from "../today/prod-pulse-model";
 import { StatsStrip } from "../needs-you";
 import type { DrawerTab } from "../pipeline-drawer-model";
-import { SkillsDrawer, StoryPipelineButton } from "../skills-drawer";
+import { SkillsDrawer, StoryPipelineButton } from "../skills-drawer/drawer";
 import { startJiraSession } from "../start-jira-session";
 import { StandupSection } from "../today/standup-section";
 import { StartInput } from "../start-input";
