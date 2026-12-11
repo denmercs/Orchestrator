@@ -12,7 +12,7 @@ import { blocksFromCoverage, blocksOf, hitsOf, type V8Script } from "./coverage-
 const root = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "blocks").replaceAll("\\", "/");
 const fixture = join(root, "branch.js");
 const original = readFileSync(fixture, "utf8");
-// The spans end in `~start.end` (the block identity); the line spans are what these tests compare.
+// The spans end in `~line:col-line:col` (the block identity); the line spans are what these tests compare.
 const plain = (spans: string[]) => spans.map((s) => s.replace(/~.*$/, ""));
 
 // Runs the fixture in this process under real V8 detailed coverage: pick(1) and sign(1) run, never() does not.
@@ -183,4 +183,57 @@ test("two tests that took opposite arms of a one-line ternary leave the line tes
   assert.notDeepEqual(small, big);
   assert.equal(fileLines("ternary.js", source, both as unknown as MapData)[1].gutter, "tested");
   assert.equal(fileLines("ternary.js", source, one as unknown as MapData)[1].gutter, "half");
+});
+
+// A column-accurate identity source map: every character of every line maps back to itself.
+const vlq = (n: number) => {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let v = n < 0 ? (-n << 1) | 1 : n << 1;
+  let out = "";
+  do {
+    let digit = v & 31;
+    v >>>= 5;
+    if (v) digit |= 32;
+    out += chars[digit];
+  } while (v);
+  return out;
+};
+function identityMap(text: string, shiftLines: number) {
+  let prevCol = 0;
+  const lines = text.split("\n").map((line, i) => {
+    const segments: string[] = [];
+    let genCol = 0;
+    for (let col = 0; col < Math.max(line.length, 1); col++) {
+      segments.push(vlq(col - genCol) + vlq(0) + vlq(col === 0 && i > 0 ? 1 : 0) + vlq(col - prevCol));
+      genCol = col;
+      prevCol = col;
+    }
+    return segments.join(",");
+  });
+  return { version: 3, sources: ["ternary.js"], names: [], mappings: ";".repeat(shiftLines) + lines.join(";") };
+}
+
+test("the same unrun arm recorded raw and through a source map over shifted code is one span after merging", async () => {
+  // Arrange: t(1) leaves the "big" arm unrun in both recordings; the second runs shifted two lines down behind an inline map.
+  const file = join(root, "ternary.js");
+  const source = readFileSync(file, "utf8");
+  const ranges = [{ file: "ternary.js", name: "t", start: 1, end: 3 }];
+  const [script] = await record(file, (mod) => mod.t(1));
+  const shift = "\n\n";
+  const inline = `\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(identityMap(script.source!, shift.length))).toString("base64")}`;
+  const shifted: V8Script = {
+    ...script,
+    source: shift + script.source + inline,
+    functions: script.functions.map((fn) => ({ ...fn, ranges: fn.ranges.map((r) => ({ ...r, startOffset: r.startOffset + shift.length, endOffset: r.endOffset + shift.length })) })),
+  };
+  const raw = blocksOf([script], { root });
+  const mapped = blocksOf([shifted], { root });
+  const test = (id: string, blocks: string[]) => ({ id, file: "ternary.spec.js", line: 1, functions: ["ternary.js#t"], blocks });
+
+  // Act
+  const merged = buildMap([test("vitest > t", raw), test("app > t", mapped)], ranges);
+
+  // Assert: both runners name the block alike, so neither test ran it and the line stays half tested
+  assert.deepEqual(mapped, raw);
+  assert.equal(fileLines("ternary.js", source, merged as unknown as MapData)[1].gutter, "half");
 });

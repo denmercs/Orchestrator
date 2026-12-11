@@ -121,9 +121,11 @@ export function blocksOf(scripts, { root, sourceMapOf }) {
         const startLine = lineOf(startOffset);
         const endLine = lineOf(endOffset - 1);
         const flags = (source.slice(starts[startLine], startOffset).trim() === "" ? "" : "s") + (source.slice(endOffset, lineEnd(endLine)).trim() === "" ? "" : "e");
-        // `~start.end` (generated offsets) is the block's identity: two blocks on one line, such as the arms of a ternary, must not share a key.
-        const tail = `${flags ? `@${flags}` : ""}~${startOffset}.${endOffset}`;
+        // `~line:col-line:col` (original start and last character) is the block's identity: two blocks on one line, such as the arms
+        // of a ternary, must not share a key, and one block must get the same key in every runner, whatever its generated offsets.
+        const tailOf = (a, b) => `${flags ? `@${flags}` : ""}~${a.line + 1}:${a.column}-${b.line + 1}:${b.column}`;
         if (!sourceMap) {
+          const tail = tailOf({ line: startLine, column: startOffset - starts[startLine] }, { line: endLine, column: endOffset - 1 - starts[endLine] });
           spans.add(`${plainFile}:${startLine + 1}-${endLine + 1}${tail}`);
           continue;
         }
@@ -137,7 +139,9 @@ export function blocksOf(scripts, { root, sourceMapOf }) {
           continue;
         }
         const file = repoSource(url, root);
-        if (file) spans.add(`${file}:${start.originalLine + 1}-${Math.max(start.originalLine, end.originalLine) + 1}${tail}`);
+        if (!file) continue;
+        const tail = tailOf({ line: start.originalLine, column: start.originalColumn }, { line: end.originalLine, column: end.originalColumn });
+        spans.add(`${file}:${start.originalLine + 1}-${Math.max(start.originalLine, end.originalLine) + 1}${tail}`);
       }
     }
   }

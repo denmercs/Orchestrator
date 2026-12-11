@@ -52,17 +52,16 @@ function unrunBlocks(tests: TestMap["tests"], functions: TestMap["functions"]): 
   for (const t of entries) for (const key of new Set(t.functions)) ranBy.set(key, [...(ranBy.get(key) ?? []), t]);
   const out: Record<string, [number, number, number?][]> = {};
   for (const span of [...spans].sort()) {
-    const at = span.lastIndexOf(":");
-    const file = span.slice(0, at);
-    const parsed = /^(\d+)-(\d+)(?:@([se]+))?(?:~[\d.]+)?$/.exec(span.slice(at + 1));
+    const parsed = /^(.+):(\d+)-(\d+)(?:@([se]+))?(?:~\d+:\d+-\d+:\d+)?$/.exec(span);
     if (!parsed) continue;
-    const start = Number(parsed[1]);
-    const end = Number(parsed[2]);
+    const file = parsed[1];
+    const start = Number(parsed[2]);
+    const end = Number(parsed[3]);
     const around = innermost(start, byFile.get(file) ?? []);
     const ran = around ? (ranBy.get(`${file}#${around.name}`) ?? []) : entries.filter((t) => t.blocks.has(span));
     if (!ran.length || !ran.every((t) => t.blocks.has(span))) continue;
     // Flags: 1 when the first line ran partly (the block starts after code on it), 2 when the last line did.
-    const flags = (parsed[3]?.includes("s") ? 1 : 0) + (parsed[3]?.includes("e") ? 2 : 0);
+    const flags = (parsed[4]?.includes("s") ? 1 : 0) + (parsed[4]?.includes("e") ? 2 : 0);
     (out[file] ??= []).push(flags ? [start, end, flags] : [start, end]);
   }
   return Object.keys(out).length ? out : undefined;
