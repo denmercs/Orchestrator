@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { registerContext } from "./context";
 import { registerControlRoom } from "./control-room";
@@ -11,9 +14,14 @@ import { registerSlackAndMemory } from "./slack-memory";
 import { registerToday } from "../today/rpc";
 import { registerVoice } from "../voice/rpc";
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// Every folder a test makes is removed when the file ends.
+const madeDirs: string[] = [];
+const scratch = (prefix: string) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  madeDirs.push(dir);
+  return dir;
+};
+after(() => madeDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 // Each registrar must register exactly its area's RPC names, so a handler can't slip into the wrong area.
 function namesDeps(): RpcDeps {
@@ -187,14 +195,14 @@ const quietSpeaker = (readClip: () => string | undefined) => {
 const voiceStubs = (helperCwd: string): RpcDeps["voice"] => ({
   helperCwd,
   speakerPorts: quietSpeaker,
-  sultiHome: mkdtempSync(join(tmpdir(), "sulti-home-")),
+  sultiHome: scratch("sulti-home-"),
   hubPorts: { setTimer: () => () => undefined },
 });
 
 test("registerVoice registers the 16 voice and Sulti RPCs and returns what the turn hooks use", () => {
   let returned: unknown;
   const names = namesRegisteredBy((server, deps) => {
-    returned = registerVoice(server, { ...deps, voice: voiceStubs(join(tmpdir(), "voice-helper-names")) });
+    returned = registerVoice(server, { ...deps, voice: voiceStubs(scratch("voice-helper-names-")) });
   });
   assert.deepEqual(names, [
     "orchestration.sulti-panel.read",
@@ -223,15 +231,16 @@ test("registerVoice fills voiceOut so a published event reaches the Mac's events
   const server = {
     handle: (rpc: { name: string }, fn: (input: unknown, ctx: unknown) => unknown) => void handlers.set(rpc.name, fn),
   } as unknown as PluginServerContext;
-  const deps = { ...namesDeps(), voice: voiceStubs(join(tmpdir(), "voice-helper-bridge")) };
+  const helperCwd = scratch("voice-helper-bridge-");
+  const deps = { ...namesDeps(), voice: voiceStubs(helperCwd) };
   const voice = registerVoice(server, deps);
-  // Arrange: nothing is bound yet, so a nudge counts as not delivered; act: the loop publishes a cost-cap notice through the bridge.
+  // Arrange: registerVoice has bound the bridge, but no one is listening for a live nudge, so it counts as not delivered; act: the loop publishes a cost-cap notice through the bridge.
   assert.equal(deps.voiceOut.nudgeLive("s1", "line"), false);
   deps.voiceOut.publish([{ type: "notice", kind: "costCap", sessionId: "s1" }]);
   // Assert: the Mac's long poll reads it from the hub.
   const polled = (await handlers.get("orchestration.voice.events")!({ after: 0 }, { paseo: {} })) as { events: { type: string; kind?: string }[] };
   assert.deepEqual(polled.events.map((e) => [e.type, e.kind]), [["notice", "costCap"]]);
-  assert.equal(voice.isHelper({ id: "x", cwd: join(tmpdir(), "voice-helper-bridge") }), true);
+  assert.equal(voice.isHelper({ id: "x", cwd: helperCwd }), true);
   assert.equal(voice.isHelper({ id: "x", cwd: join(tmpdir(), "somewhere-else") }), false);
   voice.stop();
 });

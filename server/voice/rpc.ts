@@ -47,7 +47,8 @@ import {
   voiceWakeModel,
 } from "../../shared/voice/voice-rpc";
 
-type TurnEnd = Parameters<typeof turnEvents>[0];
+// The event both consumers accept: the hook passes the same `agent.turn_ended` event to each.
+type TurnEnd = Parameters<typeof turnEvents>[0] & Parameters<ReturnType<typeof createSpeakReplies>["onTurnEnded"]>[0];
 
 // Voice and Sulti: transcribe, the wake model, the interpret helper, the Speaker, Speak replies, the Mac's event poll,
 // the Sulti strip and panel, the briefing and status. Owns the Speaker, the mic-off gate, the hub, the Sulti router and
@@ -301,7 +302,7 @@ export function registerVoice(server: PluginServerContext, deps: RpcDeps) {
         phoneAudio,
       });
       const route = picked === "phone" && !sulti.listening() ? "mac" : picked;
-      if (route !== "phone") speakReplies.onTurnEnded(event as Parameters<typeof speakReplies.onTurnEnded>[0]);
+      if (route !== "phone") speakReplies.onTurnEnded(event);
       const events = turnEvents(event, { watched: route === "phone" }).filter((e) => !(e.type === "reply" && route === "mac"));
       // Only a reply a loop will say gets a summary: watched, or from a phone router's or the Mac's target (a Mac-route reply is filtered above). Off or late, it goes without.
       publishInOrder(async () =>

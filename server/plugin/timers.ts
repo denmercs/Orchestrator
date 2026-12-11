@@ -1,5 +1,6 @@
-import { readSultiId, steerSulti } from "../voice/sulti-session";
-import type { RpcDeps, PaseoHandle } from "../rpc/deps";
+import { steerSulti } from "../voice/sulti-session";
+import { neverSulti } from "./never-sulti";
+import type { RpcDeps } from "../rpc/deps";
 import type { registerLoop } from "../rpc/loop";
 import type { registerSlackAndMemory } from "../rpc/slack-memory";
 import type { PipelineConfig } from "../../shared/pipeline";
@@ -20,19 +21,6 @@ import { REPLAY_START_FILE, REPLAY_START_POLL_MS, tickReplayStart } from "../rep
 import { LOOP_START_FILE, LOOP_START_POLL_MS, tickLoopStart } from "../loop-trigger";
 import { ORBIT_FILE, ORBIT_POLL_MS, tickOrbit } from "../orbit-trigger";
 import { FACTORY_TICK_FILE, FACTORY_TICK_POLL_MS, tickFactoryTickFile } from "../factory-tick-trigger";
-
-// The tick's Paseo handle for manager steers, except that it refuses to send to the Sulti session: a manager.md that
-// names Sulti must not make the manager steer land there. Status lines reach Sulti through `steerSulti` only.
-export const neverSulti = (paseo: PaseoHandle, sultiHome?: string): PaseoHandle => ({
-  ...paseo,
-  agents: {
-    ...paseo.agents,
-    ref: (id: string) => {
-      if (id === readSultiId(sultiHome)) throw new Error("The tick never steers the Sulti session.");
-      return paseo.agents.ref(id);
-    },
-  },
-});
 
 export type TimersDeps = {
   rpc: RpcDeps;

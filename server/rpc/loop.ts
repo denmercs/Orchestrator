@@ -31,7 +31,7 @@ import {
 import type { RpcDeps } from "./deps";
 
 // The initiative loop's RPCs: branch initials, epic boards, phases, loop trees, start/stop, filing, phase plans, MCP scope.
-// Returns what the orbit and start-file timers in `index.server.ts` call.
+// Returns what the orbit and start-file timers in `server/plugin/timers.ts` call.
 export function registerLoop(server: PluginServerContext, deps: RpcDeps) {
   const {
     connection,

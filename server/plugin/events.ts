@@ -2,7 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { RpcDeps } from "../rpc/deps";
 import type { registerVoice } from "../voice/rpc";
 import type { registerSlackAndMemory } from "../rpc/slack-memory";
-import { neverSulti } from "./timers";
+import { neverSulti } from "./never-sulti";
 import { pickMcpServers, readHostMcpServers } from "../host-mcp";
 import { mcpScopeFor, scopeWorkerWorkspace } from "../mcp-scope";
 import { applyFactoryManager, steerManager } from "../factory-manager";

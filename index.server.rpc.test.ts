@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import contribute from "./index.server";
 
@@ -88,9 +88,12 @@ const quietSpeaker = (readClip: () => string | undefined) => {
   return { chatterbox: worker, kokoro: worker, readClip, now: Date.now, sleep: async () => undefined, start: () => undefined, stop: () => undefined };
 };
 
+const madeDirs: string[] = [];
+after(() => madeDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
 function registeredRpcNames(): string[] {
   const names: string[] = [];
-  const noop = () => undefined;
+  const noop: () => unknown = () => noop;
   const server = new Proxy({} as PluginServerContext, {
     get: (_target, key) => {
       if (key === "handle") return (rpc: { name: string }) => void names.push(rpc.name);
@@ -98,8 +101,11 @@ function registeredRpcNames(): string[] {
       return noop;
     },
   });
-  const loops = join(mkdtempSync(join(tmpdir(), "loops-registry-")), "initiative-loops.json");
-  contribute(server, { initiativeLoopsFile: loops, speakerPorts: quietSpeaker });
+  const dir = mkdtempSync(join(tmpdir(), "loops-registry-"));
+  madeDirs.push(dir);
+  const dispose = contribute(server, { initiativeLoopsFile: join(dir, "initiative-loops.json"), speakerPorts: quietSpeaker });
+  // Release the settings subscriptions, mic-off gate and timers so they do not outlive this call.
+  if (typeof dispose === "function") dispose();
   return names;
 }
 
