@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "../shared/pipeline";
-import { repoAutoMerge, repoMaxFixes, repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
+import { repoAutoMerge, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode } from "./repo-pipeline";
 
 const host: PipelineConfig = { enabled: true, phases: DEFAULT_PHASES, reviewRounds: 3, maxFixes: 3, closeOnMerge: true, sources: [] };
 
@@ -72,4 +72,22 @@ test("repoAutoMerge is on only when the repo sets it", () => {
   assert.equal(repoAutoMerge(cwd), false);
   writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
   assert.equal(repoAutoMerge(cwd), false);
+});
+
+test("repoPipelineErrors names each repo whose pipeline file is broken, once, and skips good, empty and missing ones", () => {
+  const make = (name: string, body: string | null): string => {
+    const dir = join(mkdtempSync(join(tmpdir(), "repo-pipeline-")), name);
+    mkdirSync(join(dir, ".orchestrator"), { recursive: true });
+    if (body !== null) writeFileSync(join(dir, ".orchestrator", "pipeline.json"), body);
+    return dir;
+  };
+  const bad = make("bad-repo", JSON.stringify({ verify: { commands: [] } }));
+  const good = make("good-repo", JSON.stringify({ maxFixes: 1 }));
+  const empty = make("empty-repo", "");
+  const missing = make("missing-repo", null);
+  const result = repoPipelineErrors([bad, good, empty, missing, bad]);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].repo, "bad-repo");
+  assert.equal(result[0].file, join(bad, ".orchestrator", "pipeline.json"));
+  assert.match(result[0].error, /^verify\.commands:/);
 });

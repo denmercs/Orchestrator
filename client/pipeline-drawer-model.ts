@@ -111,3 +111,8 @@ export function repoHint(draft: string) {
     ? "Folder: read live, changes show up on Reload."
     : "Git repo: cloned and pinned to the current commit.";
 }
+
+// The Pipeline drawer's line for a repo whose `.orchestrator/pipeline.json` is broken, so the host config applies.
+export function repoPipelineNotice(entry: { repo: string; file: string; error: string }): string {
+  return `${entry.repo}: .orchestrator/pipeline.json is ignored — ${entry.error}`;
+}

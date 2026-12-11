@@ -414,3 +414,13 @@ export function fixPrompt(implement: Phase, ticket: Ticket, options: PhasePrompt
 export function readStatus(stateMarkdown: string) {
   return readMarker(stateMarkdown).marker;
 }
+
+// Repos whose `.orchestrator/pipeline.json` is ignored because it is broken, so the Pipeline drawer can say why.
+export const getRepoPipelineErrors = defineRpc({
+  name: "orchestration.pipeline.repo-errors",
+  input: z.object({}),
+  output: z.object({
+    repos: z.array(z.object({ repo: z.string(), file: z.string(), error: z.string() })),
+  }),
+});
+export type RepoPipelineErrorEntry = { repo: string; file: string; error: string };

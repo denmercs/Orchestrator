@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { ScrollView } from "@getpaseo/plugin/client/react-native";
-import { DRAWER_TABS, type DrawerTab } from "../pipeline-drawer-model";
+import { DRAWER_TABS, repoPipelineNotice, type DrawerTab } from "../pipeline-drawer-model";
 import { LoadingState } from "../loading-state";
 import { SkeletonRows } from "../skeleton";
 import { ContextTab } from "./context-tab";
@@ -97,6 +97,11 @@ export function SkillsDrawer({
           )}
         </Text>
         {pipeline.error ? <Text style={[styles.hint, styles.danger]}>{pipeline.error}</Text> : null}
+        {pipeline.repoErrors.map((entry) => (
+          <Text key={entry.file} style={[styles.hint, styles.danger]} accessibilityLabel={`${entry.file} is ignored: ${entry.error}`}>
+            {repoPipelineNotice(entry)}
+          </Text>
+        ))}
         <View style={styles.tabRow}>
           <View style={styles.segmented}>
             {DRAWER_TABS.map((t) => (

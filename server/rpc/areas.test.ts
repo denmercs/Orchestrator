@@ -60,10 +60,11 @@ function namesRegisteredBy(register: (server: PluginServerContext, deps: RpcDeps
   return names.sort();
 }
 
-test("registerSkills registers the 7 skill and pipeline-start RPCs", () => {
+test("registerSkills registers the 8 skill and pipeline-start RPCs", () => {
   assert.deepEqual(namesRegisteredBy(registerSkills), [
     "orchestration.pipeline.catalog",
     "orchestration.pipeline.registry.search",
+    "orchestration.pipeline.repo-errors",
     "orchestration.pipeline.source.add",
     "orchestration.pipeline.source.check",
     "orchestration.pipeline.source.remove",
