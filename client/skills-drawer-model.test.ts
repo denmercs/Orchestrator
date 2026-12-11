@@ -236,6 +236,8 @@ test("connectErrorFor: the server's message or the fallback, tagged with the car
   assert.deepEqual(connectErrorFor("no repo", "search"), { message: "no repo", from: "search" });
   assert.deepEqual(connectErrorFor(null, "search"), { message: "Could not connect that source.", from: "search" });
   assert.deepEqual(connectErrorFor(undefined, "field"), { message: "Could not connect that source.", from: "field" });
+  // An empty string from the server is shown as it is, as before
+  assert.deepEqual(connectErrorFor("", "field"), { message: "", from: "field" });
 });
 
 test("connectThrownFor: an Error's message; any other thrown value gets the fallback", () => {

@@ -143,7 +143,7 @@ const CONNECT_FALLBACK = "Could not connect that source.";
 
 // A failed connect reported by the server: its message, or the fallback.
 export function connectErrorFor(error: string | null | undefined, from: "search" | "field") {
-  return { message: error ? error : CONNECT_FALLBACK, from };
+  return { message: error ?? CONNECT_FALLBACK, from };
 }
 
 // A failed connect that threw: an Error's message, or the fallback for anything else.
