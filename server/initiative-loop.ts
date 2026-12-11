@@ -58,22 +58,12 @@ import { register, initiativeAt } from "./initiative-loop/registry";
 
 
 export type { LoopHost } from "../shared/loop-host";
-// What a story control returns: an error (null when it worked) and the story's state as the file has it.
-export type StoryControlResult = { error: string | null; status: string | null };
-export type PhaseRef = { repo: string; initiative: string; phase: string };
-// `realDependencies` (release only) lists todo stories whose `blocked_by` is a real dependency, left untouched.
-export type PhaseControlResult = {
-  error: string | null;
-  held: boolean;
-  realDependencies?: { storyId: string; blockedBy: string }[];
-};
-
 // Repos with an initiative that has been started, so the tick knows where to look. Each loop gets its
 // file from `createInitiativeLoop`, so a test can point it away from the real home folder.
 export const initiativeLoopsFile = (home = homedir()) => join(home, ".orchestrator", "initiative-loops.json");
 export { RESTART_LINE };
 export { RESUME_LINE, storyCap } from "./initiative-loop/common";
-export type { BlockKind, ReadCost } from "./initiative-loop/common";
+export type { BlockKind, ReadCost, StoryControlResult, PhaseRef, PhaseControlResult } from "./initiative-loop/common";
 export { LEGACY_HOLD, activePhase, initiativeAt, phaseHeld, readRegistry, readyStories } from "./initiative-loop/registry";
 
 

@@ -295,49 +295,54 @@ export async function sweep(ctx: LoopContext, loopHost: LoopHost, config: LoopCo
   return advance(ctx, loopHost, config, init, owned);
 }
 
+// One tick: sweep every started initiative, then tell the managers. Resume on a manager pause runs it too.
+export function tick(ctx: LoopContext) {
+  const loopHost = ctx.host;
+  if (!loopHost) return Promise.resolve();
+  return ctx.serial(async () => {
+    const config = await ctx.readConfig();
+    await refreshLimits(ctx, loopHost);
+    const swept: Initiative[] = [];
+    for (const root of readRegistry(ctx.registryFile)) {
+      for (const slug of dirsIn(initiativesDir(root))) {
+        try {
+          const init = initiativeAt(root, slug);
+          if (initiativeLoopState(init.dir) === "off" && !hasOpenPr(init)) continue;
+          swept.push(init);
+          await sweep(ctx, loopHost, config, init);
+        } catch (error) {
+          console.warn("orchestrator: initiative loop tick", root, slug, error);
+        }
+      }
+    }
+    if (ctx.managerPush && config.managerPush !== false) {
+      // The stories as the sweep left them, minus the factory's own (the factory tick tells the manager about those).
+      // The push runs off the chain: a slow or failing send never holds this tick or the next.
+      try {
+        const targets: PushTarget[] = [];
+        for (const init of swept) {
+          // One unreadable initiative doesn't keep the others' events from their managers.
+          try {
+            const owned = await adoptedSet(ctx, init);
+            const stories = phaseDirs(init).flatMap((dir) => readStoryFiles(dir)).filter((story) => !owned.has(storyKey(story.path)));
+            targets.push({ root: init.root, slug: init.slug, stories });
+          } catch (error) {
+            console.warn("orchestrator: manager push skipped an initiative", init.root, init.slug, error);
+          }
+        }
+        void ctx.managerPush.schedule(loopHost, targets);
+      } catch (error) {
+        console.warn("orchestrator: manager push", error);
+      }
+    }
+  });
+}
+
 // The tick: the supervision share of the public object.
 export function supervisionMethods(ctx: LoopContext) {
   return {
     tick() {
-      const loopHost = ctx.host;
-      if (!loopHost) return Promise.resolve();
-      return ctx.serial(async () => {
-        const config = await ctx.readConfig();
-        await refreshLimits(ctx, loopHost);
-        const swept: Initiative[] = [];
-        for (const root of readRegistry(ctx.registryFile)) {
-          for (const slug of dirsIn(initiativesDir(root))) {
-            try {
-              const init = initiativeAt(root, slug);
-              if (initiativeLoopState(init.dir) === "off" && !hasOpenPr(init)) continue;
-              swept.push(init);
-              await sweep(ctx, loopHost, config, init);
-            } catch (error) {
-              console.warn("orchestrator: initiative loop tick", root, slug, error);
-            }
-          }
-        }
-        if (ctx.managerPush && config.managerPush !== false) {
-          // The stories as the sweep left them, minus the factory's own (the factory tick tells the manager about those).
-          // The push runs off the chain: a slow or failing send never holds this tick or the next.
-          try {
-            const targets: PushTarget[] = [];
-            for (const init of swept) {
-              // One unreadable initiative doesn't keep the others' events from their managers.
-              try {
-                const owned = await adoptedSet(ctx, init);
-                const stories = phaseDirs(init).flatMap((dir) => readStoryFiles(dir)).filter((story) => !owned.has(storyKey(story.path)));
-                targets.push({ root: init.root, slug: init.slug, stories });
-              } catch (error) {
-                console.warn("orchestrator: manager push skipped an initiative", init.root, init.slug, error);
-              }
-            }
-            void ctx.managerPush.schedule(loopHost, targets);
-          } catch (error) {
-            console.warn("orchestrator: manager push", error);
-          }
-        }
-      });
+      return tick(ctx);
     },
   };
 }

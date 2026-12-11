@@ -5,10 +5,7 @@ import type { LoopTree } from "../../shared/loop-tree";
 import type { Phase, SkillSource } from "../../shared/pipeline";
 import type { ManagerPush } from "../manager-push";
 import type { LoopStep } from "../../shared/story-method";
-import type { ReadCost } from "../initiative-loop";
-
-// The entry's `Initiative` shape; it moves to common.ts with the other helpers.
-type Initiative = { root: string; slug: string; dir: string };
+import type { Initiative, ReadCost } from "./common";
 
 // The one object `createInitiativeLoop` builds and hands to every concern: the injected readers and
 // callbacks, the registry file, the manager push and the tree reader, plus the loop's mutable state.

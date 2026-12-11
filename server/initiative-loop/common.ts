@@ -154,3 +154,13 @@ export function hasOpenPr(init: Initiative) {
 }
 
 export const FACTORY_OWNS = (story: StoryFile) => `${story.id} belongs to a factory slice.`;
+
+// What a story control returns: an error (null when it worked) and the story's state as the file has it.
+export type StoryControlResult = { error: string | null; status: string | null };
+export type PhaseRef = { repo: string; initiative: string; phase: string };
+// `realDependencies` (release only) lists todo stories whose `blocked_by` is a real dependency, left untouched.
+export type PhaseControlResult = {
+  error: string | null;
+  held: boolean;
+  realDependencies?: { storyId: string; blockedBy: string }[];
+};

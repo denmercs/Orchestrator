@@ -8,11 +8,10 @@ import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
 import { STUCK_CLEAR } from "../story-steps";
 import { behaviourStep, edge, phaseOf, stepOf, treeOf } from "../story-tree";
-import type { PhaseControlResult, PhaseRef, StoryControlResult } from "../initiative-loop";
-import { type StoryFile, type StoryRef, type Initiative, type BlockKind, ACTIVE, SUPERVISED_STEPS, FACTORY_OWNS, readText, phaseDirs, phaseMeta, todoStories, stateFile, storyCap, logLoop } from "./common";
+import { type StoryFile, type StoryRef, type Initiative, type BlockKind, type PhaseControlResult, type PhaseRef, type StoryControlResult, ACTIVE, SUPERVISED_STEPS, FACTORY_OWNS, readText, phaseDirs, phaseMeta, todoStories, stateFile, storyCap, logLoop } from "./common";
 import { initiativeAt, activePhase, phaseHeld, LEGACY_HOLD, adopted, locateStory, findStory, loopOnInitiatives, startable } from "./registry";
 import { startStep, advance } from "./steps";
-import { reopenFound } from "./supervision";
+import { reopenFound, tick } from "./supervision";
 import type { LoopContext } from "./context";
 
 // The body of raiseCapTo, run on the chain by its callers.
@@ -256,7 +255,7 @@ export function controlMethods(ctx: LoopContext) {
     },
 
     // Resume on a manager pause: reopens like `reopen`, then one tick so the next step starts at once.
-    async resumeManagerPause(this: { tick(): Promise<unknown> }, input: StoryRef): Promise<StoryControlResult> {
+    async resumeManagerPause(input: StoryRef): Promise<StoryControlResult> {
       const result = await ctx.serial(async (): Promise<StoryControlResult> => {
         const found = locateStory(input);
         if (!found) return { error: `${input.storyId} isn't on that board.`, status: null };
@@ -271,7 +270,7 @@ export function controlMethods(ctx: LoopContext) {
         if (signal) writeFrontmatter(found.story.path, { stuck_ack: signal });
         return { error: null, status: found.story.meta.blocked_from ?? null };
       });
-      if (!result.error) await this.tick();
+      if (!result.error) await tick(ctx);
       return result;
     },
 
