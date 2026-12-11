@@ -24,7 +24,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Testing skill** · docs/context/kit-and-skills.md · The testing guidelines skill that tests are written and reviewed against.
 - **Kit rules** · docs/context/kit-and-skills.md · The kit's engineering rules a repo picks for its story agents.
 - **Loop step skills** · docs/context/loop.md · The skills an initiative loop step loads, by the Skills drawer phase it maps to.
-- **Loop tree** · docs/context/loop.md · A repo's own loop as a saved graph of phases: Default tree, Validation rules, Store.
+- **Loop tree** · docs/context/loop.md · A repo's own loop as a saved graph of phases: Default tree, Validation rules, Store, Run time, Snapshot, Retries.
 - **Worktree copy** · docs/context/loop.md · How drawer skills reach a new story agent: copied into its worktree.
 - **skills.sh registry** · docs/context/kit-and-skills.md · The public skills.sh index used to find skills.
 - **Skill attachment** · docs/context/kit-and-skills.md · A skill handed to an agent that is already running, through its composer.

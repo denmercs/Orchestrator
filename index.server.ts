@@ -15,6 +15,8 @@ import { stopPlanServer } from "./server/plan-server";
 import { closeMergedStories } from "./server/pipeline-advance";
 import { createLoopAdvance } from "./server/loop-advance";
 import { createInitiativeLoop, type ReadCost } from "./server/initiative-loop";
+import { createLoopTrees } from "./server/loop-trees";
+import { repoPipelineConfig } from "./server/repo-pipeline";
 import { createManagerPush, managerPushFile } from "./server/manager-push";
 import { readBranchInitials } from "./server/git-identity";
 import { createContextWatch, paseoPort } from "./server/context-watch";
@@ -133,6 +135,12 @@ export default function contribute(
     const state = await pipeline.read();
     return state.status === "ready" ? state.values : null;
   };
+  // Per-repo loop trees, shared by the RPCs and the loop. A repo's default is built from the same config its stories run
+  // on: the host's pipeline settings with the repo's own `.orchestrator/pipeline.json` applied.
+  const loopTrees = createLoopTrees({
+    file: deps.loopTreesFile,
+    config: async (repo) => repoPipelineConfig((await readPipelineValues()) ?? pipelineSettings.schema.parse({}), repo),
+  });
   const loopSettings = server.registerSettings(initiativeLoopSettings);
   // The Paseo setting alone, before the Control Room's own override is applied.
   const readLoopSetting = async () => {
@@ -178,6 +186,8 @@ export default function contribute(
     deps.initiativeLoopsFile,
     // Manager push: what needs the human goes to the repo's factory manager; its record sits beside the registry.
     createManagerPush(deps.initiativeLoopsFile ? join(dirname(deps.initiativeLoopsFile), "manager-push.json") : managerPushFile()),
+    // A story's loop tree: the repo's saved one only (none = the default runs live).
+    (repo) => loopTrees.readSaved(repo),
   );
   // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
   const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });
@@ -235,7 +245,7 @@ export default function contribute(
     },
     readLoopStepAgentConfig,
     initiativeLoop,
-    loopTreesFile: deps.loopTreesFile,
+    loopTrees,
     testHooks: { replay: deps.replay, askUnavailable: deps.askUnavailable, slackDrawer: deps.slackDrawer },
   };
   const { createPhase, startLoop, fileForManager } = registerLoop(server, rpcDeps);

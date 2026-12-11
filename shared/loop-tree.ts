@@ -10,6 +10,17 @@ import { DEFAULT_PHASES, phaseSkills, STEP_PHASES, type PipelineConfig } from ".
 export const PHASE_KINDS = ["plan", "diagnose", "implement", "review", "custom", "open-pr", "fix-ci"] as const;
 export type PhaseKind = (typeof PHASE_KINDS)[number];
 
+// The built-in step each kind behaves as: it owns the prompts, markers and context policy. A custom phase has none.
+export const KIND_STEPS: Record<PhaseKind, LoopStep | null> = {
+  plan: "plan",
+  diagnose: "diagnose",
+  implement: "implement",
+  review: "review",
+  custom: null,
+  "open-pr": "pr",
+  "fix-ci": "fix",
+};
+
 const skillRef = z.object({ name: z.string(), source: z.string() });
 const extra = skillRef.extend({ required: z.boolean().optional(), optional: z.boolean().optional() });
 

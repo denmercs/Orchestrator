@@ -48,6 +48,7 @@ function namesDeps(): RpcDeps {
     controlRoom: {},
     readLoopStepAgentConfig: async () => ({}) as never,
     initiativeLoop: {} as never,
+    loopTrees: {} as never,
     testHooks: {},
   };
 }

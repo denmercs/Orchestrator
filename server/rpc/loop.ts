@@ -8,15 +8,12 @@ import { openPhasePlan, refreshPhasePlan } from "../phase-plan";
 import { createHarnessEpic, listHarness } from "../harness-layout";
 import { paseoLoopHost } from "../loop-host-paseo";
 import { startLocalTicket, startTicket } from "../ticket-start";
-import { createLoopTrees } from "../loop-trees";
-import { repoPipelineConfig } from "../repo-pipeline";
 import { type Filed, fileInitiative, fileSlice } from "../factory-file";
 import { promoteSessionToStory } from "../../shared/promote";
 import { getBranchInitials } from "../../shared/naming";
 import { copyLoopTree, exportLoopTree, getLoopTree, importLoopTree, resetLoopTree, saveLoopTree } from "../../shared/loop-tree";
 import { fileInitiativeRpc, fileSliceRpc } from "../../shared/factory-file";
 import { startInitiativeLoop, stopInitiativeLoop } from "../../shared/initiative-loop";
-import { pipelineSettings } from "../../shared/pipeline";
 import {
   createHarnessEpicRpc,
   startTicketRpc,
@@ -39,8 +36,7 @@ export function registerLoop(server: PluginServerContext, deps: RpcDeps) {
     readHarness,
     readInitials,
     readLoopStepAgentConfig,
-    readPipelineValues,
-    loopTreesFile,
+    loopTrees,
   } = deps;
   server.handle(getBranchInitials, async () => ({ initials: await readInitials() }));
   server.handle(getEpicBoards, async ({ repos }, { paseo }) => {
@@ -65,12 +61,6 @@ export function registerLoop(server: PluginServerContext, deps: RpcDeps) {
   server.handle(planHarnessPhaseRpc, async (input, { paseo }) =>
     startPhaseArchitect(paseo, input, await readLoopStepAgentConfig(paseo, input.repo, "plan")),
   );
-  // Per-repo loop trees. A repo's default is built from the same config its stories run on: the host's
-  // pipeline settings with the repo's own `.orchestrator/pipeline.json` applied.
-  const loopTrees = createLoopTrees({
-    file: loopTreesFile,
-    config: async (repo) => repoPipelineConfig((await readPipelineValues()) ?? pipelineSettings.schema.parse({}), repo),
-  });
   server.handle(getLoopTree, ({ repo }) => loopTrees.get(repo));
   server.handle(saveLoopTree, ({ repo, tree }) => loopTrees.save(repo, tree));
   server.handle(resetLoopTree, ({ repo }) => loopTrees.reset(repo));

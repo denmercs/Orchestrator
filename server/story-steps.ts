@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentCreateConfig } from "../shared/agent-runner";
-import { DEFAULT_PHASES, STEP_PHASES, pipelineSettings, stepSkills, type Phase, type SkillSource } from "../shared/pipeline";
+import type { TreePhase } from "../shared/loop-tree";
+import { DEFAULT_PHASES, STEP_PHASES, pipelineSettings, reviewRoundSkills, stepSkills, type Phase, type SkillSource } from "../shared/pipeline";
 import {
   STEP_LABELS,
   formatSkills,
@@ -90,7 +91,10 @@ export type LaunchInput = {
   storyFile: string;
   worktree: string;
   ctx: StoryContext;
+  // The behaviour step: it owns the marker, brief, prompt and testing skill.
   step: LoopStep;
+  // A saved tree's phase running as `step`: its id, label, extras and profile replace the drawer phase's.
+  phase?: TreePhase | null;
   round: number;
   // What the agent is started with, and what the caller finds it by.
   labels: Record<string, string>;
@@ -110,13 +114,14 @@ export type LaunchInput = {
 // Starts one story step in a worktree: marks it running, installs the brief and skills, builds the
 // prompt, starts the agent and writes the step onto the story. Returns the agent's id.
 export async function launchStep(input: LaunchInput): Promise<string> {
-  const { api, storyFile, worktree, ctx, step, round, labels } = input;
+  const { api, storyFile, worktree, ctx, step, round, labels, phase } = input;
   const state = readText(stateFile(worktree)) || seedState(ctx);
   // A restart of a step that already wrote its done marker keeps it: the work is proven, and the supervisor reads the
   // marker to move on instead of having the new session redo it.
   const keepDone = Boolean(input.attempt) && readMarker(state).marker === `${step}-done`;
   if (!keepDone) writeFileSync(stateFile(worktree), writeMarker(state, `${step}-running`), "utf8");
-  const base = input.cycle ? `${STEP_LABELS[step]} ${input.cycle.number}` : STEP_LABELS[step];
+  const name = phase?.label ?? STEP_LABELS[step];
+  const base = input.cycle ? `${name} ${input.cycle.number}` : name;
   const label = round > 1 ? `${base} r${round}` : base;
   // A missing wrapper costs the agent its short test output, not the step.
   await installBrief(worktree, briefTag(step, round, input.cycle?.number)).catch((error) =>
@@ -134,7 +139,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   // A repo can give each story phase its own model; the default tier (Opus for Plan and Review, Sonnet for Implement and Fix CI) applies when it doesn't.
   const phaseId = STEP_PHASES[step];
   const fallback = await input.readAgentConfig();
-  let agentConfig = await loadPhaseConfig(api, phases.find((p) => p.id === phaseId)?.profile, fallback);
+  let agentConfig = await loadPhaseConfig(api, phase ? phase.profile : phases.find((p) => p.id === phaseId)?.profile, fallback);
   const repoRoot = loopRepoRoot(worktree, labels["loop-repo"]);
   const productDefaults = repoRoot ? usesProductPlanReviewDefaults(repoRoot) : false;
   if (productDefaults) {
@@ -160,7 +165,8 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   agentConfig = claudeOnlyStepConfig(step, labels["loop-repo"], labels["loop-initiative"]) ?? agentConfig;
   // A repo's light Review drops the full-diff review skills after round 1 (shared/pipeline.ts reviewRoundSkills).
   const reviewMode = step === "review" ? repoReviewMode(worktree) : "full";
-  const extras = stepSkills(step, phases, { mode: reviewMode, round });
+  const review = { mode: reviewMode, round };
+  const extras = phase ? (step === "review" ? reviewRoundSkills(phase.extras, review.mode, review.round) : phase.extras) : stepSkills(step, phases, review);
   warnings.push(...(await installSkills(worktree, extras, sources).catch((error) => [`skills: ${reason(error)}`])));
   for (const warning of warnings) console.warn("orchestrator: skills", ctx.id, warning);
   const skills = await skillPaths(worktree, extras, sources);
@@ -217,7 +223,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     status: STATUS_FOR[step],
     ...(step === "fix"
       ? {}
-      : { step, round, step_started_at: (input.now?.() ?? new Date()).toISOString(), cycle: input.cycle?.number ?? null, cycles: input.cycles ? "subagents" : null }),
+      : { step: phase?.id ?? step, round, step_started_at: (input.now?.() ?? new Date()).toISOString(), cycle: input.cycle?.number ?? null, cycles: input.cycles ? "subagents" : null }),
     agent: agent.id,
     blocked_reason: null,
     blocked_from: null,

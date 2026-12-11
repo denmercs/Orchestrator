@@ -2,6 +2,7 @@ import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { MANAGER_ACT_TOKENS, type MeterPolicy } from "./context-meter";
 import { LOOP_STEPS, type LoopStep } from "./initiative-loop";
+import { KIND_STEPS, PHASE_KINDS, type PhaseKind } from "./loop-tree";
 import { STEP_PHASES } from "./pipeline";
 
 // The context watch's settings and RPCs (see CONTEXT.md, "Context meter"). The pure meter is
@@ -68,8 +69,12 @@ export function meterPolicy(config: ContextConfig, labels: Record<string, string
     const inPlace = { ...config.default, mode: "compact" as const };
     return { step: inPlace, fallback: inPlace, actTokens: MANAGER_ACT_TOKENS };
   }
+  // A built-in step id is its own behaviour; any other id (a custom phase) behaves as its `loop-kind`'s step.
   const label = labels["loop-step"];
-  const phase = label !== undefined && (LOOP_STEPS as readonly string[]).includes(label) ? STEP_PHASES[label as LoopStep] : null;
+  const kind = labels["loop-kind"];
+  const asKind = (PHASE_KINDS as readonly string[]).includes(kind ?? "") ? KIND_STEPS[kind as PhaseKind] : null;
+  const step = label !== undefined && (LOOP_STEPS as readonly string[]).includes(label) ? (label as LoopStep) : asKind;
+  const phase = step ? STEP_PHASES[step] : null;
   const key = POLICY_KEYS.find((candidate) => candidate === phase);
   return { step: key ? config[key] : config.default, fallback: config.default };
 }
