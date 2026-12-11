@@ -10,6 +10,8 @@ import { initiativeLoopState, readStoryFiles, refreshInitiativeIndex, writeFront
 import { failureReport, mergePr, prStatus, type PrStatus } from "../pr-checks";
 import { repoAutoMerge, repoMaxFixes } from "../repo-pipeline";
 import { MARK } from "../story-steps";
+import { mergeAllowed } from "../../shared/verify";
+import { gateOf, ingestVerify, repoVerify, startStoryVerify, verifyFixReport } from "../verify-gate";
 import { failureText, openStoryPr, pushStoryFix } from "../story-git";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, logLoop, block } from "./common";
 import { adopted, locateStory } from "./registry";
@@ -73,6 +75,8 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   writeFrontmatter(story.path, {
     status: "merged",
     merged_at: pr.mergedAt || new Date().toISOString(),
+    // Whether the head that merged is the head Verify passed on.
+    merged_verified: story.meta.verified_sha && story.meta.verified_sha === pr.headSha ? "yes" : "no",
     ...(pr.mergeCommit ? { merge_commit: pr.mergeCommit } : {}),
     ci: null,
     agent: null,
@@ -92,7 +96,16 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
   // autoMerge is read from the repo's own checkout too, so a story branched before it was turned on still gets it.
   const autoMerge = repoAutoMerge(init.root) || repoAutoMerge(cwd);
   const watch = { fixedSha: meta.fixed_sha ?? null, attempts: Number(meta.fix_attempts) || 0 };
-  const action = ciAction(pr, watch, maxFixes, autoMerge);
+  // Verify runs only when the repo has a verify block; a finished run is ingested first so this tick sees its result.
+  const verifyConfig = repoVerify(init.root) ?? repoVerify(cwd);
+  const freshStory = () => readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
+  if (verifyConfig && pr.state !== "merged" && pr.state !== "closed") {
+    if (meta.verify === "running") await ingestVerify(ctx.verify, init, story, verifyConfig);
+    else if (meta.verify === "queued" && meta.verify_sha === pr.headSha) await startStoryVerify(ctx.verify, init, story, verifyConfig, pr.headSha);
+    if (freshStory().meta.status !== "pr-open") return;
+  }
+  const gate = gateOf(freshStory().meta, verifyConfig);
+  const action = ciAction(pr, watch, maxFixes, autoMerge, gate);
   if (action.kind === "merged") {
     await recordMerged(ctx, loopHost, init, story, pr);
     return;
@@ -108,6 +121,10 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
   }
   if (meta.ci !== action.ci) writeFrontmatter(story.path, { ci: action.ci });
   if (action.kind === "wait" || initiativeLoopState(init.dir) !== "on") return;
+  if (action.kind === "verify") {
+    if (verifyConfig) await startStoryVerify(ctx.verify, init, freshStory(), verifyConfig, action.headSha);
+    return;
+  }
   if (action.kind === "give-up") {
     block(story, action.reason, "ci");
     return;
@@ -115,7 +132,7 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
   if (action.kind === "merge") {
     // The next tick sees the merge and records it, as it does for a merge you make.
     try {
-      await mergePr(cwd, pr.number, action.headSha);
+      await mergePr(cwd, pr.number, (gate.configured && gate.verifiedSha) || action.headSha);
       logLoop(story, `Loop auto-merged PR #${pr.number}`);
     } catch (error) {
       // The PR may have merged meanwhile (a button, GitHub's own auto-merge): that is a merge, not a CI block.
@@ -136,10 +153,12 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
     return;
   }
   // The outcome entry counts the attempt (fix_attempts); the head is kept so it isn't fixed twice.
-  recordOutcome(story, { kind: "fix", attempt: action.attempt, checks: pr.failing.map((check) => check.name) });
+  // A Verify failure at this head leads the report, built from its run; GitHub's own failing checks follow.
+  const verifyFailed = gate.configured && gate.status === "failed" && gate.verifySha === pr.headSha;
+  const failing = verifyFailed ? verifyFixReport(init, story, pr.headSha, pr.failing.length > 0 ? await failureReport(cwd, pr.failing) : "") : null;
+  recordOutcome(story, { kind: "fix", attempt: action.attempt, checks: [...(failing ? ["Verify"] : []), ...pr.failing.map((check) => check.name)] });
   writeFrontmatter(story.path, { fixed_sha: action.headSha });
-  const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
-  await startStep(ctx, loopHost, config, init, phaseDir, fresh, "fix", action.attempt, { failing: await failureReport(cwd, pr.failing), phase: fix?.id });
+  await startStep(ctx, loopHost, config, init, phaseDir, freshStory(), "fix", action.attempt, { failing: failing ?? (await failureReport(cwd, pr.failing)), phase: fix?.id });
 }
 
 
@@ -170,13 +189,17 @@ export function prMethods(ctx: LoopContext) {
 
     // The open PR's number, url, head and CI state, for the merge confirm; null when the story has no
     // PR to read. Read off the chain, like closedPr.
-    async mergeInfo(input: StoryRef): Promise<{ pr: number; url: string; headSha: string; ci: CiState } | null> {
+    async mergeInfo(input: StoryRef): Promise<{ pr: number; url: string; headSha: string; ci: CiState; verified?: boolean; verifiedSha?: string | null } | null> {
       const found = await ctx.serial(async () => locateStory(input));
       const target = found ? found.story.meta.pr || found.story.meta.branch : "";
       if (!found || !target) return null;
       const pr = await prStatus(found.init.root, target);
       if (!pr || pr.state === "closed") return null;
-      return { pr: pr.number, url: pr.url, headSha: pr.headSha, ci: pr.state === "no-checks" ? "none" : pr.state === "merged" ? "green" : pr.state };
+      const gate = gateOf(found.story.meta, repoVerify(found.init.root) ?? repoVerify(isCheckout(found.story.meta.worktree) ? found.story.meta.worktree : found.init.root));
+      const ci: CiState = pr.state === "no-checks" ? "none" : pr.state === "merged" ? "green" : pr.state;
+      const base = { pr: pr.number, url: pr.url, headSha: pr.headSha, ci };
+      // A repo with no verify block has nothing to report, so the shape stays as it was.
+      return gate.configured ? { ...base, verified: mergeAllowed(gate, pr.headSha).ok, verifiedSha: found.story.meta.verified_sha ?? null } : base;
     },
 
     // Merge the head you confirmed. Runs on the chain, so it can't race an auto-merge: whichever runs second
@@ -200,6 +223,9 @@ export function prMethods(ctx: LoopContext) {
         if (pr.state === "closed") return { ok: false, error: `PR #${pr.number} was closed without merging.` };
         if (pr.headSha !== headSha) return { ok: false, error: `PR #${pr.number} has new commits; check CI again` };
         if (pr.state !== "green") return { ok: false, error: `PR #${pr.number} isn't green; check CI again` };
+        // A repo with a verify block merges only a head Verify passed on.
+        const allowed = mergeAllowed(gateOf(meta, repoVerify(init.root) ?? repoVerify(cwd)), headSha);
+        if (!allowed.ok) return { ok: false, error: `PR #${pr.number}: ${allowed.why}` };
         try {
           await mergePr(cwd, pr.number, headSha);
         } catch (error) {

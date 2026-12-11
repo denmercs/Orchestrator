@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ciAction } from "./ci-watch";
 import type { PrStatus } from "./pr-checks";
+import type { VerifyGate } from "../shared/verify";
 
 const pr = (state: PrStatus["state"], headSha = "abc"): PrStatus => ({
   state,
@@ -65,4 +66,57 @@ test("ciAction with autoMerge still waits on pending and no-checks, and fixes a 
   assert.deepEqual(ciAction(pr("pending"), fresh, 3, true), { kind: "wait", ci: "pending" });
   assert.deepEqual(ciAction(pr("no-checks"), fresh, 3, true), { kind: "wait", ci: "none" });
   assert.deepEqual(ciAction(pr("failing", "abc"), fresh, 3, true), { kind: "fix", ci: "failing", attempt: 1, headSha: "abc" });
+});
+
+// Cycle 2: the Verify gate. A configured gate decides what a green head does; a failed Verify at the head
+// joins the failing checks so the usual fix / give-up path runs unchanged.
+const gateOf = (over: Partial<VerifyGate> = {}): VerifyGate => ({
+  configured: true,
+  status: null,
+  verifySha: null,
+  verifiedSha: null,
+  ...over,
+});
+
+test("ciAction asks for Verify on a green head that has no run yet, even with autoMerge", () => {
+  const want = { kind: "verify", ci: "green", headSha: "abc" };
+  assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, false, gateOf()), want);
+  assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, gateOf()), want);
+  // A run for an older head does not count for this one.
+  assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, gateOf({ status: "passed", verifySha: "old", verifiedSha: "old" })), want);
+});
+
+test("ciAction waits while Verify is queued or running at the head", () => {
+  for (const status of ["queued", "running"] as const) {
+    assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, gateOf({ status, verifySha: "abc" })), { kind: "wait", ci: "green" });
+  }
+});
+
+test("ciAction merges a verified green head with autoMerge, and waits without it", () => {
+  const verified = gateOf({ status: "passed", verifySha: "abc", verifiedSha: "abc" });
+  assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, verified), { kind: "merge", ci: "green", headSha: "abc" });
+  assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, false, verified), { kind: "wait", ci: "green" });
+});
+
+test("ciAction treats a failed Verify at the head as a failing check named Verify, then gives up at maxFixes", () => {
+  const failed = gateOf({ status: "failed", verifySha: "abc" });
+  assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, failed), { kind: "fix", ci: "failing", attempt: 1, headSha: "abc" });
+  assert.deepEqual(ciAction(pr("green", "abc"), { fixedSha: "abc", attempts: 1 }, 3, true, failed), { kind: "wait", ci: "failing" });
+  assert.deepEqual(ciAction(pr("green", "def"), { fixedSha: "abc", attempts: 3 }, 3, true, gateOf({ status: "failed", verifySha: "def" })), {
+    kind: "give-up",
+    ci: "failing",
+    reason: "CI still failing after 3 fix attempts: Verify",
+  });
+  // Next to a failing GitHub check, Verify is listed too.
+  const both = ciAction(pr("failing", "abc"), { fixedSha: "old", attempts: 3 }, 3, true, failed);
+  assert.deepEqual(both, { kind: "give-up", ci: "failing", reason: "CI still failing after 3 fix attempts: CI / test, Verify" });
+});
+
+test("ciAction with an unconfigured gate behaves as with no gate", () => {
+  const off = gateOf({ configured: false });
+  for (const state of ["pending", "green", "failing", "no-checks"] as const) {
+    for (const autoMerge of [false, true]) {
+      assert.deepEqual(ciAction(pr(state), fresh, 3, autoMerge, off), ciAction(pr(state), fresh, 3, autoMerge));
+    }
+  }
 });
