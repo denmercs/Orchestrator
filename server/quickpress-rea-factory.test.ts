@@ -40,6 +40,7 @@ function qpSlice(head = "deadbeef"): FactorySlice {
       close: false,
       archived: false,
       archive_held: false,
+      wp_env_cleaned: false,
       paths: [],
       prompt: "",
       prompt_what: "",
