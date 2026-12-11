@@ -353,6 +353,22 @@ function ContextTab({ styles }: { styles: Styles }) {
             <ValueRow label="Then" styles={styles}>
               <Text style={styles.body}>Nudge once, then pause and add to Needs you</Text>
             </ValueRow>
+            <ValueRow label="Tell manager" styles={styles}>
+              <View style={styles.chipRow}>
+                {([true, false] as const).map((on) => (
+                  <Chip
+                    key={String(on)}
+                    label={on ? "On" : "Off"}
+                    active={loop.values.managerPush === on}
+                    filled
+                    styles={styles}
+                    onPress={() => {
+                      if (loop.values.managerPush !== on) void loop.save({ ...loop.values, managerPush: on }, loop.revision);
+                    }}
+                  />
+                ))}
+              </View>
+            </ValueRow>
             {loop.saveError ? <Text style={[styles.muted, styles.danger]}>{loop.saveError}</Text> : null}
           </>
         )}

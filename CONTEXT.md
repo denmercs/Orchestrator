@@ -329,6 +329,14 @@ How the initiative loop keeps a step moving with no agent watching it. Code: `su
 
 _Avoid_: watchdog, heartbeat (for supervision); hung, frozen (for stalled).
 
+## Manager push
+
+The initiative loop telling a repo's factory manager what needs the human, so nobody has to run a poller. After each tick, off the loop's chain, it reads the loop's own stories (not the ones a factory slice owns) and sends the manager one `[system]` steer per new event: a story blocked (with `block_kind` and reason, and what to do, by the Control Room board's card rule, so Leave stopped and a manager pause stay quiet), a story waiting on permission, a PR opened, a story merged (only within a day of `merged_at`), and the story's current step agent in `error`. Each event has a key (the block's `blocked_at`, the PR number, the agent id), and keys already told are kept in `~/.orchestrator/manager-push.json` (beside the loop registry), so a tick or a restart never resends one. With no record (the first run) or one that won't parse (logged), the pass seeds it with what is true now and sends nothing; the record is written to a temp file and renamed into place. When the manager has heard nothing for 45 minutes while loop stories run, it gets one heartbeat line listing them and their steps.
+
+The manager for a repo is, in order: a live session labelled `loop-manager: <repo root>` (so any session can be named the manager), the id in `.harness/factory/manager.md` while Paseo still has it, else a live `kind: factory-manager` session (not a mission's) whose folder is the repo root. Never a step, conflict-fixer or seat session, and the push never creates one: no manager, no send. A send that throws is logged and left untold, so the next tick tries again. One that takes over 20 seconds is "maybe delivered": its manager gets nothing more until it settles, and if it lands it counts as told, so a slow resume never gets the line twice. The agent list and session refreshes time out after 20 seconds too, so a pass always ends, and one repo whose manager can't be read doesn't stop the others. Paths match case-blind and slash-blind. The `managerPush` loop setting (on by default; the drawer's "Tell manager" row) turns it off. Code: `server/manager-push.ts`, wired in `tick` in `server/initiative-loop.ts`.
+
+_Avoid_: watcher, poller (for this; those were the hand-run shell scripts it replaces).
+
 ## Review findings
 
 The checklist a Review agent writes under `## Review findings` in `.harness/state.md`, and the plain-code decision the plugin makes from it. Code: `readFindings` and `afterReview` in `shared/story-method.ts`, used by both the initiative loop and the Story pipeline.
