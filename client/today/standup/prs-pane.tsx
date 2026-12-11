@@ -106,9 +106,7 @@ export function PrsPane({
                   setPersonalExpanded((value) => !value);
                 }}
               >
-                <Text style={styles.note}>
-                  {preview.toggleText}
-                </Text>
+                <Text style={styles.note}>{preview.toggleText}</Text>
               </Pressable>
             ) : null}
           </View>

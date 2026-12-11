@@ -277,6 +277,17 @@ test("templateRows lists the built-in first and marks selected and suggested row
   );
 });
 
+test("templateRows returns the selected flag with each row", () => {
+  assert.deepEqual(
+    templateRows(vault, "/vault/T/weekly.md").map((row) => [row.path, row.selected]),
+    [
+      ["", false],
+      ["/vault/T/standup.md", false],
+      ["/vault/T/weekly.md", true],
+    ],
+  );
+});
+
 test("templateRows never suggests the built-in, even when the suggestion is empty", () => {
   assert.deepEqual(
     templateRows({ templates: [], suggestedPath: "" }, "/x.md").map((row) => row.label),

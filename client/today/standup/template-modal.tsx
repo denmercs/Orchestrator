@@ -42,24 +42,19 @@ export function TemplateModal({
             style={styles.folderList}
             data={templateRows(templates, templatePath)}
             keyExtractor={(item) => item.path || "built-in"}
-            renderItem={({ item }) => {
-              const selected = item.path === templatePath;
-              return (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={`Use template ${item.name}`}
-                  onPress={() => {
-                    void chooseTemplate(item.path);
-                  }}
-                  style={styles.folderRow}
-                >
-                  <Text style={styles.folderName}>
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            }}
+            renderItem={({ item }) => (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: item.selected }}
+                accessibilityLabel={`Use template ${item.name}`}
+                onPress={() => {
+                  void chooseTemplate(item.path);
+                }}
+                style={styles.folderRow}
+              >
+                <Text style={styles.folderName}>{item.label}</Text>
+              </Pressable>
+            )}
             ListEmptyComponent={<Text style={styles.hint}>No vault templates found.</Text>}
           />
         </View>

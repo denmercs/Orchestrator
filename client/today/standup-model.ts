@@ -159,13 +159,14 @@ export function suggestedTemplateName(listing: TemplateListing): string | null {
 export function templateRows(
   listing: TemplateListing,
   templatePath: string,
-): (TemplateEntry & { label: string })[] {
+): (TemplateEntry & { label: string; selected: boolean })[] {
   const items: TemplateEntry[] = [{ name: "Built-in standup", path: "" }, ...listing.templates];
   return items.map((item) => {
     const selected = item.path === templatePath;
     const suggested = item.path.length > 0 && item.path === listing.suggestedPath;
     return {
       ...item,
+      selected,
       label: `${item.name}${selected ? " · selected" : ""}${suggested && !selected ? " · suggested" : ""}`,
     };
   });
