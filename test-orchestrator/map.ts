@@ -43,25 +43,38 @@ export function mergeMap(map: TestMap, coverage: TestCoverage[], ranges: Functio
 
 /** A span is never run when every test that ran the function around it also lists it as unrun. */
 function unrunBlocks(tests: TestMap["tests"], functions: TestMap["functions"]): TestMap["blocks"] | undefined {
-  const entries = Object.values(tests).map((t) => ({ blocks: new Set(t.blocks ?? []), functions: t.functions }));
-  const spans = new Set(entries.flatMap((t) => [...t.blocks]));
-  if (!spans.size) return undefined;
+  // A span's identity leaves out the edge flags, so runners that flag the same block differently still agree.
+  const identity = (span: string) => {
+    const tail = /^(.+?):\d+-\d+(?:@[se]+)?(~\d+:\d+-\d+)$/.exec(span);
+    return tail ? `${tail[1]}${tail[2]}` : span;
+  };
+  const entries = Object.values(tests).map((t) => ({ blocks: new Set((t.blocks ?? []).map(identity)), functions: t.functions }));
+  const flagsOf = new Map<string, { span: string; flags: number }>();
+  for (const t of Object.values(tests)) {
+    for (const span of t.blocks ?? []) {
+      const id = identity(span);
+      const f = /@([se]+)/.exec(span)?.[1] ?? "";
+      const bits = (f.includes("s") ? 1 : 0) + (f.includes("e") ? 2 : 0);
+      const seen = flagsOf.get(id);
+      flagsOf.set(id, { span: seen?.span ?? span, flags: (seen?.flags ?? 0) | bits });
+    }
+  }
+  if (!flagsOf.size) return undefined;
   const byFile = new Map<string, FunctionEntry[]>();
   for (const f of Object.values(functions)) byFile.set(f.file, [...(byFile.get(f.file) ?? []), f]);
   const ranBy = new Map<string, (typeof entries)[number][]>();
   for (const t of entries) for (const key of new Set(t.functions)) ranBy.set(key, [...(ranBy.get(key) ?? []), t]);
   const out: Record<string, [number, number, number?][]> = {};
-  for (const span of [...spans].sort()) {
+  for (const [id, { span, flags }] of [...flagsOf].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const parsed = /^(.+?):(\d+)-(\d+)(?:@([se]+))?(?:~\d+:\d+-\d+)?$/.exec(span);
     if (!parsed) continue;
     const file = parsed[1];
     const start = Number(parsed[2]);
     const end = Number(parsed[3]);
     const around = innermost(start, byFile.get(file) ?? []);
-    const ran = around ? (ranBy.get(`${file}#${around.name}`) ?? []) : entries.filter((t) => t.blocks.has(span));
-    if (!ran.length || !ran.every((t) => t.blocks.has(span))) continue;
-    // Flags: 1 when the first line ran partly (the block starts after code on it), 2 when the last line did.
-    const flags = (parsed[4]?.includes("s") ? 1 : 0) + (parsed[4]?.includes("e") ? 2 : 0);
+    const ran = around ? (ranBy.get(`${file}#${around.name}`) ?? []) : entries.filter((t) => t.blocks.has(id));
+    if (!ran.length || !ran.every((t) => t.blocks.has(id))) continue;
+    // Flags (OR'd over every occurrence): 1 when the first line ran partly (the block starts after code on it), 2 when the last line did.
     (out[file] ??= []).push(flags ? [start, end, flags] : [start, end]);
   }
   return Object.keys(out).length ? out : undefined;

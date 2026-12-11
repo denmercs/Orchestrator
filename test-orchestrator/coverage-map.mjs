@@ -1,5 +1,5 @@
 // Turns V8 script coverage into hits on repo functions. Plain ESM: the Playwright shim and the app-server preload import it.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { SourceMap } from "node:module";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,15 +91,30 @@ function mappedLines(script, { payload, base }, root) {
 // Original `file:start-end` line spans (1-based, inclusive) of the never-run blocks inside functions that did run:
 // each `ranges[i]` with i > 0 and count 0, in a function whose `ranges[0].count > 0`. Same map and repo-file rules as `mappedLines`;
 // with no map the lines are counted in `script.source`. A span whose block starts after code on its first line, or ends before code
-// on its last line, carries `@s` / `@e` / `@se`: that edge line ran partly, so it is half tested, not untested.
+// on its last line, carries `@s` / `@e` / `@se`: that edge line ran partly, so it is half tested, not untested. For a mapped script
+// the flags are worked out on the original source, so a transform that reformats code does not change them.
 export function blocksOf(scripts, { root, sourceMapOf }) {
   const spans = new Set();
   for (const script of scripts) {
     const source = script.source ?? "";
     const map = mapOf(script, sourceMapOf);
     const sourceMap = map && new SourceMap(map.payload);
+    const originals = new Map();
     const prefix = map?.payload.sourceRoot ? map.payload.sourceRoot.replace(/\/?$/, "/") : "";
     const plainFile = map ? undefined : repoFile(script.url, root);
+    const originalLines = (file, name) => {
+      let lines = originals.get(file);
+      if (!lines) {
+        const content = map.payload.sourcesContent?.[map.payload.sources.indexOf(name)];
+        try {
+          lines = (typeof content === "string" ? content : readFileSync(join(root, file), "utf8")).split(/\r?\n/);
+        } catch {
+          lines = [];
+        }
+        originals.set(file, lines);
+      }
+      return lines;
+    };
     if (!map && !plainFile) continue;
     // An offset's 0-based line is found by binary search in the cached line starts.
     const { starts } = factsOf(source);
@@ -121,10 +136,10 @@ export function blocksOf(scripts, { root, sourceMapOf }) {
         const startLine = lineOf(startOffset);
         const endLine = lineOf(endOffset - 1);
         const flags = (source.slice(starts[startLine], startOffset).trim() === "" ? "" : "s") + (source.slice(endOffset, lineEnd(endLine)).trim() === "" ? "" : "e");
-        // `~line:col-line` (original start, and original end line) is the block's identity. Two blocks on one line, such as the arms
+        // `~line:col-line` (original start, and original end line) is the block's identity; the flags are not part of it. Two blocks on one line, such as the arms
         // of a ternary, start at different columns, so they never share a key. The end column is left out: a transform's source map is
         // token-grained and moves it, while a block's start is a token start in every map. One block gets one key in every runner.
-        const tailOf = (a, b) => `${flags ? `@${flags}` : ""}~${a.line + 1}:${a.column}-${b.line + 1}`;
+        const tailOf = (a, b, f = flags) => `${f ? `@${f}` : ""}~${a.line + 1}:${a.column}-${b.line + 1}`;
         if (!sourceMap) {
           const tail = tailOf({ line: startLine, column: startOffset - starts[startLine] }, { line: endLine, column: endOffset - 1 - starts[endLine] });
           spans.add(`${plainFile}:${startLine + 1}-${endLine + 1}${tail}`);
@@ -141,7 +156,13 @@ export function blocksOf(scripts, { root, sourceMapOf }) {
         }
         const file = repoSource(url, root);
         if (!file) continue;
-        const tail = tailOf({ line: start.originalLine, column: start.originalColumn }, { line: end.originalLine, column: end.originalColumn });
+        // The end entry is token-grained: a coarse map's entry may sit before the block, so both columns are moved by the generated distance from the entry.
+        const original = originalLines(file, start.originalSource);
+        const endColumn = end.originalColumn + (endOffset - (starts[endLine] + end.generatedColumn));
+        const startColumn = start.originalColumn + (startOffset - (starts[startLine] + start.generatedColumn));
+        const before = (original[start.originalLine] ?? "").slice(0, startColumn);
+        const after = (original[end.originalLine] ?? "").slice(endColumn);
+        const tail = tailOf({ line: start.originalLine, column: start.originalColumn }, { line: end.originalLine, column: end.originalColumn }, (before.trim() === "" ? "" : "s") + (after.trim() === "" ? "" : "e"));
         spans.add(`${file}:${start.originalLine + 1}-${Math.max(start.originalLine, end.originalLine) + 1}${tail}`);
       }
     }

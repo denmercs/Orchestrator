@@ -268,3 +268,53 @@ test("the same unrun arm recorded raw and through typescript.transpileModule's t
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a block TypeScript reformats gets the same key and edge flags as the raw run, from the original source", async () => {
+  // Arrange: sign(-1) leaves the `if` arm (lines 9-11, ending before `else` on line 11) unrun; early(1) leaves the one-line `return "neg"` unrun.
+  // ES5 embeds the original in the map (`sourcesContent`); ES2022 leaves it out, so the flags come from the repo file.
+  const ts = (await import("typescript")).default;
+  const cases = [
+    { target: ts.ScriptTarget.ES5, inlineSources: true },
+    { target: ts.ScriptTarget.ES2022, inlineSources: false },
+  ];
+  const dir = mkdtempSync(join(tmpdir(), "block-flags-"));
+  try {
+    for (const { target, inlineSources } of cases) {
+      const targets: [string, (mod: any) => void, { file: string; name: string; start: number; end: number }[]][] = [
+        ["branch.js", (mod: any) => mod.sign(-1), [{ file: "branch.js", name: "sign", start: 8, end: 14 }]],
+        ["inline.js", (mod: any) => mod.early(1), [{ file: "inline.js", name: "early", start: 1, end: 5 }]],
+      ];
+      for (const [name, run, ranges] of targets) {
+        const file = join(root, name);
+        const source = readFileSync(file, "utf8");
+        const { outputText } = ts.transpileModule(source, {
+          fileName: name,
+          compilerOptions: { module: ts.ModuleKind.ESNext, target, inlineSourceMap: true, inlineSources, allowJs: true },
+        });
+        const transformed = join(dir, `${target}-${name.replace(".js", ".mjs")}`);
+        writeFileSync(transformed, outputText);
+        const raw = blocksOf(await record(file, run), { root });
+        const [script] = await record(transformed, run);
+        const mapped = blocksOf([{ ...script, url: pathToFileURL(file).href }], { root });
+        const fn = ranges[0].name;
+        const entry = (id: string, blocks: string[]) => ({ id, file: "x.spec.js", line: 1, functions: [`${name}#${fn}`], blocks });
+
+        // Act
+        const mappedOnly = buildMap([entry("vitest > a", mapped)], ranges);
+        const merged = buildMap([entry("e2e > a", raw), entry("vitest > a", mapped)], ranges);
+
+        // Assert: both runners name the block alike (flags included), and the merged map keeps it unrun
+        const label = `${name} target ${target} inlineSources ${inlineSources}`;
+        assert.ok(raw.length > 0, label);
+        assert.deepEqual(mapped, raw, label);
+        for (const map of [mappedOnly, merged]) assert.ok(map.blocks?.[name]?.length, label);
+        if (name === "branch.js") {
+          // line 11 (`} else {`) ran partly: half tested, not untested
+          for (const map of [mappedOnly, merged]) assert.equal(fileLines(name, source, map as unknown as MapData)[10].gutter, "half", label);
+        }
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -151,6 +151,14 @@ test("a span keeps its partial-edge flags in the map", () => {
   assert.deepEqual(map.blocks, { "cart.js": [[3, 4, 3], [4, 4, 1]] });
 });
 
+test("the same span recorded with different edge flags merges into one span with the flags OR'd", () => {
+  // Arrange: a raw runner and a source-mapped runner flag the same span differently (se vs s)
+  const map = buildMap([withBlocks("a > one", ["cart.js:3-4@se~3:5-4"]), withBlocks("b > two", ["cart.js:3-4@s~3:5-4"])], ranges);
+
+  // Assert: both skipped it, so it stays unrun once, carrying both edge flags
+  assert.deepEqual(map.blocks, { "cart.js": [[3, 4, 3]] });
+});
+
 test("two tests that took opposite branches leave no unrun span, one that skipped the same branch keeps it", () => {
   // Arrange: one test skipped line 3 and the other skipped line 4 of the same function.
   const opposite = buildMap([withBlocks("a > one", ["cart.js:3-3"]), withBlocks("a > two", ["cart.js:4-4"])], ranges);
