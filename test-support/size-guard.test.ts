@@ -33,6 +33,8 @@ test("isGuarded rejects docs, data and excluded folders", () => {
     "node_modules/pkg/index.js",
     "web/vendor/lib.js",
     "test-orchestrator/fixtures/big.ts",
+    "packages/x/node_modules/y.js",
+    "sub/web/vendor/lib.js",
   ]) {
     assert.equal(isGuarded(path), false, path);
   }
