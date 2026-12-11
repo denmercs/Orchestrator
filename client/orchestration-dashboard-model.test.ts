@@ -198,6 +198,22 @@ test("groupCardsByEpic puts each issue's card, with its column, under the epic i
   );
 });
 
+test("groupCardsByEpic keeps epics apart and leaves out an issue no column holds", () => {
+  // Arrange
+  const issues = [
+    fullIssue("A-1", { parentKey: "E-1", parentSummary: "Epic one", parentIssueType: "Epic" }),
+    fullIssue("A-2", { parentKey: "E-2", parentSummary: "Epic two", parentIssueType: "Epic" }),
+    fullIssue("A-3", { parentKey: "E-2", parentSummary: "Epic two", parentIssueType: "Epic" }),
+  ];
+  const groups = [{ name: "To Do", items: [boardItem("A-1"), boardItem("A-2")] }];
+  // Act
+  const epics = groupCardsByEpic(groups, issues);
+  // Assert
+  assert.equal(epics.length, 2);
+  const cardKeys = epics.flatMap((epic) => epic.cards.map((card) => card.item.key));
+  assert.deepEqual(cardKeys.sort(), ["A-1", "A-2"]);
+});
+
 test("boardMeta names the sprint with its end date and the issue count", () => {
   // Arrange
   const endDate = "2026-03-14T12:00:00.000Z";
@@ -250,6 +266,18 @@ test("columnAtPoint finds the column whose rectangle holds the point", () => {
   assert.equal(outside, null);
 });
 
+test("columnAtPoint gives a point on a shared edge to the first column in order", () => {
+  // Arrange
+  const rects = new Map([
+    ["To Do", { x: 0, y: 0, width: 100, height: 200 }],
+    ["Done", { x: 100, y: 0, width: 100, height: 200 }],
+  ]);
+  // Act
+  const onEdge = columnAtPoint(rects, 100, 50);
+  // Assert
+  assert.equal(onEdge, "To Do");
+});
+
 test("cardStatus hides the phase when the column already names it, ignoring case", () => {
   // Arrange / Act
   const same = cardStatus("To Do", "to do");
@@ -290,7 +318,9 @@ test("previewSlice shows a short list whole with nothing hidden", () => {
   const slice = previewSlice(items, false);
   // Assert
   assert.deepEqual(slice.visible, items);
-  assert.equal(slice.hidden <= 0, true);
+  // A short list folds a negative count; harmless because PreviewList hides the toggle when hidden <= 0.
+  assert.equal(slice.hidden, items.length - PREVIEW_LIMIT);
+  assert.equal(slice.hidden < 0, true);
 });
 
 test("prStatusLabel says Draft for a draft pull request and Open otherwise", () => {
