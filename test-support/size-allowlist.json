@@ -1,0 +1,18 @@
+{
+  "client/epic-board.tsx": 1919,
+  "client/orchestration-dashboard.tsx": 2003,
+  "client/skills-drawer.tsx": 1487,
+  "client/standup-section.tsx": 1229,
+  "client/voice-runner.test.ts": 1597,
+  "index.server.test.ts": 1793,
+  "index.server.ts": 1330,
+  "scripts/paseo-nudger/paseo-nudger.mjs": 1282,
+  "server/context-watch.test.ts": 1159,
+  "server/factory-phases.ts": 1205,
+  "server/factory-tick.test.ts": 3429,
+  "server/initiative-loop.test.ts": 4956,
+  "server/initiative-loop.ts": 2106,
+  "skills/kit.test.mjs": 1093,
+  "test-orchestrator/core.test.ts": 1667,
+  "web/page.e2e.test.mjs": 1312
+}

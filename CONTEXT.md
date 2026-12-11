@@ -4,7 +4,7 @@ This file defines the words the plugin code uses: the Skills drawer, the Story p
 
 ## How to read this file
 
-It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Kit rules · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief · Slack drawer · Test orchestrator.
+It is long. Don't read it whole: search for the term (`grep -n "Term" CONTEXT.md`) and read only its section. Sections, in order: Phase 1 rule · Kit · Skill source · Catalog skill · Skill ref · Pipeline phase extras · Repo pipeline · Testing skill · Kit rules · Loop step skills · Loop tree · Worktree copy · skills.sh registry · Skill attachment · Context meter · Gate · Step bar · Diagnose track · LoopHost · Loop supervision · Review findings · Size guard · CI watch · Alerts bell · Sulti sidebar · Start input · Needs-you queue · Stats strip · Plan usage · Kiro usage source · Memory · Voice resume · Voice loop · Voice helper · Voice session · Voice pill · Voice runner · Mic adapter · Speaker · Voice event hub · Sulti (voice router) · Ignore me · Factory · Debrief renderer · Motion brief · Slack drawer · Test orchestrator.
 
 ## Phase 1 rule
 
@@ -350,6 +350,17 @@ The checklist a Review agent writes under `## Review findings` in `.harness/stat
 - **Light review**: a repo's opt-in Review, `"reviewMode": "light"` in `.orchestrator/pipeline.json`, for repos that run lint, type-check, the full suite and build themselves before they merge. Round 1 is the same review with the same extras (peer-review and review-patterns when the repo adds them), but it runs only the story's own test commands (`**Commands:**` in `## Plan` and the `## Cycles` lines), not the full gate. Both light prompts (`LIGHT_LINT`) also run the repo's lint on only the files changed in the diff and its light type-check, each only when the repo's AGENTS.md gives that command (a changed-files lint command, a light type-check command), and any lint or type error is a blocking finding; the full suite, full lint and build are left to the pre-merge check. Rounds 2 and later get a short fix check (`LIGHT_REREVIEW` in `shared/story-method.ts`): read only `## Review findings` and the diff, check each ticked fix is in place, run the story test that covers it, the changed-files lint and the light type-check, untick what isn't fixed, add only blocking lines for something a fix broke, and keep `## Preview` and the PR body. Those rounds don't load `LIGHT_REVIEW_SKIPS` (peer-review, review-patterns, story-review; `reviewRoundSkills` in `shared/pipeline.ts`), so the skills aren't copied or named. Severities, `reviewRounds`, the markers, the decision, supervision, the rules block and the testing guidelines are the same in both modes. The findings-only prompts are not reused: they re-review the whole diff and must not write the PR body. `findingsOnly` (the memory replay) wins over light. Code: `StepExtra.light`.
 
 _Avoid_: nits, must-fix, severity levels beyond these two.
+
+## Size guard
+
+The check that stops a source file growing past 1,000 lines. Code: `test-support/size-guard.ts` (rules), `test-support/size-guard.test.ts` (tests, run by `npm test`), `test-support/size-allowlist.json` (ceilings).
+
+- **Limit**: 1,000 lines. It counts every `.ts`, `.tsx`, `.js`, `.mjs` and `.cjs` file that git tracks or that is untracked and not ignored, except under `node_modules/`, `web/vendor/` and `test-orchestrator/fixtures/`. CRLF counts as LF, so Windows and CI agree. A file of exactly 1,000 lines passes.
+- **Allowlist**: a flat `{ path: ceiling }` map of the files already over the limit. Ceilings only go down.
+- **It fails when**: an unlisted file is over the limit (split it); a listed file is over its ceiling; a listed file is at or under 1,000 lines or is gone (remove its entry); a listed file is 50 or more lines under its ceiling (lower the ceiling to its size). Each message names the file, its size and the fix.
+- **Raising a ceiling** needs a reason in the PR body. A raised ceiling with no reason is a blocking finding in Review.
+
+_Avoid_: exemption, baseline.
 
 ## CI watch
 
