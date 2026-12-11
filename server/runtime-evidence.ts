@@ -5,6 +5,7 @@ import { REPO_PIPELINE_FILE, parseRepoPipeline, uiGlobsOf, type RepoPipeline } f
 import { checkEvidence, isUiStory, type EvidenceFile, type EvidenceVerdict } from "../shared/runtime-evidence";
 import { readCycles, type Cycle } from "../shared/story-method";
 import { excludeHarness } from "./harness-layout";
+import { readHead } from "./head";
 import { kitDir } from "./kit-source";
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "ignore"] });
@@ -105,10 +106,11 @@ export async function prepareRuntime(worktree: string, step: string, options: { 
     return { runApp: true };
   }
   const start = canStartApp(worktree);
+  const head = await readHead(worktree);
   return {
     evidence: checkEvidence(readEvidence(worktree), {
-      headSha: git(worktree, ["rev-parse", "HEAD"]).trim(),
-      headTree: git(worktree, ["rev-parse", "HEAD^{tree}"]).trim(),
+      headSha: head?.sha ?? "",
+      headTree: head?.tree ?? "",
       canStart: start.canStart,
       startReason: start.reason,
     }),

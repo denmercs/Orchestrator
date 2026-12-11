@@ -6,12 +6,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { coverageView, safeRead } from "./coverage-reader";
 import type { RerunStart, createRerunRegistry } from "./coverage-rerun";
+import { readHead } from "./head";
 import { PHASES_DIR, dirsIn, initiativesDir, readStoryFiles } from "./harness-layout";
 
 const snapshotPath = (initiativeDir: string, storyId: string) => join(initiativeDir, "coverage", `${storyId}.json`);
-
-const headOf = (checkout: string): Promise<string | null> =>
-  new Promise((done) => execFile("git", ["rev-parse", "HEAD"], { cwd: checkout }, (error, stdout) => done(error ? null : stdout.trim() || null)));
 
 /** Tests on the changed lines' functions, counted once each: passed of total; null when none has a known last status. */
 function countTests(files: CoverageSnapshot["files"]): CoverageSnapshot["tests"] {
@@ -29,7 +27,7 @@ export async function writeCoverageSnapshot(opts: { initiativeDir: string; story
     version: 1,
     storyId,
     writtenAt: new Date().toISOString(),
-    headSha: await headOf(checkout),
+    headSha: (await readHead(checkout))?.sha ?? null,
     base,
     granularity: view.granularity,
     map: view.map,
