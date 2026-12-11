@@ -74,20 +74,44 @@ test("repoAutoMerge is on only when the repo sets it", () => {
   assert.equal(repoAutoMerge(cwd), false);
 });
 
-test("repoPipelineErrors names each repo whose pipeline file is broken, once, and skips good, empty and missing ones", () => {
-  const make = (name: string, body: string | null): string => {
-    const dir = join(mkdtempSync(join(tmpdir(), "repo-pipeline-")), name);
-    mkdirSync(join(dir, ".orchestrator"), { recursive: true });
-    if (body !== null) writeFileSync(join(dir, ".orchestrator", "pipeline.json"), body);
-    return dir;
-  };
-  const bad = make("bad-repo", JSON.stringify({ verify: { commands: [] } }));
-  const good = make("good-repo", JSON.stringify({ maxFixes: 1 }));
-  const empty = make("empty-repo", "");
-  const missing = make("missing-repo", null);
-  const result = repoPipelineErrors([bad, good, empty, missing, bad]);
+const makeRepo = (name: string, body: string | null): string => {
+  const dir = join(mkdtempSync(join(tmpdir(), "repo-pipeline-")), name);
+  mkdirSync(join(dir, ".orchestrator"), { recursive: true });
+  if (body !== null) writeFileSync(join(dir, ".orchestrator", "pipeline.json"), body);
+  return dir;
+};
+
+test("repoPipelineErrors names a repo whose pipeline file is broken, once however often it is listed", () => {
+  // Arrange: one repo with a bad verify.commands.
+  const bad = makeRepo("bad-repo", JSON.stringify({ verify: { commands: [] } }));
+  // Act: list the same root twice.
+  const result = repoPipelineErrors([bad, bad]);
+  // Assert: one entry naming the repo, the file and the key.
   assert.equal(result.length, 1);
   assert.equal(result[0].repo, "bad-repo");
   assert.equal(result[0].file, join(bad, ".orchestrator", "pipeline.json"));
   assert.match(result[0].error, /^verify\.commands:/);
+});
+
+test("repoPipelineErrors skips good, empty and missing pipeline files", () => {
+  // Arrange
+  const roots = [
+    makeRepo("good-repo", JSON.stringify({ maxFixes: 1 })),
+    makeRepo("empty-repo", ""),
+    makeRepo("missing-repo", null),
+  ];
+  // Act + Assert
+  assert.deepEqual(repoPipelineErrors(roots), []);
+});
+
+test("repoPipelineErrors reports the read error when the pipeline file cannot be read", () => {
+  // Arrange: the pipeline file path is a directory, so reading it throws.
+  const dir = makeRepo("unreadable-repo", null);
+  mkdirSync(join(dir, ".orchestrator", "pipeline.json"));
+  // Act
+  const result = repoPipelineErrors([dir]);
+  // Assert
+  assert.equal(result.length, 1);
+  assert.equal(result[0].repo, "unreadable-repo");
+  assert.ok(result[0].error.length > 0);
 });

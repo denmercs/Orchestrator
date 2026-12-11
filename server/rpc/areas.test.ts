@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -10,6 +10,7 @@ import { createHandles, createVoiceOut, type RpcDeps } from "./deps";
 import { registerJira } from "./jira";
 import { registerLoop } from "./loop";
 import { registerSkills } from "./skills";
+import { getRepoPipelineErrors } from "../../shared/pipeline";
 import { registerSlackAndMemory } from "./slack-memory";
 import { registerToday } from "../today/rpc";
 import { registerVoice } from "../voice/rpc";
@@ -245,4 +246,24 @@ test("registerVoice fills voiceOut so a published event reaches the Mac's events
   assert.equal(voice.isHelper({ id: "x", cwd: helperCwd }), true);
   assert.equal(voice.isHelper({ id: "x", cwd: join(tmpdir(), "somewhere-else") }), false);
   voice.stop();
+});
+
+test("the repo-errors handler lists broken pipeline files across the Paseo projects, and answers none when the list fails", async () => {
+  // Arrange: capture the handler; one project root holds a bad pipeline file.
+  const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
+  const server = {
+    handle: (rpc: { name: string }, fn: (input: unknown, ctx: unknown) => unknown) => void handlers.set(rpc.name, fn),
+  } as unknown as PluginServerContext;
+  registerSkills(server, namesDeps());
+  const root = scratch("repo-errors-");
+  mkdirSync(join(root, ".orchestrator"));
+  writeFileSync(join(root, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: [] } }));
+  const handler = handlers.get(getRepoPipelineErrors.name)!;
+  // Act
+  const found = (await handler({}, { paseo: { projects: { list: async () => ({ projects: [{ projectRootPath: root }] }) } } })) as { repos: { error: string }[] };
+  const failed = await handler({}, { paseo: { projects: { list: async () => { throw new Error("down"); } } } });
+  // Assert
+  assert.equal(found.repos.length, 1);
+  assert.match(found.repos[0].error, /^verify\.commands:/);
+  assert.deepEqual(failed, { repos: [] });
 });

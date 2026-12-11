@@ -27,11 +27,12 @@ export function usePipeline(open: boolean) {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await loadCatalog({});
-      setCatalog(result.skills);
-      setStatuses(result.sources);
-      // Best effort: a failure here must not hide the catalog.
-      setRepoErrors(await loadRepoErrors({}).then((r) => r.repos, () => []));
+      // Independent loads, started together: a failure or delay in one must not hide or hold back the other.
+      const [catalogResult, repoResult] = await Promise.allSettled([loadCatalog({}), loadRepoErrors({})]);
+      setRepoErrors(repoResult.status === "fulfilled" ? repoResult.value.repos : []);
+      if (catalogResult.status === "rejected") throw catalogResult.reason;
+      setCatalog(catalogResult.value.skills);
+      setStatuses(catalogResult.value.sources);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load skills.");
     } finally {

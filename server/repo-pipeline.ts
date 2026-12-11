@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { PipelineConfig, ReviewMode } from "../shared/pipeline";
+import type { PipelineConfig, RepoPipelineErrorEntry, ReviewMode } from "../shared/pipeline";
 import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, parseRepoPipeline, reviewModeOf } from "../shared/repo-pipeline";
 
 // The repo's own Fix CI limit from `.orchestrator/pipeline.json`, or null when it sets none (or the file is
@@ -43,7 +43,7 @@ export function repoAutoMerge(cwd: string | null): boolean {
 }
 
 // One repo whose `.orchestrator/pipeline.json` is ignored: the repo's folder name, the file's path and why.
-export type RepoPipelineError = { repo: string; file: string; error: string };
+export type RepoPipelineError = RepoPipelineErrorEntry;
 
 // Why the repo's `.orchestrator/pipeline.json` is ignored, or null when it is good, empty or missing.
 export function repoPipelineError(cwd: string): RepoPipelineError | null {

@@ -416,11 +416,10 @@ export function readStatus(stateMarkdown: string) {
 }
 
 // Repos whose `.orchestrator/pipeline.json` is ignored because it is broken, so the Pipeline drawer can say why.
+const repoPipelineErrorEntry = z.object({ repo: z.string(), file: z.string(), error: z.string() });
+export type RepoPipelineErrorEntry = z.infer<typeof repoPipelineErrorEntry>;
 export const getRepoPipelineErrors = defineRpc({
   name: "orchestration.pipeline.repo-errors",
   input: z.object({}),
-  output: z.object({
-    repos: z.array(z.object({ repo: z.string(), file: z.string(), error: z.string() })),
-  }),
+  output: z.object({ repos: z.array(repoPipelineErrorEntry) }),
 });
-export type RepoPipelineErrorEntry = { repo: string; file: string; error: string };
