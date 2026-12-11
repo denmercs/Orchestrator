@@ -70,13 +70,14 @@ export async function finishFix(ctx: LoopContext, story: StoryFile) {
 
 // A story's PR is merged: record the outcome and the merge commit, archive its workspace, refresh the index.
 export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: Initiative, story: StoryFile, pr: PrStatus) {
+  const verifyAsked = Boolean(repoVerify(init.root) ?? repoVerify(isCheckout(story.meta.worktree) ? story.meta.worktree : init.root));
   recordOutcome(story, { kind: "merged" });
   logLoop(story, `${story.id} merged (PR #${pr.number})`);
   writeFrontmatter(story.path, {
     status: "merged",
     merged_at: pr.mergedAt || new Date().toISOString(),
-    // Whether the head that merged is the head Verify passed on.
-    merged_verified: story.meta.verified_sha && story.meta.verified_sha === pr.headSha ? "yes" : "no",
+    // Whether the head that merged is the head Verify passed on; only a repo that asks for Verify has an answer.
+    ...(verifyAsked ? { merged_verified: story.meta.verified_sha && story.meta.verified_sha === pr.headSha ? "yes" : "no" } : {}),
     ...(pr.mergeCommit ? { merge_commit: pr.mergeCommit } : {}),
     ci: null,
     agent: null,

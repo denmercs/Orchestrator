@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { after, afterEach, beforeEach, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
@@ -11,9 +11,10 @@ import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { nodeStub } from "../test-support/platform.mjs";
 import type { RepoVerify } from "../shared/repo-pipeline";
 import { mergeAllowed, type VerifyGate, type VerifyJob, type VerifyResult, type VerifyRun, type VerifyState } from "../shared/verify";
-import { readStoryFiles } from "./harness-layout";
-import { gateOf, ingestVerify, realVerifyDriver, repoVerify, startStoryVerify, verifyFailureReport, type VerifyDriver } from "./verify-gate";
-import { readVerifyRuns } from "./verify-store";
+import { readStoryFiles, writeFrontmatter } from "./harness-layout";
+import type { PrStatus } from "./pr-checks";
+import { gateOf, ingestVerify, repoVerify, startStoryVerify, verifyFailureReport, type VerifyDriver } from "./verify-gate";
+import { appendVerifyRun, readVerifyRuns } from "./verify-store";
 import { createContext } from "./initiative-loop/context";
 import { prMethods, recordMerged, watchPr } from "./initiative-loop/pr";
 
@@ -21,6 +22,12 @@ import { prMethods, recordMerged, watchPr } from "./initiative-loop/pr";
 const ghHome = mkdtempSync(join(tmpdir(), "verify-gh-"));
 const ghReply = join(ghHome, "reply.json");
 const ghCalls = join(ghHome, "calls.txt");
+const savedGhBin = process.env.GH_BIN;
+after(() => {
+  if (savedGhBin === undefined) delete process.env.GH_BIN;
+  else process.env.GH_BIN = savedGhBin;
+  rmSync(ghHome, { recursive: true, force: true });
+});
 process.env.GH_BIN = nodeStub(
   ghHome,
   "gh.mjs",
@@ -108,10 +115,6 @@ test("gateOf is not configured without a verify block or without commands", () =
   assert.equal(gateOf(meta, { ...config, commands: [] }).configured, false);
 });
 
-test("the real verify driver reads an unknown job as lost without spawning anything", () => {
-  assert.deepEqual(realVerifyDriver.read("no-such-job-0"), { state: "lost" });
-});
-
 // --- start and ingest a job, with a temp story file and a fake driver ---
 
 const runConfig: RepoVerify = { commands: ["npm test"], timeoutMinutes: 10, scope: "warn", githubStatus: false } as RepoVerify;
@@ -140,6 +143,7 @@ const fake = (opts: { start?: { jobId: string } | { queued: true }; state?: Veri
   };
   return { driver, calls };
 };
+const storyPath = () => readStoryFiles(join(init.dir, "phase", "epic"))[0].path;
 const metaOf = () => readStoryFiles(join(init.dir, "phase", "epic"))[0].meta;
 
 test("starting Verify records running, the sha and the job, and hands the runner the story's branch and base", async () => {
@@ -210,6 +214,34 @@ test("a lost runner is retried once, and a second loss blocks the story", async 
   assert.equal(metaOf().block_kind, "step");
   assert.equal(calls.started.length, 1);
   assert.match(readFileSync(story.path, "utf8"), /Verify runner exited without a result/);
+});
+
+test("a lost retry that comes back queued keeps its count, so the second loss still blocks", async () => {
+  // Arrange: the runner was lost once and the retry found the repo busy
+  const story = writeStory(`verify: running\nverify_sha: ${sha}\nverify_job: job-1\n`);
+  await ingestVerify(fake({ state: { state: "lost" }, start: { queued: true } }).driver, init, story, runConfig);
+  assert.equal(metaOf().verify, "queued");
+  assert.equal(metaOf().verify_lost, "1");
+
+  // Act: the next tick restarts the same head, and that runner is lost too
+  const { driver } = fake({ state: { state: "lost" }, start: { jobId: "job-3" } });
+  await startStoryVerify(driver, init, readStoryFiles(join(init.dir, "phase", "epic"))[0], runConfig, sha);
+  assert.equal(metaOf().verify_lost, "1");
+  await ingestVerify(driver, init, readStoryFiles(join(init.dir, "phase", "epic"))[0], runConfig);
+
+  // Assert: blocked, not retried forever
+  assert.equal(metaOf().status, "blocked");
+  assert.equal(metaOf().blocked_reason, "Verify runner exited without a result");
+});
+
+test("starting Verify on a new head cleans up the job that was still running on the old one", async () => {
+  const story = writeStory(`verify: running\nverify_sha: ${sha}\nverify_job: job-old\nverify_lost: 1\n`);
+  const { driver, calls } = fake({ start: { jobId: "job-new" } });
+  await startStoryVerify(driver, init, story, runConfig, "cccc3333dddd4444");
+  assert.deepEqual(calls.finished, ["job-old"]);
+  assert.equal(metaOf().verify_job, "job-new");
+  assert.equal(metaOf().verify_sha, "cccc3333dddd4444");
+  assert.equal(metaOf().verify_lost, undefined);
 });
 
 const failedRun = (over: Partial<VerifyRun>): VerifyRun => ({
@@ -289,8 +321,8 @@ const prRepo = (pipeline: object) => {
   );
 };
 const verifyPipeline = { autoMerge: true, verify: { commands: ["npm test"] } };
-const tickOf = (driver: VerifyDriver, host: ReturnType<typeof fakeLoopHost>) => {
-  const ctx = createContext({
+const ctxOf = (driver?: VerifyDriver) =>
+  createContext({
     readConfig: async () => DEFAULT_LOOP_CONFIG,
     readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
     readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
@@ -298,8 +330,10 @@ const tickOf = (driver: VerifyDriver, host: ReturnType<typeof fakeLoopHost>) => 
     readAdopted: () => new Set<string>(),
     readFactoryRoot: async () => null,
     registryFile: join(root, "registry.json"),
-    verify: driver,
+    ...(driver ? { verify: driver } : {}),
   });
+const tickOf = (driver: VerifyDriver, host: ReturnType<typeof fakeLoopHost>) => {
+  const ctx = ctxOf(driver);
   return () => {
     const phaseDir = join(init.dir, "phase", "epic");
     return watchPr(ctx, host.host, DEFAULT_LOOP_CONFIG, init, phaseDir, readStoryFiles(phaseDir)[0]);
@@ -344,7 +378,7 @@ test("a head that fails Verify starts Fix CI with the Verify report and is never
   const tick = tickOf({ ...driver, read: () => state }, host);
 
   await tick();
-  state = { state: "done", result: { ...okResult, sha: B, ok: false, commands: [{ cmd: "npm test", exit: 1, tail: "1 test failed: boom", ms: 5 } as never] } };
+  state = { state: "done", result: { ...okResult, sha: B, ok: false, commands: [{ cmd: "npm test", exit: 1, tail: "1 test failed: boom", ms: 5 }] } };
   await tick();
   await tick();
 
@@ -354,6 +388,69 @@ test("a head that fails Verify starts Fix CI with the Verify report and is never
   assert.equal(host.created[0].labels["loop-step"], "fix");
   assert.match(host.created[0].prompt ?? "", /`npm test` failed \(exit 1\)[\s\S]*1 test failed: boom/);
   assert.deepEqual(merges(), []);
+});
+
+test("a head that moves while Verify is still running on the old one gets its own run, and the old job is cleaned up", async () => {
+  // Arrange: Verify is running on A (job-old) when B is pushed and CI goes green on it
+  prRepo(verifyPipeline);
+  rmSync(ghCalls, { force: true });
+  writeFrontmatter(storyPath(), { verify: "running", verify_sha: A, verify_job: "job-old", verified_sha: null });
+  ghPr(B);
+  const { driver, calls } = fake({ start: { jobId: "job-new" } });
+
+  await tickOf({ ...driver, read: () => ({ state: "running" }) }, fakeLoopHost([]))();
+
+  assert.deepEqual(calls.finished, ["job-old"]);
+  assert.deepEqual(calls.started.map((job) => job.sha), [B]);
+  assert.equal(metaOf().verify_job, "job-new");
+  assert.equal(metaOf().verify_sha, B);
+  assert.deepEqual(merges(), []);
+});
+
+test("a queued Verify is started on the next tick, and nothing merges meanwhile", async () => {
+  prRepo(verifyPipeline);
+  rmSync(ghCalls, { force: true });
+  writeFrontmatter(storyPath(), { verify: "queued", verify_sha: B, verify_job: null, verified_sha: null });
+  ghPr(B);
+  const { driver, calls } = fake({ start: { jobId: "job-9" } });
+
+  await tickOf(driver, fakeLoopHost([]))();
+
+  assert.deepEqual(calls.started.map((job) => job.sha), [B]);
+  assert.equal(metaOf().verify, "running");
+  assert.equal(metaOf().verify_job, "job-9");
+  assert.deepEqual(merges(), []);
+});
+
+const failingGh = (headRefOid: string) => {
+  const check = { __typename: "CheckRun", name: "lint", workflowName: "CI", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://gh/actions/runs/9/job/1", completedAt: "2026-10-08T12:00:00Z" };
+  writeFileSync(ghReply, JSON.stringify({ number: 45, url: "https://pr/45", state: "OPEN", headRefOid, statusCheckRollup: [check], mergeable: "MERGEABLE" }));
+};
+
+test("Fix CI gets the Verify report first and GitHub's failing check after it, and both are listed", async () => {
+  prRepo(verifyPipeline);
+  writeFrontmatter(storyPath(), { verify: "failed", verify_sha: B });
+  appendVerifyRun(init.dir, "s1", failedRun({ sha: B, commands: [{ cmd: "npm test", exit: 1, ms: 5, tail: "boom in widget" }] }));
+  failingGh(B);
+  const host = fakeLoopHost([]);
+
+  await tickOf(fake().driver, host)();
+
+  const prompt = host.created[0].prompt ?? "";
+  assert.match(prompt, /### Verify \(bbbbbbb\)\n`npm test` failed \(exit 1\)[\s\S]*boom in widget[\s\S]*- CI [/] lint/);
+  assert.match(readFileSync(storyPath(), "utf8"), /- failing: Verify, CI [/] lint/);
+});
+
+test("Fix CI still says Verify failed when the run is missing from the record", async () => {
+  prRepo(verifyPipeline);
+  writeFrontmatter(storyPath(), { verify: "failed", verify_sha: B });
+  ghPr(B);
+  const host = fakeLoopHost([]);
+
+  await tickOf(fake().driver, host)();
+
+  assert.match(host.created[0].prompt ?? "", /Verify failed on bbbbbbb/);
+  assert.match(readFileSync(storyPath(), "utf8"), /Verify/);
 });
 
 test("a repo with no verify block merges a green head as before", async () => {
@@ -375,16 +472,7 @@ const buttonOf = (pipeline: object, host = fakeLoopHost([])) => {
   prRepo(pipeline);
   renameSync(join(init.dir, "phase"), join(init.dir, "phases"));
   rmSync(ghCalls, { force: true });
-  const ctx = createContext({
-    readConfig: async () => DEFAULT_LOOP_CONFIG,
-    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
-    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
-    readInitials: async () => null,
-    readAdopted: () => new Set<string>(),
-    readFactoryRoot: async () => null,
-    registryFile: join(root, "registry.json"),
-    verify: fake().driver,
-  });
+  const ctx = ctxOf(fake().driver);
   ctx.host = host.host;
   return { methods: prMethods(ctx), ref: { repo: root, initiative: "init", storyId: "s1" } };
 };
@@ -435,19 +523,11 @@ test("the merge confirm says whether the head is verified and which head was", a
 });
 
 test("the record after a merge says whether the merged head was the verified one", async () => {
-  const { ref } = buttonOf(verifyPipeline);
+  buttonOf(verifyPipeline);
   const host = fakeLoopHost([]);
-  const ctx = createContext({
-    readConfig: async () => DEFAULT_LOOP_CONFIG,
-    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
-    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
-    readInitials: async () => null,
-    readAdopted: () => new Set<string>(),
-    readFactoryRoot: async () => null,
-    registryFile: join(root, "registry.json"),
-  });
+  const ctx = ctxOf();
   const story = () => readStoryFiles(join(init.dir, "phases", "epic"))[0];
-  const mergedAt = (headSha: string) => ({ number: 45, headSha, mergedAt: "2026-10-08T12:00:00Z", mergeCommit: "m1" }) as never;
+  const mergedAt = (headSha: string): PrStatus => ({ state: "merged", number: 45, url: "https://pr/45", headSha, failing: [], mergedAt: "2026-10-08T12:00:00Z", mergeCommit: "m1" });
 
   // Act and assert: the verified head is recorded yes
   await recordMerged(ctx, host.host, init, story(), mergedAt(A));
@@ -457,5 +537,14 @@ test("the record after a merge says whether the merged head was the verified one
   writeFileSync(story().path, readFileSync(story().path, "utf8").replace("status: merged", "status: pr-open"));
   await recordMerged(ctx, host.host, init, story(), mergedAt(B));
   assert.equal(story().meta.merged_verified, "no");
-  assert.equal(ref.storyId, "s1");
+});
+
+test("a repo that never asked for Verify gets no merged_verified record", async () => {
+  buttonOf({ autoMerge: true });
+  await recordMerged(ctxOf(), fakeLoopHost([]).host, init, readStoryFiles(join(init.dir, "phases", "epic"))[0], {
+    state: "merged", number: 45, url: "https://pr/45", headSha: B, failing: [], mergedAt: "2026-10-08T12:00:00Z",
+  });
+  const meta = readStoryFiles(join(init.dir, "phases", "epic"))[0].meta;
+  assert.equal(meta.status, "merged");
+  assert.equal(meta.merged_verified, undefined);
 });

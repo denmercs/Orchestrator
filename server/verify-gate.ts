@@ -63,12 +63,16 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
     trigger: "new-head",
     ...(worktree ? { plan: scopeInputOf(worktree) } : {}),
   };
+  // A job still recorded here was started for an older head (or is lost): clean it up, as its result is no longer wanted.
+  if (meta.verify_job) await driver.finish(meta.verify_job);
   const started = await driver.start(job);
+  // The lost-retry count belongs to a head: it is kept when the same head restarts, and cleared on a new head.
+  const lost: Record<string, null> = meta.verify_sha === sha ? {} : { verify_lost: null };
   if ("jobId" in started) {
-    writeFrontmatter(story.path, { verify: "running", verify_sha: sha, verify_job: started.jobId, verify_lost: null });
+    writeFrontmatter(story.path, { verify: "running", verify_sha: sha, verify_job: started.jobId, ...lost });
     logLoop(story, `Verify started on ${shortSha(sha)}`);
   } else {
-    writeFrontmatter(story.path, { verify: "queued", verify_sha: sha, verify_job: null, verify_lost: null });
+    writeFrontmatter(story.path, { verify: "queued", verify_sha: sha, verify_job: null, ...lost });
   }
 }
 
@@ -117,12 +121,11 @@ export function verifyFailureReport(run: VerifyRun): string {
 }
 
 // The Fix CI text for a head that failed Verify: its recorded run (never GitHub logs), then GitHub's own failing
-// checks if any; null when no failed run for this head is on record.
-export function verifyFixReport(init: Initiative, story: StoryFile, headSha: string, githubReport: string): string | null {
+// checks if any. With no failed run on record for this head, it still says Verify failed there.
+export function verifyFixReport(init: Initiative, story: StoryFile, headSha: string, githubReport: string): string {
   const run = readVerifyRuns(init.dir, story.id).find((item) => item.sha === headSha && !item.ok);
-  if (!run) return null;
   const verify = `### Verify (${shortSha(headSha)})
-${verifyFailureReport(run)}`;
+${run ? verifyFailureReport(run) : `Verify failed on ${shortSha(headSha)}; its run is not on record.`}`;
   return githubReport ? `${verify}
 
 ${githubReport}` : verify;
