@@ -116,7 +116,10 @@ export function readVerify(jobId: string, ports: VerifyLauncherPorts = realLaunc
   const result = readJson<VerifyResult>(join(jobDir(ports.home, jobId), "result.json"));
   if (result) return { state: "done", result };
   const job = readJson<StoredJob>(join(jobDir(ports.home, jobId), "job.json"));
-  return job && ports.alive(job.pid) ? { state: "running" } : { state: "lost" };
+  if (job && ports.alive(job.pid)) return { state: "running" };
+  // The runner may have written its result and exited between the two reads above.
+  const late = readJson<VerifyResult>(join(jobDir(ports.home, jobId), "result.json"));
+  return late ? { state: "done", result: late } : { state: "lost" };
 }
 
 /** Removes the run's checkout and its job folder; call it once the result has been taken in. */

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import * as realFs from "node:fs";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -31,8 +32,10 @@ function harness(options: { platform?: string; git?: (args: string[]) => string 
   let clock = 1_000_000;
   const ports: VerifyProgramPorts = {
     platform: options.platform ?? "linux",
+    arch: "x64",
+    nodeVersion: "v22.0.0",
     pid: 4242,
-    env: { PATH: "/bin", HOME: "/h", PASEO_AGENT_ID: "a1", PASEO_SOCKET: "s", NODE_TEST_CONTEXT: "child-v8", ELECTRON_RUN_AS_NODE: "1" },
+    env: { PATH: "/bin", HOME: "/h", PASEO_AGENT_ID: "a1", PASEO_SOCKET: "s", NODE_TEST_CONTEXT: "child-v8", ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--import /loader.mjs", ORCHESTRATOR_HOME: "/o" },
     home,
     tmp,
     fs: { ...realFs, ...options.fs } as typeof realFs,
@@ -168,7 +171,7 @@ test("verifyCommit: the command env is CI=1 and ORCHESTRATOR_VERIFY=1 with the a
   assert.equal(env.CI, "1");
   assert.equal(env.ORCHESTRATOR_VERIFY, "1");
   assert.equal(env.PATH, "/bin");
-  assert.deepEqual(Object.keys(env).filter((k) => k.startsWith("PASEO_") || k === "NODE_TEST_CONTEXT" || k === "ELECTRON_RUN_AS_NODE"), []);
+  assert.deepEqual(Object.keys(env).filter((k) => k.startsWith("PASEO_") || k === "NODE_TEST_CONTEXT" || k === "ELECTRON_RUN_AS_NODE" || k === "NODE_OPTIONS" || k === "ORCHESTRATOR_HOME"), []);
 });
 
 // Dependencies: a lockfile in the checkout, installs done by a fake `npm ci` that leaves a node_modules folder.
@@ -223,6 +226,39 @@ test("dependencies: another install command is another cache entry", async () =>
   await verifyCommit(jobOf(h), h.ports);
   await verifyCommit(jobOf(h, { jobId: `${SHA.slice(0, 12)}-2`, config: config({ install: "pnpm i" }) }), h.ports);
   assert.equal(cacheDirs(h).length, 2);
+});
+
+test("dependencies: another node version is another cache entry (native modules are built per ABI)", async () => {
+  const h = lockedHarness();
+  await verifyCommit(jobOf(h), h.ports);
+  await verifyCommit(jobOf(h, { jobId: `${SHA.slice(0, 12)}-2` }), { ...h.ports, nodeVersion: "v24.1.0" });
+  assert.equal(cacheDirs(h).length, 2);
+});
+
+test("dependencies: a cache another run completed while ours installed is kept, not deleted, and linked", async () => {
+  // Arrange: while our install runs, a second run finishes the same entry (marker and a file it is using)
+  const verifyDeps = (h: { home: string }) => join(h.home, ".orchestrator", "verify-deps");
+  const h = lockedHarness({
+    specs: {
+      "npm ci": {
+        onRun: (cwd) => {
+          mkdirSync(join(cwd, "node_modules", "ours"), { recursive: true });
+          const dest = cwd.replace(/\.tmp-4242$/, "");
+          mkdirSync(join(dest, "node_modules", "theirs"), { recursive: true });
+          writeFileSync(join(dest, ".ok"), "ok\n");
+        },
+      },
+    },
+  });
+  // Act
+  const result = await verifyCommit(jobOf(h), h.ports);
+  // Assert: their folder survives intact, our temp folder is gone, and the checkout links to the cache
+  const [hash] = readdirSync(verifyDeps(h));
+  assert.equal(readdirSync(verifyDeps(h)).length, 1);
+  assert.equal(existsSync(join(verifyDeps(h), hash, "node_modules", "theirs")), true);
+  assert.equal(h.links.length, 1);
+  assert.equal(h.links[0][0], join(verifyDeps(h), hash, "node_modules"));
+  assert.equal(result.ok, true);
 });
 
 test("dependencies: a failed install is a failed run with its row, no cache entry and no commands run", async () => {
@@ -348,6 +384,16 @@ test("readVerify: running while the runner lives, done with the result, lost whe
   assert.deepEqual(readVerify("../escape", l.ports), { state: "lost" });
 });
 
+test("readVerify: a runner that writes its result and exits between the two reads is done, not lost", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const { jobId } = (await startVerify(startJob(), l.ports)) as { jobId: string };
+  const result: VerifyResult = { sha: SHA, tree: "t", ok: true, commands: [], reason: null };
+  // The pid check is where the runner finishes: the result appears just as it reports the process gone
+  const racing: VerifyLauncherPorts = { ...l.ports, alive: () => (writeFileSync(resultFile(h, jobId), JSON.stringify(result)), false) };
+  assert.deepEqual(readVerify(jobId, racing), { state: "done", result });
+});
+
 test("finishVerify: the checkout and the job folder are removed; an unknown job is a no-op", async () => {
   const h = harness();
   const l = launcher(h);
@@ -373,8 +419,12 @@ test("startVerify: the sweep removes ov and job folders older than a day and not
   assert.deepEqual(folders.map((f) => existsSync(f)), [false, true, false, true, true]);
 });
 
-test("realLauncherPorts: alive is false for pid 0 and for a pid that is gone, true for this process", () => {
+test("realLauncherPorts: alive is false for pid 0 and for a pid that is gone, true for this process", async () => {
   const ports = realLauncherPorts();
   assert.equal(ports.alive(0), false);
   assert.equal(ports.alive(process.pid), true);
+  // A child that has exited: its pid is gone
+  const child = spawn(process.execPath, ["-e", "0"], { stdio: "ignore", windowsHide: true });
+  await new Promise((resolve) => child.on("close", resolve));
+  assert.equal(ports.alive(child.pid ?? 0), false);
 });

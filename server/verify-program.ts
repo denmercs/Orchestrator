@@ -36,6 +36,8 @@ const jobsDir = (ports) => path.join(ports.home, ".orchestrator", "verify-jobs")
 function realPorts(overrides) {
   const ports = {
     platform: process.platform,
+    arch: process.arch,
+    nodeVersion: process.version,
     pid: process.pid,
     env: process.env,
     home: os.homedir(),
@@ -82,7 +84,7 @@ function realPorts(overrides) {
 function scrubEnv(env) {
   const out = {};
   for (const key of Object.keys(env || {})) {
-    if (/^PASEO_/i.test(key) || key === "NODE_TEST_CONTEXT" || key === "ELECTRON_RUN_AS_NODE") continue;
+    if (/^(PASEO|ORCHESTRATOR)_/i.test(key) || key === "NODE_TEST_CONTEXT" || key === "ELECTRON_RUN_AS_NODE" || key === "NODE_OPTIONS") continue;
     out[key] = env[key];
   }
   out.CI = "1";
@@ -144,7 +146,7 @@ async function installDeps(ports, job, checkout, commands, timeoutMs) {
     return ran.row.exit === 0 ? null : { reason: ran.timedOut ? "timed out after " + job.config.timeoutMinutes + " min" : "install failed" };
   }
   const command = install || "npm ci";
-  const hash = crypto.createHash("sha256").update(ports.fs.readFileSync(lock)).update("\0" + command).digest("hex").slice(0, 32);
+  const hash = crypto.createHash("sha256").update(ports.fs.readFileSync(lock)).update("\0" + command + "\0" + ports.nodeVersion + "\0" + ports.platform + "\0" + ports.arch).digest("hex").slice(0, 32);
   const cache = path.join(ports.home, ".orchestrator", "verify-deps");
   const dest = path.join(cache, hash);
   if (!ports.fs.existsSync(path.join(dest, ".ok"))) {
@@ -160,13 +162,18 @@ async function installDeps(ports, job, checkout, commands, timeoutMs) {
       return { reason: ran.timedOut ? "timed out after " + job.config.timeoutMinutes + " min" : "install failed" };
     }
     ports.fs.writeFileSync(path.join(work, ".ok"), "ok\n", "utf8");
-    ports.fs.rmSync(dest, { recursive: true, force: true });
-    try {
-      ports.fs.renameSync(work, dest);
-    } catch (error) {
-      // Another run finished the same install first: use theirs.
+    if (ports.fs.existsSync(path.join(dest, ".ok"))) {
+      // Another run finished the same install while ours ran, and may already be using it: keep theirs, never delete it.
       ports.fs.rmSync(work, { recursive: true, force: true });
-      if (!ports.fs.existsSync(path.join(dest, ".ok"))) throw error;
+    } else {
+      ports.fs.rmSync(dest, { recursive: true, force: true });
+      try {
+        ports.fs.renameSync(work, dest);
+      } catch (error) {
+        // Lost the race in the gap above: use theirs.
+        ports.fs.rmSync(work, { recursive: true, force: true });
+        if (!ports.fs.existsSync(path.join(dest, ".ok"))) throw error;
+      }
     }
   }
   ports.fs.symlinkSync(path.join(dest, "node_modules"), path.join(checkout, "node_modules"), ports.platform === "win32" ? "junction" : "dir");
@@ -263,6 +270,8 @@ runJob(JSON.parse(process.argv[1])).then(() => process.exit(0), (error) => { con
 /** Everything the program does to the world. */
 export type VerifyProgramPorts = {
   platform: string;
+  arch: string;
+  nodeVersion: string;
   pid: number;
   env: Record<string, string | undefined>;
   home: string;
