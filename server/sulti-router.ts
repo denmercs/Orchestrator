@@ -3,7 +3,7 @@
 // (shared/voice-lines.ts). Each utterance is stepped through the loop and its effects become steers to the
 // target plus lines to say back. The state is kept here, keyed by the router id in the session's persistence
 // handle, because Paseo reopens the provider session whenever voice mode turns on or off.
-import { isBriefGreeting, replyBrief, startBrief, type BriefData, type BriefState } from "../shared/morning-brief";
+import { isBriefGreeting, replyBrief, startBrief, type BriefData, type BriefState } from "../shared/today/morning-brief";
 import { addressed, CONFIRM_CANCEL, CONFIRM_TIMEOUT_MS, initialVoiceState, step, type VoiceEvent, type VoiceSession, type VoiceState } from "../shared/voice-loop";
 import { namelessPassThrough, type InterpretOutcome } from "../shared/voice-interpreter";
 import { ASLEEP_NOTE, DIDNT_CATCH_NOTE, helperFallbackNote, newSessionFailedLine, NOTHING_SENT, SENT_NOTE, sendFailedLine, SLEEP_LINE, STOPPED_NOTE } from "../shared/voice-lines";

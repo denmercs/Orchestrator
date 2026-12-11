@@ -10,9 +10,9 @@ import {
   type ProdPulseAutomation,
   type ProdPulseCard,
   type ProdPulseIssue,
-} from "../shared/orchestration";
-import { prodPulseSettings } from "../shared/settings";
-import { Skeleton, SkeletonBar } from "./skeleton";
+} from "../../shared/orchestration";
+import { prodPulseSettings } from "../../shared/settings";
+import { Skeleton, SkeletonBar } from "../skeleton";
 
 const PULSE_POLL_MS = 5 * 60 * 1000;
 
