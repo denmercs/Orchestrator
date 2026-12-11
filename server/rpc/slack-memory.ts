@@ -1,0 +1,57 @@
+import { join } from "node:path";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
+import type { RpcInput } from "@getpaseo/plugin";
+import { loadStepConfig } from "../agent-runner";
+import { askUnavailable } from "../ask";
+import { createMemoryReplay, DEFAULT_COST_CAP_USD } from "../memory-replay";
+import { readArms, readCorpus, readCostCap, readRunName, realReplayPorts } from "../replay-start";
+import { type Notify, SlackDrawerPoller } from "../slack-drawer-poller";
+import { startMemoryReplay } from "../../shared/replay-rpc";
+import { dismissSlackItem, getSlackDrawer, refreshSlackDrawer } from "../../shared/slack-drawer";
+import type { RpcDeps } from "./deps";
+
+export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDeps) {
+  const { handles, connection, readLoopSetting, readRunnerProfileId, testHooks } = deps;
+  const memoryReplay =
+    testHooks.replay ??
+    createMemoryReplay(
+      realReplayPorts(
+        () => handles.replay,
+        async (paseo) =>
+          // The replayed Review runs on the Review step's default model.
+          loadStepConfig(paseo, await readLoopSetting(), "review", await readRunnerProfileId()),
+      ),
+    );
+  let replaying = false;
+  // The ⌘K RPC and the start file both start the replay here, so they make the same checks.
+  const startReplay = async (input: RpcInput<typeof startMemoryReplay>, paseo: PluginHandlerContext["paseo"]) => {
+    handles.replay = paseo;
+    connection.rememberPaseo(paseo);
+    if (replaying || memoryReplay.pendingAgents().length > 0) throw new Error("A memory replay is already running.");
+    const corpus = readCorpus(input.root, input.controls);
+    // The judge runs on the one-shot model (server/ask.ts); without one, every round would come back with no verdict.
+    const unavailable = await (testHooks.askUnavailable ?? (() => askUnavailable()))();
+    if (unavailable) throw new Error(`The replay judge can't run: ${unavailable} Then start the replay again.`);
+    const costCap = input.costCap ?? readCostCap(input.root) ?? DEFAULT_COST_CAP_USD;
+    const arms = readArms(input.root);
+    const run = readRunName(input.root);
+    const runDir = join(input.root, ".harness", "replay", run);
+    replaying = true;
+    void memoryReplay
+      .replay(corpus, { run, root: input.root, runDir, costCap, arms })
+      .catch((error) => console.warn("orchestrator: memory replay failed", error))
+      .finally(() => {
+        replaying = false;
+      });
+    return { run, rounds: corpus.length, costCap, runDir };
+  };
+  // Slack drawer: polling starts on the first request, so it costs nothing until the drawer is opened.
+  // Host notifications arrived in Paseo 0.19; older hosts simply get none.
+  const hostNotify = (server as { notifications?: Notify }).notifications;
+  const slackDrawer = new SlackDrawerPoller({ notify: hostNotify, ...testHooks.slackDrawer });
+  server.handle(getSlackDrawer, async () => (await slackDrawer.ensureStarted(), slackDrawer.digest()));
+  server.handle(refreshSlackDrawer, async () => (await slackDrawer.ensureStarted(), slackDrawer.refresh()));
+  server.handle(dismissSlackItem, async ({ key }) => (await slackDrawer.ensureStarted(), slackDrawer.dismiss(key)));
+  server.handle(startMemoryReplay, (input, { paseo }) => startReplay(input, paseo));
+  return { startReplay, memoryReplay, stop: () => slackDrawer.stop() };
+}
