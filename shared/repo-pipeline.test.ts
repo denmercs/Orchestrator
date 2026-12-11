@@ -170,15 +170,19 @@ test("a file with only today's keys still parses unchanged", () => {
 });
 
 test("a bad verify block is refused with an error naming the key", () => {
+  // Arrange: each row breaks one rule; strict means a typo fails instead of being ignored
   const bad: [string, unknown, RegExp][] = [
     ["empty commands", { commands: [] }, /verify\.commands/],
     ["blank command", { commands: ["  "] }, /verify\.commands\.0/],
     ["21 commands", { commands: Array.from({ length: 21 }, () => "x") }, /verify\.commands/],
-    ["misspelt key", { commands: ["x"], timeout: 5 }, /verify/],
+    ["misspelt key", { commands: ["x"], timeout: 5 }, /Unrecognized key.*timeout/],
+    ["blank install", { commands: ["x"], install: "  " }, /verify\.install/],
+    ["non-boolean githubStatus", { commands: ["x"], githubStatus: "yes" }, /verify\.githubStatus/],
     ["0 minutes", { commands: ["x"], timeoutMinutes: 0 }, /verify\.timeoutMinutes/],
     ["121 minutes", { commands: ["x"], timeoutMinutes: 121 }, /verify\.timeoutMinutes/],
     ["unknown scope", { commands: ["x"], scope: "loose" }, /verify\.scope/],
   ];
+  // Act + Assert: the whole file is refused and the error names the offending key
   for (const [name, verify, message] of bad) {
     const { override, error } = parseRepoPipeline(JSON.stringify({ verify }));
     assert.equal(override, null, name);
@@ -187,6 +191,7 @@ test("a bad verify block is refused with an error naming the key", () => {
 });
 
 test("verifyOf is null without a verify block and fills defaults on a minimal one", () => {
+  // Assert: absent means null, so callers can tell "no verify commands" from a default
   assert.equal(verifyOf(null), null);
   assert.equal(verifyOf(parseRepoPipeline(JSON.stringify({ autoMerge: true })).override), null);
   // A minimal block gets the defaults; given values are kept
@@ -215,14 +220,16 @@ test("secondReviewOf is null when the repo has no block", () => {
 });
 
 test("a bad secondReview block is refused with an error naming the key", () => {
+  // Arrange: each row breaks one rule; paths must stay inside the repo, strict refuses typos
   const bad: [string, unknown, RegExp][] = [
     ["path outside the repo", { paths: ["../x"], profile: "p" }, /secondReview\.paths\.0: must be a path inside the repo/],
     ["absolute path", { paths: ["/etc"], profile: "p" }, /secondReview\.paths\.0/],
     ["no paths", { paths: [], profile: "p" }, /secondReview\.paths/],
     ["51 paths", { paths: Array.from({ length: 51 }, (_, i) => `d${i}/**`), profile: "p" }, /secondReview\.paths/],
     ["empty profile", { paths: ["a/**"], profile: "" }, /secondReview\.profile/],
-    ["misspelt key", { paths: ["a/**"], profile: "p", profil: "q" }, /secondReview/],
+    ["misspelt key", { paths: ["a/**"], profile: "p", profil: "q" }, /Unrecognized key.*profil/],
   ];
+  // Act + Assert: the whole file is refused and the error names the offending key
   for (const [name, secondReview, message] of bad) {
     const { override, error } = parseRepoPipeline(JSON.stringify({ secondReview }));
     assert.equal(override, null, name);
