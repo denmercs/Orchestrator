@@ -139,8 +139,14 @@ export function updateView(update: UpdateCheck) {
   };
 }
 
-// A failed connect: the server's message, a thrown Error's message, or the fallback.
-export function connectErrorFor(error: unknown, from: "search" | "field") {
-  const message = typeof error === "string" ? error : error instanceof Error ? error.message : "Could not connect that source.";
-  return { message, from };
+const CONNECT_FALLBACK = "Could not connect that source.";
+
+// A failed connect reported by the server: its message, or the fallback.
+export function connectErrorFor(error: string | null | undefined, from: "search" | "field") {
+  return { message: error ? error : CONNECT_FALLBACK, from };
+}
+
+// A failed connect that threw: an Error's message, or the fallback for anything else.
+export function connectThrownFor(cause: unknown, from: "search" | "field") {
+  return { message: cause instanceof Error ? cause.message : CONNECT_FALLBACK, from };
 }

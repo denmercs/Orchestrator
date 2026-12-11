@@ -4,6 +4,7 @@ import { KIT_SOURCE, MACHINE_SOURCE, type CatalogSkill, type Phase, type Pipelin
 import {
   addExtra,
   connectErrorFor,
+  connectThrownFor,
   connectedSource,
   disconnectPrompt,
   extraChipText,
@@ -230,9 +231,46 @@ test("updateView: the Update label uses the short head sha", () => {
   assert.equal(updateView(check({ commits: [commit(1)], head: "1234567890" })).updateLabel, "Update to 1234567");
 });
 
-test("connectErrorFor: Error message, string, or the fallback, tagged with the card", () => {
-  assert.deepEqual(connectErrorFor(new Error("denied"), "field"), { message: "denied", from: "field" });
+test("connectErrorFor: the server's message or the fallback, tagged with the card", () => {
+  // result.error is a string or null
   assert.deepEqual(connectErrorFor("no repo", "search"), { message: "no repo", from: "search" });
   assert.deepEqual(connectErrorFor(null, "search"), { message: "Could not connect that source.", from: "search" });
-  assert.deepEqual(connectErrorFor(42, "field"), { message: "Could not connect that source.", from: "field" });
+  assert.deepEqual(connectErrorFor(undefined, "field"), { message: "Could not connect that source.", from: "field" });
+});
+
+test("connectThrownFor: an Error's message; any other thrown value gets the fallback", () => {
+  assert.deepEqual(connectThrownFor(new Error("denied"), "field"), { message: "denied", from: "field" });
+  // A thrown string is not shown (the old catch ignored it)
+  assert.deepEqual(connectThrownFor("x", "field"), { message: "Could not connect that source.", from: "field" });
+  assert.deepEqual(connectThrownFor(42, "search"), { message: "Could not connect that source.", from: "search" });
+});
+
+// Deterministic pseudo-random inputs (no property library in this repo).
+function lcg(seed: number) {
+  let state = seed;
+  return () => (state = (state * 1664525 + 1013904223) % 4294967296) / 4294967296;
+}
+
+test("stepClamp property: for any integers the result stays between 1 and 20", () => {
+  const rand = lcg(7);
+  for (let i = 0; i < 500; i++) {
+    const value = Math.round((rand() - 0.5) * 200);
+    const delta = Math.round((rand() - 0.5) * 200);
+    const result = stepClamp(value, delta);
+    assert.ok(result >= 1 && result <= 20, `stepClamp(${value}, ${delta}) = ${result}`);
+  }
+});
+
+test("filterSkills property: never more than 60, and every hit contains the trimmed lowercase query", () => {
+  const rand = lcg(11);
+  const letters = "abcAB ";
+  const word = () => Array.from({ length: 1 + Math.floor(rand() * 6) }, () => letters[Math.floor(rand() * letters.length)]).join("");
+  const catalog = Array.from({ length: 200 }, (_, i) => ({ name: `${word()}-${i}` }) as CatalogSkill);
+  for (let i = 0; i < 100; i++) {
+    const query = word();
+    const hits = filterSkills(catalog, query);
+    const needle = query.trim().toLowerCase();
+    assert.ok(hits.length <= 60);
+    assert.ok(hits.every((skill) => skill.name.toLowerCase().includes(needle)));
+  }
 });

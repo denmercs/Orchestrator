@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useRpc } from "@getpaseo/plugin/client";
 import { addSkillSource, type PipelineConfig, type SkillSource } from "../../shared/pipeline";
-import { connectErrorFor, connectedSource, upsertSource } from "../skills-drawer-model";
+import { connectErrorFor, connectThrownFor, connectedSource, upsertSource } from "../skills-drawer-model";
 import type { Pipeline } from "./use-pipeline";
 
 type SourceKind = SkillSource["kind"];
@@ -36,7 +36,7 @@ export function useConnectSource(pipeline: Pipeline, values: PipelineConfig) {
         sources: upsertSource(values.sources, connectedSource(result, kind)),
       });
     } catch (cause) {
-      setError(connectErrorFor(cause, from));
+      setError(connectThrownFor(cause, from));
       return false;
     } finally {
       running.current = false;
