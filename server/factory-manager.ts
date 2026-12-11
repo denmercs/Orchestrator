@@ -13,7 +13,7 @@ import {
 } from "../shared/agent-runner";
 import { createAgentInFolder, type FolderAgentPaseo } from "../shared/folder-agent";
 import type { LoopStep } from "../shared/story-method";
-import type { VoiceRequest } from "../shared/voice-session";
+import type { VoiceRequest } from "../shared/voice/voice-session";
 import { factoryDir, readFactory } from "./factory-layout";
 import { frontmatter, initiativesDir, writeFrontmatter } from "./harness-layout";
 

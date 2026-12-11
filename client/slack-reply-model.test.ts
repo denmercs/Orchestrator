@@ -563,7 +563,7 @@ test("use-slack-reply runs the model's functions and the shared Rephrase flow, w
 });
 
 test("both the Sulti box and the reply box use the one Rephrase hook", () => {
-  const panel = readFileSync(new URL("./use-sulti-panel.ts", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("./voice/use-sulti-panel.ts", import.meta.url), "utf8");
   assert.ok(panel.includes("useRephrase(rephraseRpc)"));
   assert.ok(!/const rephraseFlow\b/.test(panel));
 });

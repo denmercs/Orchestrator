@@ -4,7 +4,7 @@
 import { gatesOf } from "../gates";
 import type { EpicBoard } from "../orchestration";
 import { initiativeStatus } from "../story-steps";
-import { AWAKE_NAMES, withoutName } from "../voice-loop";
+import { AWAKE_NAMES, withoutName } from "../voice/voice-loop";
 
 export type BriefInitiative = {
   title: string;

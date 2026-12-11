@@ -86,9 +86,9 @@ Do not move this store to SQLite for token savings. Add a queryable index later 
 
 Two kinds of manager session, and the human talks to only one of them.
 
-**Sulti** is the one global manager session. It is an ordinary model session in its own folder, `~/.orchestrator/sulti`, not in any repo's worktree, and it is the only session the human talks to, in voice and in typed chat. Today Sulti has no model behind it: it only routes each utterance to a target session (`server/sulti-provider.ts`, `server/sulti-router.ts`). The router stays, and its default target becomes Sulti. The provider id is `sulti`.
+**Sulti** is the one global manager session. It is an ordinary model session in its own folder, `~/.orchestrator/sulti`, not in any repo's worktree, and it is the only session the human talks to, in voice and in typed chat. Today Sulti has no model behind it: it only routes each utterance to a target session (`server/voice/sulti-provider.ts`, `server/voice/sulti-router.ts`). The router stays, and its default target becomes Sulti. The provider id is `sulti`.
 
-The deterministic **Voice loop** (`shared/voice-loop.ts`) stays in front of Sulti. The confirm gate (merge, delete, interrupt) and the fast paths (switch, list, never mind, wake word) are decided there, in code, and never reach the model. A model session does not get to approve a merge.
+The deterministic **Voice loop** (`shared/voice/voice-loop.ts`) stays in front of Sulti. The confirm gate (merge, delete, interrupt) and the fast paths (switch, list, never mind, wake word) are decided there, in code, and never reach the model. A model session does not get to approve a merge.
 
 **The repo manager** is that repo's representative to Sulti: an ordinary model session in the repo's home worktree. It owns the tick and the factory files and writes them. It wakes only when the tick or Sulti steers it, and the human does not talk to it directly.
 
