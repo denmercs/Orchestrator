@@ -1,5 +1,5 @@
-import type { DailyVerse } from "../shared/orchestration";
-import { readKeychainSecret } from "./keychain";
+import type { DailyVerse } from "../../shared/orchestration";
+import { readKeychainSecret } from "../keychain";
 
 // Used when the Lifeway API is unavailable. Curated so a random pick never lands
 // mid-genealogy. One per day, same for the whole day.

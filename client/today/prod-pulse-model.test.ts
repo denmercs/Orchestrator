@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ProdPulse } from "../shared/orchestration";
+import type { ProdPulse } from "../../shared/orchestration";
 import { pulseTabState } from "./prod-pulse-model";
 
 function pulse(rest: Partial<ProdPulse> = {}): ProdPulse {

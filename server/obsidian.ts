@@ -6,7 +6,7 @@ import {
   detectOrchestrationObsidian,
   listOrchestrationTemplates,
 } from "../shared/orchestration";
-import { suggestTemplatePath } from "./standup-note";
+import { suggestTemplatePath } from "./today/standup-note";
 
 type VaultRecord = {
   path: string;

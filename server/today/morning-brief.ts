@@ -1,9 +1,9 @@
-// Gathers what the morning briefing says (see shared/morning-brief.ts): weather, the verse of the day, your Jira
+// Gathers what the morning briefing says (see shared/today/morning-brief.ts): weather, the verse of the day, your Jira
 // stories and the priority initiative. Every source is a port and fails alone, so a dead Jira still gets you the
 // weather and the verse. Wired to the real sources in index.server.ts.
-import type { BriefData } from "../shared/morning-brief";
-import { describeWeather, priorityInitiative, type RawWeather } from "../shared/morning-brief";
-import type { EpicBoard } from "../shared/orchestration";
+import type { BriefData } from "../../shared/today/morning-brief";
+import { describeWeather, priorityInitiative, type RawWeather } from "../../shared/today/morning-brief";
+import type { EpicBoard } from "../../shared/orchestration";
 
 // Portage, Wisconsin.
 export const BRIEF_PLACE = { name: "Portage", latitude: 43.5391, longitude: -89.4632, timezone: "America/Chicago" };

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
-import { getDailyVerse, type DailyVerse } from "../shared/orchestration";
+import { getDailyVerse, type DailyVerse } from "../../shared/orchestration";
 import { verseLine } from "./daily-verse-model";
 
 // Hourly is plenty: the verse only changes at midnight.

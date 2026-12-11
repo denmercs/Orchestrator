@@ -1,10 +1,10 @@
 // The Sulti morning briefing, paced like the movie: one short beat at a time, then it waits for you.
 // Greeting, weather and the verse come together; then the Jira stories (titles only), the priority initiative,
-// and a joke to sign off. Pure: the data is gathered elsewhere (server/morning-brief.ts) and handed in.
-import { gatesOf } from "./gates";
-import type { EpicBoard } from "./orchestration";
-import { initiativeStatus } from "./story-steps";
-import { AWAKE_NAMES, withoutName } from "./voice-loop";
+// and a joke to sign off. Pure: the data is gathered elsewhere (server/today/morning-brief.ts) and handed in.
+import { gatesOf } from "../gates";
+import type { EpicBoard } from "../orchestration";
+import { initiativeStatus } from "../story-steps";
+import { AWAKE_NAMES, withoutName } from "../voice-loop";
 
 export type BriefInitiative = {
   title: string;

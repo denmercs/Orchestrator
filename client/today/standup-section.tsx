@@ -4,8 +4,8 @@ import { openExternalUrl, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { FlatList, Icon, Modal, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import type { RpcOutput } from "@getpaseo/plugin";
-import { LoadingState } from "./loading-state";
-import { Skeleton, SkeletonBar, SkeletonRows } from "./skeleton";
+import { LoadingState } from "../loading-state";
+import { Skeleton, SkeletonBar, SkeletonRows } from "../skeleton";
 import {
   detectOrchestrationObsidian,
   listOrchestrationFolders,
@@ -17,9 +17,9 @@ import {
   upsertOrchestrationStandupNote,
   type StandupTodo,
   type StandupTodoKind,
-} from "../shared/orchestration";
-import { standupSettings } from "../shared/settings";
-import { PR_POLL_MS } from "../shared/timing";
+} from "../../shared/orchestration";
+import { standupSettings } from "../../shared/settings";
+import { PR_POLL_MS } from "../../shared/timing";
 
 type FolderListing = RpcOutput<typeof listOrchestrationFolders>;
 type TemplateListing = RpcOutput<typeof listOrchestrationTemplates>;

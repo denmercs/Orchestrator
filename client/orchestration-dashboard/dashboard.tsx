@@ -48,13 +48,13 @@ import { DashboardHeader, TabBar } from "../dashboard-shell";
 import { InitiativePanels, StoryDrawer, useEpicBoards } from "../epic-board";
 import { LoadingState } from "../loading-state";
 import { Skeleton, SkeletonBar, SkeletonCards } from "../skeleton";
-import { ProdPulsePanel, ProdPulseSkeleton, useProdPulse } from "../prod-pulse-panel";
-import { pulseTabState } from "../prod-pulse-model";
+import { ProdPulsePanel, ProdPulseSkeleton, useProdPulse } from "../today/prod-pulse-panel";
+import { pulseTabState } from "../today/prod-pulse-model";
 import { StatsStrip } from "../needs-you";
 import type { DrawerTab } from "../pipeline-drawer-model";
 import { SkillsDrawer, StoryPipelineButton } from "../skills-drawer/drawer";
 import { startJiraSession } from "../start-jira-session";
-import { StandupSection } from "../standup-section";
+import { StandupSection } from "../today/standup-section";
 import { StartInput } from "../start-input";
 import { useOrchestrationCatalog } from "../use-orchestration-catalog";
 

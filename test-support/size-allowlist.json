@@ -1,5 +1,5 @@
 {
-  "client/standup-section.tsx": 1229,
+  "client/today/standup-section.tsx": 1229,
   "client/voice-runner.test.ts": 1597,
   "index.server.test.ts": 1793,
   "index.server.ts": 1330,

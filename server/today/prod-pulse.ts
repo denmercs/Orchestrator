@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { RpcOutput } from "@getpaseo/plugin";
-import type { getProdPulse } from "../shared/orchestration";
+import type { getProdPulse } from "../../shared/orchestration";
 
 // The scheduled /ss-prod-pulse job writes page/data.json here and publishes the same file
 // to the release health artifact. The drawer reads it locally, so it needs no Sentry token.
