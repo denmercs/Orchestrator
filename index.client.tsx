@@ -1,7 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { contributeControlRoom } from "./client/control-room-badge";
 import { CURSOR_THEMES } from "./client/cursor-themes";
-import { OrchestrationDashboard } from "./client/orchestration-dashboard";
+import { OrchestrationDashboard } from "./client/orchestration-dashboard/dashboard";
 import { PromotePanel } from "./client/promote-panel";
 import { contributePromoteEntry } from "./client/promote-entry";
 import { contributeSessionRolePills } from "./client/session-role-pills";
