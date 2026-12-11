@@ -268,3 +268,122 @@ test("the same unrun arm recorded raw and through typescript.transpileModule's t
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a block TypeScript reformats gets the same key and edge flags as the raw run, from the original source", async () => {
+  // Arrange: sign(-1) leaves the `if` arm (lines 9-11, ending before `else` on line 11) unrun; early(1) leaves the one-line `return "neg"` unrun.
+  // ES5 embeds the original in the map (`sourcesContent`); ES2022 leaves it out, so the flags come from the repo file.
+  const ts = (await import("typescript")).default;
+  const cases = [
+    { target: ts.ScriptTarget.ES5, inlineSources: true },
+    { target: ts.ScriptTarget.ES2022, inlineSources: false },
+  ];
+  const dir = mkdtempSync(join(tmpdir(), "block-flags-"));
+  try {
+    for (const { target, inlineSources } of cases) {
+      const targets: [string, (mod: any) => void, { file: string; name: string; start: number; end: number }[]][] = [
+        ["branch.js", (mod: any) => mod.sign(-1), [{ file: "branch.js", name: "sign", start: 8, end: 14 }]],
+        ["inline.js", (mod: any) => mod.early(1), [{ file: "inline.js", name: "early", start: 1, end: 5 }]],
+      ];
+      for (const [name, run, ranges] of targets) {
+        const file = join(root, name);
+        const source = readFileSync(file, "utf8");
+        const { outputText } = ts.transpileModule(source, {
+          fileName: name,
+          compilerOptions: { module: ts.ModuleKind.ESNext, target, inlineSourceMap: true, inlineSources, allowJs: true },
+        });
+        const transformed = join(dir, `${target}-${name.replace(".js", ".mjs")}`);
+        writeFileSync(transformed, outputText);
+        const raw = blocksOf(await record(file, run), { root });
+        const [script] = await record(transformed, run);
+        const mapped = blocksOf([{ ...script, url: pathToFileURL(file).href }], { root });
+        const fn = ranges[0].name;
+        const entry = (id: string, blocks: string[]) => ({ id, file: "x.spec.js", line: 1, functions: [`${name}#${fn}`], blocks });
+
+        // Act
+        const mappedOnly = buildMap([entry("vitest > a", mapped)], ranges);
+        const merged = buildMap([entry("e2e > a", raw), entry("vitest > a", mapped)], ranges);
+
+        // Assert: both runners name the block alike (flags included), and the merged map keeps it unrun
+        const label = `${name} target ${target} inlineSources ${inlineSources}`;
+        assert.ok(raw.length > 0, label);
+        assert.deepEqual(mapped, raw, label);
+        for (const map of [mappedOnly, merged]) assert.ok(map.blocks?.[name]?.length, label);
+        if (name === "branch.js") {
+          // line 11 (`} else {`) ran partly: half tested, not untested
+          for (const map of [mappedOnly, merged]) assert.equal(fileLines(name, source, map as unknown as MapData)[10].gutter, "half", label);
+        }
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a block whose end line has no mapping of its own takes its end edge from the nearest earlier entry, without a distance", () => {
+  // Arrange: the block runs from `{` on generated line 1 to `}` on line 3. Line 3 has no mapping, so the end entry sits on line 2, at the token `g`
+  // (column 4). Nothing follows the block in the original, so only the start edge (code before the `{`) is partial.
+  const generated = "function f(n) {\n  if (n) {\n    g();\n  }\n}\n";
+  const originalText = "function f(n) {\n  if (n) {\n    g();\n  }\n}\n";
+  const mappings = `;${vlq(2)}${vlq(0)}${vlq(1)}${vlq(2)},${vlq(7)}${vlq(0)}${vlq(0)}${vlq(7)};${vlq(4)}${vlq(0)}${vlq(1)}${vlq(-5)};;`;
+  const map = { version: 3, sources: ["branch.js"], sourcesContent: [originalText], names: [], mappings };
+  const open = generated.indexOf("{", generated.indexOf("if"));
+  const closeAt = generated.indexOf("}", open) + 1;
+  const script: V8Script = {
+    url: pathToFileURL(fixture).href,
+    source: `${generated}//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString("base64")}`,
+    functions: [{ functionName: "f", ranges: [{ startOffset: 0, endOffset: generated.length, count: 1 }, { startOffset: open, endOffset: closeAt, count: 0 }] }],
+  };
+
+  // Act
+  const spans = blocksOf([script], { root });
+
+  // Assert: `@s` only; reading the original at the earlier entry's column would keep `g();` as code after the block and add a false `e`
+  assert.deepEqual(spans, ["branch.js:2-3@s~2:9-3"]);
+});
+
+test("an unrun block that ends in a multi-character token with nothing after it has no end flag, through a real transform", async () => {
+  // Arrange: tail(1) leaves the `other` arm of the ternary unrun. It ends the line (no semicolon in the original), so only its start edge is partial;
+  // TypeScript adds a `;` after it, and the map's last entry for the arm is the start of the token, five characters back.
+  const ts = (await import("typescript")).default;
+  const file = join(root, "tail.js");
+  const dir = mkdtempSync(join(tmpdir(), "block-tail-"));
+  try {
+    const { outputText } = ts.transpileModule(readFileSync(file, "utf8"), {
+      fileName: "tail.js",
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, inlineSourceMap: true, allowJs: true },
+    });
+    const transformed = join(dir, "tail.mjs");
+    writeFileSync(transformed, outputText);
+    const raw = blocksOf(await record(file, (mod) => mod.tail(1)), { root });
+    const [script] = await record(transformed, (mod) => mod.tail(1));
+
+    // Act
+    const mapped = blocksOf([{ ...script, url: pathToFileURL(file).href }], { root });
+
+    // Assert: same key as the raw run, with `@s` only (a one-character end column would read `ther` as code after the block and add `e`)
+    assert.equal(raw.length, 1);
+    assert.match(raw[0], /^tail.js:4-4@s~/);
+    assert.deepEqual(mapped, raw);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a block whose original line cannot be found keeps the edge flags worked out on the generated text", () => {
+  // Arrange: the same hand-built map, but the embedded original is one line long, so original lines 2-3 are missing.
+  const generated = "function f(n) {\n  if (n) {\n    g();\n  }\n}\n";
+  const mappings = `;${vlq(2)}${vlq(0)}${vlq(1)}${vlq(2)},${vlq(7)}${vlq(0)}${vlq(0)}${vlq(7)};${vlq(4)}${vlq(0)}${vlq(1)}${vlq(-5)};;`;
+  const map = { version: 3, sources: ["branch.js"], sourcesContent: ["function f(n) {"], names: [], mappings };
+  const open = generated.indexOf("{", generated.indexOf("if"));
+  const script: V8Script = {
+    url: pathToFileURL(fixture).href,
+    source: `${generated}//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString("base64")}`,
+    functions: [{ functionName: "f", ranges: [{ startOffset: 0, endOffset: generated.length, count: 1 }, { startOffset: open, endOffset: generated.indexOf("}", open) + 1, count: 0 }] }],
+  };
+
+  // Act
+  const spans = blocksOf([script], { root });
+
+  // Assert: the generated text has code before the `{` and nothing after the `}`, so `@s`; empty flags would drop it
+  assert.deepEqual(spans, ["branch.js:2-3@s~2:9-3"]);
+});
