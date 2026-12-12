@@ -257,8 +257,14 @@ export function secondReviewStaleOf(story: StoryFile, cwd: string, block: RepoSe
   try {
     gitOut(cwd, ["fetch", "origin", base, ...(meta.branch ? [meta.branch] : [])]);
     const stale = highRiskChanged({ repo: cwd, base, reviewedSha: meta.second_review_sha, headSha, paths: block.paths });
-    writeFrontmatter(story.path, { second_review_stale: stale.join(","), second_review_stale_sha: headSha });
+    // A newly compared head drops findings a recheck recorded for an older one.
+    writeFrontmatter(story.path, { second_review_stale: stale.join(","), second_review_stale_sha: headSha, second_review_findings: null, second_review_stale_error: null });
   } catch (error) {
-    logLoop(story, `Second Review check couldn't compare ${shortSha(headSha)}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+    const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    // Logged once per head and message, not on every tick.
+    const key = `${headSha}|${why}`;
+    if (meta.second_review_stale_error === key) return;
+    writeFrontmatter(story.path, { second_review_stale_error: key });
+    logLoop(story, `Second Review check couldn't compare ${shortSha(headSha)}: ${why}`);
   }
 }

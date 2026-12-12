@@ -70,6 +70,7 @@ export function secondReviewPaths(worktree: string, base: string): string[] {
 export function finishSecondRecheck(story: StoryFile, sha: string, state: string, completed: boolean): void {
   const { meta } = story;
   const done = { second_review_recheck: null };
+  // The findings card names the head the recheck read, which outlives the recheck.
   const { marker } = readMarker(state);
   if (!completed || (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed)) {
     writeFrontmatter(story.path, done);
@@ -80,7 +81,7 @@ export function finishSecondRecheck(story: StoryFile, sha: string, state: string
   const open = findings.filter((finding) => !finding.done).length;
   const failed = open > 0 || (marker === MARKERS.reviewFailed && findings.length === 0);
   if (failed) {
-    writeFrontmatter(story.path, { ...done, second_review_findings: Math.max(open, 1) });
+    writeFrontmatter(story.path, { ...done, second_review_findings: Math.max(open, 1), second_review_recheck_sha: sha });
     logLoop(story, `Second review found ${Math.max(open, 1)} issues in ${story.id} at ${sha.slice(0, 7)}`);
     return;
   }
@@ -92,6 +93,7 @@ export function finishSecondRecheck(story: StoryFile, sha: string, state: string
     second_review_stale: null,
     second_review_stale_sha: null,
     second_review_findings: null,
+    second_review_recheck_sha: null,
   });
   logLoop(story, `Second review passed ${story.id} at ${sha.slice(0, 7)}`);
 }

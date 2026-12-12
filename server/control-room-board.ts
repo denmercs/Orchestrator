@@ -42,7 +42,7 @@ export type BoardInputs = {
 };
 
 // H1's kinds, in the order they show.
-const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "second-review-stale", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "verify-failed", "second-review-stale", "usage-pause", "new-story", "paused", "not-live"];
+const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "second-review-stale", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "verify-failed", "usage-pause", "new-story", "paused", "not-live"];
 
 const KIND_LABEL: Partial<Record<CardKind, string>> = {
   plan: "Plan waiting",
@@ -206,7 +206,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
               button(ref, "open-pr", "Open PR", false, { pr, url: prUrl }),
             ];
           } else if (kind === "second-review-stale") {
-            const head = (meta.second_review_stale_sha ?? "").slice(0, 7);
+            const head = (meta.second_review_recheck_sha || meta.second_review_stale_sha || "").slice(0, 7);
             const open = button(ref, "open-pr", "Open PR", false, { pr, url: prUrl });
             const stale = storyGate(repo, meta).secondReview?.stale ?? null;
             const again = (primary: boolean) => button(ref, "second-review", "Run second Review", primary);

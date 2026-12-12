@@ -281,6 +281,13 @@ export function turnEndMethods(ctx: LoopContext) {
           if (fixed?.meta.conflict_fixer === event.agentId) writeFrontmatter(fixed.path, { conflict_fixer: null });
           return;
         }
+        // A stopped recheck still ends: the card goes back to offering Run second Review.
+        if (outcome.kind === "canceled" && labels["loop-recheck"] && labels["loop-repo"] && labels["loop-initiative"]) {
+          const stopInit = initiativeAt(labels["loop-repo"], labels["loop-initiative"]);
+          const stopped = readStoryFiles(join(stopInit.dir, PHASES_DIR, labels["loop-phase"] ?? "")).find((item) => item.id === labels["loop-story"]);
+          if (stopped?.meta.second_review_recheck === event.agentId) writeFrontmatter(stopped.path, { second_review_recheck: null });
+          return;
+        }
         // You stopped it: the loop leaves it to you.
         if (outcome.kind === "canceled") return;
         // A factory slice's seat is the factory's: index.server.ts hands its turn to factorySeatTurnEnded first.

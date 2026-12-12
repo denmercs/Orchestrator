@@ -442,3 +442,36 @@ test("a recheck with open findings keeps the hold and records how many", async (
   assert.ok(!meta.second_review_recheck);
   assert.equal(meta.status, "pr-open");
 });
+
+test("a stopped recheck clears second_review_recheck so the card offers Run second Review again", async () => {
+  const fx = stale();
+  const { agentId } = await fx.loop.recheckSecondReview(fx.ref);
+
+  await fx.loop.onTurnEnded(fx.fake.host, { agentId: agentId!, outcome: { kind: "canceled" } } as never);
+
+  assert.ok(!fx.meta().second_review_recheck);
+  assert.equal(fx.meta().status, "pr-open");
+});
+
+test("Run second Review can start again at the same head after the first ended without a verdict", async () => {
+  const fx = stale();
+  const first = await fx.loop.recheckSecondReview(fx.ref);
+  await fx.loop.onTurnEnded(fx.fake.host, { agentId: first.agentId!, outcome: { kind: "canceled" } } as never);
+
+  const again = await fx.loop.recheckSecondReview(fx.ref);
+
+  assert.equal(again.error, null);
+  assert.ok(again.agentId);
+  assert.equal(fx.fake.created.length, 2);
+});
+
+test("a recheck records the head it read, and a findings card keeps naming it", async () => {
+  const fx = stale();
+  const { agentId } = await fx.loop.recheckSecondReview(fx.ref);
+  assert.equal(fx.meta().second_review_recheck_sha, fx.head);
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), checklist("- [ ] blocking: server/loop.ts:1 — leaks — fix it"), "utf8");
+
+  await fx.turnEnd(agentId!);
+
+  assert.equal(fx.meta().second_review_recheck_sha, fx.head);
+});

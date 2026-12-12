@@ -183,11 +183,15 @@ export async function startStep(
     ...(extra.recheck ? { "loop-recheck": extra.recheck } : {}),
   };
   const key = Object.values(labels).join("|");
-  if (ctx.started.has(key)) return null;
-  const existing = (await loopAgents(ctx, loopHost)).some((agent) =>
-    Object.entries(labels).every(([name, value]) => agent.labels?.[name] === value),
-  );
-  if (existing) return null;
+  // A recheck is guarded by `second_review_recheck` (a live session refuses), so an earlier one at this head
+  // that ended without a verdict doesn't stop the button from starting another.
+  if (!extra.recheck) {
+    if (ctx.started.has(key)) return null;
+    const existing = (await loopAgents(ctx, loopHost)).some((agent) =>
+      Object.entries(labels).every(([name, value]) => agent.labels?.[name] === value),
+    );
+    if (existing) return null;
+  }
   ctx.started.add(key);
   try {
     const storyCtx = storyContext(init, phaseDir, story);

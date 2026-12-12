@@ -215,7 +215,7 @@ export function prMethods(ctx: LoopContext) {
       const base = { pr: pr.number, url: pr.url, headSha: pr.headSha, ci };
       // The merge confirm's Verify line: Verified <sha>, or why the head cannot merge; null for a repo with no verify block.
       const allowed = mergeAllowed(gate, pr.headSha);
-      return { ...base, verify: !gate.configured ? null : allowed.ok ? `Verified ${pr.headSha.slice(0, 7)}` : allowed.why };
+      return { ...base, verify: !allowed.ok && (gate.configured || gate.secondReview) ? allowed.why : !gate.configured ? null : `Verified ${pr.headSha.slice(0, 7)}` };
     },
 
     // Run Verify again: clears the story's Verify record (and a Verify block) so the next watchPr tick starts a fresh run.
@@ -261,6 +261,7 @@ export function prMethods(ctx: LoopContext) {
             second: { profile: block.profile, paths: secondReviewPaths(meta.worktree, meta.base || "origin/main") },
             recheck: sha,
           });
+          if (agentId) writeFrontmatter(story.path, { second_review_recheck_sha: sha, second_review_findings: null });
           return agentId ? { agentId, error: null } : fail("A second Review is already running");
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error));

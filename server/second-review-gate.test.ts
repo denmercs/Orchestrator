@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
@@ -49,6 +49,11 @@ before(() => {
   reviewed = commit("story work");
 });
 
+// The first test commits a fix on `story`; put the branch back even when its assertion fails.
+afterEach(() => {
+  if (git(repo, "rev-parse", "--abbrev-ref", "HEAD") === "story" && git(repo, "log", "-1", "--format=%s") === "fix") git(repo, "reset", "--hard", reviewed);
+});
+
 test("a fix commit that changes the story's lines in a high-risk file lists that file", () => {
   // Arrange: a fix after the second Review edits the same story line again.
   put("src/auth/login.ts", lines({ 2: "story change, fixed" }));
@@ -57,7 +62,6 @@ test("a fix commit that changes the story's lines in a high-risk file lists that
   const changed = highRiskChanged({ repo, base: "main", reviewedSha: reviewed, headSha: head, paths });
   // Assert
   assert.deepEqual(changed, ["src/auth/login.ts"]);
-  git(repo, "reset", "--hard", reviewed);
 });
 
 test("a merge from main that changes other lines of the same file lists nothing", () => {
@@ -220,8 +224,10 @@ test("a git failure leaves the head uncompared, logs the error once and holds th
   const head = commit("unpushed");
   ghPr(head);
 
-  // Act
-  await tick(ctxOf(), root);
+  // Act: two ticks at the same failing head
+  const ctx = ctxOf();
+  await tick(ctx, root);
+  await tick(ctx, root);
 
   // Assert
   assert.equal(metaOf().second_review_stale_sha, undefined);
@@ -232,7 +238,7 @@ test("a git failure leaves the head uncompared, logs the error once and holds th
 
 test("mergeStory refuses a head with changed high-risk files, naming them, and an uncompared head", async () => {
   // Arrange: one story whose head was compared and is stale
-  const { root, ref } = setup();
+  const { ref } = setup();
   const head = fixedHead(`story/t${seq}`);
   ghPr(head);
   const host = fakeLoopHost([]);
@@ -251,5 +257,34 @@ test("mergeStory refuses a head with changed high-risk files, naming them, and a
   assert.equal(uncompared.ok, false);
   assert.match(uncompared.error ?? "", /not yet compared/);
   assert.deepEqual(merges(), []);
-  void root;
+});
+
+test("a recheck's findings are dropped when a newer head is compared", async () => {
+  // Arrange: findings recorded for an older head, then a new head lands
+  const { root, branch } = setup("second_review_findings: 2\nsecond_review_recheck_sha: abc1234\n");
+  const head = fixedHead(branch);
+  ghPr(head);
+
+  // Act
+  await tick(ctxOf(), root);
+
+  // Assert
+  assert.equal(metaOf().second_review_stale_sha, head);
+  assert.equal(metaOf().second_review_findings, undefined);
+});
+
+test("the merge confirm names a second Review hold even when the repo has no verify block", async () => {
+  // Arrange
+  const { ref } = setup();
+  const head = fixedHead(`story/t${seq}`);
+  ghPr(head);
+  const ctx = ctxOf();
+  ctx.host = fakeLoopHost([]).host;
+  writeFrontmatter(join(initDir, "phases", "epic", "stories", "s1.md"), { second_review_stale: "src/auth/login.ts", second_review_stale_sha: head });
+
+  // Act
+  const info = await prMethods(ctx).mergeInfo(ref);
+
+  // Assert
+  assert.equal(info?.verify, "High-risk files changed since the second Review: src/auth/login.ts");
 });
