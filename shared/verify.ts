@@ -15,6 +15,10 @@ export type VerifyResult = {
   commands: VerifyCommand[];
   reason: string | null;
   scope: VerifyScope;
+  /** Test-orchestration summary of the failing run, when the runner records one (absent on older runs). */
+  testorch?: { flaky: string[]; groups: { cause: string; tests: string[] }[]; failed: number } | null;
+  /** A link to the coverage snapshot at this commit, when recorded. */
+  coverage?: string | null;
 };
 
 /** What `startVerify` is given. `branch` is fetched from origin first when set. */

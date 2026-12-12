@@ -4664,7 +4664,7 @@ test("mergeInfo returns the PR, its url, head and CI for the confirm, and null f
   const { initiative, ref } = prOpen();
   ghPr("OPEN", [passedCheck]);
 
-  assert.deepEqual(await initiative.mergeInfo(ref), { pr: 45, url: "https://pr/45", headSha: "abc", ci: "green" });
+  assert.deepEqual(await initiative.mergeInfo(ref), { pr: 45, url: "https://pr/45", headSha: "abc", ci: "green", verify: null });
   assert.equal(await initiative.mergeInfo({ ...ref, storyId: "S9" }), null);
 });
 

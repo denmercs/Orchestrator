@@ -1,5 +1,6 @@
 // The Story page: one story's header, trail, files, lineage, outcome and card. Render only; the server wrote every sentence.
-import { html, useState } from "../vendor/htm-preact-standalone.module.js";
+import { html, useEffect, useState } from "../vendor/htm-preact-standalone.module.js";
+import { VerifySection } from "./verify.js";
 
 const DASH = "—";
 const MARK = { done: "✓", current: "▶", failed: "✗", todo: "" };
@@ -20,6 +21,8 @@ const Linked = ({ base, repo, initiative, link }) => html`<a href=${storyHref(ba
 // `card` is the story's Needs-you card, drawn by the page (it owns the buttons); `view` is null while loading.
 export const Story = ({ view, repo, initiative, base, card, onCopyTrace }) => {
   const [open, setOpen] = useState(null);
+  // Open Verify log lands here with #verify; the section exists only once the story has loaded.
+  useEffect(() => { if (view && !("notFound" in view) && location.hash === "#verify") document.getElementById("verify")?.scrollIntoView(); }, [view]);
   if (view === null) return html`<section aria-label="Story"><p class="empty">Loading…</p></section>`;
   if ("notFound" in view) return html`<section aria-label="Story"><p class="empty">${view.notFound}</p></section>`;
   const { header, trail, files, lineage, outcome } = view;
@@ -39,6 +42,7 @@ export const Story = ({ view, repo, initiative, base, card, onCopyTrace }) => {
           ${n.at ? html` <span class="meta">${when(n.at)}</span>` : ""}
           ${open === n.key && n.detail ? html`<pre class="detail">${n.detail}</pre>` : ""}
         </li>`)}</ol>
+      <${VerifySection} runs=${view.verify ?? []} />
       <h3>Files</h3>
       ${files.length === 0 ? html`<p class="empty">No files yet.</p>` : html`
         <table class="landed" aria-label="Files">

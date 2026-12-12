@@ -64,6 +64,7 @@ test("createInitiativeLoop still returns the same methods", () => {
     "releasePhase",
     "rememberHost",
     "reopen",
+    "rerunVerify",
     "resumeManagerPause",
     "resumePrompt",
     "resumeStuck",

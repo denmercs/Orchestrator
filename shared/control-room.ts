@@ -21,6 +21,7 @@ export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave",
   "resume-loop",
   "merge",
   "fix-conflicts",
+  "rerun-verify",
 ] as const;
 export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
@@ -36,7 +37,7 @@ export type StepName = "plan" | "implement" | "review" | "pr" | "merge";
 
 export type ButtonView = {
   // read-findings and leave-blocked are client-side: the page toggles or dismisses without posting.
-  action: ActionName | "open-pr" | "open-story" | "view-log" | "pause-story" | "read-findings" | "leave-blocked" | "update-plugin" | "fetch-plugin" | "show-changes";
+  action: ActionName | "open-verify" | "open-pr" | "open-story" | "view-log" | "pause-story" | "read-findings" | "leave-blocked" | "update-plugin" | "fetch-plugin" | "show-changes";
   label: string;
   primary: boolean;
   confirm: ConfirmKind | null;
@@ -53,6 +54,7 @@ export type CardKind =
   | "usage-pause"
   | "step-blocked"
   | "ci-gave-up"
+  | "verify-failed"
   | "pr-conflict"
   | "ready-to-merge"
   | "plan"
@@ -93,6 +95,10 @@ export type RunningView = {
   pauseAfterStep: boolean;
   // The usage pause's reset (ISO) while it is still ahead; null otherwise.
   pausedUntil: string | null;
+  // Verify on the story PR head: the frontmatter status, the commit last proven, and the chip text (null before a PR).
+  verify: "queued" | "running" | "passed" | "failed" | null;
+  verifiedSha: string | null;
+  verifyLabel: string | null;
 };
 
 export type LiveView = {
@@ -213,7 +219,7 @@ export type ConfirmView =
   | { kind: Exclude<ConfirmKind, "cap" | "round" | "update">; message: string; stories: string[] }
   | { kind: "cap"; story: ConfirmStory; fromUsd: number; toUsd: number }
   | { kind: "round"; story: ConfirmStory; findings: string[]; round: number; limit: number }
-  | { kind: "merge"; story: ConfirmStory; pr: number; headSha: string; ci: string }
+  | { kind: "merge"; story: ConfirmStory; pr: number; headSha: string; ci: string; verify: string | null }
   | { kind: "conflict"; story: ConfirmStory; pr: number; branch: string; base: string }
   | { kind: "update"; update: UpdateInfo };
 
@@ -263,7 +269,7 @@ const actResult = z.object({
       z.object({ kind: z.enum(["parallel", "merge", "conflict", "release", "hold"]), message: z.string(), stories: z.array(z.string()) }),
       z.object({ kind: z.literal("cap"), story: confirmStory, fromUsd: z.number(), toUsd: z.number() }),
       z.object({ kind: z.literal("round"), story: confirmStory, findings: z.array(z.string()), round: z.number(), limit: z.number() }),
-      z.object({ kind: z.literal("merge"), story: confirmStory, pr: z.number(), headSha: z.string(), ci: z.string() }),
+      z.object({ kind: z.literal("merge"), story: confirmStory, pr: z.number(), headSha: z.string(), ci: z.string(), verify: z.string().nullable() }),
       z.object({ kind: z.literal("conflict"), story: confirmStory, pr: z.number(), branch: z.string(), base: z.string() }),
       z.object({
         kind: z.literal("update"),
@@ -385,9 +391,9 @@ export type LandedRow = {
   live: "live" | "not-live" | "unknown";
 };
 
-// Story page trail (H7): Planned > Implemented > Reviewed > PR > CI > Merged > Live. No cost anywhere.
+// Story page trail (H7): Planned > Implemented > Reviewed > Verified > PR > CI > Merged > Live. No cost anywhere.
 export type TrailNode = {
-  key: "planned" | "implemented" | "reviewed" | "pr" | "ci" | "merged" | "live";
+  key: "planned" | "implemented" | "reviewed" | "verified" | "pr" | "ci" | "merged" | "live";
   label: string;
   state: "done" | "current" | "todo" | "failed";
   round: number | null;
@@ -398,6 +404,12 @@ export type TrailNode = {
 // Story page (H7). Allow-listed fields only; no cost anywhere. `notFound` stands alone for an unknown id.
 export type StoryLink = { id: string; title: string };
 export type StoryFileRow = { path: string; added: number | null; removed: number | null; untested: number | null; /** Tested share of code lines (the coverage rule), null for non-code or no coverage. */ pct: number | null };
+/** One recorded Verify run on the Story page. No cost. Flaky, groups and coverage are empty/null when the run records none. */
+export type StoryVerifyRun = {
+  sha: string; trigger: string; at: string; ok: boolean; reason: string | null;
+  commands: { cmd: string; exit: number | null; ms: number; tail: string }[];
+  outOfScope: string[]; flaky: string[]; groups: { cause: string; tests: string[] }[]; coverage: string | null;
+};
 export type StoryViewData = {
   header: { id: string; title: string; status: string; phase: string; pr: number | null; step: string | null; round: number | null };
   trail: TrailNode[];
@@ -405,6 +417,8 @@ export type StoryViewData = {
   lineage: { dependsOn: StoryLink[]; discoveredFrom: StoryLink | null; discovered: StoryLink[] };
   outcome: { reviewRounds: number; fixAttempts: number; failedChecks: string[]; entries: { title: string; lines: string[] }[] };
   card: CardView | null;
+  /** The story's Verify runs, newest first. */
+  verify: StoryVerifyRun[];
   // Plain text for Copy trace.
   trace: string;
 };

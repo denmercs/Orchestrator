@@ -148,7 +148,7 @@ const merge: Handler = async (input, ctx) => {
   if (input.confirmed !== true) {
     const info = await ctx.port.mergeInfo(ref);
     if (!info) return done(`${input.storyId} has no open PR to merge.`, await stateOf(input, ctx));
-    const confirm = { kind: "merge", story: { storyId: input.storyId, title: story.title || input.storyId }, pr: info.pr, headSha: info.headSha, ci: info.ci } as const;
+    const confirm = { kind: "merge", story: { storyId: input.storyId, title: story.title || input.storyId }, pr: info.pr, headSha: info.headSha, ci: info.ci, verify: info.verify } as const;
     return { ...done("confirm", await stateOf(input, ctx)), confirm };
   }
   if (!input.headSha) return done("Merge needs the head you confirmed; open the confirm again.", await stateOf(input, ctx));
@@ -180,6 +180,14 @@ async function setAutoConfirm(input: { kind: "cap" | "round"; on: boolean }, ctx
   await ctx.setAutoConfirm(input.kind, input.on);
   return done(null, null);
 }
+
+// Run Verify again: no Paseo needed. The loop clears the record and says why it refused (already running, no verify block).
+const rerunVerifyAction: Handler = async (input, ctx) => {
+  const ref = { board: boardKey(input), storyId: input.storyId };
+  if (!(await ctx.port.story(ref))) return done(`${input.storyId} isn't on that board.`, await stateOf(input, ctx));
+  const result = await ctx.port.rerunVerify(ref);
+  return done(result.error, await stateOf(input, ctx));
+};
 
 const NO_PLUGIN = "The plugin checkout can't be reached here.";
 
@@ -221,6 +229,7 @@ export const HANDLERS: Record<ActionName, Handler> = {
   "raise-cap": raiseCap,
   merge,
   "fix-conflicts": fixConflicts,
+  "rerun-verify": rerunVerifyAction,
   approve: gateHandler("approve", true),
   nudge: gateHandler("nudge", true),
   restart: gateHandler("restart", true),
@@ -241,6 +250,7 @@ const PAST: Record<string, string> = {
   "resume-stuck": "resumed",
   "resume-paused": "resumed",
   "fix-conflicts": "fixed conflicts on",
+  "rerun-verify": "ran Verify again on",
 };
 
 const plainName = (name: unknown): name is string => typeof name === "string" && name !== "" && name === basename(name) && !name.startsWith(".");

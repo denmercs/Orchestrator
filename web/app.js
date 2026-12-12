@@ -4,6 +4,7 @@ import { Landed } from "./sections/landed.js";
 import { Activity, SEEN_KEY, unseenCount } from "./sections/activity.js";
 import { Story, storyHref } from "./sections/story.js";
 import { Coverage } from "./sections/coverage.js";
+import { CiChip, VerifyChip } from "./sections/verify.js";
 import { boardHref, EmptyRepo, pickedRepo, RepoSelect, scopeBoard, shownRepo } from "./sections/repos.js";
 
 // Every request goes under the page's own token: the first path segment, whatever deep link the page was opened at.
@@ -134,7 +135,7 @@ const Running = ({ board, focusKey, onRun, onLog }) => html`
           <strong><a href=${storyHref(BASE, r.story.repo, r.story.initiative, r.story.storyId)}>${r.story.storyId}</a> ${r.story.title}</strong>
           <span class="meta">${r.step} · round ${r.round}</span>
         </header>
-        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}${r.pauseAfterStep ? ` · pauses after ${r.step[0].toUpperCase()}${r.step.slice(1)}` : ""}</p>
+        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.pr === null ? "" : html`<${CiChip} ci=${r.ci} /> <${VerifyChip} label=${r.verifyLabel} state=${r.verify} /> `}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}${r.pauseAfterStep ? ` · pauses after ${r.step[0].toUpperCase()}${r.step.slice(1)}` : ""}</p>
         <div class="actions"><button class="btn" disabled=${!board.connected} title=${board.connected ? "" : NOT_CONNECTED} onClick=${() => onLog(r.story)}>View log</button>${r.step === "pr" || r.step === "merge" ? "" : html`<button class="btn" onClick=${() => onRun({ action: "pause-after-step", input: { repo: r.story.repo, initiative: r.story.initiative, storyId: r.story.storyId, on: !r.pauseAfterStep } })}>${r.pauseAfterStep ? "Don't pause" : "Pause after this step"}</button>`}</div>
       </article>`)}
   </section>`;
@@ -169,7 +170,7 @@ const Confirm = ({ confirm, onAnswer }) => {
       <div class="dialog" role="dialog" aria-label="Confirm">
         ${confirm.kind === "update" ? html`<${UpdateBody} update=${confirm.update} />` : confirm.story ? html`<p><strong>${confirm.story.storyId} ${confirm.story.title}</strong></p>` : html`<p>${confirm.message}</p>`}
         ${(confirm.stories ?? []).length > 0 ? html`<ul>${confirm.stories.map((s) => html`<li key=${s}>${s}</li>`)}</ul>` : ""}
-        ${confirm.kind === "merge" ? html`<p>PR #${confirm.pr} · head ${confirm.headSha.slice(0, 7)} · CI ${confirm.ci}</p><p>This can't be undone from here.</p>` : ""}
+        ${confirm.kind === "merge" ? html`<p>PR #${confirm.pr} · head ${confirm.headSha.slice(0, 7)} · CI ${confirm.ci}</p>${confirm.verify ? html`<p>${confirm.verify}</p>` : ""}<p>This can't be undone from here.</p>` : ""}
         ${confirm.kind === "conflict" ? html`<p>PR #${confirm.pr}: ${confirm.branch} → ${confirm.base}</p><p>An agent will push to the story branch.</p>` : ""}
         ${confirm.kind === "cap" ? html`
           <p>Cap: $${dollars(confirm.fromUsd)} → $${dollars(Number(capUsd) || 0)}</p>
@@ -443,6 +444,8 @@ const App = () => {
     if (button.action === "read-findings") return setShown((s) => toggle(s, card.key));
     if (button.action === "leave-blocked") return setDismissed((d) => new Set(d).add(card.key));
     if (button.action === "view-log") return openLog(card.story);
+    // Open Verify log is the Story page at its Verify section; no request of its own.
+    if (button.action === "open-verify") return location.assign(`${storyHref(BASE, card.story.repo, card.story.initiative, card.story.storyId)}#verify`);
     const custom = button.action === "raise-cap" && button.input?.custom === true && card.cap;
     const first = custom ? { kind: "cap", story: { storyId: card.story.storyId, title: card.story.title }, fromUsd: card.cap.capUsd, toUsd: card.cap.nextCapUsd } : null;
     const result = await run(button, first, card.key);

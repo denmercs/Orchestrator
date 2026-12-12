@@ -70,3 +70,15 @@ _Avoid_: deployed, released (nothing is deployed; the plugin is a checkout).
 The flow behind the Not live card's primary button. `update-plugin` first returns a confirm with the status and changes nothing: loaded revision, branch, clean or dirty, commits behind, the stories that would go live, and a refusal reason or none. **Pull now** appears only without a refusal, and runs `git fetch` then `git pull --ff-only` in the plugin directory. It is refused on a dirty checkout, on a non-default branch and on a detached HEAD, naming the branch. After a pull the page says the plugin must be reloaded in Paseo; there is no reload button because the plugin API has no reload call. **Fetch** (`fetch-plugin`) refreshes `origin` at most once a minute. Both work when Paseo is not connected, since they only run git.
 
 _Avoid_: upgrade, install (this never installs), sync.
+
+## Verify chip
+
+The chip on a Running row once the story has a PR, drawn from `RunningView.verifyLabel` (the server writes the text; the page only picks a colour from `RunningView.verify`): "Verifying abc1234", "Verified abc1234", "Verify failed", "Re-verifying" or "Not verified: no verify commands". A `CI pending/green/failing` chip sits beside it. Code: `verifyChip` in `server/control-room-verify.ts`, `web/sections/verify.js`. The merge confirm carries the same gate as a Verify line, and the Story page has a **Verify** section (`id="verify"`): the story's runs newest first, each with its short SHA, trigger, every command with exit code and duration, the failing tail, flaky tests, root-cause groups, files outside the plan and a Coverage link; rows the run did not record are hidden. No cost or money appears on any of these.
+
+## verify-failed card
+
+The Needs-you card "Verify failed" for a story blocked on a failed Verify (or a PR whose Fix CI is skipped at the failing head). Its sentence names the first failing command or the files outside the plan. Buttons: **Open Verify log**, a client-side button that opens the Story page at its Verify section (no request of its own), and **Run Verify again**.
+
+## Run Verify again
+
+Action `rerun-verify`. It clears the story's `verify` and `verify_job` (and a Verify block, putting the story back to `pr-open`; `fix_attempts` is kept) so the next PR-watch tick starts a fresh run at the current head. It refuses while a run is queued or running ("Verify is already running on abc1234") and for a repo with no verify block. Code: `rerunVerify` in `server/verify-gate.ts`.

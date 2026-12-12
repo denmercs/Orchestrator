@@ -69,3 +69,6 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Loaded revision** · docs/context/control-room.md · The commit the running plugin was loaded from.
 - **Live** · docs/context/control-room.md · A merged story is live when its merge commit is in the Loaded revision.
 - **Update plugin** · docs/context/control-room.md · The flow behind the Not live card's button: confirm, then update.
+- **Verify chip** · docs/context/control-room.md · The chip on a Running row (and the CI chip beside it) showing Verify on the PR head.
+- **verify-failed card** · docs/context/control-room.md · The Needs-you card for a story whose Verify failed; Open Verify log and Run Verify again.
+- **Run Verify again** · docs/context/control-room.md · The `rerun-verify` action: clears the story's Verify so the next tick re-verifies the current head.

@@ -5,6 +5,7 @@ import { baseBranch as conflictBase } from "../shared/story-method";
 import { REPO_PIPELINE_FILE, parseRepoPipeline, verifyOf, type RepoVerify } from "../shared/repo-pipeline";
 import type { VerifyGate, VerifyJob, VerifyRun, VerifyState } from "../shared/verify";
 import { writeFrontmatter } from "./harness-layout";
+import { COULDNT_RUN, couldNotRun } from "./control-room-verify";
 import { block, isCheckout, logLoop, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { scopeInputOf } from "./plan-files";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
@@ -95,6 +96,14 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
   const { result } = state;
   const at = new Date().toISOString();
   appendVerifyRun(init.dir, story.id, { ...result, storyId: story.id, trigger: "new-head", base: `origin/${conflictBase(meta.base)}`, at });
+  // A run that could not run is not a verdict: block the step (Run Verify again) so Fix CI does not chase it.
+  const unrun = couldNotRun(result);
+  if (unrun !== null) {
+    writeFrontmatter(story.path, { verify_job: null, verify_lost: null });
+    block(story, COULDNT_RUN + unrun, "step");
+    await driver.finish(jobId);
+    return;
+  }
   writeFrontmatter(
     story.path,
     result.ok
@@ -103,6 +112,24 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
   );
   logLoop(story, `Verify ${result.ok ? "passed" : "failed"} on ${shortSha(result.sha)}`);
   await driver.finish(jobId);
+}
+
+// Run Verify again: forgets the recorded verdict and job so the next tick starts a fresh run at the current head. A story
+// that Verify itself blocked (failed at the Fix CI cap, or couldn't run) goes back to pr-open; fix_attempts is kept, so a
+// second failure gives up again. Refuses while a run is queued or running, a repo with no verify block, and any other block.
+export function rerunVerify(story: StoryFile, config: RepoVerify | null): { error: string | null } {
+  const { meta } = story;
+  if (!config || config.commands.length === 0) return { error: "This repo has no Verify commands." };
+  if (meta.verify === "queued" || meta.verify === "running") return { error: `Verify is already running on ${shortSha(meta.verify_sha ?? "")}` };
+  const blocked = meta.status === "blocked";
+  if (blocked && !((meta.blocked_reason ?? "").startsWith(COULDNT_RUN) || (meta.verify === "failed" && meta.block_kind === "ci"))) {
+    return { error: `${story.id} is blocked for another reason; retry or fix that first.` };
+  }
+  if (!blocked && meta.status !== "pr-open") return { error: `${story.id} has no open PR.` };
+  const unblock: Record<string, string | null> = blocked ? { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null } : {};
+  writeFrontmatter(story.path, { verify: null, verify_job: null, verify_lost: null, ...unblock });
+  logLoop(story, "Verify cleared: it runs again on the next check");
+  return { error: null };
 }
 
 // The Fix CI text for a failed run: the first failing command with its exit and tail, a scope failure with its files and
