@@ -78,6 +78,8 @@ export async function afterClearReview(
   const { meta } = story;
   const worktree = meta.worktree as string;
   const block = repoSecondReview(worktree);
+  // No secondReview block: nothing to do, and no git call (the worktree may not be a checkout).
+  if (!block) return null;
   const head = headSha(worktree);
   // Only a repo with a block, and a story not already in its second Review, needs the diff; the profile only when a path matches.
   let changed: string[] = [];
