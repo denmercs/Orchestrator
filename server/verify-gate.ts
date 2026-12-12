@@ -80,13 +80,15 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
   if (meta.verify_job) await driver.finish(meta.verify_job);
   const started = await driver.start(job);
   // The lost-retry count belongs to a head: it is kept when the same head restarts, and cleared on a new head.
+  // The frontmatter trigger always matches the started job, so a new head never inherits an older head's scope-explained.
+  const carried = trigger === "new-head" ? null : trigger;
   const lost: Record<string, null> = meta.verify_sha === sha ? {} : { verify_lost: null };
   if ("jobId" in started) {
-    writeFrontmatter(story.path, { verify: "running", verify_sha: sha, verify_job: started.jobId, ...lost });
+    writeFrontmatter(story.path, { verify: "running", verify_sha: sha, verify_job: started.jobId, verify_trigger: carried, ...lost });
     logLoop(story, `Verify started on ${shortSha(sha)}`);
     if (config.githubStatus && meta.pr) await postVerifyStatus(story, job.repo, sha, { state: "pending", description: `Verify running on ${shortSha(sha)}` });
   } else {
-    writeFrontmatter(story.path, { verify: "queued", verify_sha: sha, verify_job: null, ...lost });
+    writeFrontmatter(story.path, { verify: "queued", verify_sha: sha, verify_job: null, verify_trigger: carried, ...lost });
   }
 }
 
@@ -120,6 +122,8 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
     }
   }
   appendVerifyRun(init.dir, story.id, { ...result, storyId: story.id, trigger, base, at, coverage });
+  // The trigger was for this run only; the next one starts from "new-head" again.
+  if (meta.verify_trigger) writeFrontmatter(story.path, { verify_trigger: null });
   // A run that could not run is not a verdict: block the step (Run Verify again) so Fix CI does not chase it.
   const unrun = couldNotRun(result);
   if (unrun !== null) {
@@ -156,6 +160,23 @@ export function rerunVerify(story: StoryFile, config: RepoVerify | null): { erro
   return { error: null };
 }
 
+// Fix CI finished without committing: if the head's newest run failed only on scope, and no explained re-run has been
+// tried at this head, queue Verify again at it (watchPr starts it). Unlike rerunVerify it keeps the story's failed
+// verdict until then and never goes through GitHub CI. Returns whether it queued.
+export function requeueVerifyForScope(story: StoryFile, init: Initiative, config: RepoVerify | null): boolean {
+  const { meta } = story;
+  if (!config || config.commands.length === 0) return false;
+  if (meta.verify !== "failed" || !meta.verify_sha || meta.verify_sha !== meta.fixed_sha) return false;
+  const runs = readVerifyRuns(init.dir, story.id).filter((run) => run.sha === meta.verify_sha);
+  const newest = runs[0];
+  if (!newest || newest.commands.some((command) => command.exit !== 0)) return false;
+  if (typeof newest.scope !== "object" || newest.scope.outOfScope.length === 0) return false;
+  if (runs.some((run) => run.trigger === "scope-explained")) return false;
+  writeFrontmatter(story.path, { verify: "queued", verify_sha: meta.verify_sha, verify_job: null, verify_trigger: "scope-explained" });
+  logLoop(story, `Verify queued again on ${shortSha(meta.verify_sha)}: Fix CI explained the scope`);
+  return true;
+}
+
 // The Fix CI text for a failed run: the first failing command with its exit and tail, a scope failure with its files and
 // the way out, or else the run's reason.
 export function verifyFailureReport(run: VerifyRun): string {
@@ -165,8 +186,14 @@ export function verifyFailureReport(run: VerifyRun): string {
     return `\`${failed.cmd}\` failed (${how}):\n${failed.tail}`;
   }
   if (typeof run.scope === "object" && run.scope.outOfScope.length > 0) {
-    const files = run.scope.outOfScope.map((file) => `- ${file}`).join("\n");
-    return `These files are outside the story's plan:\n${files}\nTo fix: revert these, or add them under \`## Scope changes\` with a reason.`;
+    const unreadable = run.scope.unreadable ?? [];
+    const unplanned = run.scope.outOfScope.filter((file) => !unreadable.includes(file));
+    const lines: string[] = [];
+    if (unplanned.length > 0) {
+      lines.push(`These files are outside the story's plan:\n${unplanned.map((file) => `- ${file}`).join("\n")}\nTo fix: revert these, or add them under \`## Scope changes\` with a reason.`);
+    }
+    for (const file of unreadable) lines.push(`The note for ${file} under \`## Scope changes\` couldn't be read. To fix: write it as \`path\`: reason.`);
+    return lines.join("\n");
   }
   return run.reason ?? "Verify failed";
 }

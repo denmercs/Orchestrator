@@ -292,7 +292,7 @@ export function turnEndMethods(ctx: LoopContext) {
         if (!story) return;
         if (await adopted(ctx, init, story)) return;
         if (labelStep(labels) === "fix") {
-          if (outcome.kind === "completed") await finishFix(ctx, story);
+          if (outcome.kind === "completed") await finishFix(ctx, story, init);
           return;
         }
         // Only the story's current step (and cycle, or parent) moves it on; an older session talking doesn't.

@@ -228,7 +228,16 @@ async function verifyCommit(job, ports) {
       }
       if (changed) {
         scope = scopeCheck({ changed, planned: plan.files, explained: plan.explained || [] });
-        if (mode === "strict" && scope.outOfScope.length > 0) return finish(false, "changed files outside its plan: " + scope.outOfScope.join(", "));
+        if (mode === "strict" && scope.outOfScope.length > 0) {
+          const unreadable = plan.unreadable || [];
+          const unplanned = scope.outOfScope.filter((p) => unreadable.indexOf(p) < 0);
+          const unread = scope.outOfScope.filter((p) => unreadable.indexOf(p) >= 0);
+          if (unread.length > 0) scope.unreadable = unread;
+          const parts = [];
+          if (unplanned.length > 0) parts.push("changed files outside its plan: " + unplanned.join(", "));
+          unread.forEach((p) => parts.push("a note for " + p + " under Scope changes couldn't be read"));
+          return finish(false, parts.join("; "));
+        }
       }
     }
     ports.fs.mkdirSync(path.dirname(checkout), { recursive: true });
