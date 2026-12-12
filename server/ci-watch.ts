@@ -1,4 +1,4 @@
-import { mergeAllowed, type VerifyGate } from "../shared/verify";
+import { mergeAllowed, VERIFY_STATUS_CONTEXT, type VerifyGate } from "../shared/verify";
 import type { PrStatus } from "./pr-checks";
 
 // The CI watcher for a story PR, shared by the initiative loop and the Story pipeline. Plain code, no
@@ -36,7 +36,7 @@ export function ciAction(pr: PrStatus, watch: CiWatch, maxFixes: number, autoMer
   if (pr.state === "closed") return { kind: "closed" };
   if (gate?.configured) {
     if (gate.verifySha === pr.headSha && gate.status === "failed") {
-      return ciAction({ ...pr, state: "failing", failing: [...pr.failing, { name: "Verify", url: "", runId: null }] }, watch, maxFixes, autoMerge);
+      return ciAction({ ...pr, state: "failing", failing: [...pr.failing.filter((check) => check.name !== VERIFY_STATUS_CONTEXT), { name: "Verify", url: "", runId: null }] }, watch, maxFixes, autoMerge);
     }
     if (pr.state === "green") {
       if (mergeAllowed(gate, pr.headSha).ok) {
