@@ -13,7 +13,7 @@ import type { RepoVerify } from "../shared/repo-pipeline";
 import { mergeAllowed, type VerifyGate, type VerifyJob, type VerifyResult, type VerifyRun, type VerifyState } from "../shared/verify";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import type { PrStatus } from "./pr-checks";
-import { gateOf, ingestVerify, repoVerify, startStoryVerify, verifyFailureReport, type VerifyDriver } from "./verify-gate";
+import { gateOf, ingestVerify, repoVerify, rerunVerify, startStoryVerify, verifyFailureReport, type VerifyDriver } from "./verify-gate";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
 import { createContext } from "./initiative-loop/context";
 import { prMethods, recordMerged, watchPr } from "./initiative-loop/pr";
@@ -131,7 +131,7 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const writeStory = (extra: string) => {
-  writeFileSync(join(init.dir, "phase", "epic", "stories", "s1.md"), `---\nid: s1\nstatus: pr-open\nbranch: story/s1\nbase: origin/dev\n${extra}---\nBody\n`);
+  writeFileSync(join(init.dir, "phase", "epic", "stories", "s1.md"), `---\nid: s1\n${/^status:/m.test(extra) ? "" : "status: pr-open\n"}branch: story/s1\nbase: origin/dev\n${extra}---\nBody\n`);
   return readStoryFiles(join(init.dir, "phase", "epic"))[0];
 };
 const fake = (opts: { start?: { jobId: string } | { queued: true }; state?: VerifyState; snapshot?: string | null | Error } = {}) => {
@@ -230,12 +230,44 @@ test("a snapshot error records coverage null and still finishes the checkout", a
 
 test("a failing run is recorded as failed and keeps the earlier verified head", async () => {
   const story = writeStory(`verify: running\nverify_sha: ${sha}\nverify_job: job-1\nverified_sha: oldsha\n`);
-  const { driver, calls } = fake({ state: { state: "done", result: { ...okResult, ok: false, reason: "boom" } } });
+  const { driver, calls } = fake({ state: { state: "done", result: { ...okResult, ok: false, commands: [{ cmd: "npm test", exit: 1, ms: 5, tail: "boom" }], reason: "npm test exited with 1" } } });
   await ingestVerify(driver, init, story, runConfig);
   assert.equal(metaOf().verify, "failed");
   assert.equal(metaOf().verified_sha, "oldsha");
   assert.deepEqual(calls.finished, ["job-1"]);
   assert.equal(readVerifyRuns(init.dir, "s1")[0].ok, false);
+});
+
+test("a run that could not run blocks the story as a step with its reason, not as a Verify failure Fix CI would chase", async () => {
+  // Arrange: no command ran and the scope check did not fail (the checkout could not be made)
+  const story = writeStory(`verify: running\nverify_sha: ${sha}\nverify_job: job-1\n`);
+  const result: VerifyResult = { ...okResult, ok: false, reason: "could not make the checkout: disk full", scope: "not run" };
+  const { driver, calls } = fake({ state: { state: "done", result } });
+
+  // Act
+  await ingestVerify(driver, init, story, runConfig);
+
+  // Assert: blocked with the reason, Verify not marked failed, the job cleaned up
+  const meta = metaOf();
+  assert.equal(meta.status, "blocked");
+  assert.equal(meta.block_kind, "step");
+  assert.equal(meta.blocked_reason, "Verify couldn't run: could not make the checkout: disk full");
+  assert.notEqual(meta.verify, "failed");
+  assert.equal(meta.verify, undefined, "verify: running is cleared, so the chip stops saying Verifying");
+  assert.equal(meta.verify_job, undefined);
+  assert.deepEqual(calls.finished, ["job-1"]);
+
+  // Run Verify again, the card's primary button, is accepted and puts the story back
+  assert.deepEqual(rerunVerify(readStoryFiles(join(init.dir, "phase", "epic"))[0], runConfig), { error: null });
+  assert.equal(metaOf().status, "pr-open");
+});
+
+test("a scope failure is still recorded as a failed Verify, not as a block", async () => {
+  const scopeFail: VerifyResult = { ...okResult, ok: false, reason: "changed files outside its plan: a.ts", scope: { outOfScope: ["a.ts"], explained: [] } };
+  const story = writeStory(`verify: running\nverify_sha: ${sha}\nverify_job: job-1\n`);
+  await ingestVerify(fake({ state: { state: "done", result: scopeFail } }).driver, init, story, runConfig);
+  assert.equal(metaOf().verify, "failed");
+  assert.equal(metaOf().status, "pr-open");
 });
 
 test("a run still going changes nothing", async () => {
@@ -257,10 +289,13 @@ test("a lost runner is retried once, and a second loss blocks the story", async 
 
   await ingestVerify(driver, init, readStoryFiles(join(init.dir, "phase", "epic"))[0], runConfig);
   assert.equal(metaOf().status, "blocked");
-  assert.equal(metaOf().blocked_reason, "Verify runner exited without a result");
+  assert.equal(metaOf().blocked_reason, "Verify couldn't run: the runner exited without a result twice");
   assert.equal(metaOf().block_kind, "step");
+  assert.equal(metaOf().verify, undefined);
+  assert.equal(metaOf().verify_job, undefined);
   assert.equal(calls.started.length, 1);
-  assert.match(readFileSync(story.path, "utf8"), /Verify runner exited without a result/);
+  assert.match(readFileSync(story.path, "utf8"), /the runner exited without a result twice/);
+  assert.deepEqual(rerunVerify(readStoryFiles(join(init.dir, "phase", "epic"))[0], runConfig), { error: null });
 });
 
 test("a lost retry that comes back queued keeps its count, so the second loss still blocks", async () => {
@@ -278,7 +313,7 @@ test("a lost retry that comes back queued keeps its count, so the second loss st
 
   // Assert: blocked, not retried forever
   assert.equal(metaOf().status, "blocked");
-  assert.equal(metaOf().blocked_reason, "Verify runner exited without a result");
+  assert.equal(metaOf().blocked_reason, "Verify couldn't run: the runner exited without a result twice");
 });
 
 test("starting Verify on a new head cleans up the job that was still running on the old one", async () => {
@@ -565,8 +600,8 @@ test("the merge confirm says whether the head is verified and which head was", a
   ghPr(B);
   const atNew = await methods.mergeInfo(ref);
 
-  assert.deepEqual([atVerified?.verified, atVerified?.verifiedSha], [true, A]);
-  assert.deepEqual([atNew?.verified, atNew?.verifiedSha, atNew?.headSha], [false, A, B]);
+  assert.equal(atVerified?.verify, `Verified ${A.slice(0, 7)}`);
+  assert.equal(atNew?.verify, `${B.slice(0, 7)} isn't verified yet`);
 });
 
 test("the record after a merge says whether the merged head was the verified one", async () => {
@@ -594,4 +629,91 @@ test("a repo that never asked for Verify gets no merged_verified record", async 
   const meta = readStoryFiles(join(init.dir, "phases", "epic"))[0].meta;
   assert.equal(meta.status, "merged");
   assert.equal(meta.merged_verified, undefined);
+});
+
+// Run Verify again: clears a recorded verdict so the next tick starts a fresh run at the current head.
+test("Run Verify again clears the verdict and the job, and keeps fix_attempts", () => {
+  // Arrange: a failed run with a finished job id still on the story
+  const story = writeStory("verify: failed\nverify_sha: bbbb2222\nverify_job: job-9\nverified_sha: aaaa1111\nfix_attempts: 2\n");
+
+  // Act
+  const result = rerunVerify(story, config);
+
+  // Assert: no refusal, verify and verify_job cleared, fix_attempts untouched
+  assert.deepEqual(result, { error: null });
+  const meta = metaOf();
+  assert.equal(meta.verify || "", "");
+  assert.equal(meta.verify_job || "", "");
+  assert.equal(meta.fix_attempts, "2");
+  assert.equal(meta.status, "pr-open");
+});
+
+test("Run Verify again puts a story Verify blocked back to pr-open, clears the block and keeps fix_attempts", () => {
+  const story = writeStory(
+    "status: blocked\nblocked_from: pr-open\nblock_kind: ci\nblocked_reason: CI is still failing\nblocked_at: 2026-01-01T00:00:00Z\nverify: failed\nverify_sha: bbbb2222\nfix_attempts: 3\n",
+  );
+
+  const result = rerunVerify(story, config);
+
+  assert.deepEqual(result, { error: null });
+  const meta = metaOf();
+  assert.equal(meta.status, "pr-open");
+  assert.deepEqual([meta.blocked_reason || "", meta.blocked_from || "", meta.block_kind || "", meta.blocked_at || ""], ["", "", "", ""]);
+  assert.equal(meta.verify || "", "");
+  assert.equal(meta.fix_attempts, "3");
+});
+
+test("Run Verify again unblocks a Verify that couldn't run", () => {
+  const story = writeStory("status: blocked\nblocked_from: pr-open\nblock_kind: step\nblocked_reason: Verify couldn't run: no checkout\nverify_sha: bbbb2222\n");
+
+  assert.deepEqual(rerunVerify(story, config), { error: null });
+  assert.equal(metaOf().status, "pr-open");
+});
+
+test("Run Verify again refuses a story blocked for another reason, and one with no open PR, and changes nothing", () => {
+  const story = writeStory("status: blocked\nblocked_from: pr-open\nblock_kind: pr\nblocked_reason: PR #4 has conflicts\n");
+
+  const result = rerunVerify(story, config);
+
+  assert.deepEqual(result, { error: "s1 is blocked for another reason; retry or fix that first." });
+  assert.equal(metaOf().status, "blocked");
+  assert.equal(metaOf().blocked_reason, "PR #4 has conflicts");
+
+  const early = writeStory("status: implementing\nverify: failed\n");
+  assert.deepEqual(rerunVerify(early, config), { error: "s1 has no open PR." });
+  assert.equal(metaOf().verify, "failed");
+});
+
+test("Run Verify again refuses while Verify is queued or running, naming the short sha, and changes nothing", () => {
+  for (const state of ["queued", "running"]) {
+    const story = writeStory(`verify: ${state}\nverify_sha: abc1234def5678\nverify_job: job-1\n`);
+
+    const result = rerunVerify(story, config);
+
+    assert.deepEqual(result, { error: "Verify is already running on abc1234" });
+    assert.equal(metaOf().verify, state);
+    assert.equal(metaOf().verify_job, "job-1");
+  }
+});
+
+test("Run Verify again refuses a repo with no verify block", () => {
+  const story = writeStory("verify: failed\nverify_sha: bbbb2222\n");
+
+  const result = rerunVerify(story, null);
+
+  assert.deepEqual(result, { error: "This repo has no Verify commands." });
+  assert.equal(metaOf().verify, "failed");
+});
+
+test("Run Verify again through the loop clears the story on the board", async () => {
+  // Arrange: a verified story in the board layout the buttons use
+  const { methods, ref } = buttonOf(verifyPipeline);
+  ghPr(A);
+
+  // Act
+  const result = await methods.rerunVerify(ref);
+
+  // Assert: the record is cleared, so the head is no longer verified
+  assert.deepEqual(result, { error: null });
+  assert.equal(readStoryFiles(join(init.dir, "phases", "epic"))[0].meta.verify || "", "");
 });

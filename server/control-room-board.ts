@@ -3,9 +3,13 @@ import { join } from "node:path";
 import { clockTime } from "../shared/plan-usage";
 import { cardKey, type BoardView, type ButtonView, type CardKind, type CardView, type LiveView, type RunningView, type StepName, type StoryRef } from "../shared/control-room";
 import { storyCost, type TelemetryRow } from "./context-telemetry";
+import { readVerifyRuns } from "./verify-store";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, initiativeTitle, PHASE_FILE, PHASES_DIR, readStoryFiles } from "./harness-layout";
 import { activePhase, initiativeAt, phaseHeld, readyStories, storyCap } from "./initiative-loop";
 import { storyKey } from "./factory-layout";
+import { storyGate, verifyChip, verifyFailedSentence } from "./control-room-verify";
+import { COULDNT_RUN } from "./verify-gate";
+import { mergeAllowed, type VerifyGate } from "../shared/verify";
 import { PLAIN_SIGNAL } from "../shared/stuck";
 import { baseBranch, conflictBlock, readFindings, roundLimitBlock } from "../shared/story-method";
 
@@ -38,7 +42,7 @@ export type BoardInputs = {
 };
 
 // H1's kinds, in the order they show.
-const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "usage-pause", "new-story", "paused", "not-live"];
+const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "verify-failed", "usage-pause", "new-story", "paused", "not-live"];
 
 const KIND_LABEL: Partial<Record<CardKind, string>> = {
   plan: "Plan waiting",
@@ -49,6 +53,7 @@ const KIND_LABEL: Partial<Record<CardKind, string>> = {
   stuck: "Stuck",
   "step-blocked": "Step blocked",
   "ci-gave-up": "CI gave up",
+  "verify-failed": "Verify failed",
   "usage-pause": "Usage pause",
   "new-story": "New story",
   paused: "Paused",
@@ -61,9 +66,14 @@ const KIND_LABEL: Partial<Record<CardKind, string>> = {
 export const pauseOver = (meta: Record<string, string>, now: number) =>
   meta.status !== "blocked" && meta.status !== "merged" && Date.parse(meta.paused_until ?? "") <= now;
 
-export function kindOf(meta: Record<string, string>, now: number): CardKind | null {
+// A green PR is ready to merge only when Verify allows its head (the commit Verify last named); an absent gate keeps the old rule.
+const mergeReady = (gate: VerifyGate | undefined) => !gate || !gate.configured || (gate.verifySha !== null && mergeAllowed(gate, gate.verifySha).ok);
+
+export function kindOf(meta: Record<string, string>, now: number, gate?: VerifyGate): CardKind | null {
   if (meta.status === "awaiting-approval") return "plan";
-  if (meta.status === "pr-open" && meta.ci === "green") return "ready-to-merge";
+  if (meta.status === "pr-open" && meta.ci === "green" && mergeReady(gate)) return "ready-to-merge";
+  // Verify failed at the head and Fix CI will not chase it: it gave up (blocked ci) or is off (skipped at that head).
+  if (gate?.configured && gate.status === "failed" && meta.status === "pr-open" && meta.ci_fix === "skipped" && meta.fixed_sha === gate.verifySha) return "verify-failed";
   if (meta.status === "todo" && meta.discovered_from && !meta.discovered_seen && meta.hold?.trim().toLowerCase() !== "true") return "new-story";
   if (meta.status !== "blocked") return pauseOver(meta, now) ? "usage-pause" : null;
   switch (meta.block_kind) {
@@ -78,7 +88,7 @@ export function kindOf(meta: Record<string, string>, now: number): CardKind | nu
     case "stuck":
       return "stuck";
     case "ci":
-      return "ci-gave-up";
+      return gate?.configured && gate.status === "failed" ? "verify-failed" : "ci-gave-up";
     case "manager-pause":
       return "paused";
     default:
@@ -145,7 +155,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
         const phase = phaseTitle(join(phasesRoot, phaseDir), phaseDir);
         for (const file of readStoryFiles(join(phasesRoot, phaseDir))) {
           const meta = file.meta;
-          const kind = kindOf(meta, now);
+          const kind = kindOf(meta, now, storyGate(repo, meta));
           if (!kind) continue;
           const ref: StoryRef = { repo, initiative, storyId: file.id };
           const pr = Number(meta.pr) > 0 ? Number(meta.pr) : null;
@@ -220,8 +230,18 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             sentence = "Paused at your request.";
             buttons = [button(ref, "resume-manager-pause", "Resume", true)];
           } else if (kind === "step-blocked") {
-            sentence = "A step stopped and needs a retry.";
-            buttons = [button(ref, "retry", "Retry", true), button(ref, "nudge", "Nudge", false)];
+            const unrun = (meta.blocked_reason ?? "").startsWith(COULDNT_RUN);
+            sentence = unrun ? meta.blocked_reason : "A step stopped and needs a retry.";
+            buttons = [unrun ? button(ref, "rerun-verify", "Run Verify again", true) : button(ref, "retry", "Retry", true), button(ref, "nudge", "Nudge", false)];
+          } else if (kind === "verify-failed") {
+            const runs = readVerifyRuns(join(root, initiative), file.id);
+            const failed = runs.find((r) => !r.ok && r.sha === meta.verify_sha) ?? runs.find((r) => !r.ok);
+            sentence = failed ? verifyFailedSentence(failed) : "Verify failed.";
+            buttons = [
+              button(ref, "open-verify", "Open Verify log", true),
+              button(ref, "rerun-verify", "Run Verify again", false),
+              button(ref, "open-pr", "Open PR", false, { pr, url: prUrl }),
+            ];
           } else {
             sentence = pr === null ? "CI gave up on the pull request." : `CI gave up on PR #${pr}.`;
             buttons = [button(ref, "retry", "Retry", true), button(ref, "open-pr", "Open PR", false, { pr, url: prUrl })];
@@ -326,6 +346,7 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
             ci: meta.ci === "pending" || meta.ci === "green" || meta.ci === "failing" ? meta.ci : null,
             pauseAfterStep: meta.pause_after_step === "true",
             pausedUntil: Date.parse(meta.paused_until ?? "") > now ? meta.paused_until : null,
+            ...verifyChip(meta, storyGate(repo, meta)),
           });
         }
       }

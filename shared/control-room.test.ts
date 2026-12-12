@@ -7,7 +7,7 @@ const phaseRef = { repo: "/work/repo", initiative: "alpha", phase: "1-meter" };
 
 test("the control actions are approve, nudge, restart, retry and leave", () => {
   // The registry's names are the contract both entry points share; a rename breaks the page.
-  assert.deepEqual([...CONTROL_ACTIONS], ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "raise-cap", "grant-round", "pause-after-step", "pause-story", "resume-manager-pause", "hold-phase", "release-phase", "keep-story", "hold-story", "set-parallel", "undo", "pause-loop", "resume-loop", "merge", "fix-conflicts"]);
+  assert.deepEqual([...CONTROL_ACTIONS], ["approve", "nudge", "restart", "retry", "leave", "resume-stuck", "resume-paused", "raise-cap", "grant-round", "pause-after-step", "pause-story", "resume-manager-pause", "hold-phase", "release-phase", "keep-story", "hold-story", "set-parallel", "undo", "pause-loop", "resume-loop", "merge", "fix-conflicts", "rerun-verify"]);
 });
 
 test("controlAct input accepts each action with a story reference", () => {
@@ -67,7 +67,7 @@ test("controlAct input parses a merge with the head sha the person confirmed, an
 test("controlAct output carries the merge and conflict confirms", () => {
   const story = { storyId: "V1", title: "T" };
   const base = { ok: false, error: "confirm", state: null, agentId: null, undo: null };
-  const merge = controlAct.output.safeParse({ ...base, confirm: { kind: "merge", story, pr: 7, headSha: "abc", ci: "green" } });
+  const merge = controlAct.output.safeParse({ ...base, confirm: { kind: "merge", story, pr: 7, headSha: "abc", ci: "green", verify: null } });
   const conflict = controlAct.output.safeParse({ ...base, confirm: { kind: "conflict", story, pr: 7, branch: "b", base: "main" } });
   assert.equal(merge.success, true);
   assert.equal(conflict.success, true);
