@@ -24,6 +24,8 @@ export type VerifyResult = {
 /** What `startVerify` is given. `branch` is fetched from origin first when set. */
 export type VerifyJob = {
   repo: string;
+  /** What the one-verify-at-a-time lock compares; jobs without it fall back to `repo`. */
+  repoKey?: string;
   sha: string;
   branch?: string;
   base: string;

@@ -162,6 +162,19 @@ test("a valid verify block round-trips", () => {
   assert.deepEqual(override?.verify, verify);
 });
 
+test("verify.parallel defaults to 1, accepts 2 and refuses 0 and 9", () => {
+  // Arrange + Act: parse a verify block with each count
+  const parallelOf = (parallel?: number) => verifyOf(parseRepoPipeline(JSON.stringify({ verify: { commands: ["x"], ...(parallel === undefined ? {} : { parallel }) } })).override)?.parallel;
+  // Assert: absent is 1, 2 is kept, and 0 or 9 refuses the whole file naming the key
+  assert.equal(parallelOf(), 1);
+  assert.equal(parallelOf(2), 2);
+  for (const parallel of [0, 9]) {
+    const { override, error } = parseRepoPipeline(JSON.stringify({ verify: { commands: ["x"], parallel } }));
+    assert.equal(override, null, String(parallel));
+    assert.match(error ?? "", /verify\.parallel/, String(parallel));
+  }
+});
+
 test("a file with only today's keys still parses unchanged", () => {
   const file = { autoMerge: true, reviewMode: "light", maxFixes: 2 };
   const { override, error } = parseRepoPipeline(JSON.stringify(file));
@@ -196,11 +209,11 @@ test("verifyOf is null without a verify block and fills defaults on a minimal on
   assert.equal(verifyOf(parseRepoPipeline(JSON.stringify({ autoMerge: true })).override), null);
   // A minimal block gets the defaults; given values are kept
   const minimal = parseRepoPipeline(JSON.stringify({ verify: { commands: ["npm test"] } })).override;
-  assert.deepEqual(verifyOf(minimal), { commands: ["npm test"], timeoutMinutes: 20, scope: "strict", githubStatus: false });
+  assert.deepEqual(verifyOf(minimal), { commands: ["npm test"], timeoutMinutes: 20, scope: "strict", githubStatus: false, parallel: 1 });
   const given = parseRepoPipeline(
     JSON.stringify({ verify: { commands: ["a"], install: "npm ci", timeoutMinutes: 5, scope: "off", githubStatus: true } }),
   ).override;
-  assert.deepEqual(verifyOf(given), { commands: ["a"], install: "npm ci", timeoutMinutes: 5, scope: "off", githubStatus: true });
+  assert.deepEqual(verifyOf(given), { commands: ["a"], install: "npm ci", timeoutMinutes: 5, scope: "off", githubStatus: true, parallel: 1 });
 });
 
 test("a valid secondReview block round-trips, alone and with verify", () => {

@@ -52,6 +52,8 @@ export const repoPipelineFile = z.object({
       timeoutMinutes: z.number().int().min(1).max(120).optional(),
       scope: z.enum(VERIFY_SCOPES).optional(),
       githubStatus: z.boolean().optional(),
+      // How many Verify runs of this repo may be live at once (per machine). Absent is 1.
+      parallel: z.number().int().min(1).max(8).optional(),
     })
     .strict()
     .optional(),
@@ -105,6 +107,7 @@ export type RepoVerify = {
   timeoutMinutes: number;
   scope: (typeof VERIFY_SCOPES)[number];
   githubStatus: boolean;
+  parallel: number;
 };
 export function verifyOf(override: RepoPipeline | null): RepoVerify | null {
   const verify = override?.verify;
@@ -114,6 +117,7 @@ export function verifyOf(override: RepoPipeline | null): RepoVerify | null {
     timeoutMinutes: verify.timeoutMinutes ?? 20,
     scope: verify.scope ?? "strict",
     githubStatus: verify.githubStatus ?? false,
+    parallel: verify.parallel ?? 1,
   };
 }
 

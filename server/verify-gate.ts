@@ -68,6 +68,7 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
   const worktree = isCheckout(meta.worktree) ? meta.worktree : null;
   const job: VerifyJob = {
     repo: worktree ?? init.root,
+    repoKey: init.root,
     sha,
     branch: meta.branch,
     base: `origin/${conflictBase(meta.base)}`,

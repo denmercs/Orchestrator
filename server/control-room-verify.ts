@@ -1,4 +1,5 @@
 // Verify as the Control Room shows it: the gate for a story and the chip on its running row.
+import { basename } from "node:path";
 import type { RunningView } from "../shared/control-room";
 import type { VerifyGate, VerifyRun } from "../shared/verify";
 import { gateOf, repoVerify } from "./verify-gate";
@@ -11,11 +12,12 @@ export function storyGate(repo: string, meta: Record<string, string | undefined>
 const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "");
 
 // The Verify fields of a running row. `verifyLabel` is the chip text; null before a PR exists (or when nothing has run yet).
-export function verifyChip(meta: Record<string, string | undefined>, gate: VerifyGate): Pick<RunningView, "verify" | "verifiedSha" | "verifyLabel"> {
+export function verifyChip(meta: Record<string, string | undefined>, gate: VerifyGate, repo?: string): Pick<RunningView, "verify" | "verifiedSha" | "verifyLabel"> {
   const hasPr = Number(meta.pr) > 0;
   const fields = { verify: gate.status, verifiedSha: gate.verifiedSha };
   if (!hasPr) return { ...fields, verifyLabel: null };
   if (!gate.configured) return { verify: "skipped", verifiedSha: gate.verifiedSha, verifyLabel: "Not verified: no verify commands" };
+  if (gate.status === "queued" && repo) return { ...fields, verifyLabel: `Verify queued (another run holds ${basename(repo)})` };
   if (gate.status === "running" || gate.status === "queued") {
     const again = gate.verifiedSha !== null && gate.verifiedSha !== gate.verifySha;
     return { ...fields, verifyLabel: again ? "Re-verifying" : `Verifying ${short(gate.verifySha)}`.trim() };

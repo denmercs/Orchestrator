@@ -13,6 +13,12 @@ test("a run in flight reads Verifying with the short sha", () => {
   assert.equal(label({}, gate({ status: "queued", verifySha: SHA_A })), "Verifying abc1234");
 });
 
+test("a queued run names the repo whose other run holds the slot, while a running one is unchanged", () => {
+  const chip = (g: VerifyGate) => verifyChip({ pr: "7" }, g, "/x/Orchestrator").verifyLabel;
+  assert.equal(chip(gate({ status: "queued", verifySha: SHA_A })), "Verify queued (another run holds Orchestrator)");
+  assert.equal(chip(gate({ status: "running", verifySha: SHA_A })), "Verifying abc1234");
+});
+
 test("a passed run reads Verified with the short sha", () => {
   assert.equal(label({}, gate({ status: "passed", verifySha: SHA_A, verifiedSha: SHA_A })), "Verified abc1234");
 });
