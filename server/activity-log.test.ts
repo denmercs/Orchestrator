@@ -45,6 +45,17 @@ test("who filters to one side and limit keeps only the newest entries", () => {
   assert.deepEqual(readActivity(files, { limit: 2 }).map((e) => e.text), ["You retried V1", "Loop opened PR #7 for V1"]);
 });
 
+test("entries stamped the same millisecond come back last-written first", () => {
+  const initiative = join(dir, "init");
+  const at = "2026-01-05T10:00:00.000Z";
+  appendActivity(initiative, { at, who: "loop", text: "Loop paused V1 (usage limit)", story: "V1" });
+  appendActivity(initiative, { at, who: "loop", text: "Loop resumed V1", story: "V1" });
+
+  const entries = readActivity([activityFile(initiative)]);
+
+  assert.deepEqual(entries.map((e) => e.text), ["Loop resumed V1", "Loop paused V1 (usage limit)"]);
+});
+
 test("a missing file reads as no entries", () => {
   assert.deepEqual(readActivity([join(dir, "nope.jsonl")]), []);
 });

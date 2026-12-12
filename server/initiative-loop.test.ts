@@ -22,6 +22,7 @@ import { STUCK_CLEAR, nudgePrompt } from "./story-steps";
 import { sourceId } from "./skill-sources";
 import { activityFile, readActivity } from "./activity-log";
 import { nodeStub } from "../test-support/platform.mjs";
+import { passingVerifyDriver } from "../test-support/passing-verify-driver";
 
 // A home folder of this run's own: the loop's registry and the fake gh live here.
 const home = mkdtempSync(join(tmpdir(), "loop-home-"));
@@ -3628,6 +3629,23 @@ test("coverage: opening the PR writes the story's coverage snapshot in the initi
   assert.deepEqual([snapshot.storyId, snapshot.base, snapshot.headSha], ["S1", "origin/main", fx.git("rev-parse", "HEAD")]);
 });
 
+test("openPr writes no snapshot when the repo has verify commands, and does when it has none", async (t) => {
+  t.after(() => ghPr(null));
+  ghPr("OPEN");
+  const snapshotFile = (fx: { root: string }) => join(fx.root, ".harness", "initiatives", "demo", "coverage", "S1.json");
+  const verified = reviewPassed();
+  mkdirSync(join(verified.worktree, ".orchestrator"), { recursive: true });
+  writeFileSync(join(verified.worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: ["npm test"] } }), "utf8");
+  const withRunner = createInitiativeLoop(async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, noExtras, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, passingVerifyDriver());
+  await withRunner.onTurnEnded(verified.api, completed);
+  await withRunner.tick();
+  assert.deepEqual([storyMeta(verified.story).status, existsSync(snapshotFile(verified))], ["pr-open", false]);
+  const plain = reviewPassed();
+  await loop().onTurnEnded(plain.api, completed);
+  assert.equal(storyMeta(plain.story).status, "pr-open");
+  assert.equal(existsSync(snapshotFile(plain)), true);
+});
+
 test("coverage: a snapshot that can't be written warns and leaves the story pr-open", async (t) => {
   t.after(() => ghPr(null));
   ghPr("OPEN");
@@ -4664,7 +4682,7 @@ test("mergeInfo returns the PR, its url, head and CI for the confirm, and null f
   const { initiative, ref } = prOpen();
   ghPr("OPEN", [passedCheck]);
 
-  assert.deepEqual(await initiative.mergeInfo(ref), { pr: 45, url: "https://pr/45", headSha: "abc", ci: "green" });
+  assert.deepEqual(await initiative.mergeInfo(ref), { pr: 45, url: "https://pr/45", headSha: "abc", ci: "green", verify: null });
   assert.equal(await initiative.mergeInfo({ ...ref, storyId: "S9" }), null);
 });
 

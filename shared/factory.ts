@@ -38,6 +38,8 @@ export type SliceState = {
   archived: boolean;
   // The manager was told the archive is held back by a running agent.
   archive_held: boolean;
+  // The slice's wp-env Docker stacks were removed after it finished (or it had none).
+  wp_env_cleaned: boolean;
   // Extra folders (comma list) the slice's seats may work in besides the worktree, such as an E2E build folder. A permission
   // prompt scoped to these, the worktree or the slice folder is answered by the tick.
   paths: string[];
@@ -118,6 +120,7 @@ export function parseSliceState(fields: Record<string, string>): SliceState {
     close: fields.close === "on",
     archived: fields.archived === "on",
     archive_held: fields.archive_held === "on",
+    wp_env_cleaned: fields.wp_env_cleaned === "on",
     paths: list(fields.paths),
     prompt: fields.prompt ?? "",
     prompt_what: fields.prompt_what ?? "",

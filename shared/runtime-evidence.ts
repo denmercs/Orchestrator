@@ -1,3 +1,5 @@
+import { atHead } from "./head-check";
+
 export const DEFAULT_UI_GLOBS = [
   "**/*.{tsx,jsx,css,scss,html,vue,svelte}",
   "**/*.{ios,android,native}.{js,jsx,ts,tsx}",
@@ -80,11 +82,11 @@ export function checkEvidence(files: EvidenceFile[], head: EvidenceHead): Eviden
   }
   const broken = files.find((f) => f.invalid);
   if (broken) return { status: "fail", reason: broken.reason || `${broken.file ?? "an evidence file"} is not valid JSON` };
-  const atHead = files.filter((f) => f.tree === head.headTree || f.sha === head.headSha);
-  if (atHead.length === 0) {
+  const current = files.filter((f) => atHead(f, { sha: head.headSha, tree: head.headTree }, { tree: true }));
+  if (current.length === 0) {
     return { status: "fail", reason: "runtime evidence is stale: it was not taken at the current head" };
   }
-  const failing = atHead.filter((f) => f.ok !== true);
+  const failing = current.filter((f) => f.ok !== true);
   // No booted device means the app was not run: not a pass, and not a fail unless another file really failed.
   if (failing.length > 0 && failing.every((f) => f.reason === "no device")) {
     return { status: "not-run", reason: "no device: no booted simulator or emulator, so the app was not run" };

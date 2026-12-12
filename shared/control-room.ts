@@ -21,6 +21,7 @@ export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave",
   "resume-loop",
   "merge",
   "fix-conflicts",
+  "rerun-verify",
 ] as const;
 export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
@@ -36,7 +37,7 @@ export type StepName = "plan" | "implement" | "review" | "pr" | "merge";
 
 export type ButtonView = {
   // read-findings and leave-blocked are client-side: the page toggles or dismisses without posting.
-  action: ActionName | "open-pr" | "open-story" | "view-log" | "pause-story" | "read-findings" | "leave-blocked" | "update-plugin" | "fetch-plugin" | "show-changes";
+  action: ActionName | "open-verify" | "open-pr" | "open-story" | "view-log" | "pause-story" | "read-findings" | "leave-blocked" | "update-plugin" | "fetch-plugin" | "show-changes";
   label: string;
   primary: boolean;
   confirm: ConfirmKind | null;
@@ -53,6 +54,7 @@ export type CardKind =
   | "usage-pause"
   | "step-blocked"
   | "ci-gave-up"
+  | "verify-failed"
   | "pr-conflict"
   | "ready-to-merge"
   | "plan"
@@ -93,6 +95,10 @@ export type RunningView = {
   pauseAfterStep: boolean;
   // The usage pause's reset (ISO) while it is still ahead; null otherwise.
   pausedUntil: string | null;
+  // Verify on the story PR head: the frontmatter status, the commit last proven, and the chip text (null before a PR).
+  verify: "queued" | "running" | "passed" | "failed" | "skipped" | null;
+  verifiedSha: string | null;
+  verifyLabel: string | null;
 };
 
 export type LiveView = {
@@ -159,7 +165,26 @@ export type BoardView = {
   running: RunningView[];
   live: LiveView | null;
   autoConfirm: { cap: boolean; round: boolean; parallel: boolean };
+  // The repo dropdown: every Paseo project, initiatives or not. Absent when the server sent none.
+  picker?: RepoPicker;
 };
+
+// One repo in the dropdown. `agents` counts its running agents (worktrees included); `active` is agents > 0.
+export type RepoOption = {
+  root: string;
+  name: string;
+  hasInitiatives: boolean;
+  active: boolean;
+  agents: number;
+  // The newest activity of any of its open agents (ISO), or null when none.
+  lastActivityAt: string | null;
+};
+
+// Active repos first, then the rest; `defaultRepo` is the one with the newest agent activity.
+export type RepoPicker = { repos: RepoOption[]; defaultRepo: string | null };
+
+// What POST api/plan-initiative answers: the architect's agent id, or why it did not start.
+export type PlanInitiativeResult = { ok: boolean; error: string | null; epic: string | null; agentId: string | null };
 
 // What the Update confirm shows: the checkout as it is now, and why a pull must not run (null when it may).
 export type UpdateInfo = {
@@ -194,7 +219,7 @@ export type ConfirmView =
   | { kind: Exclude<ConfirmKind, "cap" | "round" | "update">; message: string; stories: string[] }
   | { kind: "cap"; story: ConfirmStory; fromUsd: number; toUsd: number }
   | { kind: "round"; story: ConfirmStory; findings: string[]; round: number; limit: number }
-  | { kind: "merge"; story: ConfirmStory; pr: number; headSha: string; ci: string }
+  | { kind: "merge"; story: ConfirmStory; pr: number; headSha: string; ci: string; verify: string | null }
   | { kind: "conflict"; story: ConfirmStory; pr: number; branch: string; base: string }
   | { kind: "update"; update: UpdateInfo };
 
@@ -244,7 +269,7 @@ const actResult = z.object({
       z.object({ kind: z.enum(["parallel", "merge", "conflict", "release", "hold"]), message: z.string(), stories: z.array(z.string()) }),
       z.object({ kind: z.literal("cap"), story: confirmStory, fromUsd: z.number(), toUsd: z.number() }),
       z.object({ kind: z.literal("round"), story: confirmStory, findings: z.array(z.string()), round: z.number(), limit: z.number() }),
-      z.object({ kind: z.literal("merge"), story: confirmStory, pr: z.number(), headSha: z.string(), ci: z.string() }),
+      z.object({ kind: z.literal("merge"), story: confirmStory, pr: z.number(), headSha: z.string(), ci: z.string(), verify: z.string().nullable() }),
       z.object({ kind: z.literal("conflict"), story: confirmStory, pr: z.number(), branch: z.string(), base: z.string() }),
       z.object({
         kind: z.literal("update"),
@@ -314,8 +339,10 @@ export type CoveragePageView = {
   header: string;
   /** What the page says for a state other than ready; null when ready. */
   message: string | null;
-  /** The granularity note under the header; null at block level. */
+  /** The granularity note under the header; a function-level map says it cannot show half-tested lines, a block map says how they are counted. */
   note: string | null;
+  /** What the map records: the legend's yellow entry and the n/N toggle follow it, before any file is open. */
+  granularity: CoverageView["granularity"];
   /** When the map was built (ISO), for the page's "20 min ago". */
   builtAt: string | null;
   filters: CoverageFilters;
@@ -328,6 +355,8 @@ export type CoverageSnapshot = {
   writtenAt: string;
   headSha: string | null;
   base: string | null;
+  /** Absent in snapshots written before block coverage; read as "function". */
+  granularity?: CoverageView["granularity"];
   map: { commit: string | null; builtAt: string | null } | null;
   reason: string | null;
   files: CoverageFile[];
@@ -362,9 +391,9 @@ export type LandedRow = {
   live: "live" | "not-live" | "unknown";
 };
 
-// Story page trail (H7): Planned > Implemented > Reviewed > PR > CI > Merged > Live. No cost anywhere.
+// Story page trail (H7): Planned > Implemented > Reviewed > Verified > PR > CI > Merged > Live. No cost anywhere.
 export type TrailNode = {
-  key: "planned" | "implemented" | "reviewed" | "pr" | "ci" | "merged" | "live";
+  key: "planned" | "implemented" | "reviewed" | "verified" | "pr" | "ci" | "merged" | "live";
   label: string;
   state: "done" | "current" | "todo" | "failed";
   round: number | null;
@@ -375,6 +404,12 @@ export type TrailNode = {
 // Story page (H7). Allow-listed fields only; no cost anywhere. `notFound` stands alone for an unknown id.
 export type StoryLink = { id: string; title: string };
 export type StoryFileRow = { path: string; added: number | null; removed: number | null; untested: number | null; /** Tested share of code lines (the coverage rule), null for non-code or no coverage. */ pct: number | null };
+/** One recorded Verify run on the Story page. No cost. Flaky, groups and coverage are empty/null when the run records none. */
+export type StoryVerifyRun = {
+  sha: string; trigger: string; at: string; ok: boolean; reason: string | null;
+  commands: { cmd: string; exit: number | null; ms: number; tail: string }[];
+  outOfScope: string[]; flaky: string[]; groups: { cause: string; tests: string[] }[]; coverage: string | null;
+};
 export type StoryViewData = {
   header: { id: string; title: string; status: string; phase: string; pr: number | null; step: string | null; round: number | null };
   trail: TrailNode[];
@@ -382,6 +417,8 @@ export type StoryViewData = {
   lineage: { dependsOn: StoryLink[]; discoveredFrom: StoryLink | null; discovered: StoryLink[] };
   outcome: { reviewRounds: number; fixAttempts: number; failedChecks: string[]; entries: { title: string; lines: string[] }[] };
   card: CardView | null;
+  /** The story's Verify runs, newest first. */
+  verify: StoryVerifyRun[];
   // Plain text for Copy trace.
   trace: string;
 };

@@ -4,19 +4,19 @@ Say "Sulti, status" (or "what are the agents doing") and Voice speaks one short 
 the Mac drawer and the phone. This was out of scope in S19.
 
 ## Verified in code (read, not guessed)
-- The Voice loop (`shared/voice-loop.ts`) is pure and only knows `{ id, name }` per session. It has no idea whether a
+- The Voice loop (`shared/voice/voice-loop.ts`) is pure and only knows `{ id, name }` per session. It has no idea whether a
   session is running, idle or stuck. Status needs live agent state, so the loop cannot answer it alone.
 - Live state exists on the server: `index.server.ts` lists agents with `agents.list` for Sulti `sessions()`, and each
   agent carries `status` (running, initializing, idle, error, closed), `attentionReason` and `pendingPermissions`.
   `client/board-model.ts` (`phaseForAgent`, `hasPendingPermission`) already reads the same fields.
 - Precedent for "words handled before the loop, server gathers data": the morning briefing. `isBriefGreeting` in
-  `shared/morning-brief.ts`, `routeBrief` in `server/sulti-router.ts`, the `voiceBrief` RPC, and `brief` port in
-  `client/voice-runner.ts` (awake only, lines shown and spoken, the session never hears the words).
-- Wording lives in `shared/voice-lines.ts`; session names come from `shortName` (`shared/voice-names.ts`).
+  `shared/morning-brief.ts`, `routeBrief` in `server/voice/sulti-router.ts`, the `voiceBrief` RPC, and `brief` port in
+  `client/voice/voice-runner.ts` (awake only, lines shown and spoken, the session never hears the words).
+- Wording lives in `shared/voice/voice-lines.ts`; session names come from `shortName` (`shared/voice/voice-names.ts`).
 - Voice's own sessions (Sulti, the helper) are `blocked` and must be left out of the summary.
 
 ## Smallest design
-1. New pure `shared/voice-status.ts`: `isStatusAsk(text)` (short phrases only, after the name, like the greeting
+1. New pure `shared/voice/voice-status.ts`: `isStatusAsk(text)` (short phrases only, after the name, like the greeting
    check: "status", "give me a status", "what are the agents doing", "what's going on") and
    `statusLine(agents)`; wording constants go in `voice-lines.ts`.
 2. `statusLine` rules: none running and none stuck -> "Nothing is running." Otherwise lead with what needs you
@@ -35,7 +35,7 @@ the Mac drawer and the phone. This was out of scope in S19.
 - That a phone `voice-line` plays (S7 hand check still pending, same as S19).
 
 ## Tests (node:test), each RED first
-shared/voice-status.test.ts
+shared/voice/voice-status.test.ts
 - RED: `isStatusAsk("Sulti, status")` is true -> GREEN with the matcher. Also "what are the agents doing". Not
   matched: "the status of the build is red, fix it" (long, a request for the target), "good morning".
 - RED: `statusLine([])` -> "Nothing is running." GREEN once the empty case exists.
@@ -44,13 +44,13 @@ shared/voice-status.test.ts
 - RED: more than three in a group -> three names and "and N more"; the line is at most 300 chars.
 - RED: closed and archived sessions and Voice's own (blocked) sessions are not counted.
 
-server/sulti-router.test.ts
+server/voice/sulti-router.test.ts
 - RED: awake, "Sulti, status" -> spoken is the status line, no `send`, the target is not steered.
 - RED: asleep and not named ("status") -> stays asleep, nothing spoken; "Sulti, status" wakes and answers.
 - RED: the `agents.list` call fails -> one spoken line "I couldn't read the sessions: <error>", no throw.
 - RED: a long request containing "status" still goes to the loop as before.
 
-client/voice-runner.test.ts
+client/voice/voice-runner.test.ts
 - RED: the `status` port returns lines -> they are spoken and shown, the session gets no steer; returns null ->
   normal loop path unchanged; asleep -> not called.
 
@@ -62,8 +62,8 @@ shared/no-node-imports.test.ts already guards that `voice-status.ts` stays free 
 ## Steps for Implement
 1. voice-status.ts + tests (matcher, then line builder, one behavior at a time).
 2. Router `status` port + tests.
-3. `voiceStatus` RPC in `shared/voice-rpc.ts`, handler in `index.server.ts`, test.
-4. Runner `status` port + drawer wiring in `client/voice-drawer.tsx` / `index.client.tsx`, test.
+3. `voiceStatus` RPC in `shared/voice/voice-rpc.ts`, handler in `index.server.ts`, test.
+4. Runner `status` port + drawer wiring in `client/voice/voice-drawer.tsx` / `index.client.tsx`, test.
 5. `npm test`, `npm run typecheck`. Update `CONTEXT.md` if "status" becomes a named concept.
 
 ## Open decision (needs the user)

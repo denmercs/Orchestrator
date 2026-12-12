@@ -1,0 +1,333 @@
+import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
+
+export type StandupStyles = ReturnType<typeof createStyles>;
+
+export function createStyles(theme: PluginSurfaceProps["theme"], compact: boolean) {
+  return {
+    section: {
+      gap: 8,
+      padding: compact ? 14 : 18,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface1,
+    },
+    head: {
+      flexDirection: compact ? ("column" as const) : ("row" as const),
+      alignItems: compact ? ("stretch" as const) : ("center" as const),
+      justifyContent: "space-between" as const,
+      gap: 8,
+    },
+    title: {
+      color: theme.colors.foreground,
+      fontSize: compact ? 16 : 18,
+      fontWeight: "600" as const,
+    },
+    body: {
+      flexDirection: compact ? ("column" as const) : ("row" as const),
+      alignItems: "stretch" as const,
+      gap: compact ? 12 : 16,
+    },
+    main: {
+      flexGrow: compact ? 0 : 2,
+      flexShrink: 1,
+      flexBasis: compact ? ("auto" as const) : 0,
+      minWidth: 0,
+      gap: 8,
+    },
+    todoPane: {
+      flexGrow: compact ? 0 : 3,
+      flexShrink: 1,
+      flexBasis: compact ? ("auto" as const) : 0,
+      width: compact ? ("100%" as const) : undefined,
+      minWidth: 0,
+      gap: 8,
+      padding: compact ? 12 : 14,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface0,
+    },
+    todoTitle: {
+      color: theme.colors.foreground,
+      fontSize: 14,
+      fontWeight: "600" as const,
+    },
+    todoSplit: {
+      flexDirection: compact ? ("column" as const) : ("row" as const),
+      alignItems: "stretch" as const,
+      gap: 12,
+      minHeight: compact ? undefined : 220,
+    },
+    todoComposer: {
+      flexGrow: compact ? 0 : 2,
+      flexShrink: 1,
+      flexBasis: compact ? ("auto" as const) : 0,
+      minWidth: 0,
+      gap: 8,
+    },
+    todoList: {
+      flexGrow: compact ? 0 : 3,
+      flexShrink: 1,
+      flexBasis: compact ? ("auto" as const) : 0,
+      minWidth: 0,
+      minHeight: compact ? 140 : 0,
+    },
+    todoListContent: {
+      gap: 0,
+    },
+    kindRow: {
+      flexDirection: "row" as const,
+      flexWrap: "wrap" as const,
+      gap: 6,
+    },
+    kindButton: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface1,
+    },
+    kindSelected: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: theme.colors.accent,
+    },
+    kindText: {
+      color: theme.colors.foreground,
+      fontSize: 12,
+    },
+    kindSelectedText: {
+      color: theme.colors.accentForeground,
+      fontSize: 12,
+    },
+    todoInput: {
+      color: theme.colors.foreground,
+      backgroundColor: theme.colors.surface1,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
+      fontSize: 13,
+      minHeight: compact ? 96 : 160,
+      flexGrow: compact ? 0 : 1,
+    },
+    todoDate: {
+      color: theme.colors.foregroundMuted,
+      fontSize: 11,
+      letterSpacing: 0.8,
+      marginTop: 8,
+    },
+    completedRow: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      justifyContent: "space-between" as const,
+      marginTop: 8,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface1,
+    },
+    completedText: {
+      color: theme.colors.foregroundMuted,
+      fontSize: 12,
+      letterSpacing: 0.4,
+    },
+    completedModalContent: {
+      paddingHorizontal: 16,
+      paddingBottom: 16,
+    },
+    todoRow: {
+      flexDirection: "row" as const,
+      alignItems: "flex-start" as const,
+      gap: 10,
+      paddingVertical: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.colors.border,
+    },
+    todoCheck: {
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+      borderWidth: 1.5,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface1,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+      marginTop: 2,
+    },
+    todoCheckDone: {
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+      borderWidth: 1.5,
+      borderColor: theme.colors.accent,
+      backgroundColor: theme.colors.accent,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+      marginTop: 2,
+    },
+    todoCheckText: {
+      color: theme.colors.foregroundMuted,
+      fontSize: 16,
+      lineHeight: 18,
+    },
+    todoCheckDoneText: {
+      color: theme.colors.accentForeground,
+      fontSize: 16,
+      lineHeight: 18,
+      fontWeight: "700" as const,
+    },
+    todoBody: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
+    },
+    todoKind: {
+      color: theme.colors.foregroundMuted,
+      fontSize: 10,
+      letterSpacing: 0.4,
+    },
+    todoKindDanger: {
+      color: theme.colors.statusDanger,
+      fontSize: 10,
+      letterSpacing: 0.4,
+    },
+    todoText: {
+      color: theme.colors.foreground,
+      fontSize: 13,
+    },
+    todoTextDone: {
+      color: theme.colors.foregroundMuted,
+      fontSize: 13,
+      textDecorationLine: "line-through" as const,
+    },
+    todoRemove: {
+      paddingVertical: 2,
+    },
+    todoRemoveText: {
+      color: theme.colors.foregroundMuted,
+      fontSize: 11,
+    },
+    group: {
+      gap: 8,
+    },
+    groupTitle: {
+      color: theme.colors.foreground,
+      fontSize: 14,
+      fontWeight: "600" as const,
+      marginTop: 8,
+    },
+    groupToggle: {
+      alignSelf: "flex-start" as const,
+    },
+    groupDivider: {
+      height: 1,
+      marginTop: 8,
+      backgroundColor: theme.colors.border,
+    },
+    label: {
+      color: theme.colors.foregroundMuted,
+      fontSize: 11,
+      letterSpacing: 0.8,
+      marginTop: 8,
+    },
+    hint: {
+      color: theme.colors.foregroundMuted,
+      fontSize: 12,
+    },
+    path: {
+      color: theme.colors.foreground,
+    },
+    note: {
+      color: theme.colors.foregroundMuted,
+      fontSize: 12,
+    },
+    actions: {
+      flexDirection: "row" as const,
+      flexWrap: "wrap" as const,
+      gap: 8,
+    },
+    primaryButton: {
+      alignSelf: "flex-start" as const,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 999,
+      backgroundColor: theme.colors.accent,
+    },
+    primaryButtonText: {
+      color: theme.colors.accentForeground,
+      fontSize: 12,
+    },
+    secondaryButton: {
+      alignSelf: "flex-start" as const,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface0,
+    },
+    secondaryButtonText: {
+      color: theme.colors.foreground,
+      fontSize: 12,
+    },
+    browser: {
+      flex: 1,
+      minHeight: 0,
+      padding: compact ? 12 : 16,
+      gap: 10,
+    },
+    browserPath: {
+      color: theme.colors.foreground,
+    },
+    browserActions: {
+      flexDirection: "row" as const,
+      flexWrap: "wrap" as const,
+      gap: 8,
+    },
+    folderList: {
+      flex: 1,
+      minHeight: 0,
+    },
+    folderRow: {
+      paddingVertical: 12,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.colors.border,
+    },
+    folderName: {
+      color: theme.colors.foreground,
+    },
+    danger: {
+      color: theme.colors.statusDanger,
+    },
+    prRow: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: 10,
+      paddingVertical: 10,
+      paddingHorizontal: compact ? 12 : 14,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface0,
+    },
+    prKey: {
+      color: theme.colors.foregroundMuted,
+      minWidth: 72,
+    },
+    prTitle: {
+      color: theme.colors.foreground,
+      flex: 1,
+    },
+    workStatus: {
+      color: theme.colors.foreground,
+      fontSize: 12,
+    },
+  };
+}

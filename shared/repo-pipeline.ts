@@ -8,6 +8,8 @@ import { PHASE_IDS, REVIEW_MODES, THEN_CHOICES, THEN_VALUES, type Phase, type Pi
 // keeps the host value. Skill sources stay host-wide, so a ref names a source the host has connected.
 export const REPO_PIPELINE_FILE = ".orchestrator/pipeline.json";
 
+const VERIFY_SCOPES = ["strict", "warn", "off"] as const;
+
 const skillRef = z.object({ name: z.string(), source: z.string() });
 
 const REPO_PATH_MESSAGE = "must be a path inside the repo (relative, no ..)";
@@ -40,6 +42,28 @@ export const repoPipelineFile = z.object({
   // Merge a story PR once Review has passed and every check on its head is green. Absent or false leaves the
   // merge to you. The initiative loop reads it from the repo's own checkout, so turning it on takes no new story.
   autoMerge: z.boolean().optional(),
+  // How this repo proves a story's work (nothing reads it until the verify runner): commands run in order in the
+  // story's worktree. `scope` is how a change outside the story's planned files is treated; strict by default.
+  // Strict, so a misspelt key is refused rather than ignored.
+  verify: z
+    .object({
+      commands: z.array(z.string().trim().min(1)).min(1).max(20),
+      install: z.string().trim().min(1).optional(),
+      timeoutMinutes: z.number().int().min(1).max(120).optional(),
+      scope: z.enum(VERIFY_SCOPES).optional(),
+      githubStatus: z.boolean().optional(),
+    })
+    .strict()
+    .optional(),
+  // High-risk paths (globs, repo-relative) whose changes get a second Review under `profile`, a Paseo agent profile.
+  // Nothing reads it until the second Review exists. Strict, like verify.
+  secondReview: z
+    .object({
+      paths: z.array(z.string().trim().min(1).refine(isRepoPath, REPO_PATH_MESSAGE)).min(1).max(50),
+      profile: z.string().trim().min(1),
+    })
+    .strict()
+    .optional(),
   // Kit rules (the kit's rules/<name>.mdc) the story agents in this repo get, by bare name. The regex is the trust
   // boundary: it rules out paths and `..`, so a name can only ever pick a file inside the kit's rules folder.
   rules: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "must be a bare rule name like frontend-engineering")).max(20).optional(),
@@ -71,6 +95,32 @@ export function rulesOf(override: RepoPipeline | null): string[] {
 // A repo-only setting: the host never merges for you, so a repo that sets none waits for your merge.
 export function autoMergeOf(override: RepoPipeline | null): boolean {
   return override?.autoMerge ?? false;
+}
+
+// A repo-only setting: the verify block with defaults filled in (20 minutes, strict scope, no GitHub status), or null
+// when the repo has none, which callers treat as "not verified: no verify commands".
+export type RepoVerify = {
+  commands: string[];
+  install?: string;
+  timeoutMinutes: number;
+  scope: (typeof VERIFY_SCOPES)[number];
+  githubStatus: boolean;
+};
+export function verifyOf(override: RepoPipeline | null): RepoVerify | null {
+  const verify = override?.verify;
+  if (!verify) return null;
+  return {
+    ...verify,
+    timeoutMinutes: verify.timeoutMinutes ?? 20,
+    scope: verify.scope ?? "strict",
+    githubStatus: verify.githubStatus ?? false,
+  };
+}
+
+// A repo-only setting: the second Review block, or null when the repo has none.
+export type RepoSecondReview = { paths: string[]; profile: string };
+export function secondReviewOf(override: RepoPipeline | null): RepoSecondReview | null {
+  return override?.secondReview ?? null;
 }
 
 // A repo-only setting: the UI globs, or false when the repo turned the check off.

@@ -1,0 +1,12 @@
+{
+  "client/voice/voice-runner.test.ts": 1597,
+  "index.server.test.ts": 1793,
+  "scripts/paseo-nudger/paseo-nudger.mjs": 1282,
+  "server/context-watch.test.ts": 1159,
+  "server/factory-phases.ts": 1205,
+  "server/factory-tick.test.ts": 3429,
+  "server/initiative-loop.test.ts": 4974,
+  "skills/kit.test.mjs": 1093,
+  "test-orchestrator/core.test.ts": 1684,
+  "web/page.e2e.test.mjs": 1312
+}

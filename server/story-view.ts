@@ -3,17 +3,19 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readSection } from "../shared/story-method";
 import { readOutcome } from "../shared/story-outcome";
-import type { ActivityEntry, AgentLogView, CardView, CoverageSnapshot, StoryLink, StoryRef, StoryView, TrailNode } from "../shared/control-room";
+import type { ActivityEntry, AgentLogView, CardView, CoverageSnapshot, StoryLink, StoryRef, StoryVerifyRun, StoryView, TrailNode } from "../shared/control-room";
+import type { VerifyRun } from "../shared/verify";
 import { plainName, readCoverageSnapshot } from "./coverage-snapshot";
 import { PHASES_DIR, dirsIn, initiativesDir, readStoryFiles } from "./harness-layout";
 import type { NumstatFile } from "./landed";
+import { readVerifyRuns } from "./verify-store";
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
 type TrailStory = { id: string; meta: Record<string, string>; body: string };
-type TrailInput = { activity: ActivityEntry[]; live: "live" | "not-live" | "unknown" };
+type TrailInput = { activity: ActivityEntry[]; live: "live" | "not-live" | "unknown"; /** The story's recorded Verify runs, for the Verified node's re-verified count. */ verifyRuns?: { sha: string; ok: boolean }[] };
 
 // How far a story status has got: the index of its current trail node (7 = past the end).
-const AT: Record<string, number> = { todo: 0, planning: 0, "awaiting-approval": 0, implementing: 1, reviewing: 2, "pr-open": 4, merged: 6 };
+const AT: Record<string, number> = { todo: 0, planning: 0, "awaiting-approval": 0, implementing: 1, reviewing: 2, "pr-open": 5, merged: 7 };
 
 export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
   const { meta } = story;
@@ -29,26 +31,39 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
     input.activity.filter((e) => e.story === story.id && pattern.test(e.text)).map((e) => e.at).sort()[0] ?? null;
   const lastAt = (pattern: RegExp) =>
     input.activity.filter((e) => e.story === story.id && pattern.test(e.text)).map((e) => e.at).sort().pop() ?? null;
+  const secondNotes = [
+    meta.second_review_sha ? `Second review: ${[meta.second_review_profile, `at ${meta.second_review_sha.slice(0, 7)}`].filter(Boolean).join(" ")}` : "",
+    meta.second_review_skipped ? `Second review skipped: ${meta.second_review_skipped}` : "",
+  ].filter(Boolean);
   const ciFailed = blocked && meta.block_kind === "ci";
 
   const node = (index: number, key: TrailNode["key"], label: string, time: string | null, detail: string | null, withRound = false): TrailNode => ({
     key,
     label: withRound ? `${label} (round ${round})` : label,
-    state: index === 4 && ciFailed ? "failed" : merged || index < at ? "done" : index === at ? "current" : "todo",
+    state: index === 5 && ciFailed ? "failed" : merged || index < at ? "done" : index === at ? "current" : "todo",
     round: withRound ? round : null,
-    at: index <= at || merged || (index === 4 && ciFailed) ? time : null,
+    at: index <= at || merged || (index === 5 && ciFailed) ? time : null,
     detail,
   });
 
+  const passedRuns = (input.verifyRuns ?? []).filter((r) => r.ok).length;
+  const verifiedSha = meta.verified_sha || "";
+  const verifiedState: TrailNode["state"] =
+    meta.verify === "failed" ? "failed"
+      : meta.verify === "passed" && verifiedSha && verifiedSha === meta.verify_sha ? "done"
+      : status === "pr-open" ? "current"
+      : merged ? "done" : "todo";
+  const verifiedDetail = verifiedSha ? [verifiedSha.slice(0, 7), passedRuns > 1 ? `re-verified ${passedRuns - 1} ${passedRuns === 2 ? "time" : "times"}` : ""].filter(Boolean).join("\n") : null;
   const mergedAt = meta.merged_at || null;
   const live = input.live === "live";
   return [
     node(0, "planned", "Planned", firstAt(/approved/) ?? lastAt(/^Plan started/), plan || null),
     node(1, "implemented", "Implemented", meta.step === "implement" && meta.step_started_at ? meta.step_started_at : lastAt(/^Implement started/), null, true),
-    node(2, "reviewed", "Reviewed", meta.step === "review" && meta.step_started_at ? meta.step_started_at : lastAt(/^Review started/), findings.join("\n") || null, true),
-    node(3, "pr", "PR", firstAt(/opened PR/), meta.pr ? `PR #${meta.pr}` : null),
-    node(4, "ci", "CI", ciFailed ? meta.blocked_at || null : firstAt(/opened PR/), meta.ci ? `CI ${meta.ci}` : null),
-    node(5, "merged", "Merged", mergedAt, null),
+    node(2, "reviewed", meta.second_review ? `Second review · ${meta.second_review}` : "Reviewed", meta.step === "review" && meta.step_started_at ? meta.step_started_at : lastAt(/^(Review|Second review · .*) started/), [...findings, ...secondNotes].join("\n") || null, true),
+    { ...node(3, "verified", "Verified", verifiedState === "done" ? meta.verified_at || null : null, verifiedDetail), state: verifiedState },
+    node(4, "pr", "PR", firstAt(/opened PR/), meta.pr ? `PR #${meta.pr}` : null),
+    node(5, "ci", "CI", ciFailed ? meta.blocked_at || null : firstAt(/opened PR/), meta.ci ? `CI ${meta.ci}` : null),
+    node(6, "merged", "Merged", mergedAt, null),
     { key: "live", label: "Live", state: merged && live ? "done" : "todo", round: null, at: null, detail: merged ? (input.live === "unknown" ? "Unknown" : live ? null : "Not live yet") : null },
   ];
 }
@@ -63,6 +78,8 @@ export type StoryViewDeps = {
   activity: () => ActivityEntry[];
   card: (ref: StoryRef) => CardView | null;
   snapshot?: (initiativeDir: string, id: string) => CoverageSnapshot | null;
+  /** The story's recorded Verify runs, newest first; defaults to the run store. */
+  verifyRuns?: (initiativeDir: string, id: string) => VerifyRun[];
   /** Coverage read from the story's live worktree, used when no snapshot was written yet (an open story). */
   liveCoverage?: (worktree: string, base: string) => Promise<CoverageSnapshot["files"] | null>;
 };
@@ -98,7 +115,14 @@ export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
     step: meta.step || null,
     round: Number(meta.round) || null,
   };
-  const trail = storyTrail(found, { activity: deps.activity(), live: await deps.live(deps.repo, commit) });
+  const runs = (deps.verifyRuns ?? readVerifyRuns)(initiativeDir, deps.id);
+  const verify: StoryVerifyRun[] = runs.map((r) => ({
+    sha: r.sha.slice(0, 7), trigger: r.trigger, at: r.at, ok: r.ok, reason: r.reason,
+    commands: r.commands.map((c) => ({ cmd: c.cmd, exit: c.exit, ms: c.ms, tail: c.tail })),
+    outOfScope: typeof r.scope === "object" ? [...r.scope.outOfScope] : [],
+    flaky: r.testorch?.flaky ?? [], groups: (r.testorch?.groups ?? []).map((g) => ({ cause: g.cause, tests: [...g.tests] })), coverage: r.coverage ?? null,
+  }));
+  const trail = storyTrail(found, { activity: deps.activity(), live: await deps.live(deps.repo, commit), verifyRuns: runs });
   const outcome = readOutcome(found.body);
   const trace = [
     `${header.id}: ${header.title}`,
@@ -117,6 +141,7 @@ export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
     },
     outcome: { reviewRounds: outcome.reviewRounds, fixAttempts: outcome.fixAttempts, failedChecks: outcome.failedChecks, entries: outcome.entries.map((e) => ({ title: e.title, lines: [...e.lines] })) },
     card: deps.card({ repo: deps.repo, initiative: deps.initiative, storyId: deps.id }),
+    verify,
     trace,
   };
 }

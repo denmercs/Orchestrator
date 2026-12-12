@@ -626,7 +626,7 @@ test("a light round 2 or later only checks the fixes, with no review skill and o
     assert.match(light, /If AGENTS\.md gives a changed-files lint or a light type-check command, run each one it gives;\nany error is a blocking finding\./, label);
     assert.match(light, /Do not run the full test suite, full lint or build; they run before the merge\./, label);
     assert.doesNotMatch(light, /full lint, type-check or build/, label);
-    assert.match(light, /Do not use the peer-review, review-patterns or\nstory-review skills/, label);
+    assert.match(light, /Do not use the peer-review or review-patterns\nskills/, label);
     assert.doesNotMatch(light, /Review the diff with the `peer-review` skill/, label);
     assert.doesNotMatch(light, /docs\/review-patterns\.md/, label);
     assert.doesNotMatch(light, /Review the whole diff again/, label);
@@ -649,6 +649,18 @@ test("findingsOnly wins over light, so the memory replay's prompts don't move", 
       stepPrompt("review", story, { round, findingsOnly: true }),
     );
   }
+});
+
+test("Implement after a failed Verify points at ## Verify failures, and only then", () => {
+  // Arrange / Act: the same round 2, with and without a failed Verify behind it
+  const afterVerify = stepPrompt("implement", story, { round: 2, verifyFailed: true });
+  const afterReview = stepPrompt("implement", story, { round: 2 });
+  // Assert: each names its own section; round 1 ignores the flag
+  assert.match(afterVerify, /## Verify failures/);
+  assert.match(afterVerify, /## This step: fix the failing verify/);
+  assert.match(afterReview, /## Review findings/);
+  assert.match(afterReview, /## This step: fix the review findings/);
+  assert.equal(stepPrompt("implement", story, { round: 1, verifyFailed: true }), stepPrompt("implement", story, { round: 1 }));
 });
 
 test("light mode changes only Review", () => {
@@ -831,4 +843,19 @@ test("baseBranch strips origin/ and defaults to main", () => {
   assert.equal(baseBranch(undefined), "main");
   assert.equal(baseBranch(""), "main");
   assert.equal(baseBranch("origin/"), "main");
+});
+
+test("second review: the prompt names the paths and the [2nd] tag; the plain Review prompt does not", () => {
+  const paths = ["server/a.ts", "shared/b.ts"];
+  const second = stepPrompt("review", story, { round: 1, second: { paths } });
+  assert.match(second, /You are the second reviewer, a deeper second look at these high-risk files: server\/a\.ts, shared\/b\.ts\./);
+  assert.match(second, /Judge the diff yourself before you read the existing ## Review findings/);
+  assert.match(second, /\[2nd\]/);
+  const plain = stepPrompt("review", story, { round: 1 });
+  assert.doesNotMatch(plain, /second reviewer/);
+  assert.doesNotMatch(plain, /\[2nd\]/);
+  const many = Array.from({ length: 35 }, (_, i) => `f${i}.ts`);
+  const capped = stepPrompt("review", story, { round: 1, second: { paths: many } });
+  assert.match(capped, /f29\.ts and 5 more\./);
+  assert.doesNotMatch(capped, /f30\.ts/);
 });

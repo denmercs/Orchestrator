@@ -57,6 +57,8 @@ export function readActivity(files: string[], options: { who?: "you" | "loop"; l
       if (entry && (!options.who || entry.who === options.who)) entries.push(entry);
     }
   }
-  entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  // Lines are appended in order, so of two entries stamped the same millisecond the later line is newer:
+  // reverse before the (stable) sort so ties come back last-written first.
+  entries.reverse().sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return options.limit === undefined ? entries : entries.slice(0, options.limit);
 }

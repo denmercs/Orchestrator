@@ -3,7 +3,9 @@
 const { appendFileSync } = require("node:fs");
 const { Session } = require("node:inspector");
 const { relative } = require("node:path");
-const { fileURLToPath } = require("node:url");
+const { fileURLToPath, pathToFileURL } = require("node:url");
+// require(esm): Node >= 22.12, the package engines.
+const { blocksFromCoverage } = require("./coverage-map.mjs");
 
 // Closes the inspector session below, for a caller that loads this file outside Jest.
 module.exports = { disconnect() {} };
@@ -26,10 +28,18 @@ if (dump) {
     return path.startsWith("..") || path.includes("node_modules/") || /^[a-zA-Z]:/.test(path) ? undefined : path;
   };
 
+  // Each script's source is fetched once; the block folding needs it to turn offsets into lines.
+  const sources = new Map();
+  const getSource = async (scriptId) => {
+    if (!sources.has(scriptId)) sources.set(scriptId, (await call("Debugger.getScriptSource", { scriptId })).scriptSource);
+    return sources.get(scriptId);
+  };
+
   // Starting is a no-op when already on; taking resets the call counters, so the next test's coverage is only its own.
   beforeEach(async () => {
     await call("Profiler.enable");
-    await call("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
+    await call("Debugger.enable");
+    await call("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
     await call("Profiler.takePreciseCoverage");
   });
 
@@ -47,7 +57,13 @@ if (dump) {
     const { currentTestName, testPath } = expect.getState();
     const specFile = relative(root, testPath).replaceAll("\\", "/");
     // The line is not visible here; the adapter fills it from the report.
-    const entry = { id: `${specFile} > ${currentTestName}`, file: specFile, line: 0, functions: [...functions].sort() };
+    const entry = { id: `${specFile} > ${currentTestName}`, file: specFile, line: 0, functions: [...functions].sort(),
+      // Jest script URLs can be plain paths; the folding wants file: URLs.
+      blocks: await blocksFromCoverage(
+        result.map((script) => (script.url && !/^(file|node|https?):/.test(script.url) ? { ...script, url: pathToFileURL(script.url).href } : script)),
+        { root, getSource },
+      ),
+    };
     appendFileSync(dump, `${JSON.stringify(entry)}\n`);
   });
 }

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename as fsRename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -78,6 +79,18 @@ export function createLoopTrees({ file = LOOP_TREES_FILE, config, rename = fsRen
     return { tree, saved: true, error: null };
   }
 
+  // The repo's SAVED tree, read synchronously for the loop; null when none is saved or the file or entry is unusable.
+  function readSaved(given: string): LoopTree | null {
+    if (!path.isAbsolute(given)) return null;
+    try {
+      const all: unknown = JSON.parse(readFileSync(file, "utf8"));
+      const entry = typeof all === "object" && all !== null ? (all as Record<string, unknown>)[keyOf(given)] : undefined;
+      return entry === undefined ? null : parseTree(entry).tree;
+    } catch {
+      return null;
+    }
+  }
+
   async function save(given: string, input: unknown): Promise<Saved> {
     if (!path.isAbsolute(given)) return { ok: false, error: notAbsolute(given) };
     const repo = keyOf(given);
@@ -124,5 +137,5 @@ export function createLoopTrees({ file = LOOP_TREES_FILE, config, rename = fsRen
     return save(to, source.tree);
   }
 
-  return { get, save, reset, exportTree, importTree, copyTree };
+  return { get, readSaved, save, reset, exportTree, importTree, copyTree };
 }

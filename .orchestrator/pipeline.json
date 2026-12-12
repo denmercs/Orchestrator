@@ -1,0 +1,9 @@
+{
+  "autoMerge": true,
+  "reviewMode": "light",
+  "verify": { "commands": ["npm run typecheck", "npm test"] },
+  "secondReview": {
+    "paths": ["server/initiative-loop*.ts", "server/initiative-loop/**", "server/story-git.ts", "server/ci-watch.ts", "server/verify-*.ts", "shared/verify*.ts"],
+    "profile": "agent_profile_pc_business_planner"
+  }
+}

@@ -7,7 +7,7 @@ import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { type SlackItem, itemKey } from "../shared/slack-drawer";
 import { type Chip, CHIPS, ago, avatarColor, countBlue, filterItems, initials, isHttps, rowLinkLabel, rowMeta, rowText, SLACK_BLUE, splitSections, whereLine } from "./slack-drawer-model";
 import { draftKeyForRow, draftPlacement, focusAfterDraft, REPLY_FOOTER, type ReplyDraft, trayEntries } from "./slack-reply-model";
-import { rephraseA11y, rephrasePill } from "./sulti-panel-model";
+import { rephraseA11y, rephrasePill } from "./voice/sulti-panel-model";
 import type { SlackReplyState } from "./use-slack-reply";
 import type { SlackTrayState } from "./use-slack-tray";
 

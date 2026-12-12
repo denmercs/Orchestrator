@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { ActivityEntry, CardView, CoverageSnapshot, TrailNode } from "../shared/control-room";
+import type { VerifyRun } from "../shared/verify";
 import { agentLogText, buildStoryView, resolveAgentLog, storyTrail, type StoryViewDeps } from "./story-view";
 
 let dir: string;
@@ -25,6 +26,30 @@ function worktree(plan: string) {
 const entry = (at: string, text: string): ActivityEntry => ({ at, who: "loop", text, story: "V1" });
 const states = (trail: TrailNode[]) => trail.map((node) => `${node.key}:${node.state}`);
 
+test("the reviewed node reads \"Second review · <name>\" while a second Review runs, and notes the recorded sha and skip", () => {
+  const running = storyTrail(
+    story({ status: "reviewing", step: "review", round: "1", second_review: "Business planner", worktree: worktree("Plan.") }),
+    { activity: [], live: "unknown" },
+  );
+  assert.equal(running[2].label, "Second review · Business planner (round 1)");
+
+  const plain = storyTrail(story({ status: "reviewing", step: "review", round: "1" }), { activity: [], live: "unknown" });
+  assert.equal(plain[2].label, "Reviewed (round 1)");
+
+  const done = storyTrail(
+    story({ status: "implementing", step: "verify", second_review_sha: "abcdef1234567890", second_review_profile: "Business planner" }),
+    { activity: [], live: "unknown" },
+  );
+  assert.match(done[2].detail ?? "", /Second review: Business planner at abcdef1/);
+  assert.match(done[2].detail ?? "", /Missing test for the empty state/);
+
+  const skipped = storyTrail(
+    story({ status: "implementing", step: "verify", second_review_skipped: "same model as Review (opus)" }),
+    { activity: [], live: "unknown" },
+  );
+  assert.match(skipped[2].detail ?? "", /Second review skipped: same model as Review .opus./);
+});
+
 test("an implementing story in round 2 is done through Planned, current at Implemented, the rest todo", () => {
   // Arrange: plan in the worktree, a round 1 review that failed, activity for the approval.
   const wt = worktree("Build the thing in two steps.");
@@ -37,7 +62,7 @@ test("an implementing story in round 2 is done through Planned, current at Imple
   );
 
   // Assert: states, the current node's round and start, the approval time, and the details.
-  assert.deepEqual(states(trail), ["planned:done", "implemented:current", "reviewed:todo", "pr:todo", "ci:todo", "merged:todo", "live:todo"]);
+  assert.deepEqual(states(trail), ["planned:done", "implemented:current", "reviewed:todo", "verified:todo", "pr:todo", "ci:todo", "merged:todo", "live:todo"]);
   const [planned, implemented, reviewed] = trail;
   assert.equal(implemented.label, "Implemented (round 2)");
   assert.equal(implemented.round, 2);
@@ -45,7 +70,7 @@ test("an implementing story in round 2 is done through Planned, current at Imple
   assert.equal(planned.at, "2026-12-09T09:00:00.000Z");
   assert.match(planned.detail ?? "", /Build the thing in two steps\./);
   assert.match(reviewed.detail ?? "", /Missing test for the empty state/);
-  assert.equal(trail[3].at, null);
+  assert.equal(trail[4].at, null);
   assert.equal(JSON.stringify(trail).includes("cost"), false);
 });
 
@@ -65,15 +90,15 @@ test("a merged story is done through Merged with merged_at, and Live follows the
   const notLive = storyTrail(story(meta), { activity, live: "not-live" });
 
   // Assert
-  assert.deepEqual(states(live), ["planned:done", "implemented:done", "reviewed:done", "pr:done", "ci:done", "merged:done", "live:done"]);
+  assert.deepEqual(states(live), ["planned:done", "implemented:done", "reviewed:done", "verified:done", "pr:done", "ci:done", "merged:done", "live:done"]);
   assert.equal(live[0].at, "2026-12-09T01:00:00.000Z");
   assert.equal(live[1].at, "2026-12-09T03:00:00.000Z");
   assert.equal(live[2].at, "2026-12-09T04:00:00.000Z");
-  assert.equal(live[3].at, "2026-12-10T07:00:00.000Z");
   assert.equal(live[4].at, "2026-12-10T07:00:00.000Z");
-  assert.equal(live[5].at, "2026-12-10T08:00:00.000Z");
-  assert.equal(notLive[6].state, "todo");
-  assert.equal(notLive[5].state, "done");
+  assert.equal(live[5].at, "2026-12-10T07:00:00.000Z");
+  assert.equal(live[6].at, "2026-12-10T08:00:00.000Z");
+  assert.equal(notLive[7].state, "todo");
+  assert.equal(notLive[6].state, "done");
 });
 
 test("a story blocked with block_kind ci marks CI failed and shows the CI state", () => {
@@ -84,9 +109,60 @@ test("a story blocked with block_kind ci marks CI failed and shows the CI state"
   );
 
   // Assert
-  assert.deepEqual(states(trail), ["planned:done", "implemented:done", "reviewed:done", "pr:done", "ci:failed", "merged:todo", "live:todo"]);
-  assert.equal(trail[4].at, "2026-12-10T09:00:00.000Z");
-  assert.match(trail[4].detail ?? "", /failing/);
+  assert.deepEqual(states(trail), ["planned:done", "implemented:done", "reviewed:done", "verified:current", "pr:done", "ci:failed", "merged:todo", "live:todo"]);
+  assert.equal(trail[5].at, "2026-12-10T09:00:00.000Z");
+  assert.match(trail[5].detail ?? "", /failing/);
+});
+
+const run = (sha: string, ok: boolean) => ({ sha, ok });
+const verifyStates = (trail: TrailNode[]) => states(trail.slice(2, 5));
+
+test("Verified sits between Reviewed and PR: current while the PR is open and unverified", () => {
+  const trail = storyTrail(story({ status: "pr-open", pr: "7" }), { activity: [], live: "unknown", verifyRuns: [] });
+  assert.deepEqual(verifyStates(trail), ["reviewed:done", "verified:current", "pr:done"]);
+  assert.equal(trail[3].label, "Verified");
+});
+
+test("Verified is done with the short SHA when verify passed at the verified commit, and the PR stays done", () => {
+  const trail = storyTrail(
+    story({ status: "pr-open", pr: "7", verify: "passed", verify_sha: "abc1234def", verified_sha: "abc1234def" }),
+    { activity: [], live: "unknown", verifyRuns: [run("abc1234def", true)] },
+  );
+  assert.deepEqual(verifyStates(trail), ["reviewed:done", "verified:done", "pr:done"]);
+  assert.equal(trail[3].detail, "abc1234");
+});
+
+test("Verified says how many times it was re-verified when more than one run passed", () => {
+  const trail = storyTrail(
+    story({ status: "pr-open", pr: "7", verify: "passed", verify_sha: "fff9999aaa", verified_sha: "fff9999aaa" }),
+    { activity: [], live: "unknown", verifyRuns: [run("aaa1111", true), run("bbb2222", true), run("fff9999aaa", true), run("ccc3333", false)] },
+  );
+  assert.equal(trail[3].detail, "fff9999\nre-verified 2 times");
+});
+
+test("Verified says 1 time, not 1 times, after a single re-verify, and carries when the head was verified", () => {
+  const trail = storyTrail(
+    story({ status: "pr-open", pr: "7", verify: "passed", verify_sha: "fff9999aaa", verified_sha: "fff9999aaa", verified_at: "2026-12-01T10:00:00.000Z" }),
+    { activity: [], live: "unknown", verifyRuns: [run("aaa1111", true), run("fff9999aaa", true)] },
+  );
+  assert.equal(trail[3].detail, "fff9999\nre-verified 1 time");
+  assert.equal(trail[3].at, "2026-12-01T10:00:00.000Z");
+});
+
+test("Verified is current again when the verified commit is not the one being verified", () => {
+  const trail = storyTrail(
+    story({ status: "pr-open", pr: "7", verify: "passed", verify_sha: "new2222", verified_sha: "old1111" }),
+    { activity: [], live: "unknown", verifyRuns: [run("old1111", true)] },
+  );
+  assert.equal(trail[3].state, "current");
+});
+
+test("Verified is failed when verify failed", () => {
+  const trail = storyTrail(
+    story({ status: "blocked", blocked_from: "pr-open", block_kind: "ci", verify: "failed", verify_sha: "abc1234def", pr: "7" }),
+    { activity: [], live: "unknown", verifyRuns: [run("abc1234def", false)] },
+  );
+  assert.equal(trail[3].state, "failed");
 });
 
 // ---- buildStoryView ----
@@ -168,7 +244,7 @@ test("file rows carry pct from coverage; an open story's page has lineage, outco
     { path: "docs/x.md", added: 1, removed: 0, untested: null, pct: null },
   ]);
   assert.equal(view.card, CARD);
-  assert.equal(view.trail.length, 7);
+  assert.equal(view.trail.length, 8);
   assert.match(view.trace, /S2/);
   assert.match(view.trace, /Title of S2/);
   assert.match(view.trace, /PR #7/);
@@ -285,4 +361,44 @@ test("an open story with a live worktree and no snapshot gets file pct from the 
   if ("notFound" in view) return;
   assert.deepEqual(asked, [`${join(dir, "wt")}|origin/main`]);
   assert.deepEqual(view.files, [{ path: "src/a.ts", added: 10, removed: 2, untested: 2, pct: 40 }]);
+});
+
+test("the story page lists Verify runs newest first with commands, failing tail, flaky tests, root causes, out-of-scope files and the coverage link, and no cost", async () => {
+  // Arrange: one failed run with everything, one older passed run with only the required fields
+  fixtures();
+  const failed: VerifyRun = {
+    sha: "abc1234def5678", tree: "t1", ok: false, reason: null, storyId: "S2", trigger: "pr-open", base: "origin/main", at: "2026-12-10T10:00:00.000Z",
+    commands: [{ cmd: "npm test", exit: 1, ms: 4200, tail: "FAIL src/a.test.ts" }, { cmd: "npm run typecheck", exit: 0, ms: 900, tail: "" }],
+    scope: { outOfScope: ["src/other.ts"], explained: [] },
+    testorch: { flaky: ["a flaky one"], groups: [{ cause: "missing mock", tests: ["t1", "t2"] }], failed: 2 },
+    coverage: "/api/coverage?story=S2",
+  };
+  const passed: VerifyRun = {
+    sha: "0011223344aabb", tree: "t0", ok: true, reason: null, storyId: "S2", trigger: "pr-open", base: "origin/main", at: "2026-12-10T09:00:00.000Z",
+    commands: [{ cmd: "npm test", exit: 0, ms: 3000, tail: "" }], scope: "off",
+  };
+  const asked: string[] = [];
+
+  // Act: the reader returns newest first, as the store does
+  const view = await buildStoryView(deps({ verifyRuns: (initiativeDir, id) => (asked.push(`${initiativeDir}|${id}`), [failed, passed]) }));
+
+  // Assert
+  assert.ok(!("notFound" in view));
+  if ("notFound" in view) return;
+  assert.deepEqual(asked, [`${join(dir, "repo", ".harness", "initiatives", "alpha")}|S2`]);
+  assert.deepEqual(view.verify, [
+    {
+      sha: "abc1234", trigger: "pr-open", at: "2026-12-10T10:00:00.000Z", ok: false, reason: null,
+      commands: [{ cmd: "npm test", exit: 1, ms: 4200, tail: "FAIL src/a.test.ts" }, { cmd: "npm run typecheck", exit: 0, ms: 900, tail: "" }],
+      outOfScope: ["src/other.ts"],
+      flaky: ["a flaky one"], groups: [{ cause: "missing mock", tests: ["t1", "t2"] }],
+      coverage: "/api/coverage?story=S2",
+    },
+    {
+      sha: "0011223", trigger: "pr-open", at: "2026-12-10T09:00:00.000Z", ok: true, reason: null,
+      commands: [{ cmd: "npm test", exit: 0, ms: 3000, tail: "" }],
+      outOfScope: [], flaky: [], groups: [], coverage: null,
+    },
+  ]);
+  assert.ok(!/cost|usd/i.test(JSON.stringify(view.verify)));
 });

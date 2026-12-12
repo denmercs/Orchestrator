@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoverageAnswer, CoverageFile, CoverageFilters, CoverageLine, Gutter } from "./control-room";
-import { codeView, coverageFile, coveragePage, coverageRows, nextUntested } from "./coverage-page";
+import { codeView, coverageFile, coveragePage, coverageRows, nextUntested, targetLines } from "./coverage-page";
 
 const line = (n: number, gutter: Gutter, changed = false): CoverageLine => ({ n, text: `l${n}`, gutter, changed, fn: gutter ? "parse" : null, tests: [], branches: null });
 
@@ -133,9 +133,9 @@ test("popover data gives state, the tests with layer, last status, flaky and the
   const unitOnly = codeView(file, "unit")[0].popover;
   const none = codeView({ ...file, lines: [line(4, "untested")] })[0].popover;
   // Assert
-  assert.deepEqual(both, { state: "tested", fn: "parseFeatureMap", tests: covered.tests });
+  assert.deepEqual(both, { state: "tested", fn: "parseFeatureMap", tests: covered.tests, branches: null });
   assert.deepEqual(unitOnly.tests, [covered.tests[0]]);
-  assert.deepEqual(none, { state: "untested", fn: "parse", tests: [] });
+  assert.deepEqual(none, { state: "untested", fn: "parse", tests: [], branches: null });
 });
 
 const answer = (over: Partial<CoverageAnswer> = {}): CoverageAnswer => ({
@@ -216,4 +216,65 @@ test("a run going says 'Running tests…'; a failed one names its exit code and 
   assert.equal(failed.header, "Rerun failed (exit 2)");
   assert.equal(failed.rerun.reason, "boom");
   assert.equal(archived.rerun.disabled, "worktree archived");
+});
+
+const half = (n: number, changed = false): CoverageLine => ({ ...line(n, "half", changed), fn: "f", branches: "1 of 2 branches" });
+
+test("a half line is named 'half tested' with its branches and function, and its popover carries the branches", () => {
+  // Arrange
+  const file: CoverageFile = { path: "a.ts", code: true, pct: null, untestedChanged: 0, lines: [half(12)] };
+  // Act
+  const [cell] = codeView(file);
+  // Assert
+  assert.equal(cell.label, "Line 12, half tested, 1 of 2 branches, in f");
+  assert.deepEqual(cell.popover, { state: "half", fn: "f", tests: [], branches: "1 of 2 branches" });
+});
+
+test("half lines count as tested in the row's %", () => {
+  // Arrange: one tested, one half, one untested line
+  const files: CoverageFile[] = [{ path: "a.ts", code: true, pct: null, untestedChanged: 0, lines: [line(1, "tested"), half(2), line(3, "untested")] }];
+  // Act
+  const [row] = coverageRows(files);
+  // Assert
+  assert.deepEqual([row.tested, row.codeLines, row.pct], [2, 3, 67]);
+});
+
+test("n and N skip changed half lines unless the half toggle is on", () => {
+  // Arrange: line 5 is changed and untested, line 8 is changed and half
+  const lines = [line(5, "untested", true), half(8, true)];
+  const cells = codeView({ path: "a.ts", code: true, pct: null, untestedChanged: 0, lines });
+  const answer = { source: "worktree", granularity: "block", map: null, reason: null, files: [{ path: "a.ts", code: true, pct: null, untestedChanged: 0, lines }] } as CoverageAnswer;
+  // Act + Assert
+  assert.deepEqual(targetLines(cells), [5]);
+  assert.deepEqual(targetLines(cells, { half: true }), [5, 8]);
+  assert.equal(nextUntested(cells, 5, "next"), 5);
+  assert.equal(nextUntested(cells, 5, "next", { half: true }), 8);
+  // the file route reads the toggle
+  assert.deepEqual(coverageFile(answer).jumps["5"], { next: 5, prev: 5 });
+  assert.deepEqual(coverageFile(answer, "both", { half: true }).jumps["5"], { next: 8, prev: 8 });
+});
+
+test("a half line under a layer filter is half only when a test of that layer covers it", () => {
+  // Arrange: a half line covered by a unit test only
+  const file: CoverageFile = { path: "a.ts", code: true, pct: null, untestedChanged: 0, lines: [{ ...half(1), tests: [{ id: "u", layer: "unit", last: "passed", flaky: false }] }] };
+  // Act + Assert
+  assert.equal(codeView(file, "unit")[0].gutter, "half");
+  assert.equal(codeView(file, "e2e")[0].gutter, "untested");
+});
+
+test("block maps say block-level, explain half circles and show yellow; function maps never show yellow", () => {
+  // Arrange
+  const files: CoverageFile[] = [{ path: "src/parse.ts", code: true, pct: null, untestedChanged: 0, lines: [line(1, "tested"), half(2)] }];
+  // Act
+  const block = coveragePage(answer({ granularity: "block", files }), undefined, undefined, new Date("2026-12-10T10:20:00Z"));
+  const fn = coverageFile(answer({ granularity: "function", files }));
+  const blockFile = coverageFile(answer({ granularity: "block", files }));
+  // Assert
+  assert.match(block.header, /· block-level$/);
+  assert.equal(block.granularity, "block");
+  assert.equal(coveragePage(answer({ granularity: "function", files }), undefined, undefined, new Date("2026-12-10T10:20:00Z")).granularity, "function");
+  assert.match(block.note ?? "", /half/i);
+  assert.doesNotMatch(block.note ?? "", /means the function ran/);
+  assert.deepEqual(blockFile.cells.map((c) => c.gutter), ["tested", "half"]);
+  assert.deepEqual(fn.cells.map((c) => c.gutter), ["tested", "tested"]);
 });

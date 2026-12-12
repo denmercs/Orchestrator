@@ -3,10 +3,10 @@ import { contextAct, contextSessionsRpc, type ContextAction, type ContextStatus 
 import { createContextPillIcon } from "./context-pill-icon";
 import { createRequestSequence, createToastQueue, pillMenu, pillView, usageChanged } from "./context-pill-model";
 import { RECAP_COMMAND, recapPill } from "./recap-pill-model";
-import { speakRepliesSet, speakRepliesState, type SpeakMode } from "../shared/speak-replies";
-import { sultiSessions } from "../shared/voice-loop";
-import type { createVoiceRunner } from "./voice-runner";
-import { canTarget, sessionName, splitSessions, voicePill, voicePillMenu, type VoiceMenuEntry } from "./voice-pill-model";
+import { speakRepliesSet, speakRepliesState, type SpeakMode } from "../shared/voice/speak-replies";
+import { sultiSessions } from "../shared/voice/voice-loop";
+import type { createVoiceRunner } from "./voice/voice-runner";
+import { canTarget, sessionName, splitSessions, voicePill, voicePillMenu, type VoiceMenuEntry } from "./voice/voice-pill-model";
 
 // Paseo stamps spawned sessions with this label; the protocol package does not export it.
 const PARENT_LABEL = "paseo.parent-agent-id";

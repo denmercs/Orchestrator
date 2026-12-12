@@ -11,13 +11,15 @@ export type MapData = {
   functions: Record<string, { file: string; name: string; start: number; end: number }>;
   commit?: string | null;
   builtAt?: string;
+  /** Never-run line spans per file, 1-based and inclusive (block coverage). Flags: 1 = the first line ran partly, 2 = the last line did. */
+  blocks?: Record<string, [number, number, number?][]>;
 };
 // Re-declared from test-orchestrator/types.ts (history.jsonl and last-failures.json are a data contract, not an import).
 export type HistoryResult = { testId: string; status: "passed" | "failed" | "skipped"; failureId?: string };
 export type HistoryRun = { at: string; kind: string; commit: string | null; codeHash: string | null; results: HistoryResult[] };
 export type LastFailure = { file: string; name: string };
 export type LineTest = CoverageLine["tests"][number];
-export type FileLine = { n: number; text: string; gutter: Gutter; fn: string | null; tests: LineTest[] };
+export type FileLine = { n: number; text: string; gutter: Gutter; fn: string | null; tests: LineTest[]; branches?: string | null };
 
 // The last runs at the newest code hash that count toward the flaky mark (the orchestrator's window, copied).
 const flakyRuns = 20;
@@ -92,6 +94,7 @@ export function fileLines(path: string, text: string, map: MapData, history: His
     .filter(([, f]) => f.file === path)
     .map(([key, f]) => ({ key, name: f.name, start: f.start, end: f.end }));
   const isCode = codeLines(text);
+  const spans = map.blocks?.[path] ?? [];
   return splitLines(text).map((lineText, i) => {
     const n = i + 1;
     const fn = isCode[i] ? innermostFn(n, fns) : undefined;
@@ -99,7 +102,19 @@ export function fileLines(path: string, text: string, map: MapData, history: His
     const tests = Object.entries(map.tests)
       .filter(([, t]) => t.functions.includes(fn.key))
       .map(([id, t]): LineTest => ({ id, layer: t.layer ?? "unit", last: last.get(id) ?? null, flaky: flaky.has(id) }));
-    return { n, text: lineText, gutter: tests.length > 0 ? "tested" : "untested", fn: fn.name, tests };
+    if (tests.length === 0) return { n, text: lineText, gutter: "untested", fn: fn.name, tests };
+    // Block level: a line every unrun block covers is untested; a line an unrun block only starts or ends on part-way is half tested.
+    let touching = 0;
+    let whole = false;
+    for (const [a, b, flags = 0] of spans) {
+      if (n < a || n > b) continue;
+      const partial = (n === a && (flags & 1) !== 0) || (n === b && (flags & 2) !== 0);
+      if (partial) touching++;
+      else whole = true;
+    }
+    if (whole) return { n, text: lineText, gutter: "untested", fn: fn.name, tests };
+    if (touching > 0) return { n, text: lineText, gutter: "half", fn: fn.name, tests, branches: `1 of ${touching + 1} branches` };
+    return { n, text: lineText, gutter: "tested", fn: fn.name, tests };
   });
 }
 
@@ -180,7 +195,7 @@ const isCodeFile = (path: string) => codeExtensions.has(extname(path).toLowerCas
 /** The coverage view of a checkout: with a `base` (a story) the files of its diff, without one every file the map has functions for. */
 export async function coverageView(opts: { checkout: string; base: string | null; source: CoverageView["source"]; path?: string }): Promise<CoverageView> {
   const { checkout, base, source, path: only } = opts;
-  const view = (map: CoverageView["map"], reason: string | null, files: CoverageFile[]): CoverageView => ({ source, granularity: "function", map, reason, files });
+  const view = (map: CoverageView["map"], reason: string | null, files: CoverageFile[], granularity: CoverageView["granularity"] = "function"): CoverageView => ({ source, granularity, map, reason, files });
   const data = await readCoverageData(checkout);
   if ("reason" in data) return view(null, data.reason, []);
   const { map, history, failures } = data;
@@ -204,9 +219,9 @@ export async function coverageView(opts: { checkout: string; base: string | null
     const got = await safeRead(checkout, path);
     if (!("text" in got)) continue;
     const marks = changed.get(path);
-    const lines: CoverageLine[] = fileLines(path, got.text, map, history, failures).map((l) => ({ ...l, changed: marks?.has(l.n) ?? false, branches: null }));
+    const lines: CoverageLine[] = fileLines(path, got.text, map, history, failures).map((l) => ({ ...l, changed: marks?.has(l.n) ?? false, branches: l.branches ?? null }));
     const gutters = lines.filter((l) => l.gutter !== null);
-    const tested = gutters.filter((l) => l.gutter === "tested").length;
+    const tested = gutters.filter((l) => l.gutter === "tested" || l.gutter === "half").length;
     files.push({
       path,
       code: true,
@@ -215,7 +230,7 @@ export async function coverageView(opts: { checkout: string; base: string | null
       lines,
     });
   }
-  return view(freshness, null, files);
+  return view(freshness, null, files, map.blocks ? "block" : "function");
 }
 
 /** The test map (with the loader's reasons), history runs (bad lines skipped) and last failures from `<checkout>/.test-orchestrator/`. */

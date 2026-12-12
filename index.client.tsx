@@ -1,25 +1,25 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { contributeControlRoom } from "./client/control-room-badge";
 import { CURSOR_THEMES } from "./client/cursor-themes";
-import { OrchestrationDashboard } from "./client/orchestration-dashboard";
+import { OrchestrationDashboard } from "./client/orchestration-dashboard/dashboard";
 import { PromotePanel } from "./client/promote-panel";
 import { contributePromoteEntry } from "./client/promote-entry";
 import { contributeSessionRolePills } from "./client/session-role-pills";
-import { contributeSultiSidebar } from "./client/sulti-sidebar-entry";
-import { SULTI_PANEL, SultiPanel } from "./client/sulti-panel";
+import { contributeSultiSidebar } from "./client/voice/sulti-sidebar-entry";
+import { SULTI_PANEL, SultiPanel } from "./client/voice/sulti-panel";
 import { attachSkill } from "./shared/pipeline";
 import { INSTALL_LABEL } from "./shared/install";
 import { startMemoryReplay } from "./shared/replay-rpc";
-import { createVoiceEars } from "./client/voice-ears";
-import { createVoiceLink } from "./client/voice-link";
-import { createVoiceMic, createVoiceTranscriber } from "./client/voice-mic";
-import { hasMicApi } from "./client/voice-mic-model";
-import { createVoiceHelperClient } from "./client/voice-helper-client";
-import { createVoicePrefs } from "./client/voice-prefs";
-import { createVoiceRunner } from "./client/voice-runner";
-import { createVoiceSpeaker } from "./client/voice-speaker";
-import { createVoiceLineRenderer, voiceLineSchema } from "./client/voice-line-renderer";
-import { voiceBrief, voiceEvents, voiceStatus } from "./shared/voice-rpc";
+import { createVoiceEars } from "./client/voice/voice-ears";
+import { createVoiceLink } from "./client/voice/voice-link";
+import { createVoiceMic, createVoiceTranscriber } from "./client/voice/voice-mic";
+import { hasMicApi } from "./client/voice/voice-mic-model";
+import { createVoiceHelperClient } from "./client/voice/voice-helper-client";
+import { createVoicePrefs } from "./client/voice/voice-prefs";
+import { createVoiceRunner } from "./client/voice/voice-runner";
+import { createVoiceSpeaker } from "./client/voice/voice-speaker";
+import { createVoiceLineRenderer, voiceLineSchema } from "./client/voice/voice-line-renderer";
+import { voiceBrief, voiceEvents, voiceStatus } from "./shared/voice/voice-rpc";
 
 const TITLE = INSTALL_LABEL ? `Orchestration (${INSTALL_LABEL})` : "Orchestration";
 

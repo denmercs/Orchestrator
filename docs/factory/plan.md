@@ -4,7 +4,7 @@ One agent the human talks to. Seats do the work. A tick walks the plan. The huma
 
 This is the software-factory shape discussed for Orchestrator: Sulti, one global manager session that is the persistent front door across every repo, and in each repo a factory with a work tree (project, mission, slice) with spec, proof, refocus, and a ceremony check. The initiative loop becomes the machinery inside a slice. Sulti is a model session in its own folder, `~/.orchestrator/sulti`, and the only session the human talks to, by voice or typed chat. A deterministic Voice loop stays in front of it. The design does not add a second harness, a second daemon, or seats that message each other.
 
-Later work should reuse the names in this file. When code adds one of these concepts, update `CONTEXT.md` in the same change.
+Later work should reuse the names in this file. When code adds one of these concepts, update the term's file in `docs/context/` and its index line in `CONTEXT.md` in the same change.
 
 ## Names
 
@@ -86,9 +86,9 @@ Do not move this store to SQLite for token savings. Add a queryable index later 
 
 Two kinds of manager session, and the human talks to only one of them.
 
-**Sulti** is the one global manager session. It is an ordinary model session in its own folder, `~/.orchestrator/sulti`, not in any repo's worktree, and it is the only session the human talks to, in voice and in typed chat. Today Sulti has no model behind it: it only routes each utterance to a target session (`server/sulti-provider.ts`, `server/sulti-router.ts`). The router stays, and its default target becomes Sulti. The provider id is `sulti`.
+**Sulti** is the one global manager session. It is an ordinary model session in its own folder, `~/.orchestrator/sulti`, not in any repo's worktree, and it is the only session the human talks to, in voice and in typed chat. Today Sulti has no model behind it: it only routes each utterance to a target session (`server/voice/sulti-provider.ts`, `server/voice/sulti-router.ts`). The router stays, and its default target becomes Sulti. The provider id is `sulti`.
 
-The deterministic **Voice loop** (`shared/voice-loop.ts`) stays in front of Sulti. The confirm gate (merge, delete, interrupt) and the fast paths (switch, list, never mind, wake word) are decided there, in code, and never reach the model. A model session does not get to approve a merge.
+The deterministic **Voice loop** (`shared/voice/voice-loop.ts`) stays in front of Sulti. The confirm gate (merge, delete, interrupt) and the fast paths (switch, list, never mind, wake word) are decided there, in code, and never reach the model. A model session does not get to approve a merge.
 
 **The repo manager** is that repo's representative to Sulti: an ordinary model session in the repo's home worktree. It owns the tick and the factory files and writes them. It wakes only when the tick or Sulti steers it, and the human does not talk to it directly.
 

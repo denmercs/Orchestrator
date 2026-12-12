@@ -66,3 +66,56 @@ test("the page shell names the Control Room parts", () => {
   assert.match(read("style.css"), /#0f1115/);
   assert.match(html(), /favicon\.svg/);
 });
+
+// Render-only check without a DOM: expand components and gather the words a person would read.
+const words = (node) => {
+  if (node === null || node === undefined || node === false || node === true) return [];
+  if (typeof node === "string" || typeof node === "number") return [String(node)];
+  if (Array.isArray(node)) return node.flatMap(words);
+  if (typeof node.type === "function") return words(node.type(node.props));
+  return [
+    ...(node.props["aria-label"] ? [`[${node.props["aria-label"]}]`] : []),
+    ...words(node.props.children),
+  ];
+};
+
+const RUN = {
+  sha: "abc1234def", trigger: "pr-head", at: "2026-12-01T12:00:00.000Z", ok: false, reason: null,
+  commands: [{ cmd: "npm test", exit: 1, ms: 4200, tail: "1 failing: renders tabs" }, { cmd: "npm run typecheck", exit: 0, ms: 900, tail: "" }],
+  outOfScope: ["docs/stray.md"], flaky: ["tabs.flaky"], groups: [{ cause: "Missing tab prop", tests: ["tabs a", "tabs b"] }], coverage: "coverage?story=S3",
+};
+
+test("the Verify section lists runs newest first with commands, the failing tail, flaky tests, root causes, stray files and a coverage link", async () => {
+  const { VerifySection } = await import(new URL("sections/verify.js", dir));
+  const older = { ...RUN, sha: "1111111aaa", ok: true, commands: [{ cmd: "npm test", exit: 0, ms: 1500, tail: "" }], outOfScope: [], flaky: [], groups: [], coverage: null };
+
+  const text = words(VerifySection({ runs: [RUN, older] })).join(" ");
+
+  // Newest first, with the short SHA and trigger.
+  assert.ok(text.indexOf("abc1234") < text.indexOf("1111111"), "newest run comes first");
+  assert.match(text, /pr-head/);
+  // Each command with exit code and duration; the failing tail.
+  assert.match(text, /npm test/);
+  assert.match(text, /exit 1/);
+  assert.match(text, /4\.2 s/);
+  assert.match(text, /1 failing: renders tabs/);
+  // testorch extras and the stray file.
+  assert.match(text, /tabs\.flaky/);
+  assert.match(text, /Missing tab prop/);
+  assert.match(text, /docs\/stray\.md/);
+  assert.match(text, /Coverage/);
+  // No cost or money anywhere.
+  assert.doesNotMatch(text, /\$|cost/i);
+});
+
+test("the Verify section hides flaky, root-cause and coverage rows when the run recorded none, and says so when there are no runs", async () => {
+  const { VerifySection } = await import(new URL("sections/verify.js", dir));
+  const plain = { ...RUN, outOfScope: [], flaky: [], groups: [], coverage: null };
+
+  const text = words(VerifySection({ runs: [plain] })).join(" ");
+  const none = words(VerifySection({ runs: [] })).join(" ");
+
+  assert.match(text, /npm test/);
+  assert.doesNotMatch(text, /Flaky|Root cause|Coverage|Outside the plan/);
+  assert.match(none, /No Verify runs yet/);
+});

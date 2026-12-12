@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { TABS, type TabId } from "../shared/dashboard-tabs";
-import { InlineVerse } from "./daily-verse";
+import { InlineVerse } from "./today/daily-verse";
 
 type Theme = PluginSurfaceProps["theme"];
 

@@ -175,3 +175,15 @@ test("a write failure comes back as a refusal, not a throw", async () => {
   assert.equal((await store.importTree("/work/a", JSON.stringify(tree))).ok, false);
   assert.equal((await store.copyTree("/work/a", "/work/b")).ok, false);
 });
+
+test("readSaved is sync and returns only a saved tree, else null", async () => {
+  const { store } = setup();
+  assert.equal(store.readSaved("/work/a"), null);
+  await store.save("/work/a", tweaked("A plan"));
+  assert.equal(store.readSaved("/work/a")?.phases[0].label, "A plan");
+  assert.equal(store.readSaved("/work/a/")?.phases[0].label, "A plan");
+  assert.equal(store.readSaved("/work/b"), null);
+  assert.equal(store.readSaved("relative/path"), null);
+  await store.reset("/work/a");
+  assert.equal(store.readSaved("/work/a"), null);
+});

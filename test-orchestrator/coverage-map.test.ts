@@ -68,5 +68,5 @@ test("map sources outside the repo or in node_modules are dropped", () => {
   const hits = hitsOf([script], { root, sourceMapOf: () => payload });
 
   // Assert
-  assert.deepEqual(hits, { functions: [], lines: [] });
+  assert.deepEqual(hits, { functions: [], lines: [], blocks: [] });
 });

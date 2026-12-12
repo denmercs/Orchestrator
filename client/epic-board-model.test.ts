@@ -3,13 +3,27 @@ import { test } from "node:test";
 import type { ContextStatus } from "../shared/context";
 import type { EpicBoard, EpicBoardState, EpicStory } from "../shared/orchestration";
 import {
+  BADGE_TONES,
+  EDGE_COLORS,
+  GX,
+  GY,
+  H,
   IDLE_POLL_MS,
+  P,
   POLL_MS,
+  SEGMENT_STYLES,
+  W,
   boardKey,
   contextAgents,
   edgeTone,
+  edgesFor,
   emptyLine,
   findSelected,
+  iconOf,
+  kindTone,
+  layout,
+  labelOf,
+  levelTone,
   mergedProgress,
   nodeContext,
   nodeKind,
@@ -18,7 +32,10 @@ import {
   sectionLine,
   sectionNote,
   showFold,
+  statusGroups,
   toggleFold,
+  toneOf,
+  type Theme,
 } from "./epic-board-model";
 
 function board(state: Partial<EpicBoardState> | null, rest: Partial<EpicBoard> = {}): EpicBoard {
@@ -222,4 +239,156 @@ test("sectionNote keeps the loop and plan banners as one amber line", () => {
   assert.equal(sectionNote(state({ stories, plan: draft })), 'Planning in progress. Say "lock" in the architecture session when the plan is ready.');
   assert.equal(sectionNote(state({ stories: [], plan: draft })), null);
   assert.equal(sectionNote(state({ stories: [at("merged")] })), null);
+});
+
+function mk(id: string, status: string, rest: Partial<EpicStory> = {}): EpicStory {
+  return { ...story(id), status, ready: false, ci: "", ...rest } as EpicStory;
+}
+
+test("the board's card and gutter sizes are fixed", () => {
+  assert.deepEqual([W, H, GX, GY, P], [184, 88, 72, 14, 8]);
+});
+
+test("labelOf names a known status and passes an unknown one through", () => {
+  assert.equal(labelOf("awaiting-approval"), "Awaiting approval");
+  assert.equal(labelOf("pr-open"), "PR open");
+  assert.equal(labelOf("mystery"), "mystery");
+});
+
+test("iconOf picks an icon by what the story needs", () => {
+  assert.equal(iconOf(mk("a", "blocked")), "AlertCircle");
+  assert.equal(iconOf(mk("a", "merged")), "CheckCircle");
+  assert.equal(iconOf(mk("a", "todo")), "Circle");
+  assert.equal(iconOf(mk("a", "implementing")), "Loader");
+});
+
+test("statusGroups orders Needs you, In progress, Up next (ready first), Merged", () => {
+  const groups = statusGroups([
+    mk("m", "merged"),
+    mk("t1", "todo"),
+    mk("t2", "todo", { ready: true }),
+    mk("run", "implementing"),
+    mk("gate", "awaiting-approval"),
+  ]);
+  assert.deepEqual(
+    groups.map((g) => [g.key, g.label, g.stories.map((s) => s.id)]),
+    [
+      ["you", "Needs you", ["gate"]],
+      ["progress", "In progress", ["run"]],
+      ["next", "Up next", ["t2", "t1"]],
+      ["merged", "Merged", ["m"]],
+    ],
+  );
+});
+
+test("statusGroups drops empty groups", () => {
+  assert.deepEqual(statusGroups([mk("m", "merged")]).map((g) => g.key), ["merged"]);
+  assert.deepEqual(statusGroups([]), []);
+});
+
+// Distinct colours so a test can tell which theme colour a rule picked.
+const theme = {
+  colors: {
+    statusSuccess: "#success",
+    statusDanger: "#danger",
+    statusWarning: "#warning",
+    accent: "#accent",
+    foregroundMuted: "#muted",
+    border: "#border",
+  },
+} as Theme;
+
+test("toneOf colours a story by its status", () => {
+  assert.equal(toneOf("merged", theme), "#success");
+  assert.equal(toneOf("pr-open", theme), "#success");
+  assert.equal(toneOf("blocked", theme), "#danger");
+  assert.equal(toneOf("awaiting-approval", theme), "#warning");
+  assert.equal(toneOf("todo", theme), "#muted");
+  assert.equal(toneOf("in-progress", theme), "#accent");
+});
+
+test("kindTone colours each legend kind", () => {
+  assert.equal(kindTone("merged", theme), "#success");
+  assert.equal(kindTone("ready", theme), "#success");
+  assert.equal(kindTone("needs-you", theme), "#warning");
+  assert.equal(kindTone("running", theme), "#accent");
+  assert.equal(kindTone("waiting", theme), "#border");
+});
+
+test("levelTone colours the $ bar by level", () => {
+  assert.equal(levelTone("red", theme), "#danger");
+  assert.equal(levelTone("amber", theme), "#warning");
+  assert.equal(levelTone("ok", theme), "#success");
+  assert.equal(levelTone("unknown" as never, theme), "#muted");
+});
+
+test("SEGMENT_STYLES styles the four step-bar segments", () => {
+  assert.deepEqual(SEGMENT_STYLES.done(theme), { backgroundColor: "#success", opacity: 0.45 });
+  assert.deepEqual(SEGMENT_STYLES.now(theme), { backgroundColor: "#success" });
+  assert.deepEqual(SEGMENT_STYLES.gate(theme), { backgroundColor: "#warning" });
+  assert.deepEqual(SEGMENT_STYLES.todo(theme), { backgroundColor: "#border" });
+});
+
+test("BADGE_TONES colours the six initiative badges", () => {
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(BADGE_TONES).map(([badge, tone]) => [badge, tone(theme)])),
+    {
+      "Needs plan": "#muted",
+      Planning: "#warning",
+      Done: "#success",
+      "Needs you": "#warning",
+      "In progress": "#accent",
+      Ready: "#accent",
+    },
+  );
+});
+
+test("EDGE_COLORS colours the three arrow tones", () => {
+  assert.equal(EDGE_COLORS.danger(theme), "#danger");
+  assert.equal(EDGE_COLORS.success(theme), "#success");
+  assert.equal(EDGE_COLORS.muted(theme), "#muted");
+});
+
+const withDeps = (id: string, dependsOn: string[], status = "todo") => ({ ...story(id), dependsOn, status }) as EpicStory;
+
+test("layout puts a three-story chain in one column each, in order, by depth", () => {
+  const { cols, depth } = layout([withDeps("A", []), withDeps("B", ["A"]), withDeps("C", ["B"])]);
+  assert.deepEqual(cols.map((col) => col.map((s) => s.id)), [["A"], ["B"], ["C"]]);
+  assert.deepEqual([depth.get("A"), depth.get("B"), depth.get("C")], [0, 1, 2]);
+});
+
+test("edgesFor draws one arrow per dependency, ending at the story's left edge", () => {
+  const graph = edgesFor([withDeps("A", []), withDeps("B", []), withDeps("C", ["A", "B"])], null, theme);
+  const c = graph.pos.get("C")!;
+  assert.equal(graph.arrows.length, 2);
+  for (const arrow of graph.arrows) assert.equal(arrow.x, c.x - 6);
+  assert.deepEqual(graph.arrows.map((arrow) => arrow.y), [c.y + H / 2, c.y + H / 2]);
+  assert.equal(graph.width, P * 2 + 2 * W + GX);
+  assert.equal(graph.height, P * 2 + 2 * (H + GY) - GY);
+});
+
+test("edgesFor draws highlighted segments in the accent colour, last", () => {
+  const stories = [withDeps("A", []), withDeps("B", []), withDeps("C", ["A", "B"])];
+  const all = edgesFor(stories, "C", theme);
+  assert.ok(all.segments.length > 0);
+  assert.ok(all.segments.every((seg) => seg.hot && seg.color === "#accent"));
+  const some = edgesFor(stories, "A", theme);
+  assert.deepEqual(
+    some.segments.map((seg) => seg.hot),
+    [...some.segments.map((seg) => seg.hot)].sort((a, b) => Number(a) - Number(b)),
+  );
+  assert.ok(some.segments.some((seg) => !seg.hot && seg.color === "#muted"));
+  assert.equal(some.segments.at(-1)?.hot, true);
+});
+
+test("edgesFor colours an arrow red and failed when either end is blocked", () => {
+  const graph = edgesFor([withDeps("A", [], "blocked"), withDeps("C", ["A"])], null, theme);
+  assert.equal(graph.arrows[0].color, "#danger");
+  assert.ok(graph.segments.every((seg) => seg.failed && !seg.hot && seg.color === "#danger"));
+});
+
+test("edgesFor draws nothing for a dependency missing from the list", () => {
+  const graph = edgesFor([withDeps("C", ["GONE"])], null, theme);
+  assert.deepEqual(graph.segments, []);
+  assert.deepEqual(graph.arrows, []);
 });

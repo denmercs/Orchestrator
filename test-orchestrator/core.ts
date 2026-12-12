@@ -147,6 +147,17 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
       return undefined;
     }
   }
+  // The Summary is saved the same way, without its text, so another process reads flaky and rootCauses.
+  const summaryFile = join(dataDir, "last-summary.json");
+  function saveSummary(summary: Summary) {
+    try {
+      prepareDataDir(dataDir);
+      const { text: _text, ...rest } = summary;
+      writeFileSync(summaryFile, JSON.stringify(rest));
+    } catch {
+      // Best effort: the run still returns its Summary.
+    }
+  }
   // Runtime warnings are saved the same way, beside the failures.
   let lastWarnings: RuntimeWarning[] = [];
   const warningsFile = join(dataDir, "last-warnings.json");
@@ -428,6 +439,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     });
     lastWarnings = summary.runtimeWarnings ?? [];
     saveWarnings(lastWarnings);
+    saveSummary(summary);
     history.appendRun({
       at: new Date().toISOString(),
       kind: "changes",

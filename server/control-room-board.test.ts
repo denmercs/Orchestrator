@@ -7,6 +7,8 @@ import { clockTime } from "../shared/plan-usage";
 import type { CardView, LiveView } from "../shared/control-room";
 import type { TelemetryRow } from "./context-telemetry";
 import { conflictReason } from "../shared/story-method";
+import type { VerifyRun } from "../shared/verify";
+import { appendVerifyRun } from "./verify-store";
 import { buildBoard, buildCards, buildRunning, withLive } from "./control-room-board";
 
 let repo: string;
@@ -628,4 +630,128 @@ test("withLive adds the live view and the Not live card to a board built without
   assert.deepEqual(behind.needsYou.map((c) => c.kind), ["plan", "not-live"]);
   assert.equal(behind.live?.behind, 3);
   assert.deepEqual(caughtUp.needsYou.map((c) => c.kind), ["plan"]);
+});
+
+test("running rows carry the Verify chip for each state, read from the story and the repo's verify block", () => {
+  mkdirSync(join(repo, ".orchestrator"), { recursive: true });
+  writeFileSync(join(repo, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: ["npm test"] } }));
+  const A = "abc1234def5678abc1234def5678abc1234def56";
+  const B = "fed9876cba5432fed9876cba5432fed9876cba54";
+  story("1-first", "V1", { status: "pr-open", ci: "pending", pr: "1", verify: "running", verify_sha: A });
+  story("1-first", "V2", { status: "pr-open", ci: "pending", pr: "2", verify: "passed", verify_sha: A, verified_sha: A });
+  story("1-first", "V3", { status: "pr-open", ci: "failing", pr: "3", verify: "failed", verify_sha: A });
+  story("1-first", "V4", { status: "pr-open", ci: "pending", pr: "4", verify: "running", verify_sha: B, verified_sha: A });
+  story("1-first", "V5", { status: "implementing" });
+
+  const rows = buildRunning(inputs());
+  const chip = (id: string) => rows.find((r) => r.story.storyId === id)!;
+
+  assert.equal(chip("V1").verifyLabel, "Verifying abc1234");
+  assert.equal(chip("V2").verifyLabel, "Verified abc1234");
+  assert.equal(chip("V2").verifiedSha, A);
+  assert.equal(chip("V3").verifyLabel, "Verify failed");
+  assert.equal(chip("V3").verify, "failed");
+  assert.equal(chip("V4").verifyLabel, "Re-verifying");
+  assert.equal(chip("V5").verifyLabel, null);
+});
+
+test("a running row with a PR in a repo with no verify block reads Not verified", () => {
+  story("1-first", "N1", { status: "pr-open", ci: "pending", pr: "5" });
+
+  const [row] = buildRunning(inputs());
+
+  assert.equal(row.verifyLabel, "Not verified: no verify commands");
+  assert.equal(row.verify, "skipped");
+});
+
+test("a runner lost twice is a step-blocked card with that reason and Run Verify again", () => {
+  story("1-first", "K3", blocked("step", "2026-12-01T09:00:00.000Z", { pr: "4", blocked_reason: "Verify couldn't run: the runner exited without a result twice" }));
+
+  const card = byStory(build(), "K3");
+
+  assert.equal(card.kind, "step-blocked");
+  assert.equal(card.sentence, "Verify couldn't run: the runner exited without a result twice");
+  assert.equal(card.buttons[0].label, "Run Verify again");
+});
+
+test("a green PR is a ready-to-merge card only when its head is verified; a repo with no verify block is unchanged", () => {
+  const A = "abc1234def5678abc1234def5678abc1234def56";
+  const B = "fed9876cba5432fed9876cba5432fed9876cba54";
+  const kinds = () => build().map((c) => `${c.kind}:${c.story?.storyId}`);
+  story("1-first", "G1", { status: "pr-open", ci: "green", pr: "1" });
+
+  assert.deepEqual(kinds(), ["ready-to-merge:G1"]);
+
+  mkdirSync(join(repo, ".orchestrator"), { recursive: true });
+  writeFileSync(join(repo, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: ["npm test"] } }));
+  story("1-first", "G2", { status: "pr-open", ci: "green", pr: "2", verify: "passed", verify_sha: A, verified_sha: A });
+  story("1-first", "G3", { status: "pr-open", ci: "green", pr: "3", verify: "running", verify_sha: B, verified_sha: A });
+
+  assert.deepEqual(kinds(), ["ready-to-merge:G2"]);
+});
+
+// A verify-failed story: the repo's verify block, the failed run on record, and the story fields.
+function failedVerify(id: string, fields: Record<string, string>, over: Partial<VerifyRun> = {}) {
+  const sha = "abc1234def5678abc1234def5678abc1234def56";
+  mkdirSync(join(repo, ".orchestrator"), { recursive: true });
+  writeFileSync(join(repo, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: ["npm test"] } }));
+  appendVerifyRun(join(repo, ".harness", "initiatives", "init"), id, {
+    sha, tree: "t", ok: false, commands: [{ cmd: "npm test", exit: 1, ms: 5, tail: "boom" }], reason: null, scope: "off",
+    storyId: id, trigger: "new-head", base: "origin/main", at: "2026-12-01T10:00:00.000Z", ...over,
+  });
+  story("1-first", id, { pr: "4", verify: "failed", verify_sha: sha, ...fields });
+}
+
+test("a story that gave up on CI because Verify failed has the Verify failed card, not CI gave up", () => {
+  failedVerify("F1", blocked("ci", "2026-12-01T09:00:00.000Z"));
+
+  const card = byStory(build(), "F1");
+
+  assert.equal(card.kind, "verify-failed");
+  assert.equal(card.kindLabel, "Verify failed");
+  assert.equal(card.sentence, "Verify failed at abc1234: `npm test` exited 1");
+  assert.deepEqual(labels(card), ["open-verify*", "rerun-verify", "open-pr"]);
+  assert.deepEqual(card.buttons.map((b) => b.label), ["Open Verify log", "Run Verify again", "Open PR"]);
+});
+
+test("the Verify failed sentence adds root causes and flaky tests when the run has them, and names out-of-plan files for a scope failure", () => {
+  const testorch = { flaky: ["a"], groups: [{ cause: "x", tests: ["t"] }, { cause: "y", tests: ["u"] }], failed: 2 };
+  failedVerify("F1", blocked("ci", "2026-12-01T09:00:00.000Z"), { testorch });
+  failedVerify("F2", blocked("ci", "2026-12-01T09:01:00.000Z"), { commands: [{ cmd: "npm test", exit: 0, ms: 5, tail: "" }], scope: { outOfScope: ["shared/stuck.ts"], explained: [] } });
+
+  const cards = build();
+
+  assert.equal(byStory(cards, "F1").sentence, "Verify failed at abc1234: `npm test` exited 1 (2 root causes, 1 flaky ignored)");
+  assert.equal(byStory(cards, "F2").sentence, "Verify failed at abc1234: the story changed files outside its plan: shared/stuck.ts");
+});
+
+test("a Verify that couldn't run is a step-blocked card with its reason and Run Verify again, not Retry", () => {
+  story("1-first", "K1", blocked("step", "2026-12-01T09:00:00.000Z", { pr: "4", blocked_reason: "Verify couldn't run: could not make the checkout: disk full" }));
+  story("1-first", "K2", blocked("step", "2026-12-01T09:01:00.000Z", { pr: "5" }));
+
+  const cards = build();
+
+  assert.equal(byStory(cards, "K1").kind, "step-blocked");
+  assert.equal(byStory(cards, "K1").sentence, "Verify couldn't run: could not make the checkout: disk full");
+  assert.deepEqual(labels(byStory(cards, "K1")), ["rerun-verify*", "nudge"]);
+  assert.equal(byStory(cards, "K1").buttons[0].label, "Run Verify again");
+  // Another step block keeps its Retry
+  assert.equal(byStory(cards, "K2").sentence, "A step stopped and needs a retry.");
+  assert.deepEqual(labels(byStory(cards, "K2")), ["retry*", "nudge"]);
+});
+
+test("Verify failed sorts after CI gave up; a CI block with no failed Verify stays CI gave up", () => {
+  failedVerify("F1", blocked("ci", "2026-12-01T09:00:00.000Z"));
+  story("1-first", "C1", blocked("ci", "2026-12-01T10:00:00.000Z", { pr: "9", verify: "passed" }));
+
+  assert.deepEqual(build().map((c) => `${c.kind}:${c.story?.storyId}`), ["ci-gave-up:C1", "verify-failed:F1"]);
+});
+
+test("with Fix CI off, a failed Verify on an open PR gets the card; while Fix CI is working on it there is none", () => {
+  const sha = "abc1234def5678abc1234def5678abc1234def56";
+  failedVerify("F1", { status: "pr-open", ci: "failing", ci_fix: "skipped", fixed_sha: sha });
+  story("1-first", "F2", { status: "pr-open", ci: "failing", pr: "5", verify: "failed", verify_sha: sha });
+  story("1-first", "F3", { status: "fixing", ci: "failing", pr: "6", verify: "failed", verify_sha: sha, fixed_sha: sha });
+
+  assert.deepEqual(build().map((c) => `${c.kind}:${c.story?.storyId}`), ["verify-failed:F1"]);
 });

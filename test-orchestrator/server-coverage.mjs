@@ -1,6 +1,6 @@
 // Preload (`node --import`) for the app server under test: records which repo functions the server ran, per request window.
 // It exposes a control endpoint on 127.0.0.1 (random port, written to `<TEST_ORCHESTRATOR_SERVER_COVERAGE>/<pid>.port`):
-// POST /reset starts a fresh window; POST /take returns `{functions, lines}` hit since the last reset or take.
+// POST /reset starts a fresh window; POST /take returns `{functions, lines, blocks}` hit since the last reset or take.
 // Repo files are those under TEST_ORCHESTRATOR_ROOT (default: the working directory); anything else is dropped.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -48,7 +48,7 @@ if (dir) {
         return;
       }
       // A reset only discards the counts; a take also maps them to repo functions.
-      const hits = request.url === "/take" ? await take() : (await call("Profiler.takePreciseCoverage"), { functions: [], lines: [] });
+      const hits = request.url === "/take" ? await take() : (await call("Profiler.takePreciseCoverage"), { functions: [], lines: [], blocks: [] });
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(hits));
     } catch (error) {
       response.writeHead(500).end(String(error));

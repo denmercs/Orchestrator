@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeStub } from "../test-support/platform.mjs";
-import { briefCiLog, gh, ghCommands, prStatus } from "./pr-checks";
+import { briefCiLog, gh, ghCommands, postCommitStatus, prStatus } from "./pr-checks";
 
 // `gh run view --log-failed` prefixes every line with `<job>\t<step>\t<timestamp> `.
 const prefix = (line: string) => `test\tRun npm test\t2026-10-08T12:00:00.1234567Z ${line}`;
@@ -123,5 +123,53 @@ test("ghCommands runs only a set GH_BIN (a script through node), and falls back 
   } finally {
     if (before === undefined) delete process.env.GH_BIN;
     else process.env.GH_BIN = before;
+  }
+});
+
+test("postCommitStatus posts state, context and a description cut to 140 through gh api", async () => {
+  // Arrange
+  const dir = mkdtempSync(join(tmpdir(), "gh-status-"));
+  const out = join(dir, "argv.json");
+  const before = process.env.GH_BIN;
+  process.env.GH_BIN = nodeStub(dir, "gh.mjs", `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(2)));`);
+  try {
+    // Act
+    await postCommitStatus(dir, "abc123", "pending", "orchestrator/verify", "x".repeat(200));
+    // Assert
+    assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), [
+      "api", "-X", "POST", "repos/{owner}/{repo}/statuses/abc123",
+      "-f", "state=pending", "-f", "context=orchestrator/verify", "-f", `description=${"x".repeat(140)}`,
+    ]);
+  } finally {
+    if (before === undefined) delete process.env.GH_BIN;
+    else process.env.GH_BIN = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("prStatus ignores its own orchestrator/verify status, pending or failing", async () => {
+  for (const state of ["PENDING", "FAILURE"]) {
+    // Arrange
+    const dir = mkdtempSync(join(tmpdir(), "gh-stub-"));
+    const before = process.env.GH_BIN;
+    const row = {
+      number: 7, url: "u", state: "OPEN", headRefOid: "h1",
+      statusCheckRollup: [
+        { __typename: "CheckRun", name: "test", workflowName: "CI", status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-01-01T00:00:00Z" },
+        { __typename: "StatusContext", context: "orchestrator/verify", state, startedAt: "2026-01-01T00:00:01Z" },
+      ],
+    };
+    process.env.GH_BIN = nodeStub(dir, "gh.mjs", `process.stdout.write(${JSON.stringify(JSON.stringify(row))});`);
+    try {
+      // Act
+      const status = await prStatus(dir, 7);
+      // Assert
+      assert.equal(status?.state, "green", state);
+      assert.deepEqual(status?.failing, []);
+    } finally {
+      if (before === undefined) delete process.env.GH_BIN;
+      else process.env.GH_BIN = before;
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });

@@ -23,6 +23,24 @@ export type AgentCreateConfig = {
   featureValues?: Record<string, unknown>;
 };
 
+// The model part of a qualified provider string (`cursor/grok-4.7` -> `grok-4.7`); null when unqualified.
+export function modelOf(config: Pick<AgentCreateConfig, "provider">): string | null {
+  const slash = config.provider.indexOf("/");
+  return slash < 0 ? null : config.provider.slice(slash + 1) || null;
+}
+
+// The vendor family of the model a config runs; the provider part when there is no model or it is unknown.
+export function modelFamily(config: Pick<AgentCreateConfig, "provider">): string {
+  const model = modelOf(config)?.toLowerCase();
+  if (model) {
+    if (model.startsWith("claude-")) return "claude";
+    if (model.startsWith("gpt-") || /^o\d+(-|$)/.test(model)) return "openai";
+    if (model.startsWith("grok-")) return "xai";
+    if (model.startsWith("gemini-")) return "google";
+  }
+  return config.provider.split("/")[0];
+}
+
 export function materializeProfile(profile: AgentProfile): AgentCreateConfig {
   const config: AgentCreateConfig = {
     provider: profile.model ? `${profile.provider}/${profile.model}` : profile.provider,
@@ -154,7 +172,7 @@ export function profileForStep(
   const runner = pickProfile(profiles, runnerProfileId);
   const tier = STEP_TIER[step];
   // Diagnose has no profile row of its own; it runs on Plan's.
-  const setId = step === "pr" ? "" : loop.profiles[step === "diagnose" ? "plan" : step];
+  const setId = step === "pr" || step === "verify" ? "" : loop.profiles[step === "diagnose" ? "plan" : step];
   const provider = runner?.provider ?? FALLBACK_AGENT_CONFIG.provider;
   const profile =
     (setId ? pickProfile(profiles, setId) : null) ?? (tier ? profileForTier(profiles, tier, provider) : null) ?? runner;

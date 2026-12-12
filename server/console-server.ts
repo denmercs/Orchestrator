@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
-import { CONTROL_ACTIONS, PLUGIN_ACTIONS, type ActResult, type ActivityEntry, type AgentLogView, type BoardView, type LandedRow, type LiveStatus, type StoryView } from "../shared/control-room";
+import { CONTROL_ACTIONS, PLUGIN_ACTIONS, type ActResult, type ActivityEntry, type AgentLogView, type BoardView, type LandedRow, type LiveStatus, type PlanInitiativeResult, type StoryView } from "../shared/control-room";
 import { checkRequest, MAX_BODY_BYTES, securityHeaders } from "./console-security";
 import { loadControlRoomState, savePort } from "./control-room-state";
 
@@ -25,6 +25,8 @@ export type ConsoleServerOptions = {
   story?: (params: Record<string, string>) => Promise<StoryView | null>;
   /** The agent log behind GET api/agent-log (query params as sent; the reader finds the story's own agent); null refuses the request (400). Without it that route is 404. */
   agentLog?: (params: Record<string, string>) => Promise<AgentLogView | null>;
+  /** Plan an initiative in a repo (POST api/plan-initiative, body { repo, title, phase }); without it that route is 404. */
+  planInitiative?: (input: { repo: string; title: string; phase: string }) => Promise<PlanInitiativeResult>;
   /** How often the board is rebuilt while an event stream is open. Default 2000. */
   pollMs?: number;
   // How often an idle event stream gets a ": ping" comment; tests inject a short one.
@@ -144,8 +146,9 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
     // Every api/ answer, errors included, is uncacheable.
     if (rest.startsWith("api/")) res.setHeader("cache-control", "no-store");
     if (req.method === "POST") {
+      const plan = rest === "api/plan-initiative" && options.planInitiative ? options.planInitiative : null;
       const name = rest.startsWith("api/act/") ? rest.slice("api/act/".length) : "";
-      if (name !== "set-auto-confirm" && !(CONTROL_ACTIONS as readonly string[]).includes(name) && !(PLUGIN_ACTIONS as readonly string[]).includes(name)) {
+      if (!plan && name !== "set-auto-confirm" && !(CONTROL_ACTIONS as readonly string[]).includes(name) && !(PLUGIN_ACTIONS as readonly string[]).includes(name)) {
         req.resume();
         return reply(res, 404);
       }
@@ -158,6 +161,17 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
         return reply(res, 400);
       }
       if (typeof body !== "object" || body === null || Array.isArray(body)) return reply(res, 400);
+      if (plan) {
+        const { repo, title, phase } = body as Record<string, unknown>;
+        if (typeof repo !== "string" || typeof title !== "string" || !title.trim() || (phase !== undefined && typeof phase !== "string")) return reply(res, 400);
+        try {
+          const result = await plan({ repo, title: title.trim(), phase: typeof phase === "string" ? phase.trim() : "" });
+          void pollBoard();
+          return reply(res, 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, JSON.stringify(result));
+        } catch {
+          return reply(res, 404);
+        }
+      }
       try {
         // The URL names the action; a body field cannot change it.
         const result = await options.act({ ...body, action: name });

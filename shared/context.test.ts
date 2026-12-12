@@ -90,6 +90,7 @@ test("meterPolicy picks the step's policy through its phase, else default", () =
     implement: config.implement,
     fix: config.implement,
     review: config.review,
+    verify: config.default,
     pr: config.default,
   };
   for (const step of LOOP_STEPS) {
@@ -107,4 +108,25 @@ test("meterPolicy: a factory manager compacts in place by 300k, by label or by f
   assert.deepEqual(meterPolicy(config, { kind: "factory-manager" }), manager);
   assert.deepEqual(meterPolicy(config, { "loop-step": "plan" }, true), manager);
   assert.equal(meterPolicy(config, {}).actTokens, undefined);
+});
+
+test("meterPolicy: a custom phase id gets its kind's policy through loop-kind", () => {
+  const config: ContextConfig = {
+    default: { warn: 10, act: 20, mode: "fresh" },
+    plan: { warn: 30, act: 40, mode: "fresh" },
+    implement: { warn: 50, act: 60, mode: "compact" },
+    review: { warn: 70, act: 80, mode: "fresh" },
+    autoCompact: true,
+  };
+  const policy = (labels: Record<string, string>) => meterPolicy(config, labels).step;
+  // A renamed implement phase behaves as implement; a fix-ci phase as fix (implement's policy); open-pr as pr (default).
+  assert.deepEqual(policy({ "loop-step": "build", "loop-kind": "implement" }), config.implement);
+  assert.deepEqual(policy({ "loop-step": "check", "loop-kind": "review" }), config.review);
+  assert.deepEqual(policy({ "loop-step": "repair", "loop-kind": "fix-ci" }), config.implement);
+  assert.deepEqual(policy({ "loop-step": "ship", "loop-kind": "open-pr" }), config.default);
+  // A built-in step id keeps its own policy whatever the kind says; no, unknown or custom kind falls back as before.
+  assert.deepEqual(policy({ "loop-step": "plan", "loop-kind": "implement" }), config.plan);
+  assert.deepEqual(policy({ "loop-step": "build" }), config.default);
+  assert.deepEqual(policy({ "loop-step": "build", "loop-kind": "nonsense" }), config.default);
+  assert.deepEqual(policy({ "loop-step": "build", "loop-kind": "custom" }), config.default);
 });

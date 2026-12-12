@@ -7,7 +7,7 @@ import { z } from "zod";
 // opens the PR and watches CI until you merge. The engine is server/initiative-loop.ts; the step
 // prompts are shared/story-method.ts.
 
-export const LOOP_STEPS = ["plan", "diagnose", "implement", "review", "pr", "fix"] as const;
+export const LOOP_STEPS = ["plan", "diagnose", "implement", "review", "verify", "pr", "fix"] as const;
 export type LoopStep = (typeof LOOP_STEPS)[number];
 
 export const STEP_LABELS: Record<LoopStep, string> = {
@@ -15,6 +15,7 @@ export const STEP_LABELS: Record<LoopStep, string> = {
   diagnose: "Diagnose",
   implement: "Implement",
   review: "Review",
+  verify: "Verify",
   pr: "Open PR",
   fix: "Fix CI",
 };
@@ -57,6 +58,10 @@ const loopValues = z.object({
   // Round-1 Implement with a cycle checklist: one agent that runs each cycle in a subagent, not one
   // agent per cycle.
   subagentCycles: z.boolean().default(true),
+  // Manager push: each "needs you" event on a loop story (blocked, waiting on permission, PR opened, merged, step agent
+  // errored) goes to the repo's factory manager as one [system] line, plus a heartbeat after 45 quiet minutes.
+  // False turns it off. See CONTEXT.md, "Manager push".
+  managerPush: z.boolean().default(true),
 });
 
 export type LoopConfig = z.infer<typeof loopValues>;

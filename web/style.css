@@ -34,6 +34,12 @@ main h2 { margin: 0 0 12px; font-size: 12px; font-weight: 600; text-transform: u
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .chip { display: inline-block; padding: 0 8px; border: 1px solid var(--muted); border-radius: 999px; color: var(--muted); font-size: 11px; }
 .chip.quiet { color: var(--yellow); border-color: var(--yellow); }
+.chip.verify-passed, .chip.ci-green { color: var(--green); border-color: var(--green); }
+.chip.verify-failed, .chip.ci-failing { color: var(--red); border-color: var(--red); }
+.chip.verify-queued, .chip.verify-running, .chip.ci-pending { color: var(--yellow); border-color: var(--yellow); }
+.verify-runs { padding-left: 20px; }
+.verify-run.verify-passed > p:first-child { color: var(--green); }
+.verify-run.verify-failed > p:first-child { color: var(--red); }
 button.chip { background: none; font: inherit; font-size: 11px; cursor: pointer; }
 button.chip[aria-pressed="true"] { background: var(--raised); color: var(--text); border-color: var(--text); }
 .activity { list-style: none; margin: 12px 0 0; padding: 0; }
@@ -87,7 +93,8 @@ kbd { font: 12px ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1p
 .circle { flex: none; }
 .circle.tested { fill: var(--green); stroke: none; }
 .circle.untested { fill: none; stroke: var(--ring); stroke-width: 1.5; }
-.circle.half { fill: none; stroke: var(--ring); stroke-width: 1.5; opacity: 0.5; }
+.circle.half { fill: none; stroke: var(--yellow); stroke-width: 1.5; }
+.circle.half path { fill: var(--yellow); stroke: none; }
 .coverage-body { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; }
 .files { width: 260px; flex: none; }
 .files h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
@@ -108,3 +115,7 @@ kbd { font: 12px ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1p
 
 .mini-bar { display: inline-block; width: 60px; height: 6px; background: var(--border); border-radius: 3px; vertical-align: middle; overflow: hidden; }
 .mini-bar > span { display: block; height: 100%; background: var(--accent); }
+.repo-select { max-width: 360px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); font: inherit; }
+.plan-form { display: grid; gap: 10px; max-width: 520px; }
+.plan-form label { display: grid; gap: 4px; color: var(--muted); }
+.plan-form input { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); font: inherit; }

@@ -56,6 +56,7 @@ import {
   touchIdleSince,
 } from "./factory-phases";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
+import { cleanFinishedWpEnvs } from "./factory-wp-env";
 import { setupGate } from "./factory-preflight";
 import { e2eBusyFor, nightlySuite } from "./factory-e2e";
 import { followupCheckGate } from "./factory-followup-check";
@@ -140,6 +141,8 @@ export type TickPaseo = {
   followupCheck?: import("./factory-followup-check").FollowupCheckPorts;
   // The local full browser suite runner (start, status posting, ready); defaults to a detached process and `gh`.
   e2e?: import("./factory-e2e").E2ePorts;
+  // Finds and removes a finished slice's wp-env Docker stacks (`defaultWpEnvPorts` when absent).
+  wpEnv?: import("./factory-wp-env").WpEnvPorts;
   // Records the factory's manager agents for telemetry (the plugin passes `noteFactoryAgents`); nothing when absent.
   noteAgents?: (root: string) => void;
   // The build gate before QA (`buildGateProblems` when absent): every problem, empty when the build may go to QA.
@@ -503,6 +506,12 @@ async function pass(root: string, ports: TickPaseo): Promise<TickResult> {
   await noteMerged(root, ports, results);
   try {
     await closeSlices(root, ports);
+  } catch (error) {
+    failures.push(error);
+  }
+  // After the close pass: a finished slice whose workspace is archived no longer needs its WordPress containers and volumes.
+  try {
+    await cleanFinishedWpEnvs(root, ports.wpEnv);
   } catch (error) {
     failures.push(error);
   }

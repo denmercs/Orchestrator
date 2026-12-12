@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
 import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
 import { DEFAULT_FEATURE_MAP } from "./feature-map";
-import { applyRepoPipeline, featureMapOf, parseRepoPipeline, reviewModeOf, rulesOf, uiGlobsOf } from "./repo-pipeline";
+import { applyRepoPipeline, featureMapOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
 
 const host: PipelineConfig = {
   enabled: true,
@@ -151,4 +152,106 @@ test("featureMap rejects paths outside the repo", () => {
     assert.equal(override, null);
     assert.match(error ?? "", /featureMap/);
   }
+});
+
+test("a valid verify block round-trips", () => {
+  // Arrange: every verify key set
+  const verify = { commands: ["npm run typecheck", "npm test"], install: "npm ci", timeoutMinutes: 30, scope: "warn", githubStatus: true };
+  const { override, error } = parseRepoPipeline(JSON.stringify({ verify }));
+  assert.equal(error, null);
+  assert.deepEqual(override?.verify, verify);
+});
+
+test("a file with only today's keys still parses unchanged", () => {
+  const file = { autoMerge: true, reviewMode: "light", maxFixes: 2 };
+  const { override, error } = parseRepoPipeline(JSON.stringify(file));
+  assert.equal(error, null);
+  assert.deepEqual(override, file);
+});
+
+test("a bad verify block is refused with an error naming the key", () => {
+  // Arrange: each row breaks one rule; strict means a typo fails instead of being ignored
+  const bad: [string, unknown, RegExp][] = [
+    ["empty commands", { commands: [] }, /verify\.commands/],
+    ["blank command", { commands: ["  "] }, /verify\.commands\.0/],
+    ["21 commands", { commands: Array.from({ length: 21 }, () => "x") }, /verify\.commands/],
+    ["misspelt key", { commands: ["x"], timeout: 5 }, /Unrecognized key.*timeout/],
+    ["blank install", { commands: ["x"], install: "  " }, /verify\.install/],
+    ["non-boolean githubStatus", { commands: ["x"], githubStatus: "yes" }, /verify\.githubStatus/],
+    ["0 minutes", { commands: ["x"], timeoutMinutes: 0 }, /verify\.timeoutMinutes/],
+    ["121 minutes", { commands: ["x"], timeoutMinutes: 121 }, /verify\.timeoutMinutes/],
+    ["unknown scope", { commands: ["x"], scope: "loose" }, /verify\.scope/],
+  ];
+  // Act + Assert: the whole file is refused and the error names the offending key
+  for (const [name, verify, message] of bad) {
+    const { override, error } = parseRepoPipeline(JSON.stringify({ verify }));
+    assert.equal(override, null, name);
+    assert.match(error ?? "", message, name);
+  }
+});
+
+test("verifyOf is null without a verify block and fills defaults on a minimal one", () => {
+  // Assert: absent means null, so callers can tell "no verify commands" from a default
+  assert.equal(verifyOf(null), null);
+  assert.equal(verifyOf(parseRepoPipeline(JSON.stringify({ autoMerge: true })).override), null);
+  // A minimal block gets the defaults; given values are kept
+  const minimal = parseRepoPipeline(JSON.stringify({ verify: { commands: ["npm test"] } })).override;
+  assert.deepEqual(verifyOf(minimal), { commands: ["npm test"], timeoutMinutes: 20, scope: "strict", githubStatus: false });
+  const given = parseRepoPipeline(
+    JSON.stringify({ verify: { commands: ["a"], install: "npm ci", timeoutMinutes: 5, scope: "off", githubStatus: true } }),
+  ).override;
+  assert.deepEqual(verifyOf(given), { commands: ["a"], install: "npm ci", timeoutMinutes: 5, scope: "off", githubStatus: true });
+});
+
+test("a valid secondReview block round-trips, alone and with verify", () => {
+  const secondReview = { paths: ["server/**", "shared/*.ts"], profile: "careful" };
+  const verify = { commands: ["npm test"] };
+  const alone = parseRepoPipeline(JSON.stringify({ secondReview }));
+  assert.equal(alone.error, null);
+  assert.deepEqual(secondReviewOf(alone.override), secondReview);
+  const both = parseRepoPipeline(JSON.stringify({ verify, secondReview }));
+  assert.equal(both.error, null);
+  assert.deepEqual(both.override, { verify, secondReview });
+});
+
+test("secondReviewOf is null when the repo has no block", () => {
+  assert.equal(secondReviewOf(null), null);
+  assert.equal(secondReviewOf(parseRepoPipeline(JSON.stringify({ autoMerge: true })).override), null);
+});
+
+test("a bad secondReview block is refused with an error naming the key", () => {
+  // Arrange: each row breaks one rule; paths must stay inside the repo, strict refuses typos
+  const bad: [string, unknown, RegExp][] = [
+    ["path outside the repo", { paths: ["../x"], profile: "p" }, /secondReview\.paths\.0: must be a path inside the repo/],
+    ["absolute path", { paths: ["/etc"], profile: "p" }, /secondReview\.paths\.0/],
+    ["no paths", { paths: [], profile: "p" }, /secondReview\.paths/],
+    ["51 paths", { paths: Array.from({ length: 51 }, (_, i) => `d${i}/**`), profile: "p" }, /secondReview\.paths/],
+    ["empty profile", { paths: ["a/**"], profile: "" }, /secondReview\.profile/],
+    ["misspelt key", { paths: ["a/**"], profile: "p", profil: "q" }, /Unrecognized key.*profil/],
+  ];
+  // Act + Assert: the whole file is refused and the error names the offending key
+  for (const [name, secondReview, message] of bad) {
+    const { override, error } = parseRepoPipeline(JSON.stringify({ secondReview }));
+    assert.equal(override, null, name);
+    assert.match(error ?? "", message, name);
+  }
+});
+
+test("this repo's own pipeline file parses and verifies with typecheck and test", () => {
+  // Reads the tracked file, so a bad edit to it fails here rather than in the server log
+  const text = readFileSync(new URL(`../${REPO_PIPELINE_FILE}`, import.meta.url), "utf8");
+  const { override, error } = parseRepoPipeline(text);
+  assert.equal(error, null);
+  assert.deepEqual(verifyOf(override)?.commands, ["npm run typecheck", "npm test"]);
+});
+
+test("this repo's own pipeline file asks for a second Review on the loop and verify paths", () => {
+  // Reads the tracked file, so dropping or mistyping the block fails here, not in a live loop
+  const text = readFileSync(new URL(`../${REPO_PIPELINE_FILE}`, import.meta.url), "utf8");
+  const { override, error } = parseRepoPipeline(text);
+  assert.equal(error, null);
+  assert.deepEqual(secondReviewOf(override), {
+    paths: ["server/initiative-loop*.ts", "server/initiative-loop/**", "server/story-git.ts", "server/ci-watch.ts", "server/verify-*.ts", "shared/verify*.ts"],
+    profile: "agent_profile_pc_business_planner",
+  });
 });

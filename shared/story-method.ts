@@ -56,6 +56,8 @@ export type Cycle = { number: number; name: string; line: string; done: boolean 
 export type StepExtra = {
   round: number;
   failing?: string;
+  // Implement round > 1: the round follows a failed Verify, so the fixes are under `## Verify failures`, not `## Review findings`.
+  verifyFailed?: boolean;
   // Implement: the one cycle this agent works, and the plan it works from.
   cycle?: Cycle;
   plan?: string;
@@ -69,6 +71,8 @@ export type StepExtra = {
   brief?: string[];
   // Review: list findings only, no fixing or full suite. The memory replay uses it; the live loop never does.
   findingsOnly?: boolean;
+  // Review: this is the second review, by another model family, over these high-risk files.
+  second?: { paths: string[] };
   // Review: the repo's light review mode (`"reviewMode": "light"` in .orchestrator/pipeline.json). Round 1 runs
   // only the story's own tests; later rounds only check the fixes. findingsOnly wins when both are set.
   light?: boolean;
@@ -194,6 +198,16 @@ ${followUps(story)}
 // A Jira ticket has a ticket URL and no story file text of its own.
 const isJira = (story: StoryContext) => Boolean(story.ticketUrl) && !story.body.trim();
 
+const SECOND_PATH_CAP = 30;
+
+function secondReviewLine(second: { paths: string[] } | undefined) {
+  if (!second) return "";
+  const { paths } = second;
+  const shown = paths.slice(0, SECOND_PATH_CAP).join(", ");
+  const more = paths.length > SECOND_PATH_CAP ? ` and ${paths.length - SECOND_PATH_CAP} more` : "";
+  return `You are the second reviewer, a deeper second look at these high-risk files: ${shown}${more}. Judge the diff yourself before you read the existing ## Review findings. Tag each finding you add \`[2nd]\`.`;
+}
+
 export function stepPrompt(step: LoopStep, story: StoryContext, extra: StepExtra) {
   const label = extra.cycle ? `${STEP_LABELS[step]} cycle ${extra.cycle.number}` : STEP_LABELS[step];
   const head = `${label} for story ${story.id} — ${story.title}${extra.round > 1 ? ` (round ${extra.round})` : ""}.`;
@@ -209,7 +223,8 @@ export function stepPrompt(step: LoopStep, story: StoryContext, extra: StepExtra
   const evidence = step === "review" && !extra.findingsOnly ? evidenceLine(extra.evidence) : "";
   const mapImplement = step === "implement" && !isParent(step, extra) ? featureMapImplementLine(extra.featureMap) : "";
   const mapReview = step === "review" && !extra.findingsOnly ? featureMapReviewLine(extra.featureCheck) : "";
-  return [FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, mapImplement, mapReview, "", head, skills, "", data, "", context(story, extra.missing)]
+  const second = step === "review" ? secondReviewLine(extra.second) : "";
+  return [FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, mapImplement, mapReview, second, "", head, skills, "", data, "", context(story, extra.missing)]
     .filter((line, i, all) => line !== "" || all[i - 1] !== "")
     .join("\n");
 }
@@ -346,8 +361,8 @@ ${FINDINGS_END}`;
 // re-reviews the whole diff with peer-review and must not write \`## Preview\` or .harness/pr-body.md, which the PR needs.
 const LIGHT_REREVIEW = `## This step: check the review fixes and list what is still open
 Read only \`## Review findings\` in ${STATE} and the diff against the base branch named under \`## Where it sits\`
-(\`git diff <base>...HEAD\`). The fix agent ticked each line it fixed. Do not use the peer-review, review-patterns or
-story-review skills, and do not re-review the whole diff.
+(\`git diff <base>...HEAD\`). The fix agent ticked each line it fixed. Do not use the peer-review or review-patterns
+skills, and do not re-review the whole diff.
 1. For each ticked line, check the fix is in the diff and run the story test that covers it (from \`## Cycles\` or
    \`**Commands:**\` in \`## Plan\`). If it isn't fixed, untick it and say why at the end of the line. A
    "won't fix" line you disagree with is unticked too.
@@ -417,12 +432,20 @@ The bug's Jira ticket is under \`## Bug\` below the story head.
 If you cannot reproduce the bug or find its cause, set it to \`${MARKERS.diagnoseBlocked}\` and put the reason on
 the next line.`,
 
-  implement: ({ round, cycle, cycles, testingSkill, runApp, featureMap }) => {
+  implement: ({ round, cycle, cycles, testingSkill, runApp, featureMap, verifyFailed }) => {
     if (cycle) {
       return IMPLEMENT_CYCLE;
     }
     if (cycles?.length && round === 1) {
       return implementParent(testingSkill, runApp, featureMapImplementLine(featureMap));
+    }
+    if (round > 1 && verifyFailed) {
+      return `## This step: fix the failing verify
+The repo's verify commands failed on your last commit. \`## Verify failures\` has the failing command and its output, or
+the files outside the plan. Fix the cause: give each fix to behaviour a test that fails before the fix, and add one
+line per fix to \`## Evidence\`. Do not weaken a test or the verify commands to make them pass.
+Then set \`## Status\` to ${DONE}.
+If you cannot go on, set it to \`${MARKERS.implementBlocked}\` and put the reason on the next line.`;
     }
     if (round > 1) {
       return `## This step: fix the review findings
@@ -448,6 +471,9 @@ If you cannot go on, set it to \`${MARKERS.implementBlocked}\` and put the reaso
     if (light) return round > 1 ? LIGHT_REREVIEW : LIGHT_REVIEW;
     return round > 1 ? REREVIEW : REVIEW;
   },
+
+  // Verify runs no agent, so this is never sent; the record needs an entry for every step.
+  verify: () => "## This step: verify the story\nThe loop runs the repo's verify commands itself. No agent runs here.",
 
   // Kept for stories that were already at this step; new stories get their PR from the plugin.
   pr: () => `## This step: open the pull request
