@@ -77,6 +77,16 @@ test("finished-idle: idle only 3 min -> no alert", () => {
   cleanup(w);
 });
 
+test("finished-idle: capture human deferred slice -> no alert", () => {
+  const w = world();
+  slice(w, "scout", finishedScout, 30);
+  slice(w, "human-fu", { ...nextSlice, capture: "human", hold: "gate" }, 30);
+  const r = run(w);
+  note("finished-idle (negative)", "capture: human + hold: gate, idle 30 min", kinds(r).includes("finished-idle"), false);
+  assert.ok(!kinds(r).includes("finished-idle"), r.out);
+  cleanup(w);
+});
+
 test("finished-idle: next slice on hold: no-pr -> no alert (held work is not workable)", () => {
   const w = world();
   slice(w, "scout", finishedScout, 30);
@@ -450,6 +460,29 @@ test("skip-debt alerts reach the Grok bot, not Den's phone", () => {
   assert.match(r.out, /SIMULATED supervisor send.*"kind":"skip-debt"/);
   assert.match(r.out, /SIMULATED supervisor send.*"kind":"followup-stale"/);
   assert.doesNotMatch(r.out, /SIMULATED outbound send.*"kind":"(skip-debt|followup-stale)"/);
+  cleanup(w);
+});
+
+test("stall: run on with steered plan@ waits for approval, not a stalled seat", () => {
+  const w = world();
+  slice(w, "s-plan", { kind: "ship", phase: "build", run: "on", steered: "plan@p-1", agent: "p-1" }, 20);
+  const r = run(w);
+  note("stall (negative)", "plan gate waiting (steered plan@)", kinds(r).includes("stall"), false);
+  assert.ok(!kinds(r).includes("stall"), r.out);
+  cleanup(w);
+});
+
+test("finished-idle: awaiting-approval story on a slice is not workable", () => {
+  const w = world();
+  const story = join(w.root, "stories", "s-await", "story.md");
+  mkdirSync(dirname(story), { recursive: true });
+  writeFileSync(story, "---\nstatus: awaiting-approval\n---\n\n");
+  slice(w, "scout", finishedScout, 15);
+  slice(w, "s-await", { kind: "ship", phase: "build", run: "off", story, depends: "scout" }, 15);
+  const r = run(w);
+  const got = kinds(r).includes("finished-idle");
+  note("finished-idle (negative)", "workable list skips awaiting-approval story", got, false);
+  assert.ok(!got, r.out);
   cleanup(w);
 });
 

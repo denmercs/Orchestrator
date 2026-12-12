@@ -1022,8 +1022,22 @@ function sliceMergePending(f) {
   return f.kind === "ship" && f.ready === "ci" && !f.merged && !f.archived && !f.hold;
 }
 
+function slicePlanGateWaiting(f) {
+  const steered = String(f.steered || "");
+  if (steered === "plan" || steered.startsWith("plan@")) return true;
+  const storyPath = expandHome(String(f.story || "").trim());
+  if (storyPath && existsSync(storyPath)) {
+    try {
+      if (parseSliceFrontmatter(storyPath).fields.status === "awaiting-approval") return true;
+    } catch { /* ignore unreadable story */ }
+  }
+  return false;
+}
+
 function sliceWorkable(f, byId) {
+  if (slicePlanGateWaiting(f)) return false;
   if (f.archived === "on" || (f.duplicate_of || "").trim()) return false;
+  if (f.capture === "human") return false;
   if (sliceFinished(f) || f.hold || f.run === "on") return false;
   const deps = String(f.depends || "").split(",").map((d) => d.trim()).filter(Boolean);
   return deps.every((d) => byId[d] && sliceFinished(byId[d].fields));
@@ -1082,6 +1096,7 @@ function enforceStalls(agents) {
       // A setup hold has its own alert (setup-blocked); it is not a stalled seat. An infra hold is a provider outage the
       // plugin releases itself: no stall alert, no manager nudge, no supervisor escalation.
       if (f.hold === "attempt-cap" || f.hold === "stuck" || f.hold === "infra" || f.setup_hold) continue;
+      if (slicePlanGateWaiting(f)) { seen[key] = now; continue; }
       if (f.e2e_state === "running" && f.e2e_pid && processAlive(Number(f.e2e_pid))) { seen[key] = now; continue; }
       if (sliceHasLiveSeat(agents, sl.id, f.agent)) { seen[key] = now; continue; }
       // Last sign of life: latest of last live seat seen, phase_since, and the state file's own mtime.

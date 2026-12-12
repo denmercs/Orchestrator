@@ -5,7 +5,20 @@ import { promisify } from "node:util";
 import { type FactorySlice, TICKET_KEY } from "../shared/factory";
 import { pipelineSettings } from "../shared/pipeline";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
-import { MARKERS, afterImplement, afterReview, commitSubject, finishedCycles, implementStart, readCycles, readMarker, statusSection, writeMarker, type LoopStep } from "../shared/story-method";
+import {
+  MARKERS,
+  afterImplement,
+  afterReview,
+  commitSubject,
+  finishedCycles,
+  implementStart,
+  readCycles,
+  readMarker,
+  readSection,
+  statusSection,
+  writeMarker,
+  type LoopStep,
+} from "../shared/story-method";
 import { ciAction } from "./ci-watch";
 import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { alsoReport, toHuman } from "./factory-report";
@@ -24,11 +37,14 @@ import { maybeRoundNudge } from "./round-nudge";
 import {
   filterQuickpressTestFailures,
   isReaScout,
+  quickpressReaUsesBuildSeat,
+  quickpressReaMissionMaxFixes,
   quickpressReaReviewGate,
   quickpressSeatLines,
   reaScoutGuard,
   reaScoutPackProblems,
 } from "./quickpress-rea-factory";
+import { QUICKPRESS_REA_MISSION } from "./mission-models";
 import { setupGate } from "./factory-preflight";
 import { defaultE2ePorts, e2eBusyFor, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
 import { buildGateProblems } from "./factory-build-gate";
@@ -287,6 +303,39 @@ const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8"
 function sliceHarnessPath(root: string, slice: FactorySlice): string {
   const fields = frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")));
   return sliceHarnessStateFile(slice.state.worktree, slice.id, fields);
+}
+
+export const PLAN_MARKER_HOLD = "plan-marker";
+
+export function planSteerKey(agentId: string): string {
+  return `plan@${agentId}`;
+}
+
+export function planSteeredForAgent(steered: string, agentId: string): boolean {
+  if (!steered) return false;
+  if (agentId && steered === planSteerKey(agentId)) return true;
+  return steered === "plan";
+}
+
+/** Build-step marker: follow-ups read isolated harness state, then fall back to shared `.harness/state.md` (planners often write there). */
+export function sliceBuildMarkerState(root: string, slice: FactorySlice): { file: string; text: string; marker: string | null } {
+  const fields = sliceFields(root, slice);
+  const worktree = slice.state.worktree;
+  if (!worktree) return { file: "", text: "", marker: null };
+  const own = sliceHarnessStateFile(worktree, slice.id, fields);
+  const ownText = readText(own);
+  const ownMarker = readMarker(ownText).marker;
+  const stepMarkers: string[] = [MARKERS.planDone, MARKERS.diagnoseDone, MARKERS.implementDone];
+  if (ownMarker && stepMarkers.includes(ownMarker)) return { file: own, text: ownText, marker: ownMarker };
+  if ((fields.follow_up_of ?? "").trim()) {
+    const shared = join(worktree, ".harness", "state.md");
+    if (shared !== own && existsSync(shared)) {
+      const sharedText = readText(shared);
+      const sharedMarker = readMarker(sharedText).marker;
+      if (sharedMarker && stepMarkers.includes(sharedMarker)) return { file: shared, text: sharedText, marker: sharedMarker };
+    }
+  }
+  return { file: own, text: ownText, marker: ownMarker || null };
 }
 
 const sliceFields = (root: string, slice: FactorySlice) => frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")));
@@ -745,15 +794,18 @@ export async function leaveBuild(
   ctx: Parameters<typeof launchStep>[0]["ctx"],
 ): Promise<TickResult | null> {
   const { id, mission, state } = slice;
+  if (sliceFields(root, slice).phase !== "build") return null;
   const { steps } = ports;
-  // An REA scout never runs Plan or Implement: the tick's builder seat captures, and a new `build-done` ends the round.
-  if (isReaScout(root, slice)) {
+  if (!state.worktree || !existsSync(state.worktree)) return null;
+  const meta = state.story && existsSync(state.story) ? frontmatter(readText(state.story)) : {};
+  const storyStep = meta.step as LoopStep | undefined;
+  // quickpress-rea scouts and product build rounds use the builder seat + `build-done`, not initiative Implement (no-commit).
+  if (quickpressReaUsesBuildSeat(root, slice, storyStep)) {
     const session = state.agent ? (await ports.agents.ref(state.agent).refresh())?.agent : undefined;
     if (session?.status === "running" || session?.status === "initializing") return null;
     return finishBuildSeat(root, slice, ports, ctx, session);
   }
-  if (!steps || !state.story || !existsSync(state.story) || !state.worktree || !existsSync(state.worktree)) return null;
-  const meta = frontmatter(readText(state.story));
+  if (!steps || !state.story || !existsSync(state.story)) return null;
   // A story the loop's own session still runs isn't ours yet.
   if (meta.agent && meta.agent !== state.agent && !(await confirmDead(ports.agents, meta.agent, (await ports.agents.ref(meta.agent).refresh())?.agent))) return null;
 
@@ -768,11 +820,13 @@ export async function leaveBuild(
   if (session?.status === "running" || session?.status === "initializing") return null;
   const advanced = await finishBuildSeat(root, slice, ports, ctx, session);
   if (advanced) return advanced;
-  const harnessFile = sliceHarnessPath(root, slice);
-  const worktreeState = readText(harnessFile);
-  const { marker } = readMarker(worktreeState);
+  const buildMarker = sliceBuildMarkerState(root, slice);
+  const worktreeState = buildMarker.text;
+  const marker = buildMarker.marker;
   // The factory has no `subagentCycles` setting, so it acts as if it were on: round 1 is one parent for the open cycles.
-  if (step !== "implement" && (marker === MARKERS.planDone || marker === MARKERS.diagnoseDone)) return launch("implement", 1, implementStart(worktreeState, 1, true));
+  if (step !== "implement" && (marker === MARKERS.planDone || marker === MARKERS.diagnoseDone)) {
+    return launch("implement", 1, implementStart(worktreeState, 1, true));
+  }
   if (step === "implement" && marker === MARKERS.implementDone) {
     const finished = finishedCycles(meta);
     const after = afterImplement(worktreeState, finished);
@@ -811,16 +865,54 @@ export async function leaveBuild(
     }
   }
   if (step !== "plan") return null;
-  // The plan gate: a Plan turn that ended without `plan-done` is the planner asking. The story waits as awaiting-approval
-  // and the manager gets one steer, whatever status the story already had (the loop may have parked it); it approves by
-  // writing `approve: plan` in the slice's state.md, which is relayed once. `steered: plan` is saved only when the steer was
-  // delivered (the `noteHeld` rule), so an undelivered one is tried again on the next pass.
-  if (state.steered !== "plan") {
+  const sliceState = sliceFields(root, slice);
+  const autoApprovedPlan = state.auto_approved === "plan" || sliceState.auto_approved === "plan";
+  const planApprovedOnce = state.plan_approved === "on" || sliceState.plan_approved === "on";
+  if (sliceState.hold === PLAN_MARKER_HOLD) {
+    return { kind: "waiting", slice: id, why: "plan gate hold: plan-marker" };
+  }
+  const planAgent = (state.agent ?? meta.agent ?? "").trim();
+  const steerKey = planAgent ? planSteerKey(planAgent) : "plan@";
+  const sharedHarness = state.worktree ? join(state.worktree, ".harness", "state.md") : "";
+  const sharedText = sharedHarness && existsSync(sharedHarness) ? readText(sharedHarness) : "";
+  const hasPlanSection =
+    readSection(worktreeState, "Plan").trim().length > 0 ||
+    (sharedText ? readSection(sharedText, "Plan").trim().length > 0 : false);
+
+  const quickpressAuto =
+    mission === QUICKPRESS_REA_MISSION &&
+    planAgent &&
+    ports.send &&
+    (marker === MARKERS.planDone || hasPlanSection);
+
+  if (quickpressAuto && !autoApprovedPlan) {
+    if (meta.status !== "awaiting-approval" && meta.status !== "planning") {
+      writeFrontmatter(state.story, { status: "awaiting-approval" });
+    }
+    await ports.send!(planAgent, APPROVE_MESSAGE);
+    writeSliceState(root, mission, id, { approve: null, auto_approved: "plan" });
+    writeFrontmatter(state.story, { status: "planning", auto_approved: "plan" });
+    return { kind: "alive", slice: id, agent: planAgent };
+  }
+
+  const approvedOnce = autoApprovedPlan || planApprovedOnce;
+  if (approvedOnce && marker !== MARKERS.planDone && meta.status === "awaiting-approval") {
+    writeSliceState(root, mission, id, { hold: PLAN_MARKER_HOLD });
+    await toHuman(ports)?.(
+      `Slice ${id} hit the plan gate again after approval without plan-done; hold: plan-marker.`,
+      mission,
+    );
+    return { kind: "waiting", slice: id, why: "plan gate hold: plan-marker" };
+  }
+
+  // The plan gate: a Plan turn that ended without `plan-done` is the planner asking. One steer per plan agent (`steered: plan@<agent>`);
+  // so approval does not re-steer on every tick. Approving is `approve: plan` in slice state.
+  if (!planSteeredForAgent(state.steered, planAgent)) {
     const line = `Slice ${id} has a plan waiting for approval. Write \`approve: plan\` in its state.md to approve it.`;
     const steer = ports.steer;
     const delivered = steer && (await Promise.resolve().then(() => steer(line, mission)).catch(() => false)) !== false;
     if (delivered) {
-      writeSliceState(root, mission, id, { steered: "plan" });
+      writeSliceState(root, mission, id, { steered: steerKey });
       await alsoReport(ports, line, mission);
     }
   }
@@ -830,7 +922,7 @@ export async function leaveBuild(
   }
   if (state.approve !== "plan" || !state.agent || !ports.send) return { kind: "waiting", slice: id, why: "its plan awaits approval" };
   await ports.send(state.agent, APPROVE_MESSAGE);
-  writeSliceState(root, mission, id, { approve: null, steered: null });
+  writeSliceState(root, mission, id, { approve: null, plan_approved: "on" });
   writeFrontmatter(state.story, { status: "planning" });
   return { kind: "alive", slice: id, agent: state.agent };
 }
@@ -1138,7 +1230,10 @@ export async function leaveShip(
   const suite = open ? await shipSuite(root, slice, ports, { number: String(pr.number), headSha: pr.headSha }) : ({ state: "off" } as const);
   const suiteContext = missionE2e(root, mission)?.context;
   const watch = { fixedSha: meta.fixed_sha ?? null, attempts: Number(meta.fix_attempts) || 0 };
-  const action = ciAction(pr, watch, repoMaxFixes(cwd) ?? DEFAULT_LOOP_CONFIG.maxFixes, false);
+  // quickpress-rea: GitHub Actions is never the fix target — local CI @ PR head gates merge (`max_fixes` default 0).
+  const maxFixes =
+    mission === QUICKPRESS_REA_MISSION ? quickpressReaMissionMaxFixes(root) : (repoMaxFixes(cwd) ?? DEFAULT_LOOP_CONFIG.maxFixes);
+  const action = ciAction(pr, watch, maxFixes, false);
   const launch = launcher(root, slice, ports, ctx);
   const round = Number(meta.round) || 1;
   const failing = async () => {
@@ -1155,8 +1250,14 @@ export async function leaveShip(
     }
     return { kind: "waiting", slice: id, why };
   }
-  // A Fix agent that died mid-step starts again on the same head, not as a new attempt.
-  if (fixing && action.kind === "wait" && action.ci === "failing" && (await confirmDead(ports.agents, state.agent, fixer))) {
+  // A Fix agent that died mid-step starts again on the same head, not as a new attempt (never on quickpress-rea).
+  if (
+    mission !== QUICKPRESS_REA_MISSION &&
+    fixing &&
+    action.kind === "wait" &&
+    action.ci === "failing" &&
+    (await confirmDead(ports.agents, state.agent, fixer))
+  ) {
     return launch("fix", round, { attempt: state.attempt + 1, failing: await failing() });
   }
   const ci = "ci" in action ? action.ci : null;

@@ -1,6 +1,6 @@
 import { execFileSync, execSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
@@ -40,6 +40,28 @@ function missionCap(root: string, field: string, fallback: number): number {
 
 export const quickpressReaMissionQaFailCap = (root: string): number => missionCap(root, "qa_fail_cap", DEFAULT_QA_FAIL_CAP);
 export const quickpressReaMissionQaSpawnCap = (root: string): number => missionCap(root, "qa_spawn_cap", DEFAULT_QA_SPAWN_CAP);
+
+/** quickpress-rea never spawns Fix CI for GitHub checks; local CI @ PR head is the ship gate. */
+export function quickpressReaMissionMaxFixes(_root: string): number {
+  return 0;
+}
+
+/** Writes `maxFixes: 0` into the product worktree so the initiative loop never spawns Fix CI there either. */
+export function ensureQuickpressWorktreeMaxFixes(worktree: string, root: string): void {
+  if (quickpressReaMissionMaxFixes(root) !== 0 || !worktree || !existsSync(worktree)) return;
+  const file = join(worktree, REPO_PIPELINE_FILE);
+  mkdirSync(join(worktree, ".orchestrator"), { recursive: true });
+  let existing: Record<string, unknown> = {};
+  if (existsSync(file)) {
+    try {
+      existing = JSON.parse(readText(file)) as Record<string, unknown>;
+    } catch {
+      existing = {};
+    }
+  }
+  if (existing.maxFixes === 0) return;
+  writeFileSync(file, `${JSON.stringify({ ...existing, maxFixes: 0 }, null, 2)}\n`, "utf8");
+}
 
 function repoFactoryQaFailCap(worktree: string): number | null {
   const file = join(worktree, REPO_PIPELINE_FILE);
@@ -270,9 +292,56 @@ export async function quickpressProofGuard(root: string, slice: FactorySlice, po
 }
 
 // Extra seat-prompt lines for quickpress-rea slices: logs, not proof.md, hold command and checker output.
-/** Monorepo worktrees need root + quickpress-builder node_modules before Implement (wp-scripts, jest, etc.). */
-export function ensureQuickpressWorktreeDeps(worktree: string): void {
+/** Gitignored env files Playwright reads: repo `.env` / `.env.e2e` and `quickpress-builder/.env.e2e` (Den 2026-12-08). */
+const QUICKPRESS_ENV_REL = [".env", ".env.e2e", join("quickpress-builder", ".env.e2e")] as const;
+
+export function ensureQuickpressWorktreeEnvFiles(worktree: string, sourceRoot: string): void {
+  if (!worktree || !sourceRoot || !existsSync(worktree) || !existsSync(sourceRoot)) return;
+  if (resolve(sourceRoot) === resolve(worktree)) return;
+  for (const rel of QUICKPRESS_ENV_REL) {
+    const src = join(sourceRoot, rel);
+    const dest = join(worktree, rel);
+    if (!existsSync(src) || existsSync(dest)) continue;
+    mkdirSync(dirname(dest), { recursive: true });
+    copyFileSync(src, dest);
+  }
+}
+
+/** Idempotent worktree bootstrap: gitignored env from mission repo + follow-up harness paths (factory reads `factory-slices/<id>/state.md`). */
+export function ensureQuickpressWorktreeBootstrap(
+  worktree: string,
+  sliceId: string,
+  followUpOf: string,
+  sourceRoot?: string,
+): void {
   if (!worktree || !existsSync(worktree)) return;
+  if (sourceRoot) ensureQuickpressWorktreeEnvFiles(worktree, sourceRoot);
+  mkdirSync(join(worktree, ".harness"), { recursive: true });
+  if (!(followUpOf ?? "").trim()) return;
+  const isolatedDir = join(worktree, ".harness", "factory-slices", sliceId);
+  mkdirSync(isolatedDir, { recursive: true });
+  const isolatedFile = join(isolatedDir, "state.md");
+  const legacyFile = join(worktree, ".harness", "state.md");
+  const isolatedStory = join(isolatedDir, "story.md");
+  if (!existsSync(isolatedFile)) {
+    writeFileSync(isolatedFile, "---\n---\n\n## Status\n\n", "utf8");
+  }
+  if (!existsSync(isolatedStory)) {
+    writeFileSync(isolatedStory, `---\ntitle: ${sliceId}\nstatus: todo\nworktree: ${worktree}\n---\n\n`, "utf8");
+  }
+  if (existsSync(legacyFile)) {
+    const legacyMarker = readMarker(readFileSync(legacyFile, "utf8")).marker;
+    const isolatedMarker = readMarker(readFileSync(isolatedFile, "utf8")).marker;
+    if (legacyMarker && !isolatedMarker) {
+      copyFileSync(legacyFile, isolatedFile);
+    }
+  }
+}
+
+/** Monorepo worktrees need root + quickpress-builder node_modules before Implement (wp-scripts, jest, etc.). */
+export function ensureQuickpressWorktreeDeps(worktree: string, sourceRoot?: string): void {
+  if (!worktree || !existsSync(worktree)) return;
+  if (sourceRoot) ensureQuickpressWorktreeEnvFiles(worktree, sourceRoot);
   const rootModules = join(worktree, "node_modules");
   const builderModules = join(worktree, "quickpress-builder", "node_modules");
   if (existsSync(rootModules) && existsSync(builderModules)) return;
@@ -300,6 +369,8 @@ export const PC_PHP_SETUP_SKIP_LINE =
   "On this PC (no WSL/bash for PHP): do **not** fail the story on `yarn test:php`. Record one QA line like `yarn test:php setup-skip (GitHub CI runs PHP)` — the plugin ignores setup-skip lines.";
 export const POWERSHELL_E2E_LINE =
   "Under PowerShell, yarn/playwright may print `NativeCommandError` on stderr while exiting 0. Judge browser checks **only** by process exit code and the Playwright result block (passed/failed counts), not stderr wrappers.";
+export const GITHUB_ACTIONS_BILLING_LINE =
+  "GitHub Actions billing/usage failures are **not** story regressions: **never** run Fix CI for red GH checks alone. This mission sets `max_fixes: 0`; ship when **local** `yarn ci:local` parity passes at the PR head (log under slice `logs/`), comment the SHA on the PR, then `gh pr merge --merge --match-head-commit <sha>` (**no** `--admin`).";
 
 export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip = false): string[] {
   if (slice.mission !== QUICKPRESS_REA_MISSION) return [];
@@ -316,14 +387,14 @@ export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip =
       ? [PACK_RULES_LINE, PACK_GUARD_LINE, CAPTURE_STAMP_LINE, TOOL_RECORD_LINE]
       : []),
     ...(seat === "reviewer" && reaScoutSliceKind(slice.state.kind) ? [REVIEW_STAMP_LINE] : []),
-    ...(seat === "builder" && ship ? [BUILDER_E2E_LINE] : []),
+    ...(seat === "builder" && ship ? [BUILDER_E2E_LINE, GITHUB_ACTIONS_BILLING_LINE] : []),
     ...(rib088 && (seat === "builder" || seat === "qa")
       ? [
           "RIB-088 rounds: run only `e2e/quick-builder.reference-import-navigation.spec.ts` plus cheap checks (`yarn lint`/`type-check`/`test` on touched files, or `yarn ci:local --only=lint,builder` without full suite).",
         ]
       : []),
     ...(seat === "qa" && ship ? [qaE2eLine(fullAtShip)] : []),
-    ...(seat === "qa" ? [BROWSER_EVIDENCE_LINE] : []),
+    ...(seat === "qa" || seat === "builder" || seat === "reviewer" ? [BROWSER_EVIDENCE_LINE, RUN_THE_APP_EVIDENCE_LINE] : []),
   ];
 }
 
@@ -357,6 +428,8 @@ export const PACK_GUARD_LINE =
   "If you write a pack guard spec in the target repo, it must read the evidence files and assert the captured field values from them, and it must fail when a cited evidence file is removed or a witness is blank; a spec that asserts constants stays green without the evidence and proves nothing. While a fact is still an open unknown, assert its sign-off cell is `unknown` and the `unk_*` id is cited. A capture script must record whether each set or type action actually applied by reading the value back from the page or store, and write that read-back into the facts file; never hardcode the value you typed. Write the command that runs the guard spec as `pack_guard: <command>` in the slice's state.md (it runs from the repo root). The guard spec must resolve its evidence directory from `process.env.PACK_EVIDENCE_DIR`, falling back to the normal pack path, e.g. `const dir = process.env.PACK_EVIDENCE_DIR ?? defaultPackDir;`. Before review the plugin runs the command once with `PACK_EVIDENCE_DIR` set to the real pack (it must pass) and once with it set to an empty temp directory (it must fail), and sends the pack back to you if either is wrong.";
 export const BROWSER_EVIDENCE_LINE =
   "When a browser (Playwright) check fails, copy its error context and trace (`error-context.md`, `trace.zip`, and a DOM snapshot of the element it waited for) under `logs/` in the slice folder and name that file on the failing line, so the next round can see the cause instead of guessing.";
+export const RUN_THE_APP_EVIDENCE_LINE =
+  "For `run-the-app.mjs` journeys, write evidence under **the worktree repo root** `<worktree>/.harness/evidence/run-<slug>.json` with `\"ok\": true`. Run from the worktree root, or from `quickpress-builder/` with `--root ..` — never leave evidence only under `quickpress-builder/.harness/evidence/`.";
 
 // REA scout slices: full scouts and supervisor follow-ups (`scout-fix`) that finish a proven pack.
 export function reaScoutSliceKind(kind: string): boolean {
@@ -370,8 +443,19 @@ export function isReaScout(root: string, slice: FactorySlice): boolean {
   return reaScoutSliceKind(rawSliceKind(root, slice.mission, slice.id)) && quickpressReaGateApplies(root, slice);
 }
 
+/** quickpress-rea build uses the factory builder seat (`build-done` + commit), not the initiative Implement step. Plan/Diagnose still use the loop. */
+export function quickpressReaUsesBuildSeat(root: string, slice: FactorySlice, storyStep: string | undefined): boolean {
+  if (!quickpressReaGateApplies(root, slice)) return false;
+  if (isReaScout(root, slice)) return true;
+  const step = (storyStep ?? "").trim();
+  if (!step || step === "rea-scout") return true;
+  if (step === "implement") return true;
+  return false;
+}
+
 // The evidence pack problems of a scout, checked before its review starts. Empty when the pack passes.
 export function reaScoutPackProblems(root: string, slice: FactorySlice): string[] {
+  if (specOnlyReaFollowUp(root, slice)) return [];
   return checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira)).reasons;
 }
 
@@ -458,6 +542,14 @@ function packSignature(reasons: string[]): string {
   return (hash >>> 0).toString(16);
 }
 
+// Spec-only follow-ups (orchestrator mission scripts / mockup) reuse the parent E-002 pack and do not re-run the checker.
+export function specOnlyReaFollowUp(root: string, slice: FactorySlice): boolean {
+  const fields = sliceFields(root, slice);
+  if (!(fields.follow_up_of ?? "").trim()) return false;
+  const spec = readText(join(sliceDir(root, slice.mission, slice.id), "spec.md"));
+  return /\bNo product code\b/i.test(spec);
+}
+
 // (a) A quickpress-rea scout/audit cannot move to ready: review unless the pack check passes.
 export async function quickpressReaReviewGate(
   root: string,
@@ -467,8 +559,12 @@ export async function quickpressReaReviewGate(
   if (!quickpressReaGateApplies(root, slice)) return null;
   const kind = rawSliceKind(root, slice.mission, slice.id);
   if (!reaScoutSliceKind(kind)) return null;
-  const pack = checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira));
   const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
+  if (specOnlyReaFollowUp(root, slice)) {
+    writeFrontmatter(stateFile, { rea_pack: "inherit", rea_pack_sig: null });
+    return null;
+  }
+  const pack = checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira));
   if (pack.ok) {
     writeFrontmatter(stateFile, { rea_pack: "pass", rea_pack_sig: null });
     return null;

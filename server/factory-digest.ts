@@ -30,7 +30,7 @@ export function renderDigest(factory: Factory): string {
     if (slice.state.hold === "stuck") return `stuck${slice.state.stuck_reason ? ` (${slice.state.stuck_reason})` : ""}: see stuck.md`;
     if (slice.state.ready === "review") return "review is clean";
     if (waiting.has(slice)) return `PR ${slice.state.pr} waits on your merge`;
-    if (slice.state.steered === "plan") return "plan awaits your approval";
+    if (slice.state.steered === "plan" || slice.state.steered.startsWith("plan@")) return "plan awaits your approval";
     if (slice.state.prompt) return `${slice.state.prompt_steered === "stalled" ? "stalled on" : "waits on"} a permission prompt since ${slice.state.prompt_since}: ${slice.state.prompt_what}`;
     if (slice.state.stall) return slice.state.stall;
     return "";

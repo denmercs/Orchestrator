@@ -20,6 +20,9 @@ export type SliceState = {
   design: boolean;
   ready: SliceReady;
   approve: "" | "plan";
+  // quickpress-rea auto plan gate, or manual plan approval relayed once.
+  auto_approved: "" | "plan";
+  plan_approved: "" | "on";
   pr: string;
   // The cause the manager was last told holds the slice (`blocked dependency X`, `unknown dependency Y`); empty when none.
   held: string;
@@ -27,8 +30,8 @@ export type SliceState = {
   jira: string;
   // When the slice's PR was seen merged (the PR's merged-at time); empty until then.
   merged: string;
-  // `plan` once the manager was told this slice's plan awaits approval; cleared when the approval is relayed.
-  steered: "" | "plan";
+  // `plan` or `plan@<agent>` once the manager was told this slice's plan awaits approval; not cleared on approve.
+  steered: string;
   // The manager's word that a slice is finished (a scout slice has no merge to wait for): the close pass archives its workspace.
   close: boolean;
   // The close pass archived the slice's workspace.
@@ -104,11 +107,14 @@ export function parseSliceState(fields: Record<string, string>): SliceState {
     design: fields.design === "on",
     ready: fields.ready === "review" || fields.ready === "ci" || fields.ready === "blocked" ? fields.ready : "",
     approve: fields.approve === "plan" ? "plan" : "",
+    auto_approved: fields.auto_approved === "plan" ? "plan" : "",
+    plan_approved: fields.plan_approved === "on" ? "on" : "",
     pr: fields.pr ?? "",
     held: fields.held ?? "",
     jira: TICKET_KEY.test(fields.jira ?? "") ? fields.jira : "",
     merged: fields.merged ?? "",
-    steered: fields.steered === "plan" ? "plan" : "",
+    steered:
+      fields.steered === "plan" || (fields.steered ?? "").startsWith("plan@") ? (fields.steered ?? "") : "",
     close: fields.close === "on",
     archived: fields.archived === "on",
     archive_held: fields.archive_held === "on",

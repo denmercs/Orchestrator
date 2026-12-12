@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { execFileSync } from "node:child_process";
 import { writeFrontmatter } from "./harness-layout";
-import { quickpressNoteQaSpawn, quickpressOnQaTurnEnded, quickpressQaSpawnGate, quickpressReaMissionQaFailCap } from "./quickpress-rea-factory";
+import {
+  ensureQuickpressWorktreeBootstrap,
+  ensureQuickpressWorktreeEnvFiles,
+  ensureQuickpressWorktreeMaxFixes,
+  quickpressNoteQaSpawn,
+  quickpressOnQaTurnEnded,
+  quickpressQaSpawnGate,
+  quickpressReaMissionMaxFixes,
+  quickpressReaMissionQaFailCap,
+  quickpressReaUsesBuildSeat,
+} from "./quickpress-rea-factory";
 import type { FactorySlice } from "../shared/factory";
 
 const roots: string[] = [];
@@ -32,6 +42,8 @@ function qpSlice(head = "deadbeef"): FactorySlice {
       design: false,
       ready: "",
       approve: "",
+      auto_approved: "",
+      plan_approved: "",
       pr: "",
       held: "",
       jira: "",
@@ -167,13 +179,13 @@ test("quickpressReaMissionQaFailCap reads mission.md", () => {
   writeFileSync(join(factoryDir(root), "missions", "quickpress-rea", "mission.md"), `---\nqa_fail_cap: 3\n---\n\n`, "utf8");
   assert.equal(quickpressReaMissionQaFailCap(root), 3);
 });
-import { existsSync, readFileSync } from "node:fs";
 import { seatPrompt } from "./factory-tick";
 import {
   checkSliceReaPack,
   quickpressProofGuard,
   quickpressReaGateApplies,
   quickpressReaReviewGate,
+  specOnlyReaFollowUp,
   quickpressReaStartGate,
 } from "./quickpress-rea-factory";
 import { checkReaEvidencePack } from "./quickpress-rea-pack-check";
@@ -354,6 +366,25 @@ test("quickpressReaStartGate trusts rea_pack pass when the scout worktree is gon
   assert.equal(gate, null);
 });
 
+test("quickpressReaReviewGate skips the pack check for a spec-only follow-up", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rea-gate-"));
+  roots.push(root);
+  writeFactoryRoot(root, "quickpress-rea");
+  const worktree = join(root, "wt");
+  mkdirSync(worktree, { recursive: true });
+  writeSlice(
+    root,
+    "quickpress-rea",
+    "grid-fu",
+    { kind: "scout", run: "on", phase: "review", follow_up_of: "grid-parent", worktree },
+    { spec: "# fu\n\n**No product code.**\n", proof: "review-done\n" },
+  );
+  const slice = sliceFor("quickpress-rea", "grid-fu", { kind: "scout", worktree, run: true });
+  assert.equal(specOnlyReaFollowUp(root, slice), true);
+  assert.equal(await quickpressReaReviewGate(root, slice, idlePorts), null);
+  assert.match(readFileSync(join(sliceDir(root, "quickpress-rea", "grid-fu"), "state.md"), "utf8"), /rea_pack: inherit/);
+});
+
 test("quickpressReaReviewGate keeps a QuickPress scout in review when the pack fails", async () => {
   const root = mkdtempSync(join(tmpdir(), "rea-gate-"));
   roots.push(root);
@@ -446,6 +477,68 @@ test("seatPrompt tells only quickpress-rea seats to keep output out of proof.md"
   const qa = qpSlice();
   assert.match(seatPrompt("qa", qa, "", "", "/f"), /Never paste command, test or checker output into `proof\.md`/);
   assert.doesNotMatch(seatPrompt("qa", { ...qa, mission: "hearthplay-e4" }, "", "", "/f"), /Never paste/);
+});
+
+test("quickpressReaMissionMaxFixes is always 0 so ship never spawns Fix CI for GitHub-only reds", () => {
+  const root = mkdtempSync(join(tmpdir(), "qp-maxfixes-"));
+  roots.push(root);
+  writeFactoryRoot(root, "quickpress-rea");
+  assert.equal(quickpressReaMissionMaxFixes(root), 0);
+});
+
+test("ensureQuickpressWorktreeBootstrap copies env files and isolates follow-up harness state", () => {
+  const root = mkdtempSync(join(tmpdir(), "qp-bootstrap-"));
+  roots.push(root);
+  const source = join(root, "main");
+  const wt = join(root, "wt");
+  mkdirSync(join(source, "quickpress-builder"), { recursive: true });
+  mkdirSync(wt, { recursive: true });
+  writeFileSync(join(source, "quickpress-builder", ".env.e2e"), "E2E_BASE_URL=http://localhost:8888\n", "utf8");
+  mkdirSync(join(wt, ".harness"), { recursive: true });
+  writeFileSync(join(wt, ".harness", "state.md"), "---\n---\n\n## Status\nplan-done\n\n## Plan\nShip evidence.\n", "utf8");
+  ensureQuickpressWorktreeBootstrap(wt, "par-006-runtime-evidence", "par-006-per-breakpoint-overrides", source);
+  assert.ok(existsSync(join(wt, "quickpress-builder", ".env.e2e")));
+  const isolated = join(wt, ".harness", "factory-slices", "par-006-runtime-evidence", "state.md");
+  assert.ok(existsSync(isolated));
+  assert.match(readFileSync(isolated, "utf8"), /plan-done/);
+});
+
+test("ensureQuickpressWorktreeEnvFiles copies gitignored env files from mission repo without overwriting", () => {
+  const root = mkdtempSync(join(tmpdir(), "qp-env-"));
+  roots.push(root);
+  const source = join(root, "main");
+  const wt = join(root, "wt");
+  mkdirSync(join(source, "quickpress-builder"), { recursive: true });
+  mkdirSync(wt, { recursive: true });
+  writeFileSync(join(source, "quickpress-builder", ".env.e2e"), "E2E_BASE_URL=http://localhost:8888\n", "utf8");
+  ensureQuickpressWorktreeEnvFiles(wt, source);
+  assert.ok(existsSync(join(wt, "quickpress-builder", ".env.e2e")));
+  writeFileSync(join(wt, "quickpress-builder", ".env.e2e"), "E2E_BASE_URL=http://127.0.0.1:9\n", "utf8");
+  ensureQuickpressWorktreeEnvFiles(wt, source);
+  assert.equal(readFileSync(join(wt, "quickpress-builder", ".env.e2e"), "utf8"), "E2E_BASE_URL=http://127.0.0.1:9\n");
+});
+
+test("ensureQuickpressWorktreeMaxFixes writes maxFixes 0 into the product worktree", () => {
+  const root = mkdtempSync(join(tmpdir(), "qp-maxfixes-"));
+  roots.push(root);
+  const wt = join(root, "wt");
+  mkdirSync(wt, { recursive: true });
+  writeFactoryRoot(root, "quickpress-rea");
+  ensureQuickpressWorktreeMaxFixes(wt, root);
+  assert.equal(JSON.parse(readFileSync(join(wt, ".orchestrator", "pipeline.json"), "utf8")).maxFixes, 0);
+});
+
+test("quickpressReaUsesBuildSeat uses builder seat for ship implement, not plan", () => {
+  const root = mkdtempSync(join(tmpdir(), "rea-build-seat-"));
+  roots.push(root);
+  writeFactoryRoot(root, "quickpress-rea");
+  writeSlice(root, "quickpress-rea", "grid-ship", { kind: "ship", run: "on", worktree: join(root, "wt") });
+  const ship = sliceFor("quickpress-rea", "grid-ship", { kind: "ship" });
+  assert.equal(quickpressReaUsesBuildSeat(root, ship, "implement"), true);
+  assert.equal(quickpressReaUsesBuildSeat(root, ship, "plan"), false);
+  writeSlice(root, "quickpress-rea", "rib-scout", { kind: "scout", run: "on", worktree: join(root, "wt2") });
+  const scout = sliceFor("quickpress-rea", "rib-scout", { kind: "scout" });
+  assert.equal(quickpressReaUsesBuildSeat(root, scout, "plan"), true);
 });
 
 test("quickpressReaReviewGate does not hold a non-QuickPress scout", async () => {

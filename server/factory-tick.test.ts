@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG, type AgentProfile } from "../shared/agent-runner";
 import { branchName } from "../shared/naming";
-import { readMarker } from "../shared/story-method";
+import { MARKERS, readMarker } from "../shared/story-method";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { runnableSlices } from "../shared/factory";
 import { namedStories, readFactory, sliceDir, storyKey, writeSliceState } from "./factory-layout";
@@ -860,7 +860,7 @@ function planGate(extra = "") {
     sent.push({ agent, text });
     known["p-1"].status = "running";
   };
-  return { ctx, story, fake, steers, sent };
+  return { ctx, story, fake, steers, sent, known };
 }
 
 test("a plan turn that ends without plan-done sets awaiting-approval and steers the manager once over three passes", async () => {
@@ -934,7 +934,7 @@ test("a parked awaiting-approval story with no manager steers once through steer
   assert.match(managerSent[0].text, /s1/);
   assert.equal(managerSent[0].id, "mgr-1");
   assert.match(readFileSync(managerFile(ctx.root), "utf8"), /agent: mgr-1/);
-  assert.equal(field(ctx.stateFile, "steered"), "plan");
+  assert.equal(field(ctx.stateFile, "steered"), "plan@p-1");
 });
 
 test("a plan-gate steer that is not delivered records nothing, so the next pass tries again", async () => {
@@ -946,21 +946,101 @@ test("a plan-gate steer that is not delivered records nothing, so the next pass 
   assert.ok(attempts >= 2);
   deliver = true;
   await runFactoryTick(ctx.root, fake.paseo);
-  assert.equal(field(ctx.stateFile, "steered"), "plan");
+  assert.equal(field(ctx.stateFile, "steered"), "plan@p-1");
   await runFactoryTick(ctx.root, fake.paseo);
   assert.equal(managerSent.length, attempts + 1);
 });
 
-test("approving a plan clears steered, so a later plan gate steers again", async () => {
+test("approving a plan keeps steered plan@agent and sets plan_approved", async () => {
   const { ctx, story, fake, managerSent } = parkedPlan();
   for (let pass = 0; pass < 3; pass++) await runFactoryTick(ctx.root, fake.paseo);
-  assert.equal(field(ctx.stateFile, "steered"), "plan");
+  assert.equal(field(ctx.stateFile, "steered"), "plan@p-1");
   fake.paseo.send = async () => undefined;
   writeFileSync(ctx.stateFile, readFileSync(ctx.stateFile, "utf8").replace("---\n", "---\napprove: plan\n"));
   await runFactoryTick(ctx.root, fake.paseo);
-  assert.equal(field(ctx.stateFile, "steered"), undefined);
+  assert.equal(field(ctx.stateFile, "steered"), "plan@p-1");
+  assert.equal(field(ctx.stateFile, "plan_approved"), "on");
   assert.equal(field(story, "status"), "planning");
   assert.equal(managerSent.length, 1);
+});
+
+test("after plan approval without plan-done the gate holds plan-marker instead of re-steering", async () => {
+  const { ctx, story, fake, steers, known } = planGate();
+  await runFactoryTick(ctx.root, fake.paseo);
+  assert.equal(field(ctx.stateFile, "steered"), "plan@p-1");
+  writeFileSync(ctx.stateFile, readFileSync(ctx.stateFile, "utf8").replace("---\n", "---\napprove: plan\n"));
+  await runFactoryTick(ctx.root, fake.paseo);
+  writeFrontmatter(story, { status: "awaiting-approval" });
+  known["p-1"].status = "idle";
+  assert.equal(field(ctx.stateFile, "plan_approved"), "on");
+  const result = await runFactoryTick(ctx.root, fake.paseo);
+  assert.equal(result.kind, "waiting");
+  assert.equal(field(ctx.stateFile, "hold"), "plan-marker");
+  assert.equal(steers.filter((line) => /waiting for approval/i.test(line)).length, 1);
+});
+
+test("follow-up build reads plan-done from shared harness and launches implement without plan steer", async () => {
+  const ctx = setup("agent: p-1\nfollow_up_of: parent");
+  const isolated = join(ctx.worktree, ".harness", "factory-slices", "s1", "state.md");
+  mkdirSync(join(ctx.worktree, ".harness", "factory-slices", "s1"), { recursive: true });
+  writeFileSync(isolated, "---\n---\n\n## Status\n\n");
+  withStory(ctx, "step: plan\nround: 1\nagent: p-1\nstatus: planning", MARKERS.planDone, cycles(false));
+  const { paseo, created } = fakePaseo({});
+  const steerLines: string[] = [];
+  paseo.steer = async (line) => {
+    steerLines.push(line);
+  };
+  const result = await runFactoryTick(ctx.root, paseo);
+  assert.equal(result.kind, "restarted");
+  assert.equal(created.length, 1);
+  assert.equal(created[0].labels["loop-step"], "implement");
+  assert.equal(steerLines.length, 0);
+});
+
+test("phase test in state with story step implement starts QA, not another Implement seat", async () => {
+  const ctx = setup("", "on", "test");
+  writeFileSync(ctx.stateFile, readFileSync(ctx.stateFile, "utf8").replace("---\n", "---\nseat:\nagent:\n"));
+  withStory(ctx, "step: implement\nround: 1\nstatus: testing", MARKERS.implementDone, "");
+  put(join(sliceDir(ctx.root, "m1", "s1"), "proof.md"), "## build-done\n\nShipped at head.\n");
+  const { paseo, created } = fakePaseo({});
+  await runFactoryTick(ctx.root, paseo);
+  assert.ok(!created.some((c) => c.labels["loop-step"] === "implement"), String(created.map((c) => c.labels["loop-step"])));
+  if (created.length) assert.equal(created[0].labels.seat, "qa");
+});
+
+test("quickpress-rea auto-approves plan gate when Plan section exists", async () => {
+  const root = mkdtempSync(join(tmpdir(), "tick-qp-"));
+  roots.push(root);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@denmercs/orchestrator" }));
+  const worktree = join(root, "wt");
+  mkdirSync(worktree);
+  const home = join(root, ".harness", "factory");
+  put(join(home, "project.md"), "Ship.\n");
+  put(join(home, "missions", "quickpress-rea", "mission.md"), `Outcome: qp.\nrepo: ${root}\n`);
+  const dir = sliceDir(root, "quickpress-rea", "s1");
+  put(join(dir, "spec.md"), "Add.\n");
+  put(join(dir, "state.md"), `---\nphase: build\nrun: on\nworktree: ${worktree}\nagent: p-1\n---\n`);
+  const ctx = { root, worktree, stateFile: join(dir, "state.md") };
+  const story = join(root, "story.md");
+  put(story, "---\ntitle: Widget\nstep: plan\nround: 1\nagent: p-1\nstatus: planning\n---\n\n");
+  writeFileSync(ctx.stateFile, readFileSync(ctx.stateFile, "utf8").replace("---\n", `---\nstory: ${story}\n`));
+  put(
+    join(worktree, ".harness", "state.md"),
+  `## Status\n\n## Plan\n\n1. Do the thing.\n${cycles(false)}`,
+  );
+  const known = { "p-1": { status: "idle" } };
+  const fake = fakePaseo(known);
+  const steers: string[] = [];
+  const sent: { agent: string; text: string }[] = [];
+  fake.paseo.steer = async (line) => void steers.push(line);
+  fake.paseo.send = async (agent, text) => {
+    sent.push({ agent, text });
+    known["p-1"].status = "running";
+  };
+  assert.equal((await runFactoryTick(ctx.root, fake.paseo)).kind, "alive");
+  assert.equal(steers.length, 0);
+  assert.deepEqual(sent, [{ agent: "p-1", text: APPROVE_MESSAGE }]);
+  assert.equal(field(ctx.stateFile, "auto_approved"), "plan");
 });
 
 // A slice in `test`, as the build left it: the story still says implementing, with the idle builder's agent on it.
