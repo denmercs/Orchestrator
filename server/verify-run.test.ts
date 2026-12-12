@@ -457,7 +457,7 @@ test("startVerify: a second start for the same repo while the first runner lives
   assert.equal(l.spawned.length, 3);
 });
 
-test("startVerify: the lock is on the repo key: two checkouts with one key queue, different keys both start, a dead runner frees the key", async () => {
+test("startVerify: the lock is on the repo key: two checkouts with one key queue, different keys both start, a written result frees the key", async () => {
   const h = harness();
   const l = launcher(h);
   const key = "github.com/acme/app";
