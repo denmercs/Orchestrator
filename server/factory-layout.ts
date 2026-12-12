@@ -10,7 +10,7 @@ export const sliceDir = (root: string, mission: string, slice: string) =>
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 const body = (text: string) => textAfterFrontmatter(text).trim();
 
-function readSlice(root: string, mission: string, id: string): FactorySlice {
+export function readSlice(root: string, mission: string, id: string): FactorySlice {
   const dir = sliceDir(root, mission, id);
   return {
     id,

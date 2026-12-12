@@ -1,5 +1,5 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { type FactoryPhase, type FactorySeat, type FactorySlice, heldBy, mergeWatch } from "../shared/factory";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { type AgentCreateConfig, type AgentProfile, materializeProfile, pickProfile, seatProfile } from "../shared/agent-runner";
@@ -20,8 +20,8 @@ import { writeDigest } from "./factory-digest";
 import { resolveSliceRepo, sliceRepoFolder } from "./factory-repo";
 import { ensureSliceWorkspace } from "./factory-slice-workspace";
 import { answerSeatPrompts, type PromptAnswer, type SeatPrompt } from "./factory-prompts";
-import { factoryDir, factoryTick, readFactory, sliceDir, writeSliceState } from "./factory-layout";
-import { sliceHarnessStateRel } from "./factory-slice-harness";
+import { factoryDir, factoryTick, readFactory, readSlice, sliceDir, writeSliceState } from "./factory-layout";
+import { sliceHarnessStateRel, sliceHarnessStoryFile } from "./factory-slice-harness";
 import { missionModelsApply, missionSeatModel } from "./mission-models";
 import {
   FIX_LIST,
@@ -65,7 +65,9 @@ import { toHuman } from "./factory-report";
 import { infraHoldGate, infraRetry } from "./factory-infra";
 import { factorySeatBlocked, humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
 import {
+  ensureQuickpressWorktreeBootstrap,
   ensureQuickpressWorktreeDeps,
+  ensureQuickpressWorktreeMaxFixes,
   quickpressNoteQaSpawn,
   quickpressOnQaTurnEnded,
   quickpressProofGuard,
@@ -374,6 +376,8 @@ export function buildContext(slice: FactorySlice): StoryContext {
   };
 }
 
+const PHASE_RANK: Record<FactoryPhase, number> = { spec: 0, design: 1, build: 2, test: 3, review: 4, ship: 5, done: 6 };
+
 // A slice that names a story already in flight skips the spec handoff: the story's step says which phase it is in. Plan,
 // diagnose and implement are `build`, review is `review`, an open PR is `ship` (the slice's own `pr` wins over the story's).
 // Null when the story is missing or has no step yet, so the normal spec handling runs.
@@ -385,6 +389,8 @@ function adoptStory(root: string, slice: FactorySlice): TickResult | null {
   const phase: FactoryPhase | null =
     meta.status === "pr-open" || meta.step === "pr-open" ? "ship" : meta.step === "review" ? "review" : ["plan", "diagnose", "implement"].includes(meta.step) ? "build" : null;
   if (!phase) return null;
+  // A manager or human may advance phase in state.md ahead of the story step; never adopt backward.
+  if (PHASE_RANK[state.phase] > PHASE_RANK[phase]) return null;
   // The story's live agent becomes the slice's, so the tick reads that agent's turn end instead of starting another.
   const seat = phase === "review" ? "reviewer" : "builder";
   writeSliceState(root, mission, id, { phase, ...(meta.agent ? { seat, agent: meta.agent } : {}), ...(phase === "ship" && !state.pr && meta.pr ? { pr: meta.pr } : {}), ...(!state.workspace && meta.workspace ? { workspace: meta.workspace } : {}) });
@@ -420,25 +426,28 @@ async function leaveSpec(root: string, slice: FactorySlice, ports: TickPaseo): P
   if (ensured.mode !== "unchanged" || state.worktree !== worktree || state.workspace !== workspace) {
     writeSliceState(root, mission, id, { worktree, workspace });
   }
-  if (mission === QUICKPRESS_REA_MISSION && ensured.mode !== "unchanged") {
+  const sliceStatePath = join(sliceDir(root, mission, id), "state.md");
+  const specFields = frontmatter(existsSync(sliceStatePath) ? readFileSync(sliceStatePath, "utf8") : "");
+  if (mission === QUICKPRESS_REA_MISSION) {
     try {
-      ensureQuickpressWorktreeDeps(worktree);
+      const missionRepo = resolveSliceRepo(root, slice);
+      ensureQuickpressWorktreeBootstrap(worktree, id, specFields.follow_up_of ?? "", missionRepo.ok ? missionRepo.path : undefined);
+      if (ensured.mode !== "unchanged") {
+        ensureQuickpressWorktreeDeps(worktree, missionRepo.ok ? missionRepo.path : undefined);
+        ensureQuickpressWorktreeMaxFixes(worktree, root);
+      }
     } catch {
       return { kind: "waiting", slice: id, why: "worktree yarn install (root + quickpress-builder) failed or is still running" };
     }
   }
-  // The build step writes <worktree>/.harness/state.md, so the folder is made even when the story lives elsewhere (a filed slice).
-  mkdirSync(join(worktree, ".harness"), { recursive: true });
-  const sliceStatePath = join(sliceDir(root, mission, id), "state.md");
-  const specFields = frontmatter(existsSync(sliceStatePath) ? readFileSync(sliceStatePath, "utf8") : "");
-  if ((specFields.follow_up_of ?? "").trim()) {
-    mkdirSync(join(worktree, ".harness", "factory-slices", id), { recursive: true });
-  }
   if (!state.story || !existsSync(state.story)) {
-    const story = join(worktree, ".harness", "story.md");
+    const story = sliceHarnessStoryFile(worktree, id, specFields);
+    mkdirSync(dirname(story), { recursive: true });
     writeFileSync(story, `---\ntitle: ${id}\nstatus: todo\nworktree: ${worktree}\n${workspace ? `workspace: ${workspace}\n` : ""}---\n\n${slice.spec}\n`);
     writeSliceState(root, mission, id, { story });
   } else {
+    // Build steps write <worktree>/.harness/state.md even when the story file lives elsewhere.
+    mkdirSync(join(worktree, ".harness"), { recursive: true });
     // A story the manager named carries the worktree too, or the context watch and resume can't find its state, and the workspace.
     const meta = frontmatter(readFileSync(state.story, "utf8"));
     const missing = { ...(meta.worktree ? {} : { worktree }), ...(!meta.workspace && workspace ? { workspace } : {}) };
@@ -635,11 +644,12 @@ async function nudgeIdleQa(root: string, slice: FactorySlice, ports: TickPaseo, 
 }
 
 async function passSlice(root: string, started: FactorySlice, ports: TickPaseo): Promise<TickResult> {
-  let slice = started;
+  let slice = readSlice(root, started.mission, started.id);
   // A stuck slice waits even at `run: on` until the human writes `resolve: retry`; a slice the manager put back after
   // its last allowed round (cleared `ready`) stops here instead of starting another.
   const held = await stuckHoldGate(root, slice, ports);
   if (held) return held;
+  slice = readSlice(root, slice.mission, slice.id);
   const outage = infraHoldGate(root, slice, (ports.now ?? Date.now)());
   if (outage) return outage;
   if (["design", "build", "test", "review"].includes(slice.state.phase)) {
@@ -739,9 +749,20 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   if (qpGate) return qpGate;
   const qpReaGate = await quickpressReaStartGate(root, slice, seat, ports);
   if (qpReaGate) return qpReaGate;
-  if (quickpressReaGateApplies(root, slice) && slice.state.phase === "build" && seat === "builder" && slice.state.worktree) {
+  if (quickpressReaGateApplies(root, slice) && slice.state.worktree) {
     try {
-      ensureQuickpressWorktreeDeps(slice.state.worktree);
+      const missionRepo = resolveSliceRepo(root, slice);
+      const qpFields = frontmatter(readFileSync(join(sliceDir(root, slice.mission, slice.id), "state.md"), "utf8"));
+      ensureQuickpressWorktreeBootstrap(
+        slice.state.worktree,
+        slice.id,
+        qpFields.follow_up_of ?? "",
+        missionRepo.ok ? missionRepo.path : undefined,
+      );
+      if (slice.state.phase === "build" && seat === "builder") {
+        ensureQuickpressWorktreeDeps(slice.state.worktree, missionRepo.ok ? missionRepo.path : undefined);
+      }
+      ensureQuickpressWorktreeMaxFixes(slice.state.worktree, root);
     } catch {
       return { kind: "waiting", slice: slice.id, why: "worktree yarn install (root + quickpress-builder) failed" };
     }

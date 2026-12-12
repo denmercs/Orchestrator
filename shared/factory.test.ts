@@ -16,6 +16,8 @@ test("parseSliceState reads an empty frontmatter as an idle scout at the spec ph
     design: false,
     ready: "",
     approve: "",
+    auto_approved: "",
+    plan_approved: "",
     pr: "",
     held: "",
     jira: "",
@@ -55,6 +57,8 @@ test("parseSliceState reads every field", () => {
       design: "on",
       ready: "ci",
       approve: "plan",
+      auto_approved: "plan",
+      plan_approved: "on",
       pr: "42",
       held: "blocked dependency a",
       jira: "ABC-12",
@@ -90,6 +94,8 @@ test("parseSliceState reads every field", () => {
       design: true,
       ready: "ci",
       approve: "plan",
+      auto_approved: "plan",
+      plan_approved: "on",
       pr: "42",
       held: "blocked dependency a",
       jira: "ABC-12",
@@ -118,6 +124,7 @@ test("parseSliceState reads every field", () => {
 test("parseSliceState falls back on unknown values", () => {
   const state = parseSliceState({ phase: "nope", kind: "x", attempt: "many", run: "yes" });
   assert.deepEqual([state.phase, state.kind, state.attempt, state.run], ["spec", "scout", 0, false]);
+  assert.equal(parseSliceState({ steered: "plan@p-1" }).steered, "plan@p-1");
   assert.equal(parseSliceState({ attempt: "-1" }).attempt, 0);
   assert.equal(parseSliceState({ attempt: "1.5" }).attempt, 0);
   const odd = parseSliceState({ ready: "soon", approve: "yes" });

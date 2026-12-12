@@ -254,9 +254,9 @@ export async function noteRespawn(root: string, slice: FactorySlice, ports: Pick
 export const SUPERVISOR_RETRIES = 1;
 
 // The first check of every pass. A held slice waits, even at `run: on`; `resolve: retry` releases it with one more round
-// and a fresh restart count. The human may always retry. The supervisor (`resolved_by: supervisor`) may retry only a
-// `stalls` hold, once per slice: anything else is refused, switched back off and marked `escalated: refused` so the
-// human hears it. Null when the slice isn't held (or was just released).
+// and a fresh restart count. The human may always retry. The supervisor (`resolved_by: supervisor`) may retry once per
+// slice for `stalls`, `rounds`, or `no-progress` (targeted fix before auto-split); other holds are refused, switched
+// back off and marked `escalated: refused` so the human hears it. Null when the slice isn't held (or was just released).
 // Why a held or escalated slice must not start another factory seat (Test, Review, builder).
 export function factorySeatBlocked(root: string, slice: FactorySlice): string | null {
   const fields = fieldsOf(root, slice);
@@ -284,8 +284,12 @@ export async function stuckHoldGate(root: string, slice: FactorySlice, ports: Pi
   if (fields.resolve !== "retry") return { kind: "waiting", slice: slice.id, why: `it is held as stuck (${fields.stuck_reason || "see stuck.md"})` };
   const bySupervisor = fields.resolved_by === "supervisor";
   const supervisorRetries = count(fields.supervisor_retries);
-  if (bySupervisor && (fields.stuck_reason !== "stalls" || supervisorRetries >= SUPERVISOR_RETRIES)) {
-    const why = fields.stuck_reason !== "stalls" ? `a ${fields.stuck_reason || "stuck"} hold needs the human` : "it already used its one supervisor retry";
+  const supervisorMayRetry =
+    fields.stuck_reason === "stalls" || fields.stuck_reason === "rounds" || fields.stuck_reason === "no-progress";
+  if (bySupervisor && (!supervisorMayRetry || supervisorRetries >= SUPERVISOR_RETRIES)) {
+    const why = !supervisorMayRetry
+      ? `a ${fields.stuck_reason || "stuck"} hold needs the human`
+      : "it already used its one supervisor retry";
     return refuse("the supervisor's retry", why, "Only the human can retry it now.");
   }
   return release(root, slice, fields, bySupervisor ? { supervisor_retries: String(supervisorRetries + 1) } : {});
@@ -385,7 +389,7 @@ export function stuckReport(slice: FactorySlice, fields: Record<string, string>,
     "",
     "## Choices",
     "",
-    "The supervisor (Grok bot) reads this first. For a `stalls` hold it may get the setup fixed and have the manager retry once (`resolve: retry`, `resolved_by: supervisor`, `run: on`).",
+    "The supervisor (Quick Builder) reads this first (logs/ read-only). For `stalls`, `rounds`, or `no-progress` it may send one targeted fix round (`resolve: retry`, `resolved_by: supervisor`, `run: on`); then auto-split if still stuck and there is new passing work (see factory policy).",
     "",
     "- **Ship the proven part (default for a ship slice stopped by `rounds` or `no-progress`):** the manager creates a small follow-up slice for the open list (normal round cap, after the next scout if the queue says so), then writes `resolve: ship-proven`, `follow_up: <follow-up slice id>` and `run: on` here. One more round runs: failing tests this story added are skipped as `TODO(<follow-up>)`, QA runs the full browser suite, review accepts those skips, then the PR goes up and merges once everything is green (unless `hold: no-pr`). A test that passed on the base branch may never be skipped. Once per slice; a follow-up can't ship this way.",
     "- **Retry:** fix what stopped it, then write `resolve: retry` and `run: on` in this slice's state.md. It gets one more round.",

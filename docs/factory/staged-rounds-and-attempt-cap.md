@@ -15,7 +15,51 @@ When a ship slice stops for `rounds` or `no-progress`, the manager ships what is
 
 The skipped tests are tracked until the follow-up lands. When the PR merges, the nudger sends the Grok bot one summary: the PR, each skipped `TODO(<follow-up>)` test, and the follow-up's status. While any follow-up is open, it sends a daily skip-debt list. A follow-up that hasn't moved for 3 days (`followUpStaleDays`) raises a `followup-stale` alert.
 
-Guards: a test that passes on the base branch and now fails is a regression and is never skipped (the slice blocks instead). Ship-proven is used once per slice and never on a follow-up, so follow-ups can't chain; a follow-up that gets stuck goes to Den. Scouts don't open PRs: close a stuck scout with its proven pack and record the rest as unknowns or a follow-up scout.
+Guards: a test that passes on the base branch and now fails is a regression and is never skipped (the slice blocks instead). Scouts don't open PRs: close a stuck scout with its proven pack and record the rest as unknowns or a follow-up scout.
+
+### Before auto-split: supervisor targeted fix (Den 2026-12-11 12:52 AM CST)
+
+When a ship slice (parent **or** follow-up) is stuck at **round cap** or **no-progress** and would **auto-split** because it has **new passing work** since its parent PR (or since creation for a parent ship slice), **do not split immediately**:
+
+1. **Brief hold** while **Quick Builder (supervisor)** reads `stuck.md`, `proof.md`, and `logs/` **read-only** (saved traces and step logs) for a product or setup root cause.
+2. If a plausible fix is clear, the supervisor has the manager run **one targeted fix round** (`resolve: retry`, `resolved_by: supervisor`, `run: on`). The plugin allows **one** supervisor retry for `rounds` and `no-progress` holds (same one-retry cap as `stalls`).
+3. If that round **unstucks** the slice (QA/review pass, or real progress), continue the story normally.
+4. If the slice is **still stuck** after that pass, **auto-split without asking Den**: ship the proven part, merge under the **local-CI gate**, and open a **fresh 3-round follow-up** for the remainder (`run: off` until the split PR merges).
+
+**Escalate to Den only** when the cap hits with **zero new passing work** (prevents infinite split loops), or when a **product decision** is required (scope, UX tradeoff, `hold: no-pr`, etc.). Den may still use `resolve: split` explicitly when needed.
+
+### Ship-proven on follow-ups (Den 2026-12-11, extends RIB-157)
+
+Follow-up slices use the **supervisor targeted fix** step above, then the same auto-split as a parent ship slice when still stuck with new passing work:
+
+1. Ship the proven part as a QuickPress PR; merge under the **local-CI gate** (`--match-head-commit`, `--admin` only when GitHub Actions is exhausted).
+2. Open a **fresh 3-round follow-up** (`follow_up_of` the slice just split) for the remaining open items; set `run: off` until the parent split PR merges, then `run: on`.
+
+### GRID slices (`grid-*`) — mission repo (Den 2026-12-11 1:03 AM CST)
+
+Every **`grid-*`** slice `state.md` must set **`repo: C:/Users/denme/Studio/wiscodes-QuickPress`** (or the mission’s QuickPress checkout on that machine). Evidence paths may live under Orchestrator `.harness/factory/...`, but **factory seats (build, test, review) always run in the QuickPress worktree** — never default to the Orchestrator repo. When creating a new `grid-*` slice, set `repo` and `worktree` before `run: on`.
+
+### GRID / PAR parity sign-off (Den 2026-12-11, delegated to Quick Builder)
+
+Den delegated **QuickPress parity sign-offs** (including the **Section spec gate** after `grid-001b-section-captures-fu`) to **Quick Builder (supervisor)**. Factory lanes **do not block on Den** for these sign-offs unless a **product decision** or `hold: no-pr` applies.
+
+When **`grid-001b-section-captures-fu`** finishes (and again at each **Phase 2** milestone), the manager ensures the E-002 evidence pack includes:
+
+1. A **recorded walkthrough video** (e.g. Playwright test video or `@evidence` clip).
+2. A **control-by-control pass/fail checklist** (Section groups in scope).
+
+Then, in the slice **QuickPress worktree** (mission repo), use the existing skillsync belt — skill **`review-handoff-evidence`**, command **`/ss-review-handoff`** (see QuickPress `AGENTS.md` and `skillsync.config.json`):
+
+- Run **`/ss-review-handoff`** so `node .cursor/vendor/skillsync/tools/review-handoff-evidence.cjs .` produces **`.harness/code-handoff.html`** plus **`.harness/review-handoff-evidence.md`** (HTML embeds or links the video and checklist).
+- Record the absolute **`.html`** path in the slice `proof.md` and E-002 `contract.md` **Phase 1c** (or milestone) row.
+- **Notify Quick Builder** with that path; Quick Builder **reviews**, **delivers the HTML artifact to Den**, and **unlocks the next phase** without waiting on Den.
+
+**Phase 2** (after Phase 1c): one factory story per control group on Section — **Layout**, **Typography**, **Background**, **Border**, **Gradient**, **Shape dividers**, **Transform**, **CSS**, **Attributes**, plus **left icon rail** and **full-white canvas** — each milestone uses the same **`/ss-review-handoff`** HTML handoff when it closes.
+
+### Anti-stall habits (supervisor / QA / builder)
+
+1. **Run-evidence at HEAD:** refresh and **commit** repo-root run-evidence JSON (and matching `sha`/`tree`) at the **final HEAD before QA**, so stale-SHA verifier failures do not burn rounds.
+2. **Repeat test failures:** when the **same** test fails twice in a row, read the saved error/trace for a **product root cause** (e.g. maxWidth 400 in #1161) before splitting or skipping; do not split around a fixable product bug without diagnosis.
 
 ## Plugin-owned slice state (e2e and head)
 
@@ -116,7 +160,7 @@ When any of these trips, the slice is set to `run: off`, `hold: stuck`, `stuck_r
 
 1. **Worker (the plugin)** stops the slice and writes `stuck.md`.
 2. **Manager** hears once. It moves on to the next slice. It may stage the proven work and write the open list as a follow-up slice at `run: off`. It never releases the stuck slice on its own; it writes `resolve` only when the Grok bot or Den tells it to.
-3. **Supervisor (Grok bot app)** gets `stuck.md` from the nudger by webhook (`supervisor.webhook` in the machine overlay; `supervisor.paseoAgent` instead if the supervisor is a Paseo session). The Grok bot acts by telling the managers what to do. For a `stalls` hold it may get the setup fixed and have the manager retry **once** per slice (`resolve: retry`, `resolved_by: supervisor`, `run: on`). The plugin refuses any other supervisor retry: it switches the slice back off and marks `escalated: refused`. For everything else the Grok bot tells Den what is stuck, what is proven and the choices, and has the manager write `escalated: human`. The Grok bot also receives the nudger's other alerts (stalls, finished-idle, attempt-cap holds) and keeps Den posted.
+3. **Supervisor (Quick Builder / Grok bot app)** gets `stuck.md` from the nudger by webhook (`supervisor.webhook` in the machine overlay; `supervisor.paseoAgent` instead if the supervisor is a Paseo session). It reads logs read-only first. For a `stalls` hold, or for `rounds` / `no-progress` before an auto-split, it may send **one targeted fix pass** per slice (`resolve: retry`, `resolved_by: supervisor`, `run: on`). A second supervisor retry is refused (`escalated: refused`). For holds that need a human (`needs-human`, `human-capture`, zero new passing work at cap, or a product decision), the supervisor escalates: tell Den what is stuck, what is proven and the choices, and have the manager write `escalated: human`. The Grok bot also receives the nudger's other alerts (stalls, finished-idle, attempt-cap holds) and keeps Den posted.
 4. **Human (Den)** decides. Den's phone (ntfy, when configured) is pinged directly only when the chain breaks: the Grok bot's webhook fails, a stuck slice has no answer after `escalateMinutes` (30), the plugin refused a supervisor retry, the manager is missing or flapping, or the nudger itself stops. Without a supervisor configured, every alert goes straight to Den.
 
 ### What happens next (the human picks)
