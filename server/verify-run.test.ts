@@ -197,6 +197,24 @@ test("scope: strict fails a story that changed files outside its plan, before an
   assert.deepEqual(h.calls.git.find((c) => c.args.includes("diff"))?.args, ["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "mb123", SHA]);
 });
 
+test("scope: a path whose Scope changes note could not be read gets its own reason but stays out of scope", async () => {
+  // Arrange: a.ts is simply unplanned; c.ts has a note that did not parse
+  const h = harness({ git: scopeGit(["a.ts", "c.ts"]) });
+  // Act
+  const result = await verifyCommit(jobOf(h, { plan: { files: ["server/x.ts"], explained: [], unreadable: ["c.ts"] } }), h.ports);
+  // Assert: the reason separates the two, and both still count as a scope failure
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "changed files outside its plan: a.ts; a note for c.ts under Scope changes couldn't be read");
+  assert.deepEqual(result.scope, { outOfScope: ["a.ts", "c.ts"], explained: [] });
+});
+
+test("scope: only an unreadable note on the changed path gives just the could-not-be-read reason", async () => {
+  const h = harness({ git: scopeGit(["c.ts"]) });
+  const result = await verifyCommit(jobOf(h, { plan: { files: ["server/x.ts"], explained: [], unreadable: ["c.ts"] } }), h.ports);
+  assert.equal(result.reason, "a note for c.ts under Scope changes couldn't be read");
+  assert.deepEqual(result.scope, { outOfScope: ["c.ts"], explained: [] });
+});
+
 test("scope: a change inside the plan passes and records a clean scope", async () => {
   // Arrange: the story changed only the planned file
   const h = harness({ git: scopeGit(["server/x.ts"]) });

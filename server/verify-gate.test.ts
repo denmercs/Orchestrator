@@ -16,7 +16,7 @@ import type { PrStatus } from "./pr-checks";
 import { gateOf, ingestVerify, repoVerify, rerunVerify, startStoryVerify, verifyFailureReport, type VerifyDriver } from "./verify-gate";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
 import { createContext } from "./initiative-loop/context";
-import { prMethods, recordMerged, watchPr } from "./initiative-loop/pr";
+import { finishFix, prMethods, recordMerged, watchPr } from "./initiative-loop/pr";
 
 // A fake gh: `pr view` answers with whatever ghPr() last wrote; every call's arguments are logged.
 const ghHome = mkdtempSync(join(tmpdir(), "verify-gh-"));
@@ -391,6 +391,17 @@ test("the Fix CI report for a scope failure lists the files and says how to fix 
   assert.match(report, /revert these, or add them under `## Scope changes` with a reason/);
 });
 
+test("the Fix CI report says a note could not be read, apart from files outside the plan", () => {
+  const run = failedRun({
+    reason: "changed files outside its plan: a.ts; a note for c.ts under Scope changes couldn't be read",
+    scope: { outOfScope: ["a.ts", "c.ts"], explained: [] },
+  });
+  const report = verifyFailureReport(run);
+  assert.match(report, /outside the story's plan:\n- a\.ts\n/);
+  assert.doesNotMatch(report, /- c\.ts/);
+  assert.match(report, /note for c\.ts under `## Scope changes` couldn't be read/);
+});
+
 test("the Fix CI report falls back to the run's reason", () => {
   const run = failedRun({ reason: "Could not check out abc1234" });
   assert.equal(verifyFailureReport(run), "Could not check out abc1234");
@@ -518,6 +529,83 @@ test("a queued Verify is started on the next tick, and nothing merges meanwhile"
   assert.equal(metaOf().verify, "running");
   assert.equal(metaOf().verify_job, "job-9");
   assert.deepEqual(merges(), []);
+});
+
+test("a queued scope-explained Verify keeps its trigger through the queue: the stored run carries it, and it is cleared after", async () => {
+  // Arrange: Fix CI queued a re-run at B because it only explained scope
+  prRepo(verifyPipeline);
+  writeFrontmatter(storyPath(), { verify: "queued", verify_sha: B, verify_job: null, verified_sha: null, verify_trigger: "scope-explained" });
+  ghPr(B);
+  let state: VerifyState = { state: "running" };
+  const { driver, calls } = fake({ start: { jobId: "job-9" } });
+  const tick = tickOf({ ...driver, read: () => state }, fakeLoopHost([]));
+
+  // Act: the queued run starts, then finishes on the next tick
+  await tick();
+  state = { state: "done", result: { sha: B, tree: "t", ok: true, commands: [], reason: null, scope: "off" } };
+  await tick();
+
+  // Assert: the job and the stored run both name the trigger, and the story no longer carries it
+  assert.deepEqual(calls.started.map((job) => [job.sha, job.trigger]), [[B, "scope-explained"]]);
+  assert.deepEqual(readVerifyRuns(init.dir, "s1").map((run) => [run.sha, run.trigger]), [[B, "scope-explained"]]);
+  assert.equal(metaOf().verify_trigger ?? null, null);
+});
+
+// Fix CI finished at A with nothing to commit: the story's Verify failed at A, and Fix CI's marker is done.
+const fixedAt = (runs: Partial<VerifyRun>[]) => {
+  prRepo(verifyPipeline);
+  writeFileSync(join(root, "wt", ".harness", "state.md"), "# S1\n\n## Status\nfix-done\nExplained the scope\n");
+  writeFrontmatter(storyPath(), { verify: "failed", verify_sha: A, verified_sha: null, fixed_sha: A, ci: "failing" });
+  for (const run of runs) appendVerifyRun(init.dir, "s1", failedRun({ sha: A, ...run }));
+};
+const scopeRun: Partial<VerifyRun> = { commands: [{ cmd: "npm test", exit: 0, ms: 5, tail: "ok" }], reason: "Changed files outside the plan", scope: { outOfScope: ["c.ts"], explained: [] } };
+const finish = () => finishFix(ctxOf(), readStoryFiles(join(init.dir, "phase", "epic"))[0], init);
+
+test("a Fix CI that only explained scope queues Verify again at the same head, and the next ticks pass it", async () => {
+  // Arrange: the scope failure at A, Fix CI wrote a note and committed nothing
+  fixedAt([scopeRun]);
+  ghPr(A);
+  rmSync(ghCalls, { force: true });
+
+  // Act: Fix CI finishes, then Verify starts and passes on the following ticks
+  await finish();
+  const queued = metaOf();
+  let state: VerifyState = { state: "running" };
+  const { driver, calls } = fake({ start: { jobId: "job-7" } });
+  const tick = tickOf({ ...driver, read: () => state }, fakeLoopHost([]));
+  await tick();
+  state = { state: "done", result: { sha: A, tree: "t", ok: true, commands: [], reason: null, scope: "off" } };
+  await tick();
+
+  // Assert: it was queued at A as scope-explained, ran as that, and A is now verified
+  assert.deepEqual([queued.verify, queued.verify_sha, queued.verify_trigger], ["queued", A, "scope-explained"]);
+  assert.deepEqual(calls.started.map((job) => [job.sha, job.trigger]), [[A, "scope-explained"]]);
+  assert.equal(metaOf().verify, "passed");
+  assert.equal(metaOf().verified_sha, A);
+});
+
+test("a scope-explained run already recorded at the head is not queued again", async () => {
+  // Arrange: the explained re-run already happened at A and failed on scope again
+  fixedAt([scopeRun, { ...scopeRun, trigger: "scope-explained" }]);
+
+  // Act
+  await finish();
+
+  // Assert: Verify stays failed, so Fix CI cannot loop on the same note
+  assert.equal(metaOf().verify, "failed");
+  assert.equal(readVerifyRuns(init.dir, "s1").length, 2);
+});
+
+test("a failing command with no commit is not re-queued: a note cannot fix it", async () => {
+  // Arrange: the newest run at A failed on a command
+  fixedAt([{ commands: [{ cmd: "npm test", exit: 1, ms: 5, tail: "boom" }], scope: "off" }]);
+
+  // Act
+  await finish();
+
+  // Assert
+  assert.equal(metaOf().verify, "failed");
+  assert.equal(metaOf().verify_trigger ?? null, null);
 });
 
 const failingGh = (headRefOid: string) => {

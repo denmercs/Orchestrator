@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type ScopeExplained = { path: string; reason: string };
-export type ScopeInput = { files: string[] | null; explained: ScopeExplained[] };
+export type ScopeInput = { files: string[] | null; explained: ScopeExplained[]; unreadable: string[] };
 
 // Forward slashes, no leading `./`.
 const normalise = (path: string) => path.trim().replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
@@ -29,9 +29,19 @@ export function planFilesIn(state: string): string[] {
 export function scopeChanges(state: string): ScopeExplained[] {
   const block = /^## Scope changes\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(state)?.[1] ?? "";
   return block.split(/\r?\n/).flatMap((line) => {
-    const m = /^\s*[-*]\s+`([^`]+)`\s*(?:—|-|:)\s*(.*)$/.exec(line);
+    const m = /^\s*[-*]\s+`([^`]+)`(?:\s*\([^)]{1,40}\))?\s*(?:—|-|:)\s*(.*)$/.exec(line);
     const reason = m?.[2].trim();
     return m && reason ? [{ path: normalise(m[1]), reason }] : [];
+  });
+}
+
+// The paths of `## Scope changes` bullets that name a backticked path but have no readable reason.
+export function unreadableScopeNotes(state: string): string[] {
+  const block = /^## Scope changes\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(state)?.[1] ?? "";
+  const readable = new Set(scopeChanges(state).map((note) => note.path));
+  return block.split(/\r?\n/).flatMap((line) => {
+    const path = /^\s*[-*]\s+`([^`]+)`/.exec(line)?.[1];
+    return path && !readable.has(normalise(path)) ? [normalise(path)] : [];
   });
 }
 
@@ -43,5 +53,5 @@ export function planFiles(worktree: string): string[] {
 // What the scope check needs: `files` is null when there is no `**Files:**` list.
 export function scopeInputOf(worktree: string): ScopeInput {
   const state = readState(worktree);
-  return { files: filesBlock(state) === null ? null : planFilesIn(state), explained: scopeChanges(state) };
+  return { files: filesBlock(state) === null ? null : planFilesIn(state), explained: scopeChanges(state), unreadable: unreadableScopeNotes(state) };
 }

@@ -45,6 +45,13 @@ test("the fix hint is added only to a scope failure", () => {
   assert.equal(scopeReasonForAgent({ reason: "tests failed" }), "tests failed");
 });
 
+test("the fix hint also follows a could-not-be-read note", () => {
+  const reason = "a note for c.ts under Scope changes couldn't be read";
+  assert.equal(scopeReasonForAgent({ reason }), `${reason} ${SCOPE_FIX_HINT}`);
+  const mixed = "changed files outside its plan: a; " + reason;
+  assert.equal(scopeReasonForAgent({ reason: mixed }), `${mixed} ${SCOPE_FIX_HINT}`);
+});
+
 test("a passing VerifyResult, whose reason is null, gets an empty hand-off reason", () => {
   // Arrange: what the runner records for a run that passed
   const result: VerifyResult = { sha: "s", tree: "t", ok: true, commands: [], reason: null, scope: { outOfScope: [], explained: [] } };

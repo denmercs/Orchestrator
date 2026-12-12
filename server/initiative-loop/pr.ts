@@ -12,7 +12,7 @@ import { requestHarnessSync } from "../harness-autosync";
 import { repoAutoMerge, repoMaxFixes } from "../repo-pipeline";
 import { MARK } from "../story-steps";
 import { mergeAllowed } from "../../shared/verify";
-import { gateOf, ingestVerify, repoVerify, rerunVerify, startStoryVerify, verifyFixReport } from "../verify-gate";
+import { gateOf, ingestVerify, repoVerify, rerunVerify, requeueVerifyForScope, startStoryVerify, verifyFixReport } from "../verify-gate";
 import { failureText, openStoryPr, pushStoryFix } from "../story-git";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, logLoop, block } from "./common";
 import { adopted, locateStory } from "./registry";
@@ -59,13 +59,15 @@ export async function openPr(ctx: LoopContext, init: Initiative, phaseDir: strin
 }
 
 // A Fix CI agent finished: commit and push its change so CI runs again.
-export async function finishFix(ctx: LoopContext, story: StoryFile) {
+export async function finishFix(ctx: LoopContext, story: StoryFile, init: Initiative) {
   const { meta } = story;
   if (!meta.worktree || meta.status !== "pr-open") return;
   const state = readText(stateFile(meta.worktree));
   if (readMarker(state).marker !== MARKERS.fixDone) return;
   try {
-    await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"));
+    const committed = await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"));
+    // Nothing to push: the Fix may only have explained scope, which Verify has to look at again.
+    if (!committed) requeueVerifyForScope(story, init, repoVerify(init.root) ?? repoVerify(meta.worktree));
   } catch (error) {
     block(story, `Could not push the CI fix: ${failureText(error)}`, "ci");
   }
@@ -106,8 +108,8 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
   const verifyConfig = repoVerify(init.root) ?? repoVerify(cwd);
   const freshStory = () => readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
   if (verifyConfig && pr.state !== "merged" && pr.state !== "closed") {
-    if (meta.verify === "running") await ingestVerify(ctx.verify, init, story, verifyConfig);
-    else if (meta.verify === "queued" && meta.verify_sha === pr.headSha) await startStoryVerify(ctx.verify, init, story, verifyConfig, pr.headSha);
+    if (meta.verify === "running") await ingestVerify(ctx.verify, init, story, verifyConfig, meta.verify_trigger ?? "new-head");
+    else if (meta.verify === "queued" && meta.verify_sha === pr.headSha) await startStoryVerify(ctx.verify, init, story, verifyConfig, pr.headSha, meta.verify_trigger ?? "new-head");
     if (freshStory().meta.status !== "pr-open") return;
   }
   const gate = gateOf(freshStory().meta, verifyConfig);

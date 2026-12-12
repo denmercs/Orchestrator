@@ -31,7 +31,7 @@ export type VerifyJob = {
   storyId: string;
   trigger: string;
   /** The story's planned files (null when its plan names none) and the changes it explained; absent means no plan. */
-  plan?: { files: string[] | null; explained: { path: string; reason: string }[] };
+  plan?: { files: string[] | null; explained: { path: string; reason: string }[]; unreadable?: string[] };
 };
 
 /** One recorded run, as `verify-store` keeps it. */

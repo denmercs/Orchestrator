@@ -65,8 +65,11 @@ function loadScopeCheck(): (input: ScopeCheckInput) => ScopeResult {
 
 export const scopeCheck = loadScopeCheck();
 
+// The Verify reason for a path whose `## Scope changes` note did not parse (see verify-program).
+export const UNREADABLE_NOTE = /a note for (.+?) under Scope changes couldn't be read/;
+
 // Appends the fix hint to a scope failure only.
 export function scopeReasonForAgent(result: Pick<VerifyResult, "reason">): string {
   const reason = result.reason ?? "";
-  return reason.startsWith("changed files outside its plan:") ? `${reason} ${SCOPE_FIX_HINT}` : reason;
+  return reason.startsWith("changed files outside its plan:") || UNREADABLE_NOTE.test(reason) ? `${reason} ${SCOPE_FIX_HINT}` : reason;
 }
