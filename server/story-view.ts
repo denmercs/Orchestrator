@@ -31,6 +31,10 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
     input.activity.filter((e) => e.story === story.id && pattern.test(e.text)).map((e) => e.at).sort()[0] ?? null;
   const lastAt = (pattern: RegExp) =>
     input.activity.filter((e) => e.story === story.id && pattern.test(e.text)).map((e) => e.at).sort().pop() ?? null;
+  const secondNotes = [
+    meta.second_review_sha ? `Second review: ${[meta.second_review_profile, `at ${meta.second_review_sha.slice(0, 7)}`].filter(Boolean).join(" ")}` : "",
+    meta.second_review_skipped ? `Second review skipped: ${meta.second_review_skipped}` : "",
+  ].filter(Boolean);
   const ciFailed = blocked && meta.block_kind === "ci";
 
   const node = (index: number, key: TrailNode["key"], label: string, time: string | null, detail: string | null, withRound = false): TrailNode => ({
@@ -55,7 +59,7 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
   return [
     node(0, "planned", "Planned", firstAt(/approved/) ?? lastAt(/^Plan started/), plan || null),
     node(1, "implemented", "Implemented", meta.step === "implement" && meta.step_started_at ? meta.step_started_at : lastAt(/^Implement started/), null, true),
-    node(2, "reviewed", "Reviewed", meta.step === "review" && meta.step_started_at ? meta.step_started_at : lastAt(/^Review started/), findings.join("\n") || null, true),
+    node(2, "reviewed", meta.second_review ? `Second review · ${meta.second_review}` : "Reviewed", meta.step === "review" && meta.step_started_at ? meta.step_started_at : lastAt(/^(Review|Second review · .*) started/), [...findings, ...secondNotes].join("\n") || null, true),
     { ...node(3, "verified", "Verified", verifiedState === "done" ? meta.verified_at || null : null, verifiedDetail), state: verifiedState },
     node(4, "pr", "PR", firstAt(/opened PR/), meta.pr ? `PR #${meta.pr}` : null),
     node(5, "ci", "CI", ciFailed ? meta.blocked_at || null : firstAt(/opened PR/), meta.ci ? `CI ${meta.ci}` : null),

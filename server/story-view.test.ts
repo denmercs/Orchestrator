@@ -26,6 +26,30 @@ function worktree(plan: string) {
 const entry = (at: string, text: string): ActivityEntry => ({ at, who: "loop", text, story: "V1" });
 const states = (trail: TrailNode[]) => trail.map((node) => `${node.key}:${node.state}`);
 
+test("the reviewed node reads \"Second review · <name>\" while a second Review runs, and notes the recorded sha and skip", () => {
+  const running = storyTrail(
+    story({ status: "reviewing", step: "review", round: "1", second_review: "Business planner", worktree: worktree("Plan.") }),
+    { activity: [], live: "unknown" },
+  );
+  assert.equal(running[2].label, "Second review · Business planner (round 1)");
+
+  const plain = storyTrail(story({ status: "reviewing", step: "review", round: "1" }), { activity: [], live: "unknown" });
+  assert.equal(plain[2].label, "Reviewed (round 1)");
+
+  const done = storyTrail(
+    story({ status: "implementing", step: "verify", second_review_sha: "abcdef1234567890", second_review_profile: "Business planner" }),
+    { activity: [], live: "unknown" },
+  );
+  assert.match(done[2].detail ?? "", /Second review: Business planner at abcdef1/);
+  assert.match(done[2].detail ?? "", /Missing test for the empty state/);
+
+  const skipped = storyTrail(
+    story({ status: "implementing", step: "verify", second_review_skipped: "same model as Review (opus)" }),
+    { activity: [], live: "unknown" },
+  );
+  assert.match(skipped[2].detail ?? "", /Second review skipped: same model as Review .opus./);
+});
+
 test("an implementing story in round 2 is done through Planned, current at Implemented, the rest todo", () => {
   // Arrange: plan in the worktree, a round 1 review that failed, activity for the approval.
   const wt = worktree("Build the thing in two steps.");

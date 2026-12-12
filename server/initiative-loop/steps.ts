@@ -8,7 +8,8 @@ import { phaseLabel } from "../../shared/orchestration";
 import { DEFAULT_PHASES, STEP_PHASES, stepSkills } from "../../shared/pipeline";
 import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "../agent-runner";
 import { claudeOnlyStepConfig, isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "../factory-manager";
-import { repoReviewMode } from "../repo-pipeline";
+import { repoReviewMode, repoSecondReview } from "../repo-pipeline";
+import { secondReviewPaths } from "../second-review";
 import { excludeHarness, initiativeLoopState, readStoryFiles, writeFrontmatter, slugOf } from "../harness-layout";
 import { STEP_LABELS, parseSkills, seedState, type Cycle, type LoopStep } from "../../shared/story-method";
 import { MARK, launchStep, repoPhases } from "../story-steps";
@@ -154,10 +155,16 @@ export async function startStep(
   round: number,
   // attempt: a supervised restart of a step whose session died; it keeps the story's retry count.
   // retry: a Retry from the board, labelled with its time so a closed earlier session doesn't match.
-  extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; retry?: string; phase?: string } = {},
+  extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; retry?: string; phase?: string; second?: { profile: string; paths: string[] } } = {},
 ) {
   const { workspace, worktree } = story.meta;
   if (!workspace || !worktree) throw new Error(`${story.id} has no workspace.`);
+  // A second Review that comes back through a restart or a Retry still runs on its own profile.
+  if (step === "review" && story.meta.second_review && !extra.second) {
+    const secondBlock = repoSecondReview(worktree);
+    if (!secondBlock) return block(story, "The second Review can't restart: this repo no longer has a secondReview block.", "step"), null;
+    extra = { ...extra, second: { profile: secondBlock.profile, paths: secondReviewPaths(worktree, story.meta.base || "origin/main") } };
+  }
   const phase = snapshotPhase(worktree, extra.phase ?? step), labels: Record<string, string> = {
     kind: KIND,
     "loop-repo": init.root,
@@ -170,6 +177,8 @@ export async function startStep(
     ...(extra.cycles ? { "loop-cycles": "subagents" } : {}),
     ...(extra.attempt ? { "loop-attempt": String(extra.attempt) } : {}),
     ...(extra.retry ? { "loop-retry": extra.retry } : {}),
+    // Also keeps the second Review's started-key apart from the first Review's.
+    ...(extra.second ? { "loop-second": "1" } : {}),
   };
   const key = Object.values(labels).join("|");
   if (ctx.started.has(key)) return null;
@@ -198,8 +207,14 @@ export async function startStep(
       cycle: extra.cycle,
       cycles: extra.cycles,
       attempt: extra.attempt,
+      second: extra.second,
     });
-    logLoop(story, `${STEP_LABELS[step]} started ${story.id}`);
+    if (extra.second) {
+      const named = readStoryFiles(phaseDir).find((item) => item.id === story.id)?.meta.second_review;
+      logLoop(story, `Second review · ${named || extra.second.profile} started ${story.id}`);
+    } else {
+      logLoop(story, `${STEP_LABELS[step]} started ${story.id}`);
+    }
     return agentId;
   } catch (error) {
     ctx.started.delete(key);

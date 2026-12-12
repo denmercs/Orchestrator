@@ -326,6 +326,7 @@ export function createContextWatch(port: WatchPort) {
       costUsd: agent.costUsd,
       ...attribution(labels, known),
       ...(agent.tokens ? { tokens: agent.tokens } : {}),
+      ...(labels["loop-second"] ? { second: true as const } : {}),
     });
   }
 
