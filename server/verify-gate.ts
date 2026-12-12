@@ -7,7 +7,6 @@ import type { VerifyGate, VerifyJob, VerifyResult, VerifyRun, VerifyState } from
 import { writeFrontmatter } from "./harness-layout";
 import { block, isCheckout, logLoop, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { scopeInputOf } from "./plan-files";
-import { UNREADABLE_NOTE } from "./verify-scope";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
 import { finishVerify, readVerify, snapshotFromJob, startVerify } from "./verify-run";
 
@@ -80,12 +79,14 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
   if (meta.verify_job) await driver.finish(meta.verify_job);
   const started = await driver.start(job);
   // The lost-retry count belongs to a head: it is kept when the same head restarts, and cleared on a new head.
+  // The frontmatter trigger always matches the started job, so a new head never inherits an older head's scope-explained.
+  const carried = trigger === "new-head" ? null : trigger;
   const lost: Record<string, null> = meta.verify_sha === sha ? {} : { verify_lost: null };
   if ("jobId" in started) {
-    writeFrontmatter(story.path, { verify: "running", verify_sha: sha, verify_job: started.jobId, ...lost });
+    writeFrontmatter(story.path, { verify: "running", verify_sha: sha, verify_job: started.jobId, verify_trigger: carried, ...lost });
     logLoop(story, `Verify started on ${shortSha(sha)}`);
   } else {
-    writeFrontmatter(story.path, { verify: "queued", verify_sha: sha, verify_job: null, ...lost });
+    writeFrontmatter(story.path, { verify: "queued", verify_sha: sha, verify_job: null, verify_trigger: carried, ...lost });
   }
 }
 
@@ -183,7 +184,7 @@ export function verifyFailureReport(run: VerifyRun): string {
     return `\`${failed.cmd}\` failed (${how}):\n${failed.tail}`;
   }
   if (typeof run.scope === "object" && run.scope.outOfScope.length > 0) {
-    const unreadable = Array.from((run.reason ?? "").matchAll(new RegExp(UNREADABLE_NOTE, "g")), (m) => m[1]);
+    const unreadable = run.scope.unreadable ?? [];
     const unplanned = run.scope.outOfScope.filter((file) => !unreadable.includes(file));
     const lines: string[] = [];
     if (unplanned.length > 0) {

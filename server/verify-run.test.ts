@@ -205,14 +205,14 @@ test("scope: a path whose Scope changes note could not be read gets its own reas
   // Assert: the reason separates the two, and both still count as a scope failure
   assert.equal(result.ok, false);
   assert.equal(result.reason, "changed files outside its plan: a.ts; a note for c.ts under Scope changes couldn't be read");
-  assert.deepEqual(result.scope, { outOfScope: ["a.ts", "c.ts"], explained: [] });
+  assert.deepEqual(result.scope, { outOfScope: ["a.ts", "c.ts"], explained: [], unreadable: ["c.ts"] });
 });
 
 test("scope: only an unreadable note on the changed path gives just the could-not-be-read reason", async () => {
   const h = harness({ git: scopeGit(["c.ts"]) });
   const result = await verifyCommit(jobOf(h, { plan: { files: ["server/x.ts"], explained: [], unreadable: ["c.ts"] } }), h.ports);
   assert.equal(result.reason, "a note for c.ts under Scope changes couldn't be read");
-  assert.deepEqual(result.scope, { outOfScope: ["c.ts"], explained: [] });
+  assert.deepEqual(result.scope, { outOfScope: ["c.ts"], explained: [], unreadable: ["c.ts"] });
 });
 
 test("scope: a change inside the plan passes and records a clean scope", async () => {

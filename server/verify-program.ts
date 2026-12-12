@@ -231,9 +231,11 @@ async function verifyCommit(job, ports) {
         if (mode === "strict" && scope.outOfScope.length > 0) {
           const unreadable = plan.unreadable || [];
           const unplanned = scope.outOfScope.filter((p) => unreadable.indexOf(p) < 0);
+          const unread = scope.outOfScope.filter((p) => unreadable.indexOf(p) >= 0);
+          if (unread.length > 0) scope.unreadable = unread;
           const parts = [];
           if (unplanned.length > 0) parts.push("changed files outside its plan: " + unplanned.join(", "));
-          scope.outOfScope.forEach((p) => { if (unreadable.indexOf(p) >= 0) parts.push("a note for " + p + " under Scope changes couldn't be read"); });
+          unread.forEach((p) => parts.push("a note for " + p + " under Scope changes couldn't be read"));
           return finish(false, parts.join("; "));
         }
       }

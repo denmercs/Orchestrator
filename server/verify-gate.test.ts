@@ -394,7 +394,7 @@ test("the Fix CI report for a scope failure lists the files and says how to fix 
 test("the Fix CI report says a note could not be read, apart from files outside the plan", () => {
   const run = failedRun({
     reason: "changed files outside its plan: a.ts; a note for c.ts under Scope changes couldn't be read",
-    scope: { outOfScope: ["a.ts", "c.ts"], explained: [] },
+    scope: { outOfScope: ["a.ts", "c.ts"], explained: [], unreadable: ["c.ts"] },
   });
   const report = verifyFailureReport(run);
   assert.match(report, /outside the story's plan:\n- a\.ts\n/);
@@ -551,6 +551,27 @@ test("a queued scope-explained Verify keeps its trigger through the queue: the s
   assert.equal(metaOf().verify_trigger ?? null, null);
 });
 
+test("a scope-explained queue for an older head does not label the run at a newer head", async () => {
+  // Arrange: a re-run was queued at A, but the PR head moved to B before it started
+  prRepo(verifyPipeline);
+  writeFrontmatter(storyPath(), { verify: "queued", verify_sha: A, verify_job: null, verified_sha: null, verify_trigger: "scope-explained" });
+  ghPr(B);
+  let state: VerifyState = { state: "running" };
+  const { driver, calls } = fake({ start: { jobId: "job-8" } });
+  const tick = tickOf({ ...driver, read: () => state }, fakeLoopHost([]));
+
+  // Act: Verify starts at B and finishes
+  await tick();
+  const started = metaOf();
+  state = { state: "done", result: { sha: B, tree: "t", ok: true, commands: [], reason: null, scope: "off" } };
+  await tick();
+
+  // Assert: B's run is a plain new-head run, and the story no longer claims scope-explained
+  assert.deepEqual(calls.started.map((job) => [job.sha, job.trigger]), [[B, "new-head"]]);
+  assert.equal(started.verify_trigger ?? null, null);
+  assert.deepEqual(readVerifyRuns(init.dir, "s1").map((run) => [run.sha, run.trigger]), [[B, "new-head"]]);
+});
+
 // Fix CI finished at A with nothing to commit: the story's Verify failed at A, and Fix CI's marker is done.
 const fixedAt = (runs: Partial<VerifyRun>[]) => {
   prRepo(verifyPipeline);
@@ -582,6 +603,28 @@ test("a Fix CI that only explained scope queues Verify again at the same head, a
   assert.deepEqual(calls.started.map((job) => [job.sha, job.trigger]), [[A, "scope-explained"]]);
   assert.equal(metaOf().verify, "passed");
   assert.equal(metaOf().verified_sha, A);
+});
+
+test("a Fix CI that explains nothing gets one re-run at the head, and a second Fix CI turn does not queue another", async () => {
+  // Arrange: scope failure at A; Fix CI commits nothing
+  fixedAt([scopeRun]);
+  ghPr(A);
+  rmSync(ghCalls, { force: true });
+  let state: VerifyState = { state: "running" };
+  const { driver } = fake({ start: { jobId: "job-6" } });
+  const tick = tickOf({ ...driver, read: () => state }, fakeLoopHost([]));
+
+  // Act: first Fix CI turn queues; the re-run fails on scope again; a second Fix CI turn ends at A
+  await finish();
+  await tick();
+  state = { state: "done", result: { sha: A, tree: "t", ok: false, commands: [{ cmd: "npm test", exit: 0, ms: 5, tail: "ok" }], reason: "Changed files outside the plan", scope: { outOfScope: ["c.ts"], explained: [] } } };
+  await tick();
+  writeFrontmatter(storyPath(), { fixed_sha: A });
+  await finish();
+
+  // Assert: still failed, with exactly one scope-explained run on record
+  assert.equal(metaOf().verify, "failed");
+  assert.equal(readVerifyRuns(init.dir, "s1").filter((run) => run.trigger === "scope-explained").length, 1);
 });
 
 test("a scope-explained run already recorded at the head is not queued again", async () => {
