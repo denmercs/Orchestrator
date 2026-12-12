@@ -656,3 +656,44 @@ test("verifyCommit: with no readable testorch result (missing, malformed or stal
   assert.equal(plain.ok, true);
   assert.equal(plain.testorch, null);
 });
+
+test("verifyCommit: a test that failed in an earlier Verify of the same repo and passes in this one is listed as flaky, because testorch's history is carried across checkouts", async () => {
+  // Arrange: a fake testorch that appends a history line, then applies testorch's rule (passed and failed at one code hash => flaky)
+  // to whatever history it finds in its own checkout
+  const key = "github.com/acme/wobbly";
+  const testId = "t.test.ts > wobbles";
+  let passes = false;
+  const specs: Record<string, Spec> = {
+    [TESTORCH_CMD]: {
+      code: 1,
+      onRun: (cwd: string) => {
+        specs[TESTORCH_CMD].code = passes ? 0 : 1;
+        const histFile = join(cwd, ".test-orchestrator", "history.jsonl");
+        const before = existsSync(histFile) ? readFileSync(histFile, "utf8") : "";
+        writeFileSync(histFile, `${before}${JSON.stringify({ codeHash: "h1", outcomes: { [testId]: passes } })}\n`);
+        const runs = readFileSync(histFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { codeHash: string; outcomes: Record<string, boolean> });
+        const seen = new Set(runs.filter((r) => r.codeHash === "h1").map((r) => r.outcomes[testId]));
+        writeSummary(cwd, { failed: passes ? 0 : 1, failures: passes ? [] : [failure("f1", "wobbles")], rootCauses: [], flaky: seen.size === 2 ? [{ testId }] : [] });
+      },
+    },
+  };
+  const h = harness({ specs });
+  const job = (n: number) => jobOf(h, { repoKey: key, jobId: `${SHA.slice(0, 12)}-${n}`, config: config({ commands: [TESTORCH_CMD] }) });
+  // Act: run 1 fails the test (its checkout is gone afterwards), run 2 is a fresh checkout where it passes
+  const first = await verifyCommit(job(1), h.ports);
+  rmSync(join(h.tmp, "ov"), { recursive: true, force: true });
+  passes = true;
+  const second = await verifyCommit(job(2), h.ports);
+  // Assert: run 1 has no history to compare with; run 2 sees run 1's line and reports the test as flaky
+  assert.equal(first.ok, false);
+  assert.deepEqual(first.testorch?.flaky, []);
+  assert.equal(second.ok, true);
+  assert.deepEqual(second.testorch?.flaky, [testId]);
+});
+
+test("verifyCommit: a command that does not run testorch leaves no history cache or data folder behind", async () => {
+  const h = harness();
+  await verifyCommit(jobOf(h, { repoKey: "github.com/acme/plain" }), h.ports);
+  assert.equal(existsSync(join(h.home, ".orchestrator", "verify-testorch")), false);
+  assert.equal(existsSync(join(h.tmp, "ov", `${SHA.slice(0, 12)}-1`, ".test-orchestrator")), false);
+});

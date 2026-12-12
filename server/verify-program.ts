@@ -1,4 +1,5 @@
 import { SCOPE_PROGRAM } from "./verify-scope";
+import { HISTORY_PROGRAM } from "./verify-history";
 import { TESTORCH_PROGRAM } from "./verify-testorch";
 
 // The Verify runner, as a small Node program kept as source text (the shape of server/pack-guard-program.ts) because the plugin
@@ -11,7 +12,9 @@ import { TESTORCH_PROGRAM } from "./verify-testorch";
 //   1. fetch origin <branch> when given, then check the commit exists (a missing commit is a failed run);
 //   2. `git worktree add --detach <tmp>/ov/<jobId> <sha>`;
 //   3. dependencies: one install per lockfile hash in <home>/.orchestrator/verify-deps/<hash>/, linked in as node_modules;
-//   4. each command, stopping at the first failure, with a scrubbed env and a timeout that kills the whole process tree;
+//   4. each command, stopping at the first failure, with a scrubbed env and a timeout that kills the whole process tree. When a
+//      command runs testorch, its history.jsonl is seeded from <home>/.orchestrator/verify-testorch/<repo hash>/ before the
+//      commands and the new lines are saved back after them (pass, fail or timeout), so testorch can see flaky tests across runs;
 //   5. <home>/.orchestrator/verify-jobs/<jobId>/result.json, written atomically:
 //        { sha, tree, ok, commands: [{ cmd, exit, ms, tail }], reason, scope }
 // The checkout is left for the caller; `cleanupCheckout` removes it (`finishVerify`), and `sweep` removes what a dead runner left.
@@ -27,6 +30,7 @@ const cp = require("node:child_process");
 
 ${SCOPE_PROGRAM}
 ${TESTORCH_PROGRAM}
+${HISTORY_PROGRAM}
 const TAIL_LINES = 40;
 const OUTPUT_CAP = 512 * 1024;
 const RM_TRIES = 5;
@@ -195,7 +199,10 @@ async function verifyCommit(job, ports) {
   let scope = "not run";
   // The last testorch result read after a testorch command; null when none was readable.
   let testorch = null;
+  // Set once testorch history was seeded: the cache folder and how many lines the checkout started with.
+  let history = null;
   const finish = (ok, reason) => {
+    if (history) saveHistory(ports, history.dir, checkout, history.seeded);
     const result = { sha: job.sha, tree, ok, commands, reason, scope, testorch };
     writeResult(ports, job.jobId, result);
     return result;
@@ -248,6 +255,10 @@ async function verifyCommit(job, ports) {
     }
     const deps = await installDeps(ports, job, checkout, commands, timeoutMs);
     if (deps) return finish(false, deps.reason);
+    if (job.config.commands.some(isTestorchCommand)) {
+      const dir = historyCacheDir(ports, job.repoKey || job.repo);
+      history = { dir, seeded: seedHistory(ports, dir, checkout) };
+    }
     for (const cmd of job.config.commands) {
       const startedMs = ports.now();
       const ran = await runCommand(ports, cmd, checkout, timeoutMs);
