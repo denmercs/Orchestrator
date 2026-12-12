@@ -11,6 +11,36 @@ work that closes each gap.
 
 ---
 
+## Success criteria
+
+Decided 2026-12-11. These define in numbers what "done and worth it" means, so
+results are measured rather than assumed. The "what the loop learned" report
+(agent-memory Phase 5, L5) shows progress against them. Each is measured per
+repo after 50 merged stories, against the 1-in-4 holdout where relevant.
+
+The IDs are fixed: never renumber or reuse one.
+
+**Outcome criteria**
+
+| ID | Criterion |
+|---|---|
+| SC-1 | Cost per story is down ≥30% vs the holdout |
+| SC-2 | Review rounds per story are down ≥30% vs the holdout |
+| SC-3 | No regression in task success (Review passes, CI green without fixes) vs the holdout |
+| SC-4 | ≥90% of stories merge with no human involvement (only the four HITL exceptions may involve a human) |
+| SC-5 | At least one repo besides Orchestrator runs on the loop and meets SC-1 to SC-4 |
+
+**Complexity budget** (complexity is the main risk)
+
+| ID | Criterion |
+|---|---|
+| SC-6 | Loop overhead: the share of spend and wall time not spent in a story step (stalls, recoveries, retries caused by the loop itself, not by the story) stays under 15%, and loop-caused failures trend down |
+| SC-7 | Code budget: non-test source is about 66k lines on 2026-12-11 (baseline). Each phase reports net lines added; a phase that adds more than ~5k net lines must include a story that deletes, merges or simplifies something before the next phase starts. Every new subsystem has an off switch and its own measured benefit, or it is removed |
+| SC-8 | One repo, one install: adding a new repo needs no code change, only the plugin install and the repo pipeline file (ties to industry-parity Phase 5 packaging) |
+
+If after 50 stories a criterion clearly fails, the feature that owns it is cut
+back or switched off rather than extended (the same rule as memory auto-off).
+
 ## How to read the table
 
 Each row is one part of the framework. **Status** is ✅ (done), 🟡 (partly
@@ -42,6 +72,7 @@ When a story closes a gap, its PR flips the row to ✅ and links the PR.
 | MON-1 | Monitoring | Real-time instrumentation | 🟡 | Every completed turn writes a telemetry row (step, story, model, context, cost per turn, exploration), and the Control Room, stats strip, debrief and morning brief show it; but there is no step or tool-call duration, no per-call outcome or error count, and nothing is exported in a standard tracing format | industry-parity Phase 4 | Every step and tool call has a duration and an outcome in telemetry, the Control Room shows step durations, and an OpenTelemetry export is available |
 | MON-2 | Monitoring | Post-mortem replay | 🟡 | Agent transcripts (in Paseo), story-file history, telemetry and CI logs are kept in four places with no defined retention; the replay runner only replays Review for the memory study | industry-parity Phase 4 | One per-story record links transcripts, story-file history, telemetry, CI logs and the decision log, kept for a defined retention, so any merged or failed story can be reconstructed from one place |
 | MON-3 | Monitoring | SLAs and alerts | ❌ | No targets for completion rate, step cycle time, error or stuck rate, or cost per story, so nothing alerts when they degrade; alerts only reach this machine | industry-parity Phase 3 | Per-repo targets from history (agent-memory L1); a sustained breach sends one alert on the decided channel; trends show in the "what the loop learned" report |
+| SIMPLE-1 | Complexity | Complexity budget | 🟡 | Size guards exist for some files and the repo has 4,000+ tests, but there is no per-phase net-size report, no loop-overhead metric, and no rule to simplify | every phase (reported in agent-memory Phase 5 L5) | Each phase reports net lines and loop overhead; SC-6 and SC-7 hold |
 
 The safety checks (Verify, the scope check, the merge gate and the second
 review) are never tuned by the Learn loop. Learning may change how the loop
