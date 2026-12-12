@@ -692,8 +692,29 @@ test("verifyCommit: a test that failed in an earlier Verify of the same repo and
 });
 
 test("verifyCommit: a command that does not run testorch leaves no history cache or data folder behind", async () => {
+  // Arrange: the default config runs only `npm test`
   const h = harness();
-  await verifyCommit(jobOf(h, { repoKey: "github.com/acme/plain" }), h.ports);
+  // Act
+  const result = await verifyCommit(jobOf(h, { repoKey: "github.com/acme/plain" }), h.ports);
+  // Assert: the run happened, and still no history cache or data folder was made
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.commands.map((c) => c.cmd), ["npm test"]);
   assert.equal(existsSync(join(h.home, ".orchestrator", "verify-testorch")), false);
   assert.equal(existsSync(join(h.tmp, "ov", `${SHA.slice(0, 12)}-1`, ".test-orchestrator")), false);
+});
+
+test("verifyCommit: a testorch run that times out still saves the history line it wrote", async () => {
+  // Arrange: the fake testorch appends a history line, then never exits; the fake clock fires the timeout at once
+  const line = JSON.stringify({ codeHash: "h1", outcomes: { "t.test.ts > hangs": false } });
+  const h = harness({
+    timesOut: true,
+    specs: { [TESTORCH_CMD]: { never: true, onRun: (cwd: string) => writeFileSync(join(cwd, ".test-orchestrator", "history.jsonl"), `${line}\n`) } },
+  });
+  // Act
+  const result = await verifyCommit(jobOf(h, { repoKey: "github.com/acme/hangs", config: config({ commands: [TESTORCH_CMD] }) }), h.ports);
+  // Assert: it timed out, and the cache holds the line
+  assert.equal(result.reason, "timed out after 5 min");
+  const folders = readdirSync(join(h.home, ".orchestrator", "verify-testorch"));
+  assert.equal(folders.length, 1);
+  assert.equal(readFileSync(join(h.home, ".orchestrator", "verify-testorch", folders[0], "history.jsonl"), "utf8"), `${line}\n`);
 });

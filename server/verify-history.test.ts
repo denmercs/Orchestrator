@@ -73,8 +73,29 @@ test("seedHistory: with no cache yet it still ignores the data folder, seeds not
   assert.equal(seeded, 0);
   assert.equal(fs.existsSync(histFile(checkout)), false);
   assert.equal(read(path.join(checkout, ".test-orchestrator", ".gitignore")), "*\n");
-  // A checkout that is not there: swallowed, nothing seeded
+  // An fs error while seeding: swallowed, nothing seeded
   assert.equal(seedHistory({ ...p, fs: { ...fs, mkdirSync: () => { throw new Error("disk full"); } } as typeof fs }, cacheWith(p, [run(1)]), checkout), 0);
+});
+
+test("seedHistory: a write that fails part-way leaves no history in the checkout, so nothing is saved back as new", () => {
+  // Arrange: writing the history file puts half of it on disk, then the disk fills
+  const p = ports();
+  const cache = cacheWith(p, [run(1), run(2)]);
+  const checkout = checkoutOf(p);
+  const halfWrite = ((file: string, data: string, enc?: BufferEncoding) => {
+    if (String(file).includes("history.jsonl")) {
+      fs.writeFileSync(file, String(data).slice(0, 5), enc);
+      throw new Error("disk full");
+    }
+    fs.writeFileSync(file, data, enc);
+  }) as typeof fs.writeFileSync;
+  // Act
+  const seeded = seedHistory({ ...p, fs: { ...fs, writeFileSync: halfWrite } as typeof fs }, cache, checkout);
+  // Assert: nothing seeded, and neither the file nor a temp file is left to be read as seeded or new lines
+  assert.equal(seeded, 0);
+  assert.deepEqual(fs.readdirSync(path.join(checkout, ".test-orchestrator")), [".gitignore"]);
+  saveHistory(p, cache, checkout, seeded);
+  assert.equal(read(path.join(cache, "history.jsonl")), `${run(1)}\n${run(2)}\n`);
 });
 
 test("saveHistory: appends only the lines after the seeded ones to the current cache, so a parallel run's lines survive", () => {
@@ -128,6 +149,55 @@ test("saveHistory: keeps the newest lines under the line cap and the byte cap, d
   fs.writeFileSync(histFile(checkout2), `${JSON.stringify({ big: "x".repeat(50) })}\n`);
   saveHistory(p, cache, checkout2, 0, { lines: 10, bytes: 20 });
   assert.equal(read(path.join(cache, "history.jsonl")), "");
+});
+
+test("saveHistory: two runs saving at the same moment each keep their lines, because the save holds a lock and frees it", () => {
+  // Arrange: this run added a line; another run is mid-save (it holds the lock) and releases it while this one waits
+  const p = ports();
+  const cache = cacheWith(p, [run(1)]);
+  const checkout = checkoutOf(p);
+  const seeded = seedHistory(p, cache, checkout);
+  fs.appendFileSync(histFile(checkout), `${run(2)}\n`);
+  const lock = path.join(cache, "history.lock");
+  fs.writeFileSync(lock, "");
+  let polls = 0;
+  const other = {
+    ...fs,
+    openSync: ((file: string, flags: string) => {
+      // The other run finishes: its line lands in the cache and its lock goes, on this run's second try
+      if (String(file) === lock && ++polls === 2) {
+        fs.appendFileSync(path.join(cache, "history.jsonl"), `${run(3)}\n`);
+        fs.unlinkSync(lock);
+      }
+      return fs.openSync(file, flags);
+    }) as typeof fs.openSync,
+  } as typeof fs;
+  // Act
+  saveHistory({ ...p, fs: other }, cache, checkout, seeded);
+  // Assert: the other run's line and ours are both in, in order, and the lock is gone
+  assert.equal(read(path.join(cache, "history.jsonl")), `${run(1)}\n${run(3)}\n${run(2)}\n`);
+  assert.deepEqual(fs.readdirSync(cache), ["history.jsonl"]);
+});
+
+test("saveHistory: with the lock held it gives up quietly and leaves the cache as it was; a dead run's old lock is taken over", () => {
+  // Arrange: a fresh lock that never frees
+  const p = ports();
+  const cache = cacheWith(p, [run(1)]);
+  const checkout = checkoutOf(p);
+  const seeded = seedHistory(p, cache, checkout);
+  fs.appendFileSync(histFile(checkout), `${run(2)}\n`);
+  const lock = path.join(cache, "history.lock");
+  fs.writeFileSync(lock, "");
+  // Act / Assert: gives up, cache unchanged, the other run's lock is not removed
+  saveHistory(p, cache, checkout, seeded, { lines: 200, bytes: 1000, lockTries: 2 });
+  assert.equal(read(path.join(cache, "history.jsonl")), `${run(1)}\n`);
+  assert.equal(fs.existsSync(lock), true);
+  // The lock is now an hour old (its run died): taken over, the line saved, the lock freed
+  const old = new Date(Date.now() - 3_600_000);
+  fs.utimesSync(lock, old, old);
+  saveHistory(p, cache, checkout, seeded, { lines: 200, bytes: 1000, lockTries: 2 });
+  assert.equal(read(path.join(cache, "history.jsonl")), `${run(1)}\n${run(2)}\n`);
+  assert.equal(fs.existsSync(lock), false);
 });
 
 test("saveHistory: a write error is swallowed and leaves the old cache as it was", () => {
