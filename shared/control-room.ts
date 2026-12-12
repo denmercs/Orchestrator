@@ -22,6 +22,7 @@ export const CONTROL_ACTIONS = ["approve", "nudge", "restart", "retry", "leave",
   "merge",
   "fix-conflicts",
   "rerun-verify",
+  "second-review",
 ] as const;
 export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
@@ -55,6 +56,7 @@ export type CardKind =
   | "step-blocked"
   | "ci-gave-up"
   | "verify-failed"
+  | "second-review-stale"
   | "pr-conflict"
   | "ready-to-merge"
   | "plan"

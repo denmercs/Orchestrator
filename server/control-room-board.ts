@@ -42,7 +42,7 @@ export type BoardInputs = {
 };
 
 // H1's kinds, in the order they show.
-const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "verify-failed", "usage-pause", "new-story", "paused", "not-live"];
+const ORDER: CardKind[] = ["plan", "cap", "round-limit", "pr-conflict", "second-review-stale", "ready-to-merge", "stuck", "step-blocked", "ci-gave-up", "verify-failed", "second-review-stale", "usage-pause", "new-story", "paused", "not-live"];
 
 const KIND_LABEL: Partial<Record<CardKind, string>> = {
   plan: "Plan waiting",
@@ -54,6 +54,7 @@ const KIND_LABEL: Partial<Record<CardKind, string>> = {
   "step-blocked": "Step blocked",
   "ci-gave-up": "CI gave up",
   "verify-failed": "Verify failed",
+  "second-review-stale": "Second Review stale",
   "usage-pause": "Usage pause",
   "new-story": "New story",
   paused: "Paused",
@@ -67,11 +68,15 @@ export const pauseOver = (meta: Record<string, string>, now: number) =>
   meta.status !== "blocked" && meta.status !== "merged" && Date.parse(meta.paused_until ?? "") <= now;
 
 // A green PR is ready to merge only when Verify allows its head (the commit Verify last named); an absent gate keeps the old rule.
-const mergeReady = (gate: VerifyGate | undefined) => !gate || !gate.configured || (gate.verifySha !== null && mergeAllowed(gate, gate.verifySha).ok);
+// The second Review's hold is its own card, so this asks Verify alone.
+const mergeReady = (gate: VerifyGate | undefined) => !gate || !gate.configured || (gate.verifySha !== null && mergeAllowed({ ...gate, secondReview: null }, gate.verifySha).ok);
+
+// The second Review holds the merge: high-risk files changed since it (or this head was not compared yet).
+const secondHeld = (gate: VerifyGate | undefined) => !!gate?.secondReview && (gate.secondReview.stale === null || gate.secondReview.stale.length > 0);
 
 export function kindOf(meta: Record<string, string>, now: number, gate?: VerifyGate): CardKind | null {
   if (meta.status === "awaiting-approval") return "plan";
-  if (meta.status === "pr-open" && meta.ci === "green" && mergeReady(gate)) return "ready-to-merge";
+  if (meta.status === "pr-open" && meta.ci === "green" && mergeReady(gate)) return secondHeld(gate) ? "second-review-stale" : "ready-to-merge";
   // Verify failed at the head and Fix CI will not chase it: it gave up (blocked ci) or is off (skipped at that head).
   if (gate?.configured && gate.status === "failed" && meta.status === "pr-open" && meta.ci_fix === "skipped" && meta.fixed_sha === gate.verifySha) return "verify-failed";
   if (meta.status === "todo" && meta.discovered_from && !meta.discovered_seen && meta.hold?.trim().toLowerCase() !== "true") return "new-story";
@@ -113,7 +118,7 @@ function button(
 
 // These actions message or start an agent; leave and open-pr only touch files or the browser.
 // A todo story's Resume now only clears the pause, so it works without Paseo.
-const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "resume-manager-pause", "raise-cap", "grant-round", "fix-conflicts", "merge"]);
+const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart", "retry", "resume-stuck", "resume-paused", "resume-manager-pause", "raise-cap", "grant-round", "fix-conflicts", "merge", "second-review"]);
 
 // The one card for merged stories the loaded plugin does not contain yet; null when live, unknown or nothing is behind.
 // It has no story, and its buttons take no story ref: they only run git on the plugin checkout.
@@ -200,6 +205,24 @@ export function buildCards(inputs: BoardInputs): CardView[] {
               { ...button(ref, "merge", "Merge…", true), confirm: "merge" },
               button(ref, "open-pr", "Open PR", false, { pr, url: prUrl }),
             ];
+          } else if (kind === "second-review-stale") {
+            const head = (meta.second_review_stale_sha ?? "").slice(0, 7);
+            const open = button(ref, "open-pr", "Open PR", false, { pr, url: prUrl });
+            const stale = storyGate(repo, meta).secondReview?.stale ?? null;
+            const again = (primary: boolean) => button(ref, "second-review", "Run second Review", primary);
+            if (meta.second_review_recheck) {
+              sentence = `Second Review is running on ${head}`;
+              buttons = [button(ref, "view-log", "View log", true, { agentId: meta.second_review_recheck }), open];
+            } else if (Number(meta.second_review_findings) > 0) {
+              const n = Number(meta.second_review_findings);
+              sentence = `Second Review found ${n} ${n === 1 ? "issue" : "issues"} at ${head}`;
+              const state = meta.worktree ? readText(join(meta.worktree, ".harness", "state.md")) : "";
+              round = { findings: readFindings(state).filter((f) => !f.done).map((f) => f.text) };
+              buttons = [button(ref, "read-findings", "Read findings", true), again(false), open];
+            } else {
+              sentence = stale === null ? "High-risk files not yet compared with the second Review" : `High-risk files changed since the second Review: ${stale.join(", ")}`;
+              buttons = [again(true), open];
+            }
           } else if (kind === "pr-conflict") {
             const base = baseBranch(meta.base);
             const open = button(ref, "open-pr", "Open PR", false, { pr, url: prUrl });

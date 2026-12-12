@@ -4,6 +4,7 @@ import type { LoopConfig } from "../shared/initiative-loop";
 import type { LoopHost } from "../shared/loop-host";
 import type { RepoSecondReview } from "../shared/repo-pipeline";
 import { globMatch } from "../shared/runtime-evidence";
+import { MARKERS, readFindings, readMarker } from "../shared/story-method";
 import { writeFrontmatter } from "./harness-layout";
 import { STAY, logLoop, profilesOf, type Initiative, type Outcome, type StoryFile } from "./initiative-loop/common";
 import type { LoopContext } from "./initiative-loop/context";
@@ -61,6 +62,38 @@ export function secondReviewPaths(worktree: string, base: string): string[] {
   } catch {
     return [];
   }
+}
+
+// A recheck's Review ended (however it ended): a clear checklist signs off `sha`, the head it read, and clears the hold;
+// open items keep the hold and record how many; no verdict leaves it held. Only open items under `## Review findings`
+// count, as in afterReview, so earlier ticked items don't hold it.
+export function finishSecondRecheck(story: StoryFile, sha: string, state: string, completed: boolean): void {
+  const { meta } = story;
+  const done = { second_review_recheck: null };
+  const { marker } = readMarker(state);
+  if (!completed || (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed)) {
+    writeFrontmatter(story.path, done);
+    logLoop(story, `Second review for ${story.id} ended without a verdict on ${sha.slice(0, 7)}`);
+    return;
+  }
+  const findings = readFindings(state);
+  const open = findings.filter((finding) => !finding.done).length;
+  const failed = open > 0 || (marker === MARKERS.reviewFailed && findings.length === 0);
+  if (failed) {
+    writeFrontmatter(story.path, { ...done, second_review_findings: Math.max(open, 1) });
+    logLoop(story, `Second review found ${Math.max(open, 1)} issues in ${story.id} at ${sha.slice(0, 7)}`);
+    return;
+  }
+  const block = repoSecondReview(meta.worktree as string);
+  writeFrontmatter(story.path, {
+    ...done,
+    second_review_sha: sha,
+    second_review_profile: meta.second_review_profile || block?.profile || null,
+    second_review_stale: null,
+    second_review_stale_sha: null,
+    second_review_findings: null,
+  });
+  logLoop(story, `Second review passed ${story.id} at ${sha.slice(0, 7)}`);
 }
 
 // What the review handler does once a Review's checklist is clear: null lets the story go on to its PR, an

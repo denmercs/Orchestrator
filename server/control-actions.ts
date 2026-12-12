@@ -189,6 +189,14 @@ const rerunVerifyAction: Handler = async (input, ctx) => {
   return done(result.error, await stateOf(input, ctx));
 };
 
+// Run second Review: the loop pulls the PR head and starts the agent; it says why it refused (one already running, no block).
+const secondReviewAction: Handler = async (input, ctx) => {
+  const ref = { board: boardKey(input), storyId: input.storyId };
+  if (!(await ctx.port.story(ref))) return done(`${input.storyId} isn't on that board.`, await stateOf(input, ctx));
+  const result = await ctx.port.recheckSecondReview(ref);
+  return done(result.error, await stateOf(input, ctx));
+};
+
 const NO_PLUGIN = "The plugin checkout can't be reached here.";
 
 // Update plugin: asks first with the checkout's state and changes nothing; confirmed, it re-checks the guards, then pulls.
@@ -230,6 +238,7 @@ export const HANDLERS: Record<ActionName, Handler> = {
   merge,
   "fix-conflicts": fixConflicts,
   "rerun-verify": rerunVerifyAction,
+  "second-review": secondReviewAction,
   approve: gateHandler("approve", true),
   nudge: gateHandler("nudge", true),
   restart: gateHandler("restart", true),
@@ -251,6 +260,7 @@ const PAST: Record<string, string> = {
   "resume-paused": "resumed",
   "fix-conflicts": "fixed conflicts on",
   "rerun-verify": "ran Verify again on",
+  "second-review": "ran a second Review on",
 };
 
 const plainName = (name: unknown): name is string => typeof name === "string" && name !== "" && name === basename(name) && !name.startsWith(".");

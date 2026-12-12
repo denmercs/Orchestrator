@@ -155,7 +155,7 @@ export async function startStep(
   round: number,
   // attempt: a supervised restart of a step whose session died; it keeps the story's retry count.
   // retry: a Retry from the board, labelled with its time so a closed earlier session doesn't match.
-  extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; retry?: string; phase?: string; second?: { profile: string; paths: string[] } } = {},
+  extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; retry?: string; phase?: string; second?: { profile: string; paths: string[] }; recheck?: string } = {},
 ) {
   const { workspace, worktree } = story.meta;
   if (!workspace || !worktree) throw new Error(`${story.id} has no workspace.`);
@@ -179,6 +179,8 @@ export async function startStep(
     ...(extra.retry ? { "loop-retry": extra.retry } : {}),
     // Also keeps the second Review's started-key apart from the first Review's.
     ...(extra.second ? { "loop-second": "1" } : {}),
+    // A recheck of a PR head: keyed by the head, so a later head can be rechecked again.
+    ...(extra.recheck ? { "loop-recheck": extra.recheck } : {}),
   };
   const key = Object.values(labels).join("|");
   if (ctx.started.has(key)) return null;
@@ -208,6 +210,7 @@ export async function startStep(
       cycles: extra.cycles,
       attempt: extra.attempt,
       second: extra.second,
+      recheck: extra.recheck,
     });
     if (extra.second) {
       const named = readStoryFiles(phaseDir).find((item) => item.id === story.id)?.meta.second_review;

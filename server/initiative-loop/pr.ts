@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { writeCoverageSnapshot } from "../coverage-snapshot";
@@ -8,11 +9,12 @@ import { MARKERS, commitSubject, conflictBlock, conflictFixerPrompt, conflictRea
 import { prPhaseId, fixPhase, treeOf } from "../story-tree";
 import { initiativeLoopState, readStoryFiles, refreshInitiativeIndex, writeFrontmatter } from "../harness-layout";
 import { failureReport, mergePr, prStatus, type PrStatus } from "../pr-checks";
+import { secondReviewPaths } from "../second-review";
 import { requestHarnessSync } from "../harness-autosync";
-import { repoAutoMerge, repoMaxFixes } from "../repo-pipeline";
+import { repoAutoMerge, repoMaxFixes, repoSecondReview } from "../repo-pipeline";
 import { MARK } from "../story-steps";
 import { mergeAllowed } from "../../shared/verify";
-import { gateOf, ingestVerify, repoVerify, rerunVerify, requeueVerifyForScope, startStoryVerify, verifyFixReport } from "../verify-gate";
+import { gateOf, ingestVerify, repoVerify, rerunVerify, requeueVerifyForScope, secondReviewStaleOf, startStoryVerify, verifyFixReport } from "../verify-gate";
 import { syncVerifyStatus } from "../verify-status";
 import { failureText, openStoryPr, pushStoryFix } from "../story-git";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, logLoop, block } from "./common";
@@ -114,7 +116,9 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
     await syncVerifyStatus(init, freshStory(), verifyConfig, cwd, pr.headSha);
     if (freshStory().meta.status !== "pr-open") return;
   }
-  const gate = gateOf(freshStory().meta, verifyConfig);
+  const secondBlock = repoSecondReview(init.root) ?? repoSecondReview(cwd);
+  if (pr.state !== "merged" && pr.state !== "closed") secondReviewStaleOf(freshStory(), cwd, secondBlock, pr.headSha);
+  const gate = gateOf(freshStory().meta, verifyConfig, secondBlock, pr.headSha);
   const action = ciAction(pr, watch, maxFixes, autoMerge, gate);
   if (action.kind === "merged") {
     await recordMerged(ctx, loopHost, init, story, pr);
@@ -205,7 +209,8 @@ export function prMethods(ctx: LoopContext) {
       if (!found || !target) return null;
       const pr = await prStatus(found.init.root, target);
       if (!pr || pr.state === "closed") return null;
-      const gate = gateOf(found.story.meta, repoVerify(found.init.root) ?? repoVerify(isCheckout(found.story.meta.worktree) ? found.story.meta.worktree : found.init.root));
+      const storyCwd = isCheckout(found.story.meta.worktree) ? found.story.meta.worktree : found.init.root;
+      const gate = gateOf(found.story.meta, repoVerify(found.init.root) ?? repoVerify(storyCwd), repoSecondReview(found.init.root) ?? repoSecondReview(storyCwd), pr.headSha);
       const ci: CiState = pr.state === "no-checks" ? "none" : pr.state === "merged" ? "green" : pr.state;
       const base = { pr: pr.number, url: pr.url, headSha: pr.headSha, ci };
       // The merge confirm's Verify line: Verified <sha>, or why the head cannot merge; null for a repo with no verify block.
@@ -223,6 +228,43 @@ export function prMethods(ctx: LoopContext) {
         if (await adopted(ctx, init, story)) return { error: FACTORY_OWNS(story) };
         const cwd = isCheckout(story.meta.worktree) ? story.meta.worktree : init.root;
         return rerunVerify(story, repoVerify(init.root) ?? repoVerify(cwd));
+      });
+    },
+
+    // Run the second Review on the PR head: pulls the head into the story worktree and starts a Review on the
+    // secondReview profile, the story staying pr-open. On the chain; one that is still running refuses a second.
+    recheckSecondReview(input: StoryRef): Promise<{ agentId: string | null; error: string | null }> {
+      return ctx.serial(async () => {
+        const fail = (error: string) => ({ agentId: null, error });
+        const found = locateStory(input);
+        if (!found) return fail(`${input.storyId} isn't on that board.`);
+        const { init, story } = found;
+        const { meta } = story;
+        if (meta.status !== "pr-open" || !meta.worktree || !meta.branch) return fail(`${story.id} has no open PR to recheck.`);
+        if (await adopted(ctx, init, story)) return fail(FACTORY_OWNS(story));
+        if (!ctx.host) return fail("The loop isn't connected to Paseo.");
+        const block = repoSecondReview(init.root) ?? repoSecondReview(meta.worktree);
+        if (!block) return fail("This repo has no secondReview block.");
+        if (meta.second_review_recheck) {
+          const status = (await ctx.host.refreshSession(meta.second_review_recheck))?.status;
+          if (status === "running" || status === "initializing") return fail("A second Review is already running");
+        }
+        let sha: string;
+        try {
+          execFileSync("git", ["pull", "--ff-only", "origin", meta.branch], { cwd: meta.worktree, encoding: "utf8", stdio: "pipe" });
+          sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: meta.worktree, encoding: "utf8" }).trim();
+        } catch (error) {
+          return fail(`Couldn't pull ${meta.branch}: ${failureText(error)}`);
+        }
+        try {
+          const agentId = await startStep(ctx, ctx.host, await ctx.readConfig(), init, dirname(dirname(story.path)), story, "review", Number(meta.round) || 1, {
+            second: { profile: block.profile, paths: secondReviewPaths(meta.worktree, meta.base || "origin/main") },
+            recheck: sha,
+          });
+          return agentId ? { agentId, error: null } : fail("A second Review is already running");
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error));
+        }
       });
     },
 
@@ -248,7 +290,7 @@ export function prMethods(ctx: LoopContext) {
         if (pr.headSha !== headSha) return { ok: false, error: `PR #${pr.number} has new commits; check CI again` };
         if (pr.state !== "green") return { ok: false, error: `PR #${pr.number} isn't green; check CI again` };
         // A repo with a verify block merges only a head Verify passed on.
-        const allowed = mergeAllowed(gateOf(meta, repoVerify(init.root) ?? repoVerify(cwd)), headSha);
+        const allowed = mergeAllowed(gateOf(meta, repoVerify(init.root) ?? repoVerify(cwd), repoSecondReview(init.root) ?? repoSecondReview(cwd), headSha), headSha);
         if (!allowed.ok) return { ok: false, error: `PR #${pr.number}: ${allowed.why}` };
         try {
           await mergePr(cwd, pr.number, headSha);

@@ -50,10 +50,22 @@ export type VerifyGate = {
   status: "queued" | "running" | "passed" | "failed" | null;
   verifySha: string | null;
   verifiedSha: string | null;
+  /** The second Review's hold: null when it doesn't apply; `stale` is the changed high-risk files, or null when this head isn't compared yet. */
+  secondReview: { stale: string[] | null } | null;
 };
 
-/** May this head merge? Compares shas only: a verified match is ok whatever the status says. */
+/** May this head merge? Verify's verdict compares shas only (a verified match is ok whatever the status says); then the second Review's hold applies, with or without a verify block. */
 export function mergeAllowed(gate: VerifyGate, headSha: string): { ok: true } | { ok: false; why: string } {
+  const verify = verifyAllowed(gate, headSha);
+  if (!verify.ok) return verify;
+  const second = gate.secondReview;
+  if (!second) return { ok: true };
+  if (second.stale === null) return { ok: false, why: "High-risk files not yet compared with the second Review" };
+  if (second.stale.length > 0) return { ok: false, why: `High-risk files changed since the second Review: ${second.stale.join(", ")}` };
+  return { ok: true };
+}
+
+function verifyAllowed(gate: VerifyGate, headSha: string): { ok: true } | { ok: false; why: string } {
   if (!gate.configured) return { ok: true };
   if (gate.verifiedSha === headSha) return { ok: true };
   const short = headSha.slice(0, 7);

@@ -75,6 +75,7 @@ const gateOf = (over: Partial<VerifyGate> = {}): VerifyGate => ({
   status: null,
   verifySha: null,
   verifiedSha: null,
+  secondReview: null,
   ...over,
 });
 
@@ -136,4 +137,27 @@ test("ciAction counts a failed orchestrator/verify status and a failed Verify ru
 
 test("ciAction on a green PR with Verify running waits", () => {
   assert.deepEqual(ciAction(pr("green"), fresh, 3, true, gateOf({ status: "running", verifySha: "abc" })), { kind: "wait", ci: "green" });
+});
+
+// The second Review's hold: a green head with changed high-risk files waits for a person, never asks for
+// Verify (it is already verified) and never merges. It applies with or without a verify block.
+test("ciAction waits on a green, verified head held by the second Review, even with autoMerge", () => {
+  const verified = { status: "passed" as const, verifySha: "abc", verifiedSha: "abc" };
+  for (const stale of [["server/auth.ts"], null]) {
+    const held = gateOf({ ...verified, secondReview: { stale } });
+    assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, held), { kind: "wait", ci: "green" });
+    assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, false, held), { kind: "wait", ci: "green" });
+  }
+});
+
+test("ciAction waits on a stale head when the repo has no verify block", () => {
+  const held = gateOf({ configured: false, secondReview: { stale: ["server/auth.ts"] } });
+  assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, held), { kind: "wait", ci: "green" });
+});
+
+test("ciAction merges a green head once the second Review has cleared it", () => {
+  const cleared = gateOf({ status: "passed", verifySha: "abc", verifiedSha: "abc", secondReview: { stale: [] } });
+  assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, cleared), { kind: "merge", ci: "green", headSha: "abc" });
+  const noVerify = gateOf({ configured: false, secondReview: { stale: [] } });
+  assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, noVerify), { kind: "merge", ci: "green", headSha: "abc" });
 });

@@ -7,7 +7,7 @@ import type { LoopHost, LoopPermissionRequested, LoopPermissionResolved, LoopTur
 import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
 import { repoReviewMode } from "../repo-pipeline";
-import { afterClearReview, secondReviewPaths } from "../second-review";
+import { afterClearReview, finishSecondRecheck, secondReviewPaths } from "../second-review";
 import type { ToolItem } from "../../shared/exploration";
 import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prForBranch } from "../pr-checks";
@@ -291,6 +291,13 @@ export function turnEndMethods(ctx: LoopContext) {
         const story = readStoryFiles(phaseDir).find((item) => item.id === labels["loop-story"]);
         if (!story) return;
         if (await adopted(ctx, init, story)) return;
+        // A recheck of the PR head by the second Review: it never moves the story, only the second-review record.
+        if (labels["loop-recheck"]) {
+          if (story.meta.second_review_recheck === event.agentId && story.meta.worktree) {
+            finishSecondRecheck(story, labels["loop-recheck"], readText(stateFile(story.meta.worktree)), outcome.kind === "completed");
+          }
+          return;
+        }
         if (labelStep(labels) === "fix") {
           if (outcome.kind === "completed") await finishFix(ctx, story, init);
           return;

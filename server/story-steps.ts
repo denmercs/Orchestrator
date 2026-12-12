@@ -112,6 +112,8 @@ export type LaunchInput = {
   attempt?: number;
   // Review only: the second Review, by this profile (id or name), over these high-risk paths.
   second?: { profile: string; paths: string[] };
+  // With `second`: a recheck of a PR head (its sha). The story keeps its status and step; only `second_review_recheck` is written.
+  recheck?: string;
   // The clock for `step_started_at`; tests inject one.
   now?: () => Date;
 };
@@ -232,6 +234,10 @@ export async function launchStep(input: LaunchInput): Promise<string> {
       labels,
     }),
   );
+  if (input.recheck) {
+    writeFrontmatter(storyFile, { second_review_recheck: agent.id, second_review_profile: secondProfile?.name ?? null });
+    return agent.id;
+  }
   writeFrontmatter(storyFile, {
     status: STATUS_FOR[step],
     ...(step === "fix"

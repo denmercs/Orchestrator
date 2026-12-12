@@ -17,8 +17,11 @@ const home = mkdtempSync(join(tmpdir(), "loop-second-home-"));
 process.env.HOME = home;
 // gh answers `pr view` with whatever ghReply holds, and fails when it is absent.
 const ghReply = join(home, "gh-reply.json");
+const ghCalls = join(home, "gh-calls.txt");
 process.env.GH_BIN = nodeStub(home, "gh.mjs", `import fs from "node:fs";
+fs.appendFileSync(${JSON.stringify(ghCalls)}, process.argv.slice(2).join(" ") + "\\n");
 if (!fs.existsSync(${JSON.stringify(ghReply)})) process.exit(1);
+if (process.argv.includes("merge")) process.exit(0);
 process.stdout.write(fs.readFileSync(${JSON.stringify(ghReply)}));
 `);
 const { createInitiativeLoop, initiativeLoopsFile } = await import("./initiative-loop");
@@ -315,4 +318,127 @@ test("second Review findings send the story to Implement round+1, then the first
   writeFileSync(join(fx.worktree, ".harness", "state.md"), checklist(CLEAR), "utf8");
   await fx.turnEnd(fx.fake.live.at(-1)!.id);
   assert.deepEqual(steps().slice(2), [["review", "2", "1"]]);
+});
+
+// ---- Run second Review: the button on a PR whose high-risk files changed after the second Review. ----
+
+const { watchPr } = await import("./initiative-loop/pr");
+const gitIn = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+const greenPr = (headRefOid: string) => {
+  const check = { __typename: "CheckRun", name: "test", workflowName: "CI", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://gh/actions/runs/9/job/1", completedAt: "2026-10-08T12:00:00Z" };
+  writeFileSync(ghReply, JSON.stringify({ number: 45, url: "https://pr/45", state: "OPEN", headRefOid, statusCheckRollup: [check], mergeable: "MERGEABLE" }), "utf8");
+};
+const merges = () => readFileSync(ghCalls, "utf8").split("\n").filter((line) => line.startsWith("pr merge"));
+
+// A pr-open story whose second Review signed off `reviewed`; the PR head on origin has moved on to `head`.
+function stale(opts: { diverge?: boolean } = {}) {
+  const fx = reviewEnded({ changed: ["server/loop.ts"], block: { paths: ["server/**"], profile: "p-opus" } });
+  const reviewed = fx.git("rev-parse", "HEAD");
+  fx.git("push", "-q", "origin", "feature/s1");
+  const other = join(dirname(fx.worktree), "other");
+  execFileSync("git", ["clone", "-q", join(dirname(fx.worktree), "origin.git"), other]);
+  gitIn(other, "checkout", "-q", "feature/s1");
+  writeFileSync(join(other, "server", "loop.ts"), "export const x = 2;\n", "utf8");
+  gitIn(other, "commit", "-q", "-am", "fix after second review");
+  gitIn(other, "push", "-q", "origin", "feature/s1");
+  const head = gitIn(other, "rev-parse", "HEAD");
+  if (opts.diverge) {
+    writeFileSync(join(fx.worktree, "server", "loop.ts"), "export const x = 3;\n", "utf8");
+    fx.git("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-am", "local only");
+  }
+  writeFrontmatter(fx.story, { status: "pr-open", step: "pr", agent: null, pr: 45, second_review_sha: reviewed, second_review_stale: "server/loop.ts", second_review_stale_sha: head });
+  writeFileSync(join(fx.worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ autoMerge: true, secondReview: { paths: ["server/**"], profile: "p-opus" } }), "utf8");
+  greenPr(head);
+  fx.loop.rememberHost(fx.fake.host);
+  const ref = { repo: dirname(fx.worktree), initiative: "demo", storyId: "S1" };
+  return { ...fx, reviewed, head, ref };
+}
+
+test("Run second Review pulls the PR head and starts a Review on the profile, the story staying pr-open on its step", async () => {
+  const fx = stale();
+
+  const result = await fx.loop.recheckSecondReview(fx.ref);
+
+  assert.equal(result.error, null);
+  assert.equal(fx.git("rev-parse", "HEAD"), fx.head);
+  const [started] = fx.fake.created;
+  assert.equal(started!.labels["loop-recheck"], fx.head);
+  assert.equal(started!.labels["loop-step"], "review");
+  assert.equal(started!.labels["loop-second"], "1");
+  assert.equal(started!.config?.provider, "cursor/claude-opus-5-5");
+  assert.match(started!.prompt ?? "", /second reviewer/);
+  assert.equal(fx.meta().status, "pr-open");
+  assert.equal(fx.meta().step, "pr");
+  assert.equal(fx.meta().second_review_recheck, result.agentId);
+  assert.ok(!fx.meta().second_review, "a recheck isn't the first second Review's in-flight marker");
+});
+
+test("Run second Review returns the git error and starts nothing when the head can't be pulled", async () => {
+  const fx = stale({ diverge: true });
+
+  const result = await fx.loop.recheckSecondReview(fx.ref);
+
+  assert.equal(result.agentId, null);
+  assert.ok(result.error, "the pull failure is reported");
+  assert.equal(fx.fake.created.length, 0);
+  assert.ok(!fx.meta().second_review_recheck);
+});
+
+test("Run second Review refuses while a recheck's session is still running", async () => {
+  const fx = stale();
+  const first = await fx.loop.recheckSecondReview(fx.ref);
+  fx.fake.live.find((agent) => agent.id === first.agentId)!.status = "running";
+
+  const again = await fx.loop.recheckSecondReview(fx.ref);
+
+  assert.equal(again.agentId, null);
+  assert.match(again.error ?? "", /already running/);
+  assert.equal(fx.fake.created.length, 1);
+});
+
+test("a clear recheck records the head it read and clears the hold, and the next tick merges that head", async () => {
+  // Arrange: the recheck started, and its Review wrote a clear checklist.
+  const fx = stale();
+  const { agentId } = await fx.loop.recheckSecondReview(fx.ref);
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), checklist("- [x] blocking: a.ts:1 — earlier item — done"), "utf8");
+
+  // Act
+  await fx.turnEnd(agentId!);
+
+  // Assert: signed off at the head, the stale record gone, the recheck cleared.
+  const meta = fx.meta();
+  assert.equal(meta.second_review_sha, fx.head);
+  assert.equal(meta.second_review_profile, "Business - Opus");
+  assert.ok(!meta.second_review_recheck && !meta.second_review_stale && !meta.second_review_stale_sha);
+  assert.equal(meta.status, "pr-open");
+  // The next tick merges, pinned to that head.
+  const ctx = createContext({
+    readConfig: async () => DEFAULT_LOOP_CONFIG,
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readInitials: async () => "dm",
+    readAdopted: () => new Set<string>(),
+    readFactoryRoot: async () => null,
+    registryFile: join(home, "r.json"),
+  });
+  const init = { root: fx.ref.repo, slug: "demo", dir: join(fx.ref.repo, ".harness", "initiatives", "demo") };
+  const phaseDir = join(init.dir, "phases", "1-meter");
+  await watchPr(ctx, fx.fake.host, DEFAULT_LOOP_CONFIG, init, phaseDir, readStoryFiles(phaseDir)[0]!);
+  assert.deepEqual(merges(), [`pr merge 45 --merge --match-head-commit ${fx.head}`]);
+});
+
+test("a recheck with open findings keeps the hold and records how many", async () => {
+  const fx = stale();
+  const { agentId } = await fx.loop.recheckSecondReview(fx.ref);
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), checklist("- [ ] blocking: server/loop.ts:1 — leaks — fix it\n- [ ] non-blocking: server/loop.ts:2 — naming"), "utf8");
+
+  await fx.turnEnd(agentId!);
+
+  const meta = fx.meta();
+  assert.equal(meta.second_review_findings, "2");
+  assert.equal(meta.second_review_sha, fx.reviewed);
+  assert.equal(meta.second_review_stale, "server/loop.ts");
+  assert.ok(!meta.second_review_recheck);
+  assert.equal(meta.status, "pr-open");
 });
