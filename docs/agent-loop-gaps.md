@@ -7,7 +7,7 @@ needs) and **Learn** (look at what happened and feed it back into the next
 run). It lists what the loop already does and what it is missing, and names the
 work that closes each gap.
 
-*Last updated: 2026-12-11.*
+*Last updated: 2026-12-12.*
 
 ---
 
@@ -73,6 +73,9 @@ When a story closes a gap, its PR flips the row to ✅ and links the PR.
 | MON-2 | Monitoring | Post-mortem replay | 🟡 | Agent transcripts (in Paseo), story-file history, telemetry and CI logs are kept in four places with no defined retention; the replay runner only replays Review for the memory study | industry-parity Phase 4 | One per-story record links transcripts, story-file history, telemetry, CI logs and the decision log, kept for a defined retention, so any merged or failed story can be reconstructed from one place |
 | MON-3 | Monitoring | SLAs and alerts | ❌ | No targets for completion rate, step cycle time, error or stuck rate, or cost per story, so nothing alerts when they degrade; alerts only reach this machine | industry-parity Phase 3 | Per-repo targets from history (agent-memory L1); a sustained breach sends one alert on the decided channel; trends show in the "what the loop learned" report |
 | SIMPLE-1 | Complexity | Complexity budget | 🟡 | Size guards exist for some files and the repo has 4,000+ tests, but there is no per-phase net-size report, no loop-overhead metric, and no rule to simplify | every phase (reported in agent-memory Phase 5 L5) | Each phase reports net lines and loop overhead; SC-6 and SC-7 hold |
+| AGG-1 | Hierarchical agents | Phase acceptance | ❌ | Each story merges on its own; nothing checks that the merged stories together deliver the phase goal | industry-parity Phase 3 | When a phase's last story merges, a Review-style agent checks the phase goal and its "Gaps this phase closes" list against what merged; anything missing becomes a todo story; the phase is done only after this passes |
+| AGG-2 | Hierarchical agents | Cross-story conflict resolution | 🟡 | Parallel stories touching the same files (e.g. size allowlists) are reconciled ad hoc and can stall | industry-parity Phase 3 | A PR conflicting with main is a named block cause; Fix CI merges main and reconciles both sides automatically |
+| AGG-3 | Hierarchical agents | Composed result | 🟡 | One PR per story, but no phase or initiative summary of what was delivered | industry-parity Phase 4 | Each finished phase and initiative has one summary (what shipped, gaps closed, cost vs target), built by the existing debrief |
 
 The safety checks (Verify, the scope check, the merge gate and the second
 review) are never tuned by the Learn loop. Learning may change how the loop
@@ -100,6 +103,18 @@ replayed, and the targets that raise an alert when the loop degrades.
 breaches go to (1) a phone push notification (ntfy recommended, Pushover
 acceptable) and (2) Paseo host notifications on the machine running the loop.
 Slack stays read-only: Paseo never posts to Slack.
+
+**Hierarchical agents** (decided 2026-12-12): Orchestrator already follows the
+root-orchestrator / specialized sub-agents / aggregation pattern. The root is
+the factory manager (missions → slices → seats) and the initiative loop
+(initiative → phase → story, an architect per phase, a Plan step per story).
+The specialists are fresh agents per step (Plan, Implement, Review, Fix CI, PR;
+plus the second Review, the advisor and the classifier), arranged per repo by
+the loop tree. Aggregation within a story is the story file as shared state,
+Review reconciling against the plan, and Verify and the merge gate deciding
+what ships. The gaps (AGG-1 to AGG-3) are all in aggregation above the story,
+and the fixes reuse existing agents rather than adding new ones (complexity
+budget, SC-7).
 
 **Sequence:** loop-tree S3 → industry-parity (Phases 2–5) → agent-memory
 (Phases 1–5).
