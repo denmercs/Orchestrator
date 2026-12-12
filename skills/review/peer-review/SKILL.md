@@ -6,7 +6,8 @@ description: >
   line-anchored comments that get posted only after you approve them. Use when
   asked to review a teammate's PR, critique another person's PR, "review PR #N",
   or "peer review". On someone else's PR it never approves and never pushes to
-  the author's branch. On your own branch, use the Own branch mode below.
+  the author's branch. On your own branch, use the Own branch mode below; it is
+  the Story pipeline's default Review skill.
 ---
 
 # Peer review (someone else's pull request, or your own branch)
@@ -41,6 +42,16 @@ Use this mode when the step prompt or the human asks you to review the branch yo
   - question → `non-blocking:`, left unticked when only a human can answer it; if you can settle it from the story or code, fix it and tick it
   - nit → `non-blocking:`, at most 3
 - **The step prompt wins.** Where it sets what to run (full suite, findings-only) or which lines to add (re-review adds only `blocking:`), follow it over Phase 4 and the mapping above.
+
+### Story pipeline checks
+
+In the Story pipeline's Review step, check these before the Phase 2 walk. Each miss is **blocking**.
+
+- **Scope.** `## Plan` in `.harness/state.md` is the yardstick. A changed file outside `**Files:**` with no reason the story needs it, or anything listed under `**Out of scope:**`, is blocking. Name the file and the line of the plan it breaks.
+- **Problem.** The diff solves the problem the story and the first lines of `## Plan` name, and meets each acceptance check. If not, say in one sentence what is missing.
+- **Cycle tests.** Each ticked cycle in `## Cycles` has its test, the test runs, and it asserts what the cycle named. A missing or weaker test is blocking.
+
+Then walk the diff for real correctness bugs (wrong condition, off-by-one, missing null guard, resource leak) and obvious reuse or simplification wins. Skip spelling, formatting and naming taste: the lint and format gates handle those. When unsure, prefer `non-blocking:`; a blocking finding stops the story. Findings read like a Slack message to a teammate who already knows the project.
 
 ## Someone else's PR
 

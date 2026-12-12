@@ -346,7 +346,7 @@ test("visual-parity-check holds no private values", () => {
   assert.match(skill, /private file outside the repo/);
 });
 
-export const REVIEW_SKILLS = ["code-handoff", "peer-review", "review-patterns", "security-plan", "story-review"];
+export const REVIEW_SKILLS = ["code-handoff", "peer-review", "review-patterns", "security-plan"];
 
 test("review skills exist and are named after their folder", () => {
   checkNamedAfterFolder("review", REVIEW_SKILLS);

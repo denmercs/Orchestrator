@@ -71,7 +71,7 @@ Each kit skill appears once, so every one is reachable from here.
 | `jira-write-ticket` | Writing a Jira bug, story or task in the team's style. |
 | `major-feature-roadmap` | Planning an initiative that spans epics and releases. |
 | `orbit` | Running an initiative through the story loop (suggest only). |
-| `peer-review` | Reviewing someone else's pull request, or your own branch (Own branch mode). |
+| `peer-review` | Reviewing someone else's pull request, or your own branch (Own branch mode, also the loop's Review step). |
 | `plan-html` | Rendering a plan as a living HTML page. |
 | `prototype` | Throwaway code is the fastest way to answer one design question. |
 | `rea-capture` | Writing the facts files of an evidence pack. |
@@ -82,7 +82,6 @@ Each kit skill appears once, so every one is reachable from here.
 | `stacked-prs` | Sizing and ordering PRs so each is one idea. |
 | `story-impl` | Implementing a story inside the loop's Implement step. |
 | `story-plan` | Planning a story inside the loop's Plan step. |
-| `story-review` | Reviewing a branch inside the loop's Review step. |
 | `submit-github-pr` | Opening a pull request with `gh`. |
 | `tdd` | Building behavior one failing test at a time. |
 | `ui-ux-planner` | Planning screens, journeys and states for a product surface. |
