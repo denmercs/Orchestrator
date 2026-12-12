@@ -473,9 +473,21 @@ test("startVerify: the lock is on the repo key: two checkouts with one key queue
   // The first runner writes its result: the key is free again
   writeFileSync(resultFile(h, first.jobId), JSON.stringify({ sha: SHA, tree: "t", ok: true, commands: [], reason: null }));
   assert.equal("jobId" in (await startVerify(startJob({ repo: other, repoKey: key, sha: "f".repeat(40) }), l.ports)), true);
-  // A dead pid with no result does not hold the key
-  l.alive.clear();
-  assert.equal("jobId" in (await startVerify(startJob({ repo: join(tmpdir(), "fourth"), repoKey: key, sha: "e".repeat(40) }), l.ports)), true);
+});
+
+test("startVerify: a same-key runner that died with no result does not hold the key", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const key = "github.com/acme/app";
+  // Arrange: a live runner holds the key, so a second start is queued
+  await startVerify(startJob({ repoKey: key }), l.ports);
+  l.alive.add(701);
+  const next = startJob({ repo: join(tmpdir(), "fourth"), repoKey: key, sha: "e".repeat(40) });
+  assert.deepEqual(await startVerify(next, l.ports), { queued: true });
+  // Act: the runner dies without writing a result
+  l.alive.delete(701);
+  // Assert: the next start gets a job id
+  assert.equal("jobId" in (await startVerify(next, l.ports)), true);
 });
 
 test("startVerify: with config.parallel 2 two runs of one key start and the third is queued", async () => {
