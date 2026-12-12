@@ -626,7 +626,7 @@ test("a light round 2 or later only checks the fixes, with no review skill and o
     assert.match(light, /If AGENTS\.md gives a changed-files lint or a light type-check command, run each one it gives;\nany error is a blocking finding\./, label);
     assert.match(light, /Do not run the full test suite, full lint or build; they run before the merge\./, label);
     assert.doesNotMatch(light, /full lint, type-check or build/, label);
-    assert.match(light, /Do not use the peer-review, review-patterns or\nstory-review skills/, label);
+    assert.match(light, /Do not use the peer-review or review-patterns\nskills/, label);
     assert.doesNotMatch(light, /Review the diff with the `peer-review` skill/, label);
     assert.doesNotMatch(light, /docs\/review-patterns\.md/, label);
     assert.doesNotMatch(light, /Review the whole diff again/, label);

@@ -17,6 +17,8 @@ export type VerifyResult = {
   scope: VerifyScope;
   /** The last testorch result read after a testorch command; null when none was readable. */
   testorch?: { flaky: string[]; groups: { cause: string; tests: string[] }[]; failed: number } | null;
+  /** A link to the coverage snapshot at this commit, when recorded. */
+  coverage?: string | null;
 };
 
 /** What `startVerify` is given. `branch` is fetched from origin first when set. */

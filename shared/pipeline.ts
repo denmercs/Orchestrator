@@ -34,7 +34,10 @@ export const DEFAULT_PLAN_SKILL: { name: string; source: string } = { name: "sto
 export const DEFAULT_IMPLEMENT_SKILL: { name: string; source: string } = { name: "story-impl", source: KIT_SOURCE };
 
 // The Story pipeline's default Review skill, shipped in the kit.
-export const DEFAULT_REVIEW_SKILL: { name: string; source: string } = { name: "story-review", source: KIT_SOURCE };
+export const DEFAULT_REVIEW_SKILL: { name: string; source: string } = { name: "peer-review", source: KIT_SOURCE };
+
+// The retired kit Review skill, merged into peer-review. Saved settings that name it move to DEFAULT_REVIEW_SKILL.
+export const RETIRED_REVIEW_SKILL = "story-review";
 
 const skillRef = z.object({ name: z.string(), source: z.string() });
 const extra = skillRef.extend({
@@ -99,7 +102,7 @@ const pipelineValues = z.object({
 export const pipelineSettings = defineSettings({
   id: "pipeline",
   scope: "host",
-  version: 5,
+  version: 6,
   schema: pipelineValues,
   migrate(values) {
     const row = values !== null && typeof values === "object" ? (values as Record<string, unknown>) : {};
@@ -139,14 +142,24 @@ export function withKitImplementDefault(saved: unknown) {
   return { ...row, runs: { ...DEFAULT_IMPLEMENT_SKILL } };
 }
 
-// A saved Review phase with `runs: null` was the old built-in default; bump it to the kit's
-// story-review skill. Other saved values survive untouched.
+// A saved Review phase with `runs: null` was the old built-in default, and story-review the old kit default before
+// it merged into peer-review; both become DEFAULT_REVIEW_SKILL. Extras naming story-review, or repeating
+// DEFAULT_REVIEW_SKILL once it runs the phase, are dropped. Other saved values survive untouched.
 export function withKitReviewDefault(saved: unknown) {
   if (saved === null || typeof saved !== "object") return saved;
   const row = saved as Record<string, unknown>;
   if (row.id !== "review") return row;
-  if (row.runs !== null && row.runs !== undefined) return row;
-  return { ...row, runs: { ...DEFAULT_REVIEW_SKILL } };
+  const runs = row.runs as { name?: unknown } | null | undefined;
+  const runs2 = !runs || runs.name === RETIRED_REVIEW_SKILL ? { ...DEFAULT_REVIEW_SKILL } : runs;
+  const runsDefault = (runs2 as { name?: unknown }).name === DEFAULT_REVIEW_SKILL.name;
+  const extras = Array.isArray(row.extras)
+    ? row.extras.filter((extra) => {
+        const name = (extra as { name?: unknown } | null)?.name;
+        return name !== RETIRED_REVIEW_SKILL && !(runsDefault && name === DEFAULT_REVIEW_SKILL.name);
+      })
+    : row.extras;
+  const same = runs2 === runs && (!Array.isArray(row.extras) || (extras as unknown[]).length === row.extras.length);
+  return same ? row : { ...row, runs: runs2, extras };
 }
 
 export function withoutSkillsync(saved: unknown) {
@@ -314,8 +327,8 @@ export function stepSkills(step: LoopStep, phases: Phase[], review?: { mode: Rev
 }
 
 // The review skills a light Review's rounds 2 and later don't load: those rounds only check the fixes, and each
-// of these walks the whole diff. story-review is the Story pipeline's default Review skill (DEFAULT_REVIEW_SKILL).
-export const LIGHT_REVIEW_SKIPS = ["peer-review", "review-patterns", DEFAULT_REVIEW_SKILL.name];
+// of these walks the whole diff. peer-review is the Story pipeline's default Review skill (DEFAULT_REVIEW_SKILL).
+export const LIGHT_REVIEW_SKIPS = [DEFAULT_REVIEW_SKILL.name, "review-patterns"];
 
 // The skills a Review round loads. Full mode, and round 1 in light mode, keep them all.
 export function reviewRoundSkills<T extends { name: string }>(skills: T[], mode: ReviewMode, round: number): T[] {
@@ -367,9 +380,8 @@ export const DONE_DESCRIPTION =
 
 function skillNames(phase: Phase) {
   const skills = phaseSkills(phase);
-  return [skills.runs?.name, ...skills.extras.map((e) => e.name)]
-    .filter((name): name is string => Boolean(name))
-    .map((name) => ({ name }));
+  const names = [skills.runs?.name, ...skills.extras.map((e) => e.name)].filter((name): name is string => Boolean(name));
+  return [...new Set(names)].map((name) => ({ name }));
 }
 
 export function phasePrompt(phase: Phase, ticket: Ticket, options: PhasePromptOptions = {}) {

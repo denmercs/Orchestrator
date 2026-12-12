@@ -12,7 +12,7 @@ import { requestHarnessSync } from "../harness-autosync";
 import { repoAutoMerge, repoMaxFixes } from "../repo-pipeline";
 import { MARK } from "../story-steps";
 import { mergeAllowed } from "../../shared/verify";
-import { gateOf, ingestVerify, repoVerify, startStoryVerify, verifyFixReport } from "../verify-gate";
+import { gateOf, ingestVerify, repoVerify, rerunVerify, startStoryVerify, verifyFixReport } from "../verify-gate";
 import { failureText, openStoryPr, pushStoryFix } from "../story-git";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, logLoop, block } from "./common";
 import { adopted, locateStory } from "./registry";
@@ -195,7 +195,7 @@ export function prMethods(ctx: LoopContext) {
 
     // The open PR's number, url, head and CI state, for the merge confirm; null when the story has no
     // PR to read. Read off the chain, like closedPr.
-    async mergeInfo(input: StoryRef): Promise<{ pr: number; url: string; headSha: string; ci: CiState; verified?: boolean; verifiedSha?: string | null } | null> {
+    async mergeInfo(input: StoryRef): Promise<{ pr: number; url: string; headSha: string; ci: CiState; verify: string | null } | null> {
       const found = await ctx.serial(async () => locateStory(input));
       const target = found ? found.story.meta.pr || found.story.meta.branch : "";
       if (!found || !target) return null;
@@ -204,8 +204,22 @@ export function prMethods(ctx: LoopContext) {
       const gate = gateOf(found.story.meta, repoVerify(found.init.root) ?? repoVerify(isCheckout(found.story.meta.worktree) ? found.story.meta.worktree : found.init.root));
       const ci: CiState = pr.state === "no-checks" ? "none" : pr.state === "merged" ? "green" : pr.state;
       const base = { pr: pr.number, url: pr.url, headSha: pr.headSha, ci };
-      // A repo with no verify block has nothing to report, so the shape stays as it was.
-      return gate.configured ? { ...base, verified: mergeAllowed(gate, pr.headSha).ok, verifiedSha: found.story.meta.verified_sha ?? null } : base;
+      // The merge confirm's Verify line: Verified <sha>, or why the head cannot merge; null for a repo with no verify block.
+      const allowed = mergeAllowed(gate, pr.headSha);
+      return { ...base, verify: !gate.configured ? null : allowed.ok ? `Verified ${pr.headSha.slice(0, 7)}` : allowed.why };
+    },
+
+    // Run Verify again: clears the story's Verify record (and a Verify block) so the next watchPr tick starts a fresh run.
+    // On the chain, so it can't race a tick; no Paseo needed.
+    rerunVerify(input: StoryRef): Promise<{ error: string | null }> {
+      return ctx.serial(async () => {
+        const found = locateStory(input);
+        if (!found) return { error: `${input.storyId} isn't on that board.` };
+        const { init, story } = found;
+        if (await adopted(ctx, init, story)) return { error: FACTORY_OWNS(story) };
+        const cwd = isCheckout(story.meta.worktree) ? story.meta.worktree : init.root;
+        return rerunVerify(story, repoVerify(init.root) ?? repoVerify(cwd));
+      });
     },
 
     // Merge the head you confirmed. Runs on the chain, so it can't race an auto-merge: whichever runs second

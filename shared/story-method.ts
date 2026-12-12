@@ -348,8 +348,8 @@ ${FINDINGS_END}`;
 // re-reviews the whole diff with peer-review and must not write \`## Preview\` or .harness/pr-body.md, which the PR needs.
 const LIGHT_REREVIEW = `## This step: check the review fixes and list what is still open
 Read only \`## Review findings\` in ${STATE} and the diff against the base branch named under \`## Where it sits\`
-(\`git diff <base>...HEAD\`). The fix agent ticked each line it fixed. Do not use the peer-review, review-patterns or
-story-review skills, and do not re-review the whole diff.
+(\`git diff <base>...HEAD\`). The fix agent ticked each line it fixed. Do not use the peer-review or review-patterns
+skills, and do not re-review the whole diff.
 1. For each ticked line, check the fix is in the diff and run the story test that covers it (from \`## Cycles\` or
    \`**Commands:**\` in \`## Plan\`). If it isn't fixed, untick it and say why at the end of the line. A
    "won't fix" line you disagree with is unticked too.

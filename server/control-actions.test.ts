@@ -20,7 +20,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function setup(
   story: GateStory | null,
   connected = true,
-  options: { session?: "open" | "ended"; running?: boolean; raiseError?: string | null; autoCap?: boolean; autoRound?: boolean; grantError?: string | null; mergeError?: string | null; mergeHead?: string } = {},
+  options: { session?: "open" | "ended"; running?: boolean; raiseError?: string | null; autoCap?: boolean; autoRound?: boolean; grantError?: string | null; mergeError?: string | null; mergeHead?: string; rerunError?: string | null; mergeVerify?: string | null } = {},
 ) {
   const calls: string[] = [];
   const boards: string[] = [];
@@ -48,10 +48,14 @@ function setup(
       return { error: options.grantError ?? null };
     },
     closedPr: async () => null,
-    mergeInfo: async () => ({ pr: 7, url: "https://example.test/pull/7", headSha: options.mergeHead ?? "abc123", ci: "green" }),
+    mergeInfo: async () => ({ pr: 7, url: "https://example.test/pull/7", headSha: options.mergeHead ?? "abc123", ci: "green", verify: options.mergeVerify ?? null }),
     merge: async (_r: unknown, headSha: string) => {
       calls.push(`merge:${headSha}`);
       return { error: options.mergeError ?? null };
+    },
+    rerunVerify: async () => {
+      calls.push("rerunVerify");
+      return { error: options.rerunError ?? null };
     },
     fixConflicts: async () => {
       calls.push("fixConflicts");
@@ -291,8 +295,24 @@ test("merge without confirmed asks first: the PR, its head and CI, and merges no
   const result = await dispatch({ action: "merge", ...ref }, ctx);
   assert.equal(result.ok, false);
   assert.equal(result.error, "confirm");
-  assert.deepEqual(result.confirm, { kind: "merge", story: { storyId: "V1", title: "Demo story" }, pr: 7, headSha: "abc123", ci: "green" });
+  assert.deepEqual(result.confirm, { kind: "merge", story: { storyId: "V1", title: "Demo story" }, pr: 7, headSha: "abc123", ci: "green", verify: null });
   assert.deepEqual(calls, []);
+});
+
+test("the merge confirm carries the Verify line, Verified <sha> or why the head can't merge, and null with no verify block", async () => {
+  // Arrange: three repos, one per answer the port can give.
+  const verified = setup(prOpen, true, { mergeVerify: "Verified abc1234" });
+  const unverified = setup(prOpen, true, { mergeVerify: "abc1234 isn't verified yet" });
+  const none = setup(prOpen, true);
+
+  // Act
+  const lines = [verified, unverified, none].map(async ({ ctx }) => {
+    const confirm = (await dispatch({ action: "merge", ...ref }, ctx)).confirm;
+    return confirm && "verify" in confirm ? confirm.verify : "not a merge confirm";
+  });
+
+  // Assert
+  assert.deepEqual(await Promise.all(lines), ["Verified abc1234", "abc1234 isn't verified yet", null]);
 });
 
 test("merge confirmed passes the head the person saw to the port, and passes a moved-head refusal through", async () => {
@@ -357,6 +377,28 @@ test("fix-conflicts asks first: the branch and the base, and starts nothing; con
   assert.equal(started.ok, true);
   assert.equal(started.agentId, "fixer1");
   assert.deepEqual(ran.calls, ["fixConflicts"]);
+});
+
+test("rerun-verify clears Verify through the port without Paseo and logs one line", async () => {
+  const { ctx, calls, lines } = setup({ status: "pr-open", agent: null, waitingOn: null }, false);
+  const result = await dispatch({ action: "rerun-verify", ...ref }, ctx);
+  assert.equal(result.ok, true);
+  assert.equal(result.error, null);
+  assert.deepEqual(calls, ["rerunVerify"]);
+  assert.deepEqual(lines().map((l) => [l.action, l.story, l.ok]), [["rerun-verify", "V1", true]]);
+});
+
+test("rerun-verify passes the loop's refusal through, and refuses a story that isn't on the board", async () => {
+  const running = setup({ status: "pr-open", agent: null, waitingOn: null }, true, { rerunError: "Verify is already running on abc1234" });
+  const refused = await dispatch({ action: "rerun-verify", ...ref }, running.ctx);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, "Verify is already running on abc1234");
+  assert.deepEqual(running.calls, ["rerunVerify"]);
+
+  const missing = setup(null);
+  const gone = await dispatch({ action: "rerun-verify", ...ref }, missing.ctx);
+  assert.equal(gone.error, "V1 isn't on that board.");
+  assert.deepEqual(missing.calls, []);
 });
 
 // A fake PluginPort: the update payload it reports, and every pull or fetch it is asked to run.

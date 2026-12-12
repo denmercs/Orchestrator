@@ -498,7 +498,7 @@ test("merge through POST api/act answers the PR confirm, then the confirmed post
   const calls: string[] = [];
   const port = {
     story: async () => ({ status: "pr-open", agent: null, waitingOn: null, title: "Demo story", pr: "7" }),
-    mergeInfo: async () => ({ pr: 7, url: "https://example.test/pull/7", headSha: "abc123", ci: "green" }),
+    mergeInfo: async () => ({ pr: 7, url: "https://example.test/pull/7", headSha: "abc123", ci: "green", verify: null }),
     merge: async (_ref: unknown, headSha: string) => (calls.push(`merge:${headSha}`), { error: null }),
   } as unknown as GatePort;
   const ctx = { port, loop: {} as LoopControlPort, connected: async () => true, activityFile: join(dir, "activity.jsonl") };
@@ -518,7 +518,7 @@ test("merge through POST api/act answers the PR confirm, then the confirmed post
   const confirmed = JSON.parse((await post({ ...ref, confirmed: true, headSha: asked.confirm.headSha })).body);
   // Assert
   assert.equal(asked.error, "confirm");
-  assert.deepEqual(asked.confirm, { kind: "merge", story: { storyId: "V1", title: "Demo story" }, pr: 7, headSha: "abc123", ci: "green" });
+  assert.deepEqual(asked.confirm, { kind: "merge", story: { storyId: "V1", title: "Demo story" }, pr: 7, headSha: "abc123", ci: "green", verify: null });
   assert.deepEqual(callsAfterAsk, []);
   assert.equal(confirmed.ok, true);
   assert.deepEqual(calls, ["merge:abc123"]);

@@ -75,6 +75,7 @@ function fakePort(
     grantRound: async () => ({ error: null }),
     mergeInfo: async () => null,
     merge: async () => ({ error: null }),
+    rerunVerify: async () => ({ error: null }),
     fixConflicts: async () => ({ agentId: null, error: null }),
     leaveStopped: async () => {
       calls.push("leaveStopped");
@@ -417,6 +418,7 @@ function realPort(agents: Record<string, { status: string; archivedAt?: string }
     },
     mergeInfo: async () => null,
     mergeStory: async () => ({ ok: true, error: null }),
+    rerunVerify: async () => ({ error: null }),
     fixConflicts: async () => ({ agentId: null, error: null }),
     leaveStopped: async (ref: { repo: string; initiative: string; storyId: string }) => {
       looked.push(ref);
