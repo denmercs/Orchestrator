@@ -35,10 +35,28 @@ When a story closes a gap, its PR flips the row to ✅ and links the PR.
 | LEARN-1 | Learn | Outcome analysis | 🟡 | Outcomes, cost and rounds are recorded but there are no targets to compare against, and the memory replay verdict has no data (S12) | agent-memory S12, Phase 5 L1 and L5 | Each story records actual vs expected; a per-initiative "what the loop learned" report |
 | LEARN-2 | Learn | Feedback injection | ❌ | Nothing learned flows back into later runs | agent-memory Phases 2–4, Phase 5 L3 | Briefs, corrections, promoted checks and the tuner are live |
 | LEARN-3 | Learn | Model calibration | ❌ | No model choice changes based on results; no fine-tuning by design (calibration means settings and routing) | agent-memory Phase 4 (holdout, auto-off), Phase 5 L4 | Model routing trials promote profiles per step and repo; memory auto-off works |
+| HITL-1 | Human in the loop | Threshold-based escalation | 🟡 | Cost caps, stuck detection and round caps exist but soft caps auto-continue; nothing escalates on risk or unusual cost, and there's no defined exception list | industry-parity Phase 3 | A human is alerted only when: (1) cause-based retries hit their cap and the advisor couldn't fix it; (2) a story hits a hard ceiling of 3× its expected cost (soft caps keep auto-continuing); (3) the second Review blocks a high-risk change twice; (4) an org guardrail is violated (HITL-4). One actionable alert each; nothing else waits for a human |
+| HITL-2 | Human in the loop | Models as judges | 🟡 | Review, Verify, scope check and merge gate can already veto; the second Review from Opus on high-risk paths is not built yet | industry-parity Phase 2 (T8–T10) | Second Review runs on high-risk paths and its block holds the merge |
+| HITL-3 | Human in the loop | Approval workflow and audit trail | 🟡 | Gates and the Needs-you queue exist; plans and merges are auto-approved by policy; there is no timestamped record of decisions. No Jira/ServiceNow sign-off queue by design | industry-parity Phase 4 | Every decision, by a model or a human, is in the story's timestamped decision log |
+| HITL-4 | Human in the loop | Runtime guardrails, centrally adjustable | ❌ | Per-repo pipeline file sets Verify/second Review/review mode without redeploy, and Phase 5's protected list stops tuning safety checks, but org rules (data classification, secrets, disallowed external calls or model passes on classified work repos) exist only as written decisions, with no runtime check | industry-parity Phase 5 | One central policy file, editable without redeploy, is checked at runtime per repo; a violation stops the action and escalates (HITL-1 case 4) |
 
 The safety checks (Verify, the scope check, the merge gate and the second
 review) are never tuned by the Learn loop. Learning may change how the loop
 works, never what it takes to pass.
+
+**Human in the loop** (decided 2026-12-11): let the agent handle routine
+steps; reserve human review for exceptions. By default a model supervises
+routine work (Review, Verify, the scope check, the merge gate and the second
+Review act as judges), and a human is pulled in only for this fixed exception
+list:
+
+1. Cause-based retries hit their cap and the advisor couldn't fix it.
+2. A story hits a hard ceiling of 3× its expected cost (soft caps keep
+   auto-continuing).
+3. The second Review blocks a high-risk change twice.
+4. An org guardrail is violated (HITL-4).
+
+Each exception raises one actionable alert; nothing else waits for a human.
 
 **Sequence:** loop-tree S3 → industry-parity (Phases 2–5) → agent-memory
 (Phases 1–5).
