@@ -10,7 +10,7 @@ import { repoReviewMode } from "../repo-pipeline";
 import type { ToolItem } from "../../shared/exploration";
 import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prForBranch } from "../pr-checks";
-import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
+import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
 import { carryStuck, turnItems } from "../stuck-carry";
 import { nudgePrompt, planMissing } from "../story-steps";
 import { prepareFeatureMap, featureMapFailure } from "../feature-map";
@@ -26,6 +26,7 @@ import { KIND, ACTIVE, SUPERVISED, SUPERVISED_STEPS, STEP_ANSWERS, STEP_DONE, PA
 import { initiativeAt, labelledStory, adopted } from "./registry";
 import { resumeSkills, startStep, advance } from "./steps";
 import { openPr, finishFix } from "./pr";
+import { enterVerify, runVerifyNode } from "./verify-node";
 import type { LoopContext } from "./context";
 
 // The round 3 nudge for a story whose review round is `round`: the line carries its spend against the cap when
@@ -110,6 +111,8 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
       if (after.kind !== "pr") recordOutcome(story, { kind: "review-failed", round, findings: readSection(state, "Review findings").split("\n") });
       if (after.kind === "blocked") return blocked(after.reason);
       if (after.kind === "pr") return { kind: "pass", unfixed: after.unfixed };
+      // This round's fixes come from Review, not from an earlier failed Verify.
+      if (meta.verify === "failed") writeFrontmatter(story.path, { verify: null });
       if (on && meta.agent && round + 1 === ROUND_NUDGE_AT) await roundNudge(ctx, init, story, round + 1, meta.agent);
       return { kind: "fail", round: round + 1 };
     },
@@ -120,20 +123,38 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
       else if (turnEnded) return { kind: "block", reason: `Open PR finished but there is no open PR for ${meta.branch}.`, at: "pr" };
       return STAY;
     },
+    // No agent: the node starts, reads and passes or fails the repo's verify commands (verify-node.ts).
+    // With the loop off its result would not be acted on, and a later call would restart the node for nothing.
+    verify: async () => (on ? runVerifyNode(ctx, init, phaseDir, story, phase as TreePhase) : STAY),
   };
-  const outcome = (await handlers[phase?.kind as PhaseKind]?.()) ?? STAY;
-  if (outcome.kind === "block") block(story, outcome.reason, outcome.at ?? "step");
-  else if (outcome.kind === "again" && phase) await nextImplement(phase, round);
-  else if (outcome.kind === "pass" || outcome.kind === "fail") {
-    const id = edge(tree, meta.step ?? "", outcome.kind);
-    const to = id ? phaseOf(tree, id) : null;
-    if (!to) block(story, `Phase ${phase?.label} ended the run without opening a PR`, "step");
-    else if (to.kind === "open-pr") { if (on) await openPr(ctx, init, phaseDir, story, outcome.kind === "pass" ? outcome.unfixed : undefined); }
-    else if (to.kind === "custom") block(story, `Phase ${to.label} is a custom phase; custom phases run from S4`, "step");
-    else if (to.kind === "fix-ci") block(story, `Phase ${to.label} runs from the PR's CI, not from a step.`, "step");
-    else if (outcome.kind === "pass" && to.kind === "implement") await nextImplement(to, round);
-    else await go(to, outcome.kind === "fail" ? outcome.round : round);
-  }
+  // Acts on how phase `fromId` ended. Entering Verify runs it once and feeds its outcome back through here.
+  const follow = async (outcome: Outcome, fromId: string): Promise<void> => {
+    if (outcome.kind === "block") block(story, outcome.reason, outcome.at ?? "step");
+    else if (outcome.kind === "again" && phase) await nextImplement(phase, round);
+    else if (outcome.kind === "pass" || outcome.kind === "fail") {
+      const id = edge(tree, fromId, outcome.kind);
+      const to = id ? phaseOf(tree, id) : null;
+      if (!to) block(story, `Phase ${phaseOf(tree, fromId)?.label} ended the run without opening a PR`, "step");
+      else if (to.kind === "verify") {
+        if (!on) return;
+        const next = await enterVerify(ctx, init, phaseDir, story, to);
+        // Review's non-blocking findings ride along to the PR body when the node passes in the same call.
+        await follow(next.kind === "pass" && outcome.kind === "pass" ? { ...next, unfixed: outcome.unfixed } : next, to.id);
+      }
+      else if (to.kind === "open-pr") {
+        // Review's open non-blocking findings go to the PR body. After a Verify wait they are read again from the checklist:
+        // Review passed, so any line still open is a non-blocking one it let through at its limit.
+        const open = () => readFindings(state).filter((item) => !item.done).map((item) => item.text);
+        const unfixed = outcome.kind !== "pass" ? undefined : (outcome.unfixed ?? (phaseOf(tree, fromId)?.kind === "verify" ? open() : undefined));
+        if (on) await openPr(ctx, init, phaseDir, story, unfixed);
+      }
+      else if (to.kind === "custom") block(story, `Phase ${to.label} is a custom phase; custom phases run from S4`, "step");
+      else if (to.kind === "fix-ci") block(story, `Phase ${to.label} runs from the PR's CI, not from a step.`, "step");
+      else if (outcome.kind === "pass" && to.kind === "implement") await nextImplement(to, round);
+      else await go(to, outcome.kind === "fail" ? outcome.round : round);
+    }
+  };
+  await follow((await handlers[phase?.kind as PhaseKind]?.()) ?? STAY, meta.step ?? "");
   // A step that finished and got the story moving has moved it past any Blocked note an earlier try left in
   // ## Outcome. A step whose own transition blocked the story again has not.
   if (marker && STEP_DONE[step]?.includes(marker)) {
@@ -208,6 +229,7 @@ export function turnEndMethods(ctx: LoopContext) {
           ? (await prepareTestingSkill(found.story.meta.worktree, step).catch(() => ({ path: undefined }))).path
           : undefined,
         ...(light ? { light: true } : {}),
+        ...(step === "implement" && round > 1 && found.story.meta.verify === "failed" ? { verifyFailed: true } : {}),
       });
       return `${prompt}\n\n${RESUME_LINE}`;
     },

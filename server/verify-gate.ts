@@ -62,7 +62,7 @@ export function couldNotRun(result: VerifyResult): string | null {
 
 // Starts Verify on `sha` and records it: `running` with the job, or `queued` (no job) when another run holds the repo, so
 // the next tick asks again.
-export async function startStoryVerify(driver: VerifyDriver, init: Initiative, story: StoryFile, config: RepoVerify, sha: string): Promise<void> {
+export async function startStoryVerify(driver: VerifyDriver, init: Initiative, story: StoryFile, config: RepoVerify, sha: string, trigger = "new-head"): Promise<void> {
   const { meta } = story;
   const worktree = isCheckout(meta.worktree) ? meta.worktree : null;
   const job: VerifyJob = {
@@ -72,7 +72,7 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
     base: `origin/${conflictBase(meta.base)}`,
     config,
     storyId: story.id,
-    trigger: "new-head",
+    trigger,
     ...(worktree ? { plan: scopeInputOf(worktree) } : {}),
   };
   // A job still recorded here was started for an older head (or is lost): clean it up, as its result is no longer wanted.
@@ -89,7 +89,7 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
 }
 
 // One tick of a started job. A finished run is recorded and its result written; a lost runner is retried once, then blocks.
-export async function ingestVerify(driver: VerifyDriver, init: Initiative, story: StoryFile, config: RepoVerify): Promise<void> {
+export async function ingestVerify(driver: VerifyDriver, init: Initiative, story: StoryFile, config: RepoVerify, trigger = "new-head"): Promise<void> {
   const { meta } = story;
   const jobId = meta.verify_job;
   if (!jobId) return;
@@ -101,7 +101,7 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
       block(story, COULDNT_RUN + "the runner exited without a result twice", "step");
       return;
     }
-    await startStoryVerify(driver, init, story, config, meta.verify_sha ?? "");
+    await startStoryVerify(driver, init, story, config, meta.verify_sha ?? "", trigger);
     writeFrontmatter(story.path, { verify_lost: 1 });
     return;
   }
@@ -117,7 +117,7 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
       console.warn(`Coverage snapshot for ${story.id} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  appendVerifyRun(init.dir, story.id, { ...result, storyId: story.id, trigger: "new-head", base, at, coverage });
+  appendVerifyRun(init.dir, story.id, { ...result, storyId: story.id, trigger, base, at, coverage });
   // A run that could not run is not a verdict: block the step (Run Verify again) so Fix CI does not chase it.
   const unrun = couldNotRun(result);
   if (unrun !== null) {

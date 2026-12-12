@@ -9,7 +9,7 @@ const config = () => pipelineSettings.schema.parse({});
 test("defaultTree passes validateTree", () => {
   const tree = defaultTree(config());
   assert.deepEqual(validateTree(tree), []);
-  assert.deepEqual(tree.phases.map((p) => p.id), ["plan", "diagnose", "implement", "review", "pr", "fix"]);
+  assert.deepEqual(tree.phases.map((p) => p.id), ["plan", "diagnose", "implement", "review", "verify", "pr", "fix"]);
 });
 
 test("defaultTree takes skills and profile from the config, through the repo override", () => {
@@ -55,10 +55,17 @@ test("the default tree mirrors the loop's transitions", () => {
     plan: ["implement", null],
     diagnose: ["implement", null],
     implement: ["review", null],
-    review: ["pr", "implement"],
+    review: ["verify", "implement"],
+    verify: ["pr", "implement"],
     pr: [null, "fix"],
     fix: ["pr", null],
   });
+  // Verify runs no agent: no skills, no profile.
+  const verify = tree.phases.find((p) => p.id === "verify");
+  assert.equal(verify?.kind, "verify");
+  assert.equal(verify?.runs, null);
+  assert.deepEqual(verify?.extras, []);
+  assert.equal(verify !== undefined && "profile" in verify, false);
   assert.deepEqual(tree.start, { story: "plan", bug: "diagnose" });
 });
 
@@ -78,6 +85,23 @@ test("validateTree refuses unknown keys, such as the repo file's limits", () => 
   assert.ok(top.some((e) => /maxFixes/.test(e)), top.join("\n"));
   const inPhase = validateTree(edited((ps) => (phaseOf(ps, "fix").maxFixes = 3)));
   assert.ok(inPhase.some((e) => /"fix"/.test(e) && /maxFixes/.test(e)), inPhase.join("\n"));
+});
+
+test("validateTree accepts a verify phase with no runs or extras, and refuses one that takes any, naming the phase", () => {
+  const withVerify = (change: (verify: Record<string, unknown>) => void) =>
+    edited((ps) => {
+      const verify = phaseOf(ps, "verify");
+      change(verify);
+    });
+  assert.deepEqual(validateTree(withVerify(() => undefined)), []);
+  for (const change of [
+    (v: Record<string, unknown>) => (v.profile = "fast"),
+    (v: Record<string, unknown>) => (v.runs = { name: "x", source: "team" }),
+    (v: Record<string, unknown>) => (v.extras = [{ name: "x", source: "team" }]),
+  ]) {
+    const errors = validateTree(withVerify(change));
+    assert.ok(errors.some((e) => /"verify"/.test(e) && /verify phase runs no agent/.test(e)), errors.join("\n"));
+  }
 });
 
 function edited(change: (phases: Record<string, unknown>[]) => void) {
