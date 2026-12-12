@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentCreateConfig } from "../shared/agent-runner";
+import { materializeProfile, pickProfile } from "../shared/agent-profiles";
 import type { TreePhase } from "../shared/loop-tree";
 import { DEFAULT_PHASES, STEP_PHASES, pipelineSettings, reviewRoundSkills, stepSkills, type Phase, type SkillSource } from "../shared/pipeline";
 import {
@@ -109,6 +110,8 @@ export type LaunchInput = {
   cycles?: Cycle[];
   // A supervised restart of a step whose session died; it keeps the story's retry count.
   attempt?: number;
+  // Review only: the second Review, by this profile (id or name), over these high-risk paths.
+  second?: { profile: string; paths: string[] };
   // The clock for `step_started_at`; tests inject one.
   now?: () => Date;
 };
@@ -142,6 +145,10 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   const phaseId = STEP_PHASES[step];
   const fallback = await input.readAgentConfig();
   let agentConfig = await loadPhaseConfig(api, phase ? phase.profile : phases.find((p) => p.id === phaseId)?.profile, fallback);
+  const secondProfile = input.second
+    ? pickProfile(profilesFromConfigGet(await api.config.get()), input.second.profile)
+    : null;
+  if (input.second && !secondProfile) throw new Error(`second review profile ${input.second.profile} isn't set up on this host`);
   const repoRoot = loopRepoRoot(worktree, labels["loop-repo"]);
   const productDefaults = repoRoot ? usesProductPlanReviewDefaults(repoRoot) : false;
   if (productDefaults) {
@@ -165,6 +172,8 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   }
   // An initiative with `models: claude` runs on Claude only, whatever the pipeline or the repo would pick.
   agentConfig = claudeOnlyStepConfig(step, labels["loop-repo"], labels["loop-initiative"]) ?? agentConfig;
+  // The second Review runs on its own profile, whatever the product, orchestrator or Claude-only rules picked.
+  if (secondProfile) agentConfig = materializeProfile(secondProfile);
   // A repo's light Review drops the full-diff review skills after round 1 (shared/pipeline.ts reviewRoundSkills).
   const reviewMode = step === "review" ? repoReviewMode(worktree) : "full";
   const review = { mode: reviewMode, round };
@@ -212,11 +221,12 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     ...runtime,
     ...featureMap,
     ...(reviewMode === "light" ? { light: true } : {}),
+    ...(input.second ? { second: { paths: input.second.paths } } : {}),
   });
   // Story steps work from the story file and the worktree; none of them needs an MCP server.
   const agent = await withMcpScope(worktree, "none", () =>
     input.create({
-      title: `${MARK} ${ctx.id} · ${label} — ${ctx.title}`.slice(0, 60),
+      title: secondProfile ? `${MARK} ${ctx.id} · Second review · ${secondProfile.name} — ${ctx.title}`.slice(0, 60) : `${MARK} ${ctx.id} · ${label} — ${ctx.title}`.slice(0, 60),
       config: agentConfig,
       prompt: input.attempt ? `${prompt}\n\n${RESTART_LINE}` : prompt,
       labels,
@@ -228,6 +238,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
       ? {}
       : { step: phase?.id ?? step, round, step_started_at: (input.now?.() ?? new Date()).toISOString(), cycle: input.cycle?.number ?? null, cycles: input.cycles ? "subagents" : null }),
     agent: agent.id,
+    ...(step === "review" ? (secondProfile ? { second_review: secondProfile.name } : { review_model: agentConfig.provider }) : {}),
     blocked_reason: null,
     blocked_from: null,
     blocked_at: null,

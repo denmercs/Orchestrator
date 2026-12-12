@@ -61,3 +61,27 @@ export function mergeAllowed(gate: VerifyGate, headSha: string): { ok: true } | 
   }
   return { ok: false, why: `${short} isn't verified yet` };
 }
+
+/** The GitHub commit status context Verify posts under (opt-in: `verify.githubStatus`). */
+export const VERIFY_STATUS_CONTEXT = "orchestrator/verify";
+
+const STATUS_MAX = 140;
+
+/** The commit status a stored run maps to: success, failure, or error when no command ran. */
+export function verifyStatusOf(run: VerifyRun): { state: "success" | "failure" | "error"; description: string } {
+  const cut = (s: string) => s.slice(0, STATUS_MAX);
+  if (run.ok) {
+    const secs = Math.round(run.commands.reduce((n, c) => n + c.ms, 0) / 1000);
+    const m = Math.floor(secs / 60);
+    return { state: "success", description: cut(`passed in ${m > 0 ? `${m}m ` : ""}${secs % 60}s`) };
+  }
+  if (run.commands.length === 0) {
+    return { state: "error", description: cut(`Verify couldn't run: ${run.reason ?? "no reason recorded"}`) };
+  }
+  const bad = run.commands.find((c) => c.exit !== 0);
+  if (bad) return { state: "failure", description: cut(bad.exit === null ? `${bad.cmd} timed out` : `${bad.cmd} exited ${bad.exit}`) };
+  if (typeof run.scope === "object" && run.scope.outOfScope.length > 0) {
+    return { state: "failure", description: cut(`changed files outside its plan: ${run.scope.outOfScope.join(", ")}`) };
+  }
+  return { state: "failure", description: cut(run.reason ?? "Verify failed") };
+}

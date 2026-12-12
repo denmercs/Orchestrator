@@ -7,6 +7,7 @@ import type { LoopHost, LoopPermissionRequested, LoopPermissionResolved, LoopTur
 import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
 import { repoReviewMode } from "../repo-pipeline";
+import { afterClearReview, secondReviewPaths } from "../second-review";
 import type { ToolItem } from "../../shared/exploration";
 import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prForBranch } from "../pr-checks";
@@ -108,9 +109,10 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
       if (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed) return STAY;
       // The checklist under ## Review findings decides (afterReview); the phase's `retries` replaces the repo's rounds.
       const after = afterReview(state, marker, round, reviewLimit(phase?.retries ?? config.reviewRounds, meta.extra_rounds));
+      if (after.kind !== "pr" && meta.second_review) writeFrontmatter(story.path, { second_review: null });
       if (after.kind !== "pr") recordOutcome(story, { kind: "review-failed", round, findings: readSection(state, "Review findings").split("\n") });
       if (after.kind === "blocked") return blocked(after.reason);
-      if (after.kind === "pr") return { kind: "pass", unfixed: after.unfixed };
+      if (after.kind === "pr") return (await afterClearReview(ctx, loopHost, config, init, phaseDir, story, { round, phase: phase?.id, on })) ?? { kind: "pass", unfixed: after.unfixed };
       // This round's fixes come from Review, not from an earlier failed Verify.
       if (meta.verify === "failed") writeFrontmatter(story.path, { verify: null });
       if (on && meta.agent && round + 1 === ROUND_NUDGE_AT) await roundNudge(ctx, init, story, round + 1, meta.agent);
@@ -229,6 +231,7 @@ export function turnEndMethods(ctx: LoopContext) {
           ? (await prepareTestingSkill(found.story.meta.worktree, step).catch(() => ({ path: undefined }))).path
           : undefined,
         ...(light ? { light: true } : {}),
+        ...(labels["loop-second"] && worktree ? { second: { paths: secondReviewPaths(worktree, found.story.meta.base || "origin/main") } } : {}),
         ...(step === "implement" && round > 1 && found.story.meta.verify === "failed" ? { verifyFailed: true } : {}),
       });
       return `${prompt}\n\n${RESUME_LINE}`;

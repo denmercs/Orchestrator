@@ -844,3 +844,18 @@ test("baseBranch strips origin/ and defaults to main", () => {
   assert.equal(baseBranch(""), "main");
   assert.equal(baseBranch("origin/"), "main");
 });
+
+test("second review: the prompt names the paths and the [2nd] tag; the plain Review prompt does not", () => {
+  const paths = ["server/a.ts", "shared/b.ts"];
+  const second = stepPrompt("review", story, { round: 1, second: { paths } });
+  assert.match(second, /You are the second reviewer, a deeper second look at these high-risk files: server\/a\.ts, shared\/b\.ts\./);
+  assert.match(second, /Judge the diff yourself before you read the existing ## Review findings/);
+  assert.match(second, /\[2nd\]/);
+  const plain = stepPrompt("review", story, { round: 1 });
+  assert.doesNotMatch(plain, /second reviewer/);
+  assert.doesNotMatch(plain, /\[2nd\]/);
+  const many = Array.from({ length: 35 }, (_, i) => `f${i}.ts`);
+  const capped = stepPrompt("review", story, { round: 1, second: { paths: many } });
+  assert.match(capped, /f29\.ts and 5 more\./);
+  assert.doesNotMatch(capped, /f30\.ts/);
+});

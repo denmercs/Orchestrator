@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pickLines } from "../shared/brief";
+import { VERIFY_STATUS_CONTEXT } from "../shared/verify";
 
 // A story PR's merge state and CI, through `gh`, reduced to one state the initiative loop acts on.
 
@@ -109,7 +110,8 @@ export async function prStatus(cwd: string, pr: number | string): Promise<PrStat
     };
     if (row.state === "MERGED") return { ...base, state: "merged", mergedAt: row.mergedAt || undefined, mergeCommit: row.mergeCommit?.oid || undefined };
     if (row.state === "CLOSED") return { ...base, state: "closed" };
-    const checks = latest(row.statusCheckRollup ?? []);
+    // Verify's own status is not a CI check: the plugin's gate reads `verified_sha`, and a stale pending one must not hold the PR.
+    const checks = latest(row.statusCheckRollup ?? []).filter((check) => check.name !== VERIFY_STATUS_CONTEXT);
     if (checks.length === 0) return { ...base, state: "no-checks" };
     const failing = checks
       .filter((check) => check.done && FAILING.has(check.outcome))
@@ -155,4 +157,18 @@ export async function prForBranch(cwd: string, branch: string) {
 export function briefCiLog(log: string) {
   const lines = log.split("\n").map((line) => line.replace(/^[^\t\n]*\t[^\t\n]*\t\uFEFF?\d{4}-\d\d-\d\dT\S+Z ?/, ""));
   return pickLines(lines.join("\n")).join("\n").slice(-4000);
+}
+
+/** Post a commit status on a sha (`gh api -X POST repos/{owner}/{repo}/statuses/<sha>`). The description is cut to GitHub's 140. */
+export async function postCommitStatus(
+  cwd: string,
+  sha: string,
+  state: "pending" | "success" | "failure" | "error",
+  context: string,
+  description: string,
+) {
+  await gh(
+    ["api", "-X", "POST", `repos/{owner}/{repo}/statuses/${sha}`, "-f", `state=${state}`, "-f", `context=${context}`, "-f", `description=${description.slice(0, 140)}`],
+    cwd,
+  );
 }
