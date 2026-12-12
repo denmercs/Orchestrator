@@ -39,6 +39,9 @@ When a story closes a gap, its PR flips the row to ✅ and links the PR.
 | HITL-2 | Human in the loop | Models as judges | 🟡 | Review, Verify, scope check and merge gate can already veto; the second Review from Opus on high-risk paths is not built yet | industry-parity Phase 2 (T8–T10) | Second Review runs on high-risk paths and its block holds the merge |
 | HITL-3 | Human in the loop | Approval workflow and audit trail | 🟡 | Gates and the Needs-you queue exist; plans and merges are auto-approved by policy; there is no timestamped record of decisions. No Jira/ServiceNow sign-off queue by design | industry-parity Phase 4 | Every decision, by a model or a human, is in the story's timestamped decision log |
 | HITL-4 | Human in the loop | Runtime guardrails, centrally adjustable | ❌ | Per-repo pipeline file sets Verify/second Review/review mode without redeploy, and Phase 5's protected list stops tuning safety checks, but org rules (data classification, secrets, disallowed external calls or model passes on classified work repos) exist only as written decisions, with no runtime check | industry-parity Phase 5 | One central policy file, editable without redeploy, is checked at runtime per repo; a violation stops the action and escalates (HITL-1 case 4) |
+| MON-1 | Monitoring | Real-time instrumentation | 🟡 | Every completed turn writes a telemetry row (step, story, model, context, cost per turn, exploration), and the Control Room, stats strip, debrief and morning brief show it; but there is no step or tool-call duration, no per-call outcome or error count, and nothing is exported in a standard tracing format | industry-parity Phase 4 | Every step and tool call has a duration and an outcome in telemetry, the Control Room shows step durations, and an OpenTelemetry export is available |
+| MON-2 | Monitoring | Post-mortem replay | 🟡 | Agent transcripts (in Paseo), story-file history, telemetry and CI logs are kept in four places with no defined retention; the replay runner only replays Review for the memory study | industry-parity Phase 4 | One per-story record links transcripts, story-file history, telemetry, CI logs and the decision log, kept for a defined retention, so any merged or failed story can be reconstructed from one place |
+| MON-3 | Monitoring | SLAs and alerts | ❌ | No targets for completion rate, step cycle time, error or stuck rate, or cost per story, so nothing alerts when they degrade; alerts only reach this machine | industry-parity Phase 3 | Per-repo targets from history (agent-memory L1); a sustained breach sends one alert on the decided channel; trends show in the "what the loop learned" report |
 
 The safety checks (Verify, the scope check, the merge gate and the second
 review) are never tuned by the Learn loop. Learning may change how the loop
@@ -57,6 +60,15 @@ list:
 4. An org guardrail is violated (HITL-4).
 
 Each exception raises one actionable alert; nothing else waits for a human.
+
+**Monitoring and metrics** (decided 2026-12-11): MON-1 to MON-3 cover what
+the loop records while it runs, how any finished or failed story can be
+replayed, and the targets that raise an alert when the loop degrades.
+
+**Alert channel** (decided 2026-12-11): alerts for HITL-1 exceptions and MON-3
+breaches go to (1) a phone push notification (ntfy recommended, Pushover
+acceptable) and (2) Paseo host notifications on the machine running the loop.
+Slack stays read-only: Paseo never posts to Slack.
 
 **Sequence:** loop-tree S3 → industry-parity (Phases 2–5) → agent-memory
 (Phases 1–5).
