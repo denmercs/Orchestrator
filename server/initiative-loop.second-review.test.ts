@@ -231,6 +231,7 @@ test("a clear Review whose diff misses the paths never reads the host's profiles
 
   await fx.end();
 
+  assert.equal(fx.meta().status, "pr-open");
   assert.equal(reads, 0);
 });
 
