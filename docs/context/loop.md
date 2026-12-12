@@ -170,7 +170,9 @@ _Avoid_: CI babysitter, CI subscriber, retry (that is Loop supervision).
 
 ## Verify
 
-How a repo says its work is proven: the `verify` block of `.orchestrator/pipeline.json`. Code: `verify` in `repoPipelineFile`, read with `verifyOf` (`shared/repo-pipeline.ts`). Keys: `commands` (1 to 20, run in order), `install`, `timeoutMinutes` (1 to 120, default 20), `scope` (`"strict"` default, `"warn"` or `"off"`: how a change outside the story's planned files is treated) and `githubStatus` (default false). The block is strict: a misspelt key fails parse and the whole file is ignored, with the key named in the server log line `orchestrator: ignoring …`. Absent means `verifyOf` gives null ("not verified: no verify commands"). Repo-only, like `autoMerge`; nothing reads it yet (the verify runner, scope check and gate come in later phase 2 stories). Plan: `.harness/initiatives/industry-parity/phases/2-trust-the-result/architecture.md`.
+How a repo says its work is proven: the `verify` block of `.orchestrator/pipeline.json`. Code: `verify` in `repoPipelineFile`, read with `verifyOf` (`shared/repo-pipeline.ts`). Keys: `commands` (1 to 20, run in order), `install`, `timeoutMinutes` (1 to 120, default 20), `scope` (`"strict"` default, `"warn"` or `"off"`: how a change outside the story's planned files is treated) and `githubStatus` (default false). The block is strict: a misspelt key fails parse and the whole file is ignored, with the key named in the server log line `orchestrator: ignoring …`. Absent means `verifyOf` gives null ("not verified: no verify commands"). Repo-only, like `autoMerge`. Read by the Verify node and the verify gate (`server/verify-gate.ts`). Plan: `.harness/initiatives/industry-parity/phases/2-trust-the-result/architecture.md`.
+
+Verify node: a loop-tree node between Review and PR in the default tree. It runs no agent; its trigger is `node`. A repo with no verify block passes straight through to PR. A failed run sends the story back to Implement with a `## Verify failures` section, and the story blocks after 2 failures. `watchPr` does not verify again when `verified_sha` equals the PR head.
 
 ## Second review
 

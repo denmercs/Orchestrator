@@ -172,7 +172,7 @@ export function profileForStep(
   const runner = pickProfile(profiles, runnerProfileId);
   const tier = STEP_TIER[step];
   // Diagnose has no profile row of its own; it runs on Plan's.
-  const setId = step === "pr" ? "" : loop.profiles[step === "diagnose" ? "plan" : step];
+  const setId = step === "pr" || step === "verify" ? "" : loop.profiles[step === "diagnose" ? "plan" : step];
   const provider = runner?.provider ?? FALLBACK_AGENT_CONFIG.provider;
   const profile =
     (setId ? pickProfile(profiles, setId) : null) ?? (tier ? profileForTier(profiles, tier, provider) : null) ?? runner;

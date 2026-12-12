@@ -56,6 +56,8 @@ export type Cycle = { number: number; name: string; line: string; done: boolean 
 export type StepExtra = {
   round: number;
   failing?: string;
+  // Implement round > 1: the round follows a failed Verify, so the fixes are under `## Verify failures`, not `## Review findings`.
+  verifyFailed?: boolean;
   // Implement: the one cycle this agent works, and the plan it works from.
   cycle?: Cycle;
   plan?: string;
@@ -430,12 +432,20 @@ The bug's Jira ticket is under \`## Bug\` below the story head.
 If you cannot reproduce the bug or find its cause, set it to \`${MARKERS.diagnoseBlocked}\` and put the reason on
 the next line.`,
 
-  implement: ({ round, cycle, cycles, testingSkill, runApp, featureMap }) => {
+  implement: ({ round, cycle, cycles, testingSkill, runApp, featureMap, verifyFailed }) => {
     if (cycle) {
       return IMPLEMENT_CYCLE;
     }
     if (cycles?.length && round === 1) {
       return implementParent(testingSkill, runApp, featureMapImplementLine(featureMap));
+    }
+    if (round > 1 && verifyFailed) {
+      return `## This step: fix the failing verify
+The repo's verify commands failed on your last commit. \`## Verify failures\` has the failing command and its output, or
+the files outside the plan. Fix the cause: give each fix to behaviour a test that fails before the fix, and add one
+line per fix to \`## Evidence\`. Do not weaken a test or the verify commands to make them pass.
+Then set \`## Status\` to ${DONE}.
+If you cannot go on, set it to \`${MARKERS.implementBlocked}\` and put the reason on the next line.`;
     }
     if (round > 1) {
       return `## This step: fix the review findings
@@ -461,6 +471,9 @@ If you cannot go on, set it to \`${MARKERS.implementBlocked}\` and put the reaso
     if (light) return round > 1 ? LIGHT_REREVIEW : LIGHT_REVIEW;
     return round > 1 ? REREVIEW : REVIEW;
   },
+
+  // Verify runs no agent, so this is never sent; the record needs an entry for every step.
+  verify: () => "## This step: verify the story\nThe loop runs the repo's verify commands itself. No agent runs here.",
 
   // Kept for stories that were already at this step; new stories get their PR from the plugin.
   pr: () => `## This step: open the pull request

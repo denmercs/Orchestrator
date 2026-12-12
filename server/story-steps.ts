@@ -46,6 +46,7 @@ export const STATUS_FOR: Record<LoopStep, string> = {
   diagnose: "planning",
   implement: "implementing",
   review: "reviewing",
+  verify: "reviewing",
   pr: "reviewing",
   fix: "pr-open",
 };
@@ -104,6 +105,7 @@ export type LaunchInput = {
   // Starts the agent where the caller wants it (the loop's workspace, a slice's seat).
   create: (spec: { title: string; config: AgentCreateConfig; prompt: string; labels: Record<string, string> }) => Promise<{ id: string }>;
   failing?: string;
+  verifyFailed?: boolean;
   cycle?: Cycle;
   cycles?: Cycle[];
   // A supervised restart of a step whose session died; it keeps the story's retry count.
@@ -209,6 +211,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   const prompt = stepPrompt(step, ctx, {
     round,
     failing: input.failing,
+    ...(input.verifyFailed ? { verifyFailed: true } : {}),
     cycle: input.cycle,
     cycles: input.cycles,
     plan: readSection(state, "Plan"),

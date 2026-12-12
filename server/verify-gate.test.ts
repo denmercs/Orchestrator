@@ -189,6 +189,22 @@ test("a passing run is recorded and the head becomes verified", async () => {
 
 const runningMeta = `verify: running\nverify_sha: ${sha}\nverify_job: job-1\n`;
 
+test("the node trigger reaches the job and the stored run, and the default stays new-head", async () => {
+  // Arrange
+  const started = fake();
+  const ingested = fake({ state: { state: "done", result: okResult } });
+  const plain = fake({ state: { state: "done", result: okResult } });
+  // Act
+  await startStoryVerify(started.driver, init, writeStory(""), runConfig, sha, "node");
+  await ingestVerify(ingested.driver, init, writeStory(runningMeta), runConfig, "node");
+  const nodeRun = readVerifyRuns(init.dir, "s1")[0];
+  await ingestVerify(plain.driver, init, writeStory(runningMeta), runConfig);
+  // Assert
+  assert.equal(started.calls.started[0].trigger, "node");
+  assert.equal(nodeRun.trigger, "node");
+  assert.equal(readVerifyRuns(init.dir, "s1")[0].trigger, "new-head");
+});
+
 test("a passing run takes the snapshot before the checkout is finished", async () => {
   // Arrange
   const pass = fake({ state: { state: "done", result: okResult } });

@@ -7,9 +7,39 @@ needs) and **Learn** (look at what happened and feed it back into the next
 run). It lists what the loop already does and what it is missing, and names the
 work that closes each gap.
 
-*Last updated: 2026-12-11.*
+*Last updated: 2026-12-12.*
 
 ---
+
+## Success criteria
+
+Decided 2026-12-11. These define in numbers what "done and worth it" means, so
+results are measured rather than assumed. The "what the loop learned" report
+(agent-memory Phase 5, L5) shows progress against them. Each is measured per
+repo after 50 merged stories, against the 1-in-4 holdout where relevant.
+
+The IDs are fixed: never renumber or reuse one.
+
+**Outcome criteria**
+
+| ID | Criterion |
+|---|---|
+| SC-1 | Cost per story is down ≥30% vs the holdout |
+| SC-2 | Review rounds per story are down ≥30% vs the holdout |
+| SC-3 | No regression in task success (Review passes, CI green without fixes) vs the holdout |
+| SC-4 | ≥90% of stories merge with no human involvement (only the four HITL exceptions may involve a human) |
+| SC-5 | At least one repo besides Orchestrator runs on the loop and meets SC-1 to SC-4 |
+
+**Complexity budget** (complexity is the main risk)
+
+| ID | Criterion |
+|---|---|
+| SC-6 | Loop overhead: the share of spend and wall time not spent in a story step (stalls, recoveries, retries caused by the loop itself, not by the story) stays under 15%, and loop-caused failures trend down |
+| SC-7 | Code budget: non-test source is about 66k lines on 2026-12-11 (baseline). Each phase reports net lines added; a phase that adds more than ~5k net lines must include a story that deletes, merges or simplifies something before the next phase starts. Every new subsystem has an off switch and its own measured benefit, or it is removed |
+| SC-8 | One repo, one install: adding a new repo needs no code change, only the plugin install and the repo pipeline file (ties to industry-parity Phase 5 packaging) |
+
+If after 50 stories a criterion clearly fails, the feature that owns it is cut
+back or switched off rather than extended (the same rule as memory auto-off).
 
 ## How to read the table
 
@@ -35,10 +65,56 @@ When a story closes a gap, its PR flips the row to ✅ and links the PR.
 | LEARN-1 | Learn | Outcome analysis | 🟡 | Outcomes, cost and rounds are recorded but there are no targets to compare against, and the memory replay verdict has no data (S12) | agent-memory S12, Phase 5 L1 and L5 | Each story records actual vs expected; a per-initiative "what the loop learned" report |
 | LEARN-2 | Learn | Feedback injection | ❌ | Nothing learned flows back into later runs | agent-memory Phases 2–4, Phase 5 L3 | Briefs, corrections, promoted checks and the tuner are live |
 | LEARN-3 | Learn | Model calibration | ❌ | No model choice changes based on results; no fine-tuning by design (calibration means settings and routing) | agent-memory Phase 4 (holdout, auto-off), Phase 5 L4 | Model routing trials promote profiles per step and repo; memory auto-off works |
+| HITL-1 | Human in the loop | Threshold-based escalation | 🟡 | Cost caps, stuck detection and round caps exist but soft caps auto-continue; nothing escalates on risk or unusual cost, and there's no defined exception list | industry-parity Phase 3 | A human is alerted only when: (1) cause-based retries hit their cap and the advisor couldn't fix it; (2) a story hits a hard ceiling of 3× its expected cost (soft caps keep auto-continuing); (3) the second Review blocks a high-risk change twice; (4) an org guardrail is violated (HITL-4). One actionable alert each; nothing else waits for a human |
+| HITL-2 | Human in the loop | Models as judges | 🟡 | Review, Verify, scope check and merge gate can already veto; the second Review from Opus on high-risk paths is not built yet | industry-parity Phase 2 (T8–T10) | Second Review runs on high-risk paths and its block holds the merge |
+| HITL-3 | Human in the loop | Approval workflow and audit trail | 🟡 | Gates and the Needs-you queue exist; plans and merges are auto-approved by policy; there is no timestamped record of decisions. No Jira/ServiceNow sign-off queue by design | industry-parity Phase 4 | Every decision, by a model or a human, is in the story's timestamped decision log |
+| HITL-4 | Human in the loop | Runtime guardrails, centrally adjustable | ❌ | Per-repo pipeline file sets Verify/second Review/review mode without redeploy, and Phase 5's protected list stops tuning safety checks, but org rules (data classification, secrets, disallowed external calls or model passes on classified work repos) exist only as written decisions, with no runtime check | industry-parity Phase 5 | One central policy file, editable without redeploy, is checked at runtime per repo; a violation stops the action and escalates (HITL-1 case 4) |
+| MON-1 | Monitoring | Real-time instrumentation | 🟡 | Every completed turn writes a telemetry row (step, story, model, context, cost per turn, exploration), and the Control Room, stats strip, debrief and morning brief show it; but there is no step or tool-call duration, no per-call outcome or error count, and nothing is exported in a standard tracing format | industry-parity Phase 4 | Every step and tool call has a duration and an outcome in telemetry, the Control Room shows step durations, and an OpenTelemetry export is available |
+| MON-2 | Monitoring | Post-mortem replay | 🟡 | Agent transcripts (in Paseo), story-file history, telemetry and CI logs are kept in four places with no defined retention; the replay runner only replays Review for the memory study | industry-parity Phase 4 | One per-story record links transcripts, story-file history, telemetry, CI logs and the decision log, kept for a defined retention, so any merged or failed story can be reconstructed from one place |
+| MON-3 | Monitoring | SLAs and alerts | ❌ | No targets for completion rate, step cycle time, error or stuck rate, or cost per story, so nothing alerts when they degrade; alerts only reach this machine | industry-parity Phase 3 | Per-repo targets from history (agent-memory L1); a sustained breach sends one alert on the decided channel; trends show in the "what the loop learned" report |
+| SIMPLE-1 | Complexity | Complexity budget | 🟡 | Size guards exist for some files and the repo has 4,000+ tests, but there is no per-phase net-size report, no loop-overhead metric, and no rule to simplify | every phase (reported in agent-memory Phase 5 L5) | Each phase reports net lines and loop overhead; SC-6 and SC-7 hold |
+| AGG-1 | Hierarchical agents | Phase acceptance | ❌ | Each story merges on its own; nothing checks that the merged stories together deliver the phase goal | industry-parity Phase 3 | When a phase's last story merges, a Review-style agent checks the phase goal and its "Gaps this phase closes" list against what merged; anything missing becomes a todo story; the phase is done only after this passes |
+| AGG-2 | Hierarchical agents | Cross-story conflict resolution | 🟡 | Parallel stories touching the same files (e.g. size allowlists) are reconciled ad hoc and can stall | industry-parity Phase 3 | A PR conflicting with main is a named block cause; Fix CI merges main and reconciles both sides automatically |
+| AGG-3 | Hierarchical agents | Composed result | 🟡 | One PR per story, but no phase or initiative summary of what was delivered | industry-parity Phase 4 | Each finished phase and initiative has one summary (what shipped, gaps closed, cost vs target), built by the existing debrief |
 
 The safety checks (Verify, the scope check, the merge gate and the second
 review) are never tuned by the Learn loop. Learning may change how the loop
 works, never what it takes to pass.
+
+**Human in the loop** (decided 2026-12-11): let the agent handle routine
+steps; reserve human review for exceptions. By default a model supervises
+routine work (Review, Verify, the scope check, the merge gate and the second
+Review act as judges), and a human is pulled in only for this fixed exception
+list:
+
+1. Cause-based retries hit their cap and the advisor couldn't fix it.
+2. A story hits a hard ceiling of 3× its expected cost (soft caps keep
+   auto-continuing).
+3. The second Review blocks a high-risk change twice.
+4. An org guardrail is violated (HITL-4).
+
+Each exception raises one actionable alert; nothing else waits for a human.
+
+**Monitoring and metrics** (decided 2026-12-11): MON-1 to MON-3 cover what
+the loop records while it runs, how any finished or failed story can be
+replayed, and the targets that raise an alert when the loop degrades.
+
+**Alert channel** (decided 2026-12-11): alerts for HITL-1 exceptions and MON-3
+breaches go to (1) a phone push notification (ntfy recommended, Pushover
+acceptable) and (2) Paseo host notifications on the machine running the loop.
+Slack stays read-only: Paseo never posts to Slack.
+
+**Hierarchical agents** (decided 2026-12-12): Orchestrator already follows the
+root-orchestrator / specialized sub-agents / aggregation pattern. The root is
+the factory manager (missions → slices → seats) and the initiative loop
+(initiative → phase → story, an architect per phase, a Plan step per story).
+The specialists are fresh agents per step (Plan, Implement, Review, Fix CI, PR;
+plus the second Review, the advisor and the classifier), arranged per repo by
+the loop tree. Aggregation within a story is the story file as shared state,
+Review reconciling against the plan, and Verify and the merge gate deciding
+what ships. The gaps (AGG-1 to AGG-3) are all in aggregation above the story,
+and the fixes reuse existing agents rather than adding new ones (complexity
+budget, SC-7).
 
 **Sequence:** loop-tree S3 → industry-parity (Phases 2–5) → agent-memory
 (Phases 1–5).

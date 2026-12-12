@@ -7,7 +7,7 @@ import { DEFAULT_PHASES, phaseSkills, STEP_PHASES, type PipelineConfig } from ".
 // It is stored per repo by the plugin (server/loop-trees.ts). Nothing in the loop reads it yet; this file
 // is the shape, the default and the checks a saved tree must pass.
 
-export const PHASE_KINDS = ["plan", "diagnose", "implement", "review", "custom", "open-pr", "fix-ci"] as const;
+export const PHASE_KINDS = ["plan", "diagnose", "implement", "review", "verify", "custom", "open-pr", "fix-ci"] as const;
 export type PhaseKind = (typeof PHASE_KINDS)[number];
 
 // The built-in step each kind behaves as: it owns the prompts, markers and context policy. A custom phase has none.
@@ -16,6 +16,7 @@ export const KIND_STEPS: Record<PhaseKind, LoopStep | null> = {
   diagnose: "diagnose",
   implement: "implement",
   review: "review",
+  verify: "verify",
   custom: null,
   "open-pr": "pr",
   "fix-ci": "fix",
@@ -62,7 +63,8 @@ const DEFAULT_STEPS: DefaultStep[] = [
   { step: "plan", kind: "plan", onPass: "implement", onFail: null },
   { step: "diagnose", kind: "diagnose", onPass: "implement", onFail: null },
   { step: "implement", kind: "implement", onPass: "review", onFail: null },
-  { step: "review", kind: "review", onPass: "pr", onFail: "implement" },
+  { step: "review", kind: "review", onPass: "verify", onFail: "implement" },
+  { step: "verify", kind: "verify", onPass: "pr", onFail: "implement" },
   { step: "pr", kind: "open-pr", onPass: null, onFail: "fix" },
   { step: "fix", kind: "fix-ci", onPass: "pr", onFail: null },
 ];
@@ -73,8 +75,9 @@ export function defaultTree(config: PipelineConfig): LoopTree {
   return {
     start: { story: "plan", bug: "diagnose" },
     phases: DEFAULT_STEPS.map(({ step, kind, onPass, onFail }) => {
+      // A verify phase runs no agent, so it takes no skills and no profile.
       const id = STEP_PHASES[step];
-      const source = config.phases.find((p) => p.id === id) ?? DEFAULT_PHASES.find((p) => p.id === id);
+      const source = kind === "verify" ? undefined : config.phases.find((p) => p.id === id) ?? DEFAULT_PHASES.find((p) => p.id === id);
       const skills = source ? phaseSkills(source) : { runs: null, extras: [] };
       return {
         id: step,
@@ -135,6 +138,11 @@ function graphErrors({ phases, start }: LoopTree): string[] {
   }
   for (const [entry, id] of Object.entries(start)) {
     if (!ids.includes(id)) errors.push(`Start entry "${entry}" points at ${quote(id)}, which is not a phase.`);
+  }
+  for (const p of phases) {
+    if (p.kind === "verify" && (p.runs !== null || p.extras.length > 0 || p.profile !== undefined)) {
+      errors.push(`Phase ${quote(p.id)}: a verify phase runs no agent, so it takes no runs, extras or profile.`);
+    }
   }
   if (errors.length > 0) return errors;
 

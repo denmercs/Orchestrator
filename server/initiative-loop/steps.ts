@@ -202,6 +202,8 @@ export async function startStep(
       readAgentConfig: () => ctx.readAgentConfig(loopHost, step, config),
       create: (spec) => loopHost.startStepAgent(workspace, spec),
       failing: extra.failing,
+      // Implement after a failed Verify: read fresh, since the verdict was written a moment ago.
+      verifyFailed: step === "implement" && (readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story).meta.verify === "failed",
       cycle: extra.cycle,
       cycles: extra.cycles,
       attempt: extra.attempt,
