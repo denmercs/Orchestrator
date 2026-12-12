@@ -300,6 +300,7 @@ export const STEP_PHASES: Record<LoopStep, PhaseId> = {
   implement: "implement",
   fix: "implement",
   review: "review",
+  verify: "done",
   pr: "done",
 };
 

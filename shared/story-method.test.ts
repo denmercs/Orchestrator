@@ -651,6 +651,18 @@ test("findingsOnly wins over light, so the memory replay's prompts don't move", 
   }
 });
 
+test("Implement after a failed Verify points at ## Verify failures, and only then", () => {
+  // Arrange / Act: the same round 2, with and without a failed Verify behind it
+  const afterVerify = stepPrompt("implement", story, { round: 2, verifyFailed: true });
+  const afterReview = stepPrompt("implement", story, { round: 2 });
+  // Assert: each names its own section; round 1 ignores the flag
+  assert.match(afterVerify, /## Verify failures/);
+  assert.match(afterVerify, /## This step: fix the failing verify/);
+  assert.match(afterReview, /## Review findings/);
+  assert.match(afterReview, /## This step: fix the review findings/);
+  assert.equal(stepPrompt("implement", story, { round: 1, verifyFailed: true }), stepPrompt("implement", story, { round: 1 }));
+});
+
 test("light mode changes only Review", () => {
   for (const step of LOOP_STEPS.filter((s) => s !== "review")) {
     const extra: StepExtra = { round: 2 };

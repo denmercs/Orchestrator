@@ -19,6 +19,7 @@ test("each phase kind behaves as its built-in step; a custom phase has none", ()
       ["diagnose", "diagnose"],
       ["implement", "implement"],
       ["review", "review"],
+      ["verify", "verify"],
       ["custom", null],
       ["open-pr", "pr"],
       ["fix-ci", "fix"],
@@ -39,7 +40,7 @@ test("a story starts at start.story and a bug at start.bug, and an unknown id ha
 });
 
 test("edge returns the pass or fail target, or null when the run ends or the phase is unknown", () => {
-  assert.equal(edge(tree, "review", "pass"), "pr");
+  assert.equal(edge(tree, "review", "pass"), "verify");
   assert.equal(edge(tree, "review", "fail"), "implement");
   assert.equal(edge(tree, "plan", "fail"), null);
   assert.equal(edge(tree, "pr", "pass"), null);

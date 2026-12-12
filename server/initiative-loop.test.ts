@@ -3636,9 +3636,9 @@ test("openPr writes no snapshot when the repo has verify commands, and does when
   const verified = reviewPassed();
   mkdirSync(join(verified.worktree, ".orchestrator"), { recursive: true });
   writeFileSync(join(verified.worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: ["npm test"] } }), "utf8");
-  await loop().onTurnEnded(verified.api, completed);
-  assert.equal(storyMeta(verified.story).status, "pr-open");
-  assert.equal(existsSync(snapshotFile(verified)), false);
+  let sha = ""; const verify = /* a fake runner that passes whatever commit it is given */ { start: async (job: { sha: string }) => ((sha = job.sha), { jobId: "j1" }), read: () => ({ state: "done", result: { sha, tree: "t", ok: true, commands: [], reason: null, scope: "off" } }), finish: async () => {}, snapshot: async () => null } as never;
+  const withRunner = createInitiativeLoop(async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, noExtras, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, verify); await withRunner.onTurnEnded(verified.api, completed); await withRunner.tick();
+  assert.deepEqual([storyMeta(verified.story).status, existsSync(snapshotFile(verified))], ["pr-open", false]);
 
   const plain = reviewPassed();
   await loop().onTurnEnded(plain.api, completed);
