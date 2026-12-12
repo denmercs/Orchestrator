@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { LoopStep } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
@@ -27,33 +27,28 @@ export const fixPhase = (tree: LoopTree): TreePhase | null => {
 // The tree a story runs is its snapshot in the worktree. No snapshot, or one that can't be used, runs the fallback.
 const snapshotFile = (worktree: string) => path.join(worktree, ".harness", "loop-tree.json");
 
-// Parsed snapshots by file, valid while the file's mtime and size are unchanged (a tick reads a story's tree many times).
-const parsed = new Map<string, { stamp: string; tree: LoopTree }>();
+// Parsed snapshots by file, valid while the file's text is unchanged (a tick reads a story's tree many times).
+// Keyed on the text, not mtime and size: a rewrite in the same instant with the same length must still be seen.
+const parsed = new Map<string, { raw: string; tree: LoopTree }>();
 
 export function storyTree(worktree: string, fallback: LoopTree): LoopTree {
   const file = snapshotFile(worktree);
-  let stamp = "";
-  try {
-    const stat = statSync(file);
-    stamp = `${stat.mtimeMs}:${stat.size}`;
-  } catch {
-    parsed.delete(file);
-  }
-  const cached = parsed.get(file);
-  if (stamp && cached?.stamp === stamp) return cached.tree;
   let raw: string;
   try {
     raw = readFileSync(file, "utf8");
   } catch (error) {
+    parsed.delete(file);
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
       console.warn(`Loop tree snapshot ${file} can't be read; using the default tree.`, error);
     }
     return fallback;
   }
+  const cached = parsed.get(file);
+  if (cached?.raw === raw) return cached.tree;
   try {
     const { tree, errors } = parseTree(JSON.parse(raw));
     if (tree) {
-      if (stamp) parsed.set(file, { stamp, tree });
+      parsed.set(file, { raw, tree });
       return tree;
     }
     console.warn(`Loop tree snapshot ${file} is invalid; using the default tree. ${errors.join(" ")}`);
