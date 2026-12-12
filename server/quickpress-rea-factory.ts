@@ -447,10 +447,9 @@ export function isReaScout(root: string, slice: FactorySlice): boolean {
 export function quickpressReaUsesBuildSeat(root: string, slice: FactorySlice, storyStep: string | undefined): boolean {
   if (!quickpressReaGateApplies(root, slice)) return false;
   if (isReaScout(root, slice)) return true;
+  // A ship slice with no step yet starts Plan in the loop; only its Implement round moves to the builder seat.
   const step = (storyStep ?? "").trim();
-  if (!step || step === "rea-scout") return true;
-  if (step === "implement") return true;
-  return false;
+  return step === "rea-scout" || step === "implement";
 }
 
 // The evidence pack problems of a scout, checked before its review starts. Empty when the pack passes.
