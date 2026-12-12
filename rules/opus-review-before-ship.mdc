@@ -2,7 +2,8 @@
 description: >-
   Every story and bug fix gets an independent review on the deep profile before
   it is pushed or a PR is opened; high-risk paths set in secondReview get a
-  second reviewer from another model family. Change-level delivery gate.
+  second reviewer on the secondReview profile (Opus), ideally from another
+  model family. Change-level delivery gate.
 alwaysApply: true
 ---
 
@@ -28,8 +29,8 @@ before the push or the PR. It does not replace them.
    you rejected and why.
 5. **One reviewer at a time.** Never fan out several. The one exception: when
    the repo's `.orchestrator/pipeline.json` has `secondReview` and the diff
-   touches one of its `secondReview.paths`, a second reviewer on the `secondReview.profile`
-   (Opus) reviews after the first passes. Only then.
+   touches one of its `secondReview.paths`, a second reviewer on the
+   `secondReview.profile` (Opus) reviews after the first passes. Only then.
 6. The second reviewer should be from a different model family than the first.
    It is skipped when the first review already ran on that same model, and the
    plugin warns when the two families match.
