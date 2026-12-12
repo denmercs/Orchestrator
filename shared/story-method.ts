@@ -69,6 +69,8 @@ export type StepExtra = {
   brief?: string[];
   // Review: list findings only, no fixing or full suite. The memory replay uses it; the live loop never does.
   findingsOnly?: boolean;
+  // Review: this is the second review, by another model family, over these high-risk files.
+  second?: { paths: string[] };
   // Review: the repo's light review mode (`"reviewMode": "light"` in .orchestrator/pipeline.json). Round 1 runs
   // only the story's own tests; later rounds only check the fixes. findingsOnly wins when both are set.
   light?: boolean;
@@ -194,6 +196,16 @@ ${followUps(story)}
 // A Jira ticket has a ticket URL and no story file text of its own.
 const isJira = (story: StoryContext) => Boolean(story.ticketUrl) && !story.body.trim();
 
+const SECOND_PATH_CAP = 30;
+
+function secondReviewLine(second: { paths: string[] } | undefined) {
+  if (!second) return "";
+  const { paths } = second;
+  const shown = paths.slice(0, SECOND_PATH_CAP).join(", ");
+  const more = paths.length > SECOND_PATH_CAP ? ` and ${paths.length - SECOND_PATH_CAP} more` : "";
+  return `You are the second reviewer, a deeper second look at these high-risk files: ${shown}${more}. Judge the diff yourself before you read the existing ## Review findings. Tag each finding you add \`[2nd]\`.`;
+}
+
 export function stepPrompt(step: LoopStep, story: StoryContext, extra: StepExtra) {
   const label = extra.cycle ? `${STEP_LABELS[step]} cycle ${extra.cycle.number}` : STEP_LABELS[step];
   const head = `${label} for story ${story.id} — ${story.title}${extra.round > 1 ? ` (round ${extra.round})` : ""}.`;
@@ -209,7 +221,8 @@ export function stepPrompt(step: LoopStep, story: StoryContext, extra: StepExtra
   const evidence = step === "review" && !extra.findingsOnly ? evidenceLine(extra.evidence) : "";
   const mapImplement = step === "implement" && !isParent(step, extra) ? featureMapImplementLine(extra.featureMap) : "";
   const mapReview = step === "review" && !extra.findingsOnly ? featureMapReviewLine(extra.featureCheck) : "";
-  return [FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, mapImplement, mapReview, "", head, skills, "", data, "", context(story, extra.missing)]
+  const second = step === "review" ? secondReviewLine(extra.second) : "";
+  return [FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, mapImplement, mapReview, second, "", head, skills, "", data, "", context(story, extra.missing)]
     .filter((line, i, all) => line !== "" || all[i - 1] !== "")
     .join("\n");
 }

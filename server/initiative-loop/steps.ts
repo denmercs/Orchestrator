@@ -154,7 +154,7 @@ export async function startStep(
   round: number,
   // attempt: a supervised restart of a step whose session died; it keeps the story's retry count.
   // retry: a Retry from the board, labelled with its time so a closed earlier session doesn't match.
-  extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; retry?: string; phase?: string } = {},
+  extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; retry?: string; phase?: string; second?: { profile: string; paths: string[] } } = {},
 ) {
   const { workspace, worktree } = story.meta;
   if (!workspace || !worktree) throw new Error(`${story.id} has no workspace.`);
@@ -170,6 +170,8 @@ export async function startStep(
     ...(extra.cycles ? { "loop-cycles": "subagents" } : {}),
     ...(extra.attempt ? { "loop-attempt": String(extra.attempt) } : {}),
     ...(extra.retry ? { "loop-retry": extra.retry } : {}),
+    // Also keeps the second Review's started-key apart from the first Review's.
+    ...(extra.second ? { "loop-second": "1" } : {}),
   };
   const key = Object.values(labels).join("|");
   if (ctx.started.has(key)) return null;
@@ -196,6 +198,7 @@ export async function startStep(
       cycle: extra.cycle,
       cycles: extra.cycles,
       attempt: extra.attempt,
+      second: extra.second,
     });
     logLoop(story, `${STEP_LABELS[step]} started ${story.id}`);
     return agentId;

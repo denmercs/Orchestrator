@@ -1,0 +1,108 @@
+import { execFileSync } from "node:child_process";
+import { materializeProfile, modelFamily, modelOf, pickProfile, profilesFromConfigGet, type AgentProfile } from "../shared/agent-profiles";
+import type { LoopConfig } from "../shared/initiative-loop";
+import type { LoopHost } from "../shared/loop-host";
+import type { RepoSecondReview } from "../shared/repo-pipeline";
+import { globMatch } from "../shared/runtime-evidence";
+import { writeFrontmatter } from "./harness-layout";
+import { STAY, logLoop, profilesOf, type Initiative, type Outcome, type StoryFile } from "./initiative-loop/common";
+import type { LoopContext } from "./initiative-loop/context";
+import { startStep } from "./initiative-loop/steps";
+import { repoSecondReview } from "./repo-pipeline";
+
+export type SecondReviewInput = {
+  block: RepoSecondReview | null;
+  changed: string[];
+  head: string;
+  // Story frontmatter: `second_review`, `second_review_sha`, `review_model` (the first Review's `provider/model`).
+  meta: Record<string, string | undefined>;
+  profile: AgentProfile | null;
+};
+
+export type SecondReviewDecision =
+  | { kind: "recorded"; sha: string; profile: string }
+  | { kind: "skip" }
+  | { kind: "blocked"; text: string }
+  | { kind: "skipped"; text: string }
+  | { kind: "start"; profile: AgentProfile; warn: boolean; matched: string[] };
+
+// What to do after a clear first Review. The first match wins.
+export function secondReviewDecision(input: SecondReviewInput): SecondReviewDecision {
+  const { block, changed, head, meta, profile } = input;
+  if (meta.second_review) return { kind: "recorded", sha: head, profile: meta.second_review };
+  if (!block) return { kind: "skip" };
+  const matched = changed.filter((path) => block.paths.some((glob) => globMatch(glob, path)));
+  if (matched.length === 0 || meta.second_review_sha === head) return { kind: "skip" };
+  if (!profile) return { kind: "blocked", text: `secondReview.profile ${block.profile} isn't set up on this host` };
+  const second = materializeProfile(profile);
+  const first = meta.review_model ? { provider: meta.review_model } : null;
+  const secondModel = modelOf(second);
+  if (first && secondModel && modelOf(first) === secondModel) {
+    return { kind: "skipped", text: `same model as Review (${secondModel})` };
+  }
+  return { kind: "start", profile, warn: first !== null && modelFamily(first) === modelFamily(second), matched };
+}
+
+// Files committed on the branch since it left `base`; uncommitted edits are not counted.
+export function changedPaths(worktree: string, base: string): string[] {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, encoding: "utf8" }).trim();
+  const mergeBase = git("merge-base", base, "HEAD");
+  return git("diff", "--name-only", mergeBase, "HEAD").split("\n").filter(Boolean);
+}
+
+const headSha = (worktree: string) => execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim();
+
+// The committed paths that fall under the repo's secondReview globs (none when it has no block, or git can't say).
+export function secondReviewPaths(worktree: string, base: string): string[] {
+  const block = repoSecondReview(worktree);
+  if (!block) return [];
+  try {
+    return changedPaths(worktree, base).filter((path) => block.paths.some((glob) => globMatch(glob, path)));
+  } catch {
+    return [];
+  }
+}
+
+// What the review handler does once a Review's checklist is clear: null lets the story go on to its PR, an
+// outcome holds it (the second Review is running, or can't run). Findings never get here; the handler clears
+// `second_review` for them so the fix round's first Review starts clean.
+export async function afterClearReview(
+  ctx: LoopContext,
+  loopHost: LoopHost,
+  config: LoopConfig,
+  init: Initiative,
+  phaseDir: string,
+  story: StoryFile,
+  at: { round: number; phase?: string; on: boolean },
+): Promise<Outcome | null> {
+  const { meta } = story;
+  const worktree = meta.worktree as string;
+  const block = repoSecondReview(worktree);
+  const head = headSha(worktree);
+  const profile = block ? pickProfile(profilesFromConfigGet(await profilesOf(loopHost).config.get()), block.profile) : null;
+  const decision = secondReviewDecision({ block, changed: block ? secondReviewPaths(worktree, meta.base || "origin/main") : [], head, meta, profile });
+  switch (decision.kind) {
+    case "recorded":
+      writeFrontmatter(story.path, { second_review_sha: decision.sha, second_review_profile: decision.profile, second_review: null });
+      return null;
+    case "skip":
+      return null;
+    case "blocked":
+      return { kind: "block", reason: decision.text };
+    case "skipped":
+      if (meta.second_review_skipped_sha !== head) {
+        writeFrontmatter(story.path, { second_review_skipped: decision.text, second_review_skipped_sha: head });
+        logLoop(story, `Second Review skipped for ${story.id}: ${decision.text}`);
+      }
+      return null;
+    case "start": {
+      if (!at.on) return STAY;
+      const started = await startStep(ctx, loopHost, config, init, phaseDir, story, "review", at.round, {
+        phase: at.phase,
+        second: { profile: block!.profile, paths: decision.matched },
+      });
+      if (started && decision.warn) logLoop(story, `Second Review for ${story.id} runs on the same model family as the first Review`);
+      return STAY;
+    }
+  }
+}

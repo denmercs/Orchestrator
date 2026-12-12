@@ -244,3 +244,14 @@ test("this repo's own pipeline file parses and verifies with typecheck and test"
   assert.equal(error, null);
   assert.deepEqual(verifyOf(override)?.commands, ["npm run typecheck", "npm test"]);
 });
+
+test("this repo's own pipeline file asks for a second Review on the loop and verify paths", () => {
+  // Reads the tracked file, so dropping or mistyping the block fails here, not in a live loop
+  const text = readFileSync(new URL(`../${REPO_PIPELINE_FILE}`, import.meta.url), "utf8");
+  const { override, error } = parseRepoPipeline(text);
+  assert.equal(error, null);
+  assert.deepEqual(secondReviewOf(override), {
+    paths: ["server/initiative-loop*.ts", "server/initiative-loop/**", "server/story-git.ts", "server/ci-watch.ts", "server/verify-*.ts", "shared/verify*.ts"],
+    profile: "agent_profile_pc_business_planner",
+  });
+});
