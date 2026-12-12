@@ -5,7 +5,7 @@ import { verifyChip, verifyFailedSentence } from "./control-room-verify";
 
 const SHA_A = "abc1234def5678abc1234def5678abc1234def56";
 const SHA_B = "fed9876cba5432fed9876cba5432fed9876cba54";
-const gate = (over: Partial<VerifyGate> = {}): VerifyGate => ({ configured: true, status: null, verifySha: null, verifiedSha: null, ...over });
+const gate = (over: Partial<VerifyGate> = {}): VerifyGate => ({ configured: true, status: null, verifySha: null, verifiedSha: null, secondReview: null, ...over });
 const label = (meta: Record<string, string>, g: VerifyGate) => verifyChip({ pr: "7", ...meta }, g).verifyLabel;
 
 test("a run in flight reads Verifying with the short sha", () => {

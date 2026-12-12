@@ -61,6 +61,7 @@ test("createInitiativeLoop still returns the same methods", () => {
     "pauseStory",
     "raiseCap",
     "raiseCapTo",
+    "recheckSecondReview",
     "releasePhase",
     "rememberHost",
     "reopen",

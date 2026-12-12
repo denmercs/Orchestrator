@@ -755,3 +755,59 @@ test("with Fix CI off, a failed Verify on an open PR gets the card; while Fix CI
 
   assert.deepEqual(build().map((c) => `${c.kind}:${c.story?.storyId}`), ["verify-failed:F1"]);
 });
+
+// A repo with a second Review block and a story whose second Review signed off one version of the high-risk files.
+function secondReviewRepo(id: string, fields: Record<string, string>) {
+  mkdirSync(join(repo, ".orchestrator"), { recursive: true });
+  writeFileSync(join(repo, ".orchestrator", "pipeline.json"), JSON.stringify({ secondReview: { paths: ["server/**"], profile: "opus" } }));
+  story("1-first", id, { status: "pr-open", ci: "green", pr: "8", second_review_sha: "1111111aaaa", ...fields });
+}
+const HEAD = "abc1234def5678abc1234def5678abc1234def56";
+
+test("a green PR with high-risk files changed since the second Review has the second-review-stale card with Run second Review, and no ready-to-merge card", () => {
+  // Arrange
+  secondReviewRepo("S1", { second_review_stale: "a.ts,b.ts", second_review_stale_sha: HEAD });
+  story("1-first", "S2", { status: "pr-open", ci: "green", pr: "9", second_review_sha: "1111111aaaa" });
+
+  // Act
+  const cards = build();
+
+  // Assert: a head that was not compared yet holds too
+  assert.deepEqual(cards.map((c) => `${c.kind}:${c.story?.storyId}`), ["second-review-stale:S1", "second-review-stale:S2"]);
+  const card = byStory(cards, "S1");
+  assert.equal(card.kindLabel, "Second Review stale");
+  assert.equal(card.sentence, "High-risk files changed since the second Review: a.ts, b.ts");
+  assert.deepEqual(labels(card), ["second-review*", "open-pr"]);
+  assert.equal(card.buttons[0].label, "Run second Review");
+  assert.equal(byStory(cards, "S2").sentence, "High-risk files not yet compared with the second Review");
+});
+
+test("once nothing is stale the story is ready to merge again; a repo with no secondReview block is not held", () => {
+  secondReviewRepo("S1", { second_review_stale: "", second_review_stale_sha: HEAD });
+
+  assert.deepEqual(build().map((c) => `${c.kind}:${c.story?.storyId}`), ["ready-to-merge:S1"]);
+  writeFileSync(join(repo, ".orchestrator", "pipeline.json"), "{}");
+  story("1-first", "S3", { status: "pr-open", ci: "green", pr: "3", second_review_sha: "1111111aaaa", second_review_stale: "x.ts", second_review_stale_sha: HEAD });
+
+  assert.deepEqual(build().map((c) => `${c.kind}:${c.story?.storyId}`), ["ready-to-merge:S1", "ready-to-merge:S3"]);
+});
+
+test("a running second Review says so with View log as primary, and the stale list does not show", () => {
+  secondReviewRepo("S1", { second_review_stale: "a.ts", second_review_stale_sha: HEAD, second_review_recheck: "agent-9" });
+
+  const card = byStory(build(), "S1");
+
+  assert.equal(card.kind, "second-review-stale");
+  assert.equal(card.sentence, "Second Review is running on abc1234");
+  assert.deepEqual(labels(card), ["view-log*", "open-pr"]);
+  assert.equal(card.buttons[0].input.agentId, "agent-9");
+});
+
+test("a second Review that found issues says how many, with Read findings primary and Run second Review beside it", () => {
+  secondReviewRepo("S1", { second_review_stale: "a.ts", second_review_stale_sha: HEAD, second_review_findings: "2" });
+
+  const card = byStory(build(), "S1");
+
+  assert.equal(card.sentence, "Second Review found 2 issues at abc1234");
+  assert.deepEqual(labels(card), ["read-findings*", "second-review", "open-pr"]);
+});

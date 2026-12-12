@@ -44,6 +44,7 @@ const gate = (over: Partial<VerifyGate>): VerifyGate => ({
   status: null,
   verifySha: null,
   verifiedSha: null,
+  secondReview: null,
   ...over,
 });
 
@@ -101,18 +102,65 @@ const config: RepoVerify = { commands: ["npm test"], timeoutMinutes: 20, scope: 
 
 test("gateOf reads the verify status and both shas from the story's frontmatter", () => {
   const gate = gateOf({ verify: "passed", verify_sha: head, verified_sha: head }, config);
-  assert.deepEqual(gate, { configured: true, status: "passed", verifySha: head, verifiedSha: head });
+  assert.deepEqual(gate, { configured: true, status: "passed", verifySha: head, verifiedSha: head, secondReview: null });
 });
 
 test("gateOf treats missing or unknown frontmatter as nothing recorded", () => {
-  assert.deepEqual(gateOf({}, config), { configured: true, status: null, verifySha: null, verifiedSha: null });
-  assert.deepEqual(gateOf({ verify: "weird", verify_sha: "" }, config), { configured: true, status: null, verifySha: null, verifiedSha: null });
+  assert.deepEqual(gateOf({}, config), { configured: true, status: null, verifySha: null, verifiedSha: null, secondReview: null });
+  assert.deepEqual(gateOf({ verify: "weird", verify_sha: "" }, config), { configured: true, status: null, verifySha: null, verifiedSha: null, secondReview: null });
 });
 
 test("gateOf is not configured without a verify block or without commands", () => {
   const meta = { verify: "failed", verify_sha: head };
   assert.equal(gateOf(meta, null).configured, false);
   assert.equal(gateOf(meta, { ...config, commands: [] }).configured, false);
+});
+
+// --- second Review: high-risk files changed since the second Review hold the merge ---
+
+const secondBlock = { paths: ["server/**"], profile: "opus" };
+const verified = { status: "passed", verifySha: head, verifiedSha: head } as const;
+
+test("a stale high-risk list holds the merge and names the files", () => {
+  const result = mergeAllowed(gate({ ...verified, secondReview: { stale: ["a", "b"] } }), head);
+  assert.deepEqual(result, { ok: false, why: "High-risk files changed since the second Review: a, b" });
+});
+
+test("a head not yet compared with the second Review holds the merge", () => {
+  const result = mergeAllowed(gate({ ...verified, secondReview: { stale: null } }), head);
+  assert.deepEqual(result, { ok: false, why: "High-risk files not yet compared with the second Review" });
+});
+
+test("an empty stale list lets a verified head merge", () => {
+  assert.deepEqual(mergeAllowed(gate({ ...verified, secondReview: { stale: [] } }), head), { ok: true });
+});
+
+test("the second Review holds a repo with no verify block too", () => {
+  const stale = mergeAllowed(gate({ configured: false, secondReview: { stale: ["a"] } }), head);
+  const clear = mergeAllowed(gate({ configured: false, secondReview: { stale: [] } }), head);
+  assert.deepEqual(stale, { ok: false, why: "High-risk files changed since the second Review: a" });
+  assert.deepEqual(clear, { ok: true });
+});
+
+test("Verify's reason comes before the second Review's", () => {
+  const result = mergeAllowed(gate({ status: "failed", verifySha: head, secondReview: { stale: ["a"] } }), head);
+  assert.deepEqual(result, { ok: false, why: "abc1234 failed Verify" });
+});
+
+test("gateOf fills secondReview only when the story has second_review_sha and the repo has the block", () => {
+  const stale = { second_review_sha: "old", second_review_stale: "a, b", second_review_stale_sha: head };
+  assert.deepEqual(gateOf(stale, config, secondBlock, head).secondReview, { stale: ["a", "b"] });
+  assert.equal(gateOf({ ...stale, second_review_sha: "" }, config, secondBlock, head).secondReview, null);
+  assert.equal(gateOf(stale, config, null, head).secondReview, null);
+  assert.equal(gateOf(stale, config).secondReview, null);
+});
+
+test("gateOf reads a compared head with nothing stale as an empty list, and any other head as not compared", () => {
+  const compared = { second_review_sha: "old", second_review_stale: "", second_review_stale_sha: head };
+  assert.deepEqual(gateOf(compared, config, secondBlock, head).secondReview, { stale: [] });
+  assert.deepEqual(gateOf({ ...compared, second_review_stale_sha: "older" }, config, secondBlock, head).secondReview, { stale: null });
+  assert.deepEqual(gateOf({ second_review_sha: "old" }, config, secondBlock, head).secondReview, { stale: null });
+  assert.deepEqual(gateOf(compared, config, secondBlock).secondReview, { stale: null });
 });
 
 // --- start and ingest a job, with a temp story file and a fake driver ---

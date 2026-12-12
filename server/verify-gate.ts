@@ -1,8 +1,10 @@
 // Verify at the merge gate: what a repo asks for, what a story's frontmatter records, and the port to the runner.
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { globMatch } from "../shared/runtime-evidence";
 import { baseBranch as conflictBase } from "../shared/story-method";
-import { REPO_PIPELINE_FILE, parseRepoPipeline, verifyOf, type RepoVerify } from "../shared/repo-pipeline";
+import { REPO_PIPELINE_FILE, parseRepoPipeline, verifyOf, type RepoSecondReview, type RepoVerify } from "../shared/repo-pipeline";
 import type { VerifyGate, VerifyJob, VerifyResult, VerifyRun, VerifyState } from "../shared/verify";
 import { writeFrontmatter } from "./harness-layout";
 import { block, isCheckout, logLoop, type Initiative, type StoryFile } from "./initiative-loop/common";
@@ -23,16 +25,20 @@ export function repoVerify(cwd: string | null): RepoVerify | null {
 const STATUSES = ["queued", "running", "passed", "failed"] as const;
 
 // The merge gate for a story from its frontmatter (`verify`, `verify_sha`, `verified_sha`). Not configured when the
-// repo has no verify block or no commands.
-export function gateOf(meta: Record<string, string | undefined>, config: RepoVerify | null): VerifyGate {
+// repo has no verify block or no commands. The second Review applies only when the story has `second_review_sha` and the
+// repo has a `secondReview` block; its stale list counts only if it was compared at `headSha` (else null: not compared).
+export function gateOf(meta: Record<string, string | undefined>, config: RepoVerify | null, secondReview: RepoSecondReview | null = null, headSha: string | null = null): VerifyGate {
   const status = STATUSES.find((value) => value === meta.verify) ?? null;
   return {
     configured: Boolean(config && config.commands.length > 0),
     status,
     verifySha: meta.verify_sha || null,
     verifiedSha: meta.verified_sha || null,
+    secondReview: secondReview && meta.second_review_sha ? { stale: headSha && meta.second_review_stale_sha === headSha ? staleList(meta.second_review_stale) : null } : null,
   };
 }
+
+const staleList = (value: string | undefined) => (value ?? "").split(",").map((file) => file.trim()).filter(Boolean);
 
 // The runner as the loop sees it, so tests never spawn one.
 export type VerifyDriver = {
@@ -208,4 +214,57 @@ ${run ? verifyFailureReport(run) : `Verify failed on ${shortSha(headSha)}; its r
   return githubReport ? `${verify}
 
 ${githubReport}` : verify;
+}
+
+const gitOut = (repo: string, args: string[]) =>
+  execFileSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+
+const mergeBaseOf = (repo: string, base: string, sha: string) => gitOut(repo, ["merge-base", `origin/${base}`, sha]).trim();
+
+// The story's own patch for one file at `sha`: its `-U0` diff against the merge-base with `origin/<base>`, reduced to
+// the `+`/`-` lines so a merge from the base that only shifts the story's lines leaves it the same.
+function storyPatch(repo: string, base: string, sha: string, file: string): string {
+  return gitOut(repo, ["diff", "-U0", mergeBaseOf(repo, base, sha), sha, "--", file])
+    .split("\n")
+    .filter((line) => /^[+-]/.test(line) && !line.startsWith("+++") && !line.startsWith("---"))
+    .join("\n");
+}
+
+// The high-risk files (matching `paths`) whose story patch differs between the second Review's sha and the head,
+// sorted. A file counts if it changed at either sha, so one the story stopped changing is listed. Throws when git can't
+// compare (missing commit, no `origin/<base>`); the caller decides what that means.
+export function highRiskChanged(input: { repo: string; base: string; reviewedSha: string; headSha: string; paths: string[] }): string[] {
+  const { repo, base, reviewedSha, headSha, paths } = input;
+  const changedAt = (sha: string) =>
+    gitOut(repo, ["diff", "--name-only", mergeBaseOf(repo, base, sha), sha])
+      .split("\n")
+      .map((file) => file.trim())
+      .filter(Boolean);
+  return [...new Set([...changedAt(reviewedSha), ...changedAt(headSha)])]
+    .filter((file) => paths.some((glob) => globMatch(glob, file)))
+    .filter((file) => storyPatch(repo, base, reviewedSha, file) !== storyPatch(repo, base, headSha, file))
+    .sort();
+}
+
+// Compares the story's high-risk files at the second Review's sha with the PR head, once per head: writes
+// `second_review_stale` (the changed files, comma-joined, empty when none) and `second_review_stale_sha`. Applies only
+// when the story has `second_review_sha` and the repo has a `secondReview` block. When git can't compare, nothing is
+// written, so the head stays uncompared (the merge holds) and the next tick tries again; the error is logged.
+export function secondReviewStaleOf(story: StoryFile, cwd: string, block: RepoSecondReview | null, headSha: string): void {
+  const { meta } = story;
+  if (!block || !meta.second_review_sha || meta.second_review_stale_sha === headSha) return;
+  const base = conflictBase(meta.base);
+  try {
+    gitOut(cwd, ["fetch", "origin", base, ...(meta.branch ? [meta.branch] : [])]);
+    const stale = highRiskChanged({ repo: cwd, base, reviewedSha: meta.second_review_sha, headSha, paths: block.paths });
+    // A newly compared head drops findings a recheck recorded for an older one.
+    writeFrontmatter(story.path, { second_review_stale: stale.join(","), second_review_stale_sha: headSha, second_review_findings: null, second_review_stale_error: null });
+  } catch (error) {
+    const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    // Logged once per head and message, not on every tick.
+    const key = `${headSha}|${why}`;
+    if (meta.second_review_stale_error === key) return;
+    writeFrontmatter(story.path, { second_review_stale_error: key });
+    logLoop(story, `Second Review check couldn't compare ${shortSha(headSha)}: ${why}`);
+  }
 }

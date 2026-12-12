@@ -47,6 +47,7 @@ const NEXT: Partial<Record<CardKind, string>> = {
   "step-blocked": "retry or nudge it from the Control Room.",
   "ci-gave-up": "retry it or look at the PR.",
   "verify-failed": "open the Verify log or run Verify again.",
+  "second-review-stale": "run the second Review again from the Control Room.",
 };
 
 const trimEnd = (text: string) => text.trim().replace(/[.\s]+$/, "");

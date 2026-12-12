@@ -7,7 +7,7 @@ import type { LoopHost, LoopPermissionRequested, LoopPermissionResolved, LoopTur
 import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
 import { repoReviewMode } from "../repo-pipeline";
-import { afterClearReview, secondReviewPaths } from "../second-review";
+import { afterClearReview, finishSecondRecheck, secondReviewPaths } from "../second-review";
 import type { ToolItem } from "../../shared/exploration";
 import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prForBranch } from "../pr-checks";
@@ -281,6 +281,13 @@ export function turnEndMethods(ctx: LoopContext) {
           if (fixed?.meta.conflict_fixer === event.agentId) writeFrontmatter(fixed.path, { conflict_fixer: null });
           return;
         }
+        // A stopped recheck still ends: the card goes back to offering Run second Review.
+        if (outcome.kind === "canceled" && labels["loop-recheck"] && labels["loop-repo"] && labels["loop-initiative"]) {
+          const stopInit = initiativeAt(labels["loop-repo"], labels["loop-initiative"]);
+          const stopped = readStoryFiles(join(stopInit.dir, PHASES_DIR, labels["loop-phase"] ?? "")).find((item) => item.id === labels["loop-story"]);
+          if (stopped?.meta.second_review_recheck === event.agentId) writeFrontmatter(stopped.path, { second_review_recheck: null });
+          return;
+        }
         // You stopped it: the loop leaves it to you.
         if (outcome.kind === "canceled") return;
         // A factory slice's seat is the factory's: index.server.ts hands its turn to factorySeatTurnEnded first.
@@ -291,6 +298,13 @@ export function turnEndMethods(ctx: LoopContext) {
         const story = readStoryFiles(phaseDir).find((item) => item.id === labels["loop-story"]);
         if (!story) return;
         if (await adopted(ctx, init, story)) return;
+        // A recheck of the PR head by the second Review: it never moves the story, only the second-review record.
+        if (labels["loop-recheck"]) {
+          if (story.meta.second_review_recheck === event.agentId && story.meta.worktree) {
+            finishSecondRecheck(story, labels["loop-recheck"], readText(stateFile(story.meta.worktree)), outcome.kind === "completed");
+          }
+          return;
+        }
         if (labelStep(labels) === "fix") {
           if (outcome.kind === "completed") await finishFix(ctx, story, init);
           return;

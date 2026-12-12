@@ -3,10 +3,12 @@ import { basename } from "node:path";
 import type { RunningView } from "../shared/control-room";
 import type { VerifyGate, VerifyRun } from "../shared/verify";
 import { gateOf, repoVerify } from "./verify-gate";
+import { repoSecondReview } from "./repo-pipeline";
 
 // The merge gate for a story: its frontmatter plus the repo's verify block.
 export function storyGate(repo: string, meta: Record<string, string | undefined>): VerifyGate {
-  return gateOf(meta, repoVerify(repo));
+  // The head the stale list was compared at is the one the board reads: it has no PR head of its own.
+  return gateOf(meta, repoVerify(repo), repoSecondReview(repo), meta.second_review_stale_sha || null);
 }
 
 const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "");

@@ -20,7 +20,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function setup(
   story: GateStory | null,
   connected = true,
-  options: { session?: "open" | "ended"; running?: boolean; raiseError?: string | null; autoCap?: boolean; autoRound?: boolean; grantError?: string | null; mergeError?: string | null; mergeHead?: string; rerunError?: string | null; mergeVerify?: string | null } = {},
+  options: { session?: "open" | "ended"; running?: boolean; raiseError?: string | null; autoCap?: boolean; autoRound?: boolean; grantError?: string | null; mergeError?: string | null; mergeHead?: string; rerunError?: string | null; secondError?: string | null; mergeVerify?: string | null } = {},
 ) {
   const calls: string[] = [];
   const boards: string[] = [];
@@ -56,6 +56,10 @@ function setup(
     rerunVerify: async () => {
       calls.push("rerunVerify");
       return { error: options.rerunError ?? null };
+    },
+    recheckSecondReview: async () => {
+      calls.push("recheckSecondReview");
+      return { agentId: options.secondError ? null : "rechecker1", error: options.secondError ?? null };
     },
     fixConflicts: async () => {
       calls.push("fixConflicts");
@@ -539,4 +543,25 @@ test("rerun-tests runs without Paseo and refuses a snapshot with 'worktree archi
   assert.equal(archived.error, "worktree archived");
   assert.equal(main.ok, true);
   assert.deepEqual(started, [[repo, "origin/main"]]);
+});
+
+test("second-review starts the recheck through the port and logs one line", async () => {
+  const { ctx, calls, lines } = setup({ status: "pr-open", agent: null, waitingOn: null });
+  const result = await dispatch({ action: "second-review", ...ref }, ctx);
+  assert.equal(result.ok, true);
+  assert.equal(result.error, null);
+  assert.deepEqual(calls, ["recheckSecondReview"]);
+  assert.deepEqual(lines().map((l) => [l.action, l.story, l.ok]), [["second-review", "V1", true]]);
+});
+
+test("second-review passes the loop's refusal through, and refuses a story that isn't on the board", async () => {
+  const running = setup({ status: "pr-open", agent: null, waitingOn: null }, true, { secondError: "A second Review is already running" });
+  const refused = await dispatch({ action: "second-review", ...ref }, running.ctx);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, "A second Review is already running");
+
+  const missing = setup(null);
+  const gone = await dispatch({ action: "second-review", ...ref }, missing.ctx);
+  assert.equal(gone.error, "V1 isn't on that board.");
+  assert.deepEqual(missing.calls, []);
 });

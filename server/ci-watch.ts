@@ -34,6 +34,10 @@ export type CiAction =
 export function ciAction(pr: PrStatus, watch: CiWatch, maxFixes: number, autoMerge = false, gate?: VerifyGate): CiAction {
   if (pr.state === "merged") return { kind: "merged" };
   if (pr.state === "closed") return { kind: "closed" };
+  // Held only by the second Review (Verify would allow it): wait for a person, never verify or merge.
+  if (gate && pr.state === "green" && !mergeAllowed(gate, pr.headSha).ok && mergeAllowed({ ...gate, secondReview: null }, pr.headSha).ok) {
+    return { kind: "wait", ci: "green" };
+  }
   if (gate?.configured) {
     if (gate.verifySha === pr.headSha && gate.status === "failed") {
       return ciAction({ ...pr, state: "failing", failing: [...pr.failing.filter((check) => check.name !== VERIFY_STATUS_CONTEXT), { name: "Verify", url: "", runId: null }] }, watch, maxFixes, autoMerge);
