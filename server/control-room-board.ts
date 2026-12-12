@@ -346,7 +346,7 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
             ci: meta.ci === "pending" || meta.ci === "green" || meta.ci === "failing" ? meta.ci : null,
             pauseAfterStep: meta.pause_after_step === "true",
             pausedUntil: Date.parse(meta.paused_until ?? "") > now ? meta.paused_until : null,
-            ...verifyChip(meta, storyGate(repo, meta)),
+            ...verifyChip(meta, storyGate(repo, meta), repo),
           });
         }
       }

@@ -30,7 +30,7 @@ after(() => {
 });
 
 const sha = "aaaa1111bbbb2222";
-const on: RepoVerify = { commands: ["npm test"], timeoutMinutes: 10, scope: "warn", githubStatus: true };
+const on: RepoVerify = { commands: ["npm test"], timeoutMinutes: 10, scope: "warn", githubStatus: true, parallel: 1 };
 const off: RepoVerify = { ...on, githubStatus: false };
 
 let root: string;

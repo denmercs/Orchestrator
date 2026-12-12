@@ -87,7 +87,7 @@ const pipelineIn = (content: string | null) => {
 
 test("repoVerify reads the verify block with its defaults filled in", () => {
   const cwd = pipelineIn(JSON.stringify({ verify: { commands: ["npm test"] } }));
-  assert.deepEqual(repoVerify(cwd), { commands: ["npm test"], timeoutMinutes: 20, scope: "strict", githubStatus: false });
+  assert.deepEqual(repoVerify(cwd), { commands: ["npm test"], timeoutMinutes: 20, scope: "strict", githubStatus: false, parallel: 1 });
 });
 
 test("repoVerify is null with no folder, no file, no verify block or a broken file", () => {
@@ -97,7 +97,7 @@ test("repoVerify is null with no folder, no file, no verify block or a broken fi
   assert.equal(repoVerify(pipelineIn("{broken")), null);
 });
 
-const config: RepoVerify = { commands: ["npm test"], timeoutMinutes: 20, scope: "strict", githubStatus: false };
+const config: RepoVerify = { commands: ["npm test"], timeoutMinutes: 20, scope: "strict", githubStatus: false, parallel: 1 };
 
 test("gateOf reads the verify status and both shas from the story's frontmatter", () => {
   const gate = gateOf({ verify: "passed", verify_sha: head, verified_sha: head }, config);
@@ -164,6 +164,20 @@ test("starting Verify records running, the sha and the job, and hands the runner
     { repo: calls.started[0].repo, branch: calls.started[0].branch, base: calls.started[0].base, trigger: calls.started[0].trigger, sha: calls.started[0].sha, storyId: calls.started[0].storyId },
     { repo: root, branch: "story/s1", base: "origin/dev", trigger: "new-head", sha, storyId: "s1" },
   );
+});
+
+test("the runner locks on the initiative root while it checks out the story worktree", async () => {
+  // Arrange: a story with its own worktree, so the job's repo differs from the board's root
+  const worktree = join(root, "story-wt");
+  mkdirSync(worktree, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: worktree });
+  const story = writeStory(`worktree: ${worktree}\n`);
+  const { driver, calls } = fake();
+  // Act
+  await startStoryVerify(driver, init, story, runConfig, sha);
+  // Assert: two stories of one repo share the key, so only one runs at a time
+  assert.equal(calls.started[0].repo, worktree);
+  assert.equal(calls.started[0].repoKey, root);
 });
 
 test("when another run holds the repo, the story is queued with no job", async () => {

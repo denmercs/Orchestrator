@@ -80,24 +80,25 @@ function readJson<T>(file: string): T | null {
 
 const sameRepo = (a: string, b: string) => (process.platform === "win32" ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
 
-/** True while a runner for this repo is alive and has not written its result. */
-function repoBusy(repo: string, ports: VerifyLauncherPorts): boolean {
+/** True while the runners alive for this repo key, with no result yet, number as many as the repo's `parallel` allows. */
+function repoBusy(key: string, limit: number, ports: VerifyLauncherPorts): boolean {
   let names: string[] = [];
   try {
     names = readdirSync(jobsDir(ports.home));
   } catch {
     return false;
   }
-  return names.some((name) => {
+  const live = names.filter((name) => {
     const job = readJson<StoredJob>(join(jobDir(ports.home, name), "job.json"));
-    return Boolean(job && sameRepo(job.repo, repo) && !existsSync(join(jobDir(ports.home, name), "result.json")) && ports.alive(job.pid));
+    return Boolean(job && sameRepo(job.repoKey ?? job.repo, key) && !existsSync(join(jobDir(ports.home, name), "result.json")) && ports.alive(job.pid));
   });
+  return live.length >= limit;
 }
 
 /** Sweeps old leftovers, then starts the runner. `{ queued: true }` when this repo already has a run going: ask again next tick. */
 export async function startVerify(job: VerifyJob, ports: VerifyLauncherPorts = realLauncherPorts()): Promise<{ jobId: string } | { queued: true }> {
   await program().sweep(programPorts(ports), job.repo);
-  if (repoBusy(job.repo, ports)) return { queued: true };
+  if (repoBusy(job.repoKey ?? job.repo, job.config.parallel ?? 1, ports)) return { queued: true };
   const short = job.sha.slice(0, 12);
   let n = 1;
   while (existsSync(join(ports.tmp, "ov", `${short}-${n}`)) || existsSync(jobDir(ports.home, `${short}-${n}`))) n++;

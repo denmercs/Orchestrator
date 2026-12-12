@@ -67,7 +67,7 @@ function harness(options: { platform?: string; git?: (args: string[]) => string 
   return { root, home, tmp, ports, calls };
 }
 
-const config = (over: Partial<RepoVerify> = {}): RepoVerify => ({ commands: ["npm test"], timeoutMinutes: 5, scope: "strict", githubStatus: false, ...over });
+const config = (over: Partial<RepoVerify> = {}): RepoVerify => ({ commands: ["npm test"], timeoutMinutes: 5, scope: "strict", githubStatus: false, parallel: 1, ...over });
 const jobOf = (h: { home: string; tmp: string }, over: Partial<VerifyRunJob> = {}): VerifyRunJob => ({
   repo: REPO, sha: SHA, base: "origin/main", config: config(), storyId: "T2", trigger: "pr", jobId: `${SHA.slice(0, 12)}-1`, home: h.home, tmp: h.tmp, ...over,
 });
@@ -473,6 +473,54 @@ test("startVerify: a second start for the same repo while the first runner lives
   l.alive.clear();
   assert.deepEqual(await startVerify(startJob({ sha: "f".repeat(40) }), l.ports), { jobId: `${"f".repeat(12)}-1` });
   assert.equal(l.spawned.length, 3);
+});
+
+test("startVerify: the lock is on the repo key: two checkouts with one key queue, different keys both start, a written result frees the key", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const key = "github.com/acme/app";
+  const first = (await startVerify(startJob({ repoKey: key }), l.ports)) as { jobId: string };
+  l.alive.add(701);
+  // Same key from another checkout path, runner alive and no result: queued, nothing spawned
+  const other = join(tmpdir(), "other-checkout");
+  assert.deepEqual(await startVerify(startJob({ repo: other, repoKey: key, sha: "f".repeat(40) }), l.ports), { queued: true });
+  assert.equal(l.spawned.length, 1);
+  // A different key starts even though the first runner lives
+  assert.equal("jobId" in (await startVerify(startJob({ repo: join(tmpdir(), "third"), repoKey: "github.com/acme/other" }), l.ports)), true);
+  assert.equal(l.spawned.length, 2);
+  // The first runner writes its result: the key is free again
+  writeFileSync(resultFile(h, first.jobId), JSON.stringify({ sha: SHA, tree: "t", ok: true, commands: [], reason: null }));
+  assert.equal("jobId" in (await startVerify(startJob({ repo: other, repoKey: key, sha: "f".repeat(40) }), l.ports)), true);
+});
+
+test("startVerify: a same-key runner that died with no result does not hold the key", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const key = "github.com/acme/app";
+  // Arrange: a live runner holds the key, so a second start is queued
+  await startVerify(startJob({ repoKey: key }), l.ports);
+  l.alive.add(701);
+  const next = startJob({ repo: join(tmpdir(), "fourth"), repoKey: key, sha: "e".repeat(40) });
+  assert.deepEqual(await startVerify(next, l.ports), { queued: true });
+  // Act: the runner dies without writing a result
+  l.alive.delete(701);
+  // Assert: the next start gets a job id
+  assert.equal("jobId" in (await startVerify(next, l.ports)), true);
+});
+
+test("startVerify: with config.parallel 2 two runs of one key start and the third is queued", async () => {
+  const h = harness();
+  const l = launcher(h);
+  const key = "github.com/acme/app";
+  const job = (n: number) => startJob({ repo: join(tmpdir(), `wt-${n}`), repoKey: key, sha: String(n).repeat(40), config: config({ parallel: 2 }) });
+  // Act: two live runners hold the key
+  assert.equal("jobId" in (await startVerify(job(1), l.ports)), true);
+  l.alive.add(701);
+  assert.equal("jobId" in (await startVerify(job(2), l.ports)), true);
+  l.alive.add(702);
+  // Assert: the third waits, and nothing was spawned for it
+  assert.deepEqual(await startVerify(job(3), l.ports), { queued: true });
+  assert.equal(l.spawned.length, 2);
 });
 
 test("startVerify: a repo whose runner already wrote its result is not busy even while the process lingers", async () => {

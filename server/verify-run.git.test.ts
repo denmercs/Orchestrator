@@ -36,6 +36,7 @@ function fixture() {
     timeoutMinutes: 2,
     scope: "strict",
     githubStatus: false,
+    parallel: 1,
   };
   return { root, repo, a, b, config, home: join(root, "home"), tmp: join(root, "tmp") };
 }
