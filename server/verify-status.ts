@@ -30,6 +30,13 @@ export async function postVerifyStatus(story: StoryFile, cwd: string, sha: strin
 // The stored verdict for the PR head, posted on the first tick the head is on GitHub (the Verify node runs before the PR exists).
 export async function syncVerifyStatus(init: Initiative, story: StoryFile, config: RepoVerify, cwd: string, headSha: string): Promise<void> {
   if (!config.githubStatus) return;
+  // A rerun on this head has posted `pending`; the earlier verdict must not overwrite it while it runs.
+  try {
+    const meta = frontmatter(readFileSync(story.path, "utf8"));
+    if ((meta.verify === "running" || meta.verify === "queued") && meta.verify_sha === headSha) return;
+  } catch {
+    return;
+  }
   const run = readVerifyRuns(init.dir, story.id).find((item) => item.sha === headSha);
   if (run) await postVerifyStatus(story, cwd, headSha, verifyStatusOf(run));
 }

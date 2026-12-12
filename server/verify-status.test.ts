@@ -59,20 +59,25 @@ const run = (over: Partial<VerifyRun> = {}): VerifyRun => ({
 });
 
 test("postVerifyStatus posts once, records verify_status, and skips the same state and sha", async () => {
+  // Arrange/Act: the same state and sha twice; the second is skipped because verify_status already records it
   await postVerifyStatus(story(), root, sha, { state: "pending", description: "Verify running on aaaa111" });
   await postVerifyStatus(story(), root, sha, { state: "pending", description: "Verify running on aaaa111" });
   assert.equal(posts().length, 1);
   assert.deepEqual(posts()[0].slice(4), ["-f", "state=pending", "-f", "context=orchestrator/verify", "-f", "description=Verify running on aaaa111"]);
   assert.equal(story().meta.verify_status, `pending ${sha}`);
+  // A new state on the same sha is a real change, so it posts
   await postVerifyStatus(story(), root, sha, { state: "success", description: "passed in 5s" });
   assert.equal(posts().length, 2);
 });
 
 test("a failing gh gives one activity warning, is recorded and is not retried", async () => {
+  // Arrange: gh refuses (no permission)
   writeFileSync(ghFail, "x");
   const before = readFileSync(story().path, "utf8");
+  // Act
   await postVerifyStatus(story(), root, sha, { state: "pending", description: "d" });
   await postVerifyStatus(story(), root, sha, { state: "pending", description: "d" });
+  // Assert: one attempt, one warning, only verify_status changed
   assert.equal(posts().length, 1);
   const warnings = readActivity([join(init.dir, "activity.jsonl")]);
   assert.equal(warnings.length, 1);
@@ -96,8 +101,29 @@ test("syncVerifyStatus posts the stored verdict for the head: passed, failed, co
 });
 
 test("syncVerifyStatus posts nothing when githubStatus is false or the head has no run", async () => {
+  // Arrange: a stored run for `sha`; a positive control proves the stub records
   appendVerifyRun(init.dir, "s1", run());
+  await syncVerifyStatus(init, story(), on, root, sha);
+  assert.equal(posts().length, 1);
+  rmSync(ghCalls, { force: true });
+  writeFileSync(story().path, "---\nid: s1\nstatus: pr-open\nbranch: story/s1\n---\nBody\n");
+  // Act
   await syncVerifyStatus(init, story(), off, root, sha);
   await syncVerifyStatus(init, story(), on, root, "other");
+  // Assert
   assert.equal(posts().length, 0);
+});
+
+test("syncVerifyStatus does not overwrite a pending status while Verify reruns on the same head", async () => {
+  // Arrange: an earlier failed run at sha, a rerun now running on sha, its pending already posted
+  const head = (verify: string) => `---\nid: s1\nstatus: pr-open\nbranch: story/s1\nverify: ${verify}\nverify_sha: ${sha}\nverify_status: pending ${sha}\n---\nBody\n`;
+  appendVerifyRun(init.dir, "s1", run({ ok: false, commands: [{ cmd: "npm test", exit: 1, ms: 1, tail: "" }] }));
+  writeFileSync(story().path, head("running"));
+  // Act
+  await syncVerifyStatus(init, story(), on, root, sha);
+  // Assert: nothing posts while running; once finished, the verdict posts
+  assert.equal(posts().length, 0);
+  writeFileSync(story().path, head("failed"));
+  await syncVerifyStatus(init, story(), on, root, sha);
+  assert.equal(posts().length, 1);
 });

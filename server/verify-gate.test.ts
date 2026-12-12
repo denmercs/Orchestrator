@@ -746,9 +746,15 @@ test("starting Verify with githubStatus and an open PR posts a pending orchestra
 });
 
 test("starting Verify posts no status without a PR or with githubStatus off", async () => {
+  // Arrange: a positive control first, so a stub that never records can't pass
   rmSync(ghCalls, { force: true });
+  await startStoryVerify(fake().driver, init, writeStory("pr: 45\n"), { ...runConfig, githubStatus: true }, sha);
+  assert.equal(statusPosts().length, 1);
+  rmSync(ghCalls, { force: true });
+  // Act: no PR, then githubStatus off
   await startStoryVerify(fake().driver, init, writeStory(""), { ...runConfig, githubStatus: true }, sha);
   await startStoryVerify(fake().driver, init, writeStory("pr: 45\n"), runConfig, sha);
+  // Assert
   assert.deepEqual(statusPosts(), []);
 });
 

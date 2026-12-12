@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { VERIFY_STATUS_CONTEXT, verifyStatusOf, type VerifyRun } from "./verify";
+import { verifyStatusOf, type VerifyRun } from "./verify";
 
 function run(over: Partial<VerifyRun> = {}): VerifyRun {
   return {
@@ -17,10 +17,6 @@ function run(over: Partial<VerifyRun> = {}): VerifyRun {
     ...over,
   };
 }
-
-test("the status context is orchestrator/verify", () => {
-  assert.equal(VERIFY_STATUS_CONTEXT, "orchestrator/verify");
-});
 
 test("a passed run is success with the summed command time", () => {
   // 4m 2s + 2m 10s = 6m 12s
@@ -62,6 +58,24 @@ test("a couldn't-run result with no reason still says so", () => {
     state: "error",
     description: "Verify couldn't run: no reason recorded",
   });
+});
+
+test("passed durations round to whole seconds and never print 60s", () => {
+  // Edge examples around the minute boundary
+  const at = (ms: number) => verifyStatusOf(run({ commands: [{ cmd: "npm test", exit: 0, ms, tail: "" }] })).description;
+  assert.equal(at(60_000), "passed in 1m 0s");
+  assert.equal(at(400), "passed in 0s");
+  assert.equal(at(59_500), "passed in 1m 0s");
+});
+
+test("for any duration the passed text is minutes and seconds with seconds under 60", () => {
+  // Property: sweep a wide range of durations
+  for (let ms = 0; ms < 10_000_000; ms += 7_919) {
+    const text = verifyStatusOf(run({ commands: [{ cmd: "npm test", exit: 0, ms, tail: "" }] })).description;
+    const match = /^passed in (?:(\d+)m )?(\d+)s$/.exec(text);
+    assert.ok(match, text);
+    assert.ok(Number(match[2]) < 60, text);
+  }
 });
 
 test("descriptions are cut to 140 characters", () => {
