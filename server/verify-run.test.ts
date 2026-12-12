@@ -525,3 +525,68 @@ test("realLauncherPorts: alive is false for pid 0 and for a pid that is gone, tr
   await new Promise((resolve) => child.on("close", resolve));
   assert.equal(ports.alive(child.pid ?? 0), false);
 });
+
+const TESTORCH_CMD = "npm run testorch -- test";
+const summaryAt = (cwd: string) => {
+  mkdirSync(join(cwd, ".test-orchestrator"), { recursive: true });
+  return join(cwd, ".test-orchestrator", "last-summary.json");
+};
+const failure = (id: string, name: string) => ({ id, file: `${id}.test.ts`, name });
+const writeSummary = (cwd: string, summary: object) => writeFileSync(summaryAt(cwd), JSON.stringify(summary));
+
+test("verifyCommit: a testorch run that exits 0 with only flaky tests passes, lists them, and the next command still runs", async () => {
+  // Arrange: testorch exits 0 on a flaky-only run and writes its summary
+  const h = harness({ specs: { [TESTORCH_CMD]: { code: 0, onRun: (cwd) => writeSummary(cwd, { failed: 0, failures: [], rootCauses: [], flaky: [{ testId: "c.test.ts > wobbles" }] }) } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ commands: [TESTORCH_CMD, "npm run build"] }) }), h.ports);
+  // Assert: passed, both commands ran, the flaky test is reported
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.commands.map((c) => [c.cmd, c.exit]), [[TESTORCH_CMD, 0], ["npm run build", 0]]);
+  assert.deepEqual(result.testorch, { flaky: ["c.test.ts > wobbles"], groups: [], failed: 0 });
+});
+
+test("verifyCommit: a non-zero exit with a 'failed: 0' summary still fails on the exit code", async () => {
+  // Arrange: something other than testorch's tests broke (a chained command, a crash after the summary)
+  const h = harness({ specs: { [TESTORCH_CMD]: { code: 1, onRun: (cwd) => writeSummary(cwd, { failed: 0, failures: [], rootCauses: [], flaky: [{ testId: "c.test.ts > wobbles" }] }) } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ commands: [TESTORCH_CMD, "npm run build"] }) }), h.ports);
+  // Assert
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /exited with 1/);
+  assert.deepEqual(result.commands.map((c) => c.cmd), [TESTORCH_CMD]);
+});
+
+test("verifyCommit: a testorch run with two root causes fails with the count in the reason, and counts one as '1 root cause'", async () => {
+  // Arrange: two unlinked failures give two groups
+  const two = harness({ specs: { [TESTORCH_CMD]: { code: 1, onRun: (cwd) => writeSummary(cwd, { failed: 2, failures: [failure("f1", "one"), failure("f2", "two")], rootCauses: [], flaky: [] }) } } });
+  const one = harness({ specs: { [TESTORCH_CMD]: { code: 1, onRun: (cwd) => writeSummary(cwd, { failed: 1, failures: [failure("f1", "one")], rootCauses: [], flaky: [] }) } } });
+  // Act
+  const resultTwo = await verifyCommit(jobOf(two, { config: config({ commands: [TESTORCH_CMD] }) }), two.ports);
+  const resultOne = await verifyCommit(jobOf(one, { config: config({ commands: [TESTORCH_CMD] }) }), one.ports);
+  // Assert
+  assert.equal(resultTwo.ok, false);
+  assert.equal(resultTwo.reason, "`npm run testorch -- test` failed: 2 root causes");
+  assert.equal(resultTwo.testorch?.groups.length, 2);
+  assert.equal(resultOne.reason, "`npm run testorch -- test` failed: 1 root cause");
+});
+
+test("verifyCommit: with no readable testorch result (missing, malformed or stale) the exit code decides and testorch is null; a non-testorch command gives null too", async () => {
+  const fail = (extra: object) => ({ [TESTORCH_CMD]: { code: 1, ...extra } });
+  const run = async (specs: Record<string, Spec>, cmd = TESTORCH_CMD) => {
+    const h = harness({ specs });
+    return verifyCommit(jobOf(h, { config: config({ commands: [cmd] }) }), h.ports);
+  };
+  // Act
+  const missing = await run(fail({}));
+  const malformed = await run(fail({ onRun: (cwd: string) => writeFileSync(summaryAt(cwd), "{not json") }));
+  const stale = await run(fail({ onRun: (cwd: string) => { writeSummary(cwd, { failed: 0, failures: [], rootCauses: [], flaky: [{ testId: "x" }] }); utimesSync(summaryAt(cwd), 1, 1); } }));
+  const plain = await run({ "npm test": { code: 0, onRun: (cwd) => writeSummary(cwd, { failed: 1, failures: [failure("f1", "one")], rootCauses: [], flaky: [] }) } }, "npm test");
+  // Assert: the failing ones fail on the exit code, with no testorch; the plain command passes and its file is never read
+  for (const result of [missing, malformed, stale]) {
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, `${TESTORCH_CMD} exited with 1`);
+    assert.equal(result.testorch, null);
+  }
+  assert.equal(plain.ok, true);
+  assert.equal(plain.testorch, null);
+});
