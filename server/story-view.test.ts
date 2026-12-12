@@ -116,6 +116,15 @@ test("Verified says how many times it was re-verified when more than one run pas
   assert.equal(trail[3].detail, "fff9999\nre-verified 2 times");
 });
 
+test("Verified says 1 time, not 1 times, after a single re-verify, and carries when the head was verified", () => {
+  const trail = storyTrail(
+    story({ status: "pr-open", pr: "7", verify: "passed", verify_sha: "fff9999aaa", verified_sha: "fff9999aaa", verified_at: "2026-12-01T10:00:00.000Z" }),
+    { activity: [], live: "unknown", verifyRuns: [run("aaa1111", true), run("fff9999aaa", true)] },
+  );
+  assert.equal(trail[3].detail, "fff9999\nre-verified 1 time");
+  assert.equal(trail[3].at, "2026-12-01T10:00:00.000Z");
+});
+
 test("Verified is current again when the verified commit is not the one being verified", () => {
   const trail = storyTrail(
     story({ status: "pr-open", pr: "7", verify: "passed", verify_sha: "new2222", verified_sha: "old1111" }),

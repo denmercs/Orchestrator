@@ -96,7 +96,7 @@ export type RunningView = {
   // The usage pause's reset (ISO) while it is still ahead; null otherwise.
   pausedUntil: string | null;
   // Verify on the story PR head: the frontmatter status, the commit last proven, and the chip text (null before a PR).
-  verify: "queued" | "running" | "passed" | "failed" | null;
+  verify: "queued" | "running" | "passed" | "failed" | "skipped" | null;
   verifiedSha: string | null;
   verifyLabel: string | null;
 };

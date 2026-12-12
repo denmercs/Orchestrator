@@ -49,14 +49,14 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
       : meta.verify === "passed" && verifiedSha && verifiedSha === meta.verify_sha ? "done"
       : status === "pr-open" ? "current"
       : merged ? "done" : "todo";
-  const verifiedDetail = verifiedSha ? [verifiedSha.slice(0, 7), passedRuns > 1 ? `re-verified ${passedRuns - 1} times` : ""].filter(Boolean).join("\n") : null;
+  const verifiedDetail = verifiedSha ? [verifiedSha.slice(0, 7), passedRuns > 1 ? `re-verified ${passedRuns - 1} ${passedRuns === 2 ? "time" : "times"}` : ""].filter(Boolean).join("\n") : null;
   const mergedAt = meta.merged_at || null;
   const live = input.live === "live";
   return [
     node(0, "planned", "Planned", firstAt(/approved/) ?? lastAt(/^Plan started/), plan || null),
     node(1, "implemented", "Implemented", meta.step === "implement" && meta.step_started_at ? meta.step_started_at : lastAt(/^Implement started/), null, true),
     node(2, "reviewed", "Reviewed", meta.step === "review" && meta.step_started_at ? meta.step_started_at : lastAt(/^Review started/), findings.join("\n") || null, true),
-    { ...node(3, "verified", "Verified", null, verifiedDetail), state: verifiedState },
+    { ...node(3, "verified", "Verified", verifiedState === "done" ? meta.verified_at || null : null, verifiedDetail), state: verifiedState },
     node(4, "pr", "PR", firstAt(/opened PR/), meta.pr ? `PR #${meta.pr}` : null),
     node(5, "ci", "CI", ciFailed ? meta.blocked_at || null : firstAt(/opened PR/), meta.ci ? `CI ${meta.ci}` : null),
     node(6, "merged", "Merged", mergedAt, null),

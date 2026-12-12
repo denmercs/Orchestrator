@@ -206,7 +206,13 @@ test("a run that could not run blocks the story as a step with its reason, not a
   assert.equal(meta.block_kind, "step");
   assert.equal(meta.blocked_reason, "Verify couldn't run: could not make the checkout: disk full");
   assert.notEqual(meta.verify, "failed");
+  assert.equal(meta.verify, undefined, "verify: running is cleared, so the chip stops saying Verifying");
+  assert.equal(meta.verify_job, undefined);
   assert.deepEqual(calls.finished, ["job-1"]);
+
+  // Run Verify again, the card's primary button, is accepted and puts the story back
+  assert.deepEqual(rerunVerify(readStoryFiles(join(init.dir, "phase", "epic"))[0], runConfig), { error: null });
+  assert.equal(metaOf().status, "pr-open");
 });
 
 test("a scope failure is still recorded as a failed Verify, not as a block", async () => {
@@ -236,10 +242,13 @@ test("a lost runner is retried once, and a second loss blocks the story", async 
 
   await ingestVerify(driver, init, readStoryFiles(join(init.dir, "phase", "epic"))[0], runConfig);
   assert.equal(metaOf().status, "blocked");
-  assert.equal(metaOf().blocked_reason, "Verify runner exited without a result");
+  assert.equal(metaOf().blocked_reason, "Verify couldn't run: the runner exited without a result twice");
   assert.equal(metaOf().block_kind, "step");
+  assert.equal(metaOf().verify, undefined);
+  assert.equal(metaOf().verify_job, undefined);
   assert.equal(calls.started.length, 1);
-  assert.match(readFileSync(story.path, "utf8"), /Verify runner exited without a result/);
+  assert.match(readFileSync(story.path, "utf8"), /the runner exited without a result twice/);
+  assert.deepEqual(rerunVerify(readStoryFiles(join(init.dir, "phase", "epic"))[0], runConfig), { error: null });
 });
 
 test("a lost retry that comes back queued keeps its count, so the second loss still blocks", async () => {
@@ -257,7 +266,7 @@ test("a lost retry that comes back queued keeps its count, so the second loss st
 
   // Assert: blocked, not retried forever
   assert.equal(metaOf().status, "blocked");
-  assert.equal(metaOf().blocked_reason, "Verify runner exited without a result");
+  assert.equal(metaOf().blocked_reason, "Verify couldn't run: the runner exited without a result twice");
 });
 
 test("starting Verify on a new head cleans up the job that was still running on the old one", async () => {

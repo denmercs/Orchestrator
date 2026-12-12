@@ -28,6 +28,7 @@ test("a new run after an earlier pass at another commit reads Re-verifying", () 
 test("a repo with no verify commands reads Not verified, only once there is a PR", () => {
   assert.equal(label({}, gate({ configured: false })), "Not verified: no verify commands");
   assert.equal(label({ pr: "" }, gate({ configured: false })), null);
+  assert.equal(verifyChip({ pr: "7" }, gate({ configured: false })).verify, "skipped");
 });
 
 test("the chip carries the raw status and verified sha for the page", () => {

@@ -1,6 +1,6 @@
 // Verify as the Control Room shows it: the gate for a story and the chip on its running row.
 import type { RunningView } from "../shared/control-room";
-import type { VerifyGate, VerifyResult, VerifyRun } from "../shared/verify";
+import type { VerifyGate, VerifyRun } from "../shared/verify";
 import { gateOf, repoVerify } from "./verify-gate";
 
 // The merge gate for a story: its frontmatter plus the repo's verify block.
@@ -15,7 +15,7 @@ export function verifyChip(meta: Record<string, string | undefined>, gate: Verif
   const hasPr = Number(meta.pr) > 0;
   const fields = { verify: gate.status, verifiedSha: gate.verifiedSha };
   if (!hasPr) return { ...fields, verifyLabel: null };
-  if (!gate.configured) return { ...fields, verifyLabel: "Not verified: no verify commands" };
+  if (!gate.configured) return { verify: "skipped", verifiedSha: gate.verifiedSha, verifyLabel: "Not verified: no verify commands" };
   if (gate.status === "running" || gate.status === "queued") {
     const again = gate.verifiedSha !== null && gate.verifiedSha !== gate.verifySha;
     return { ...fields, verifyLabel: again ? "Re-verifying" : `Verifying ${short(gate.verifySha)}`.trim() };
@@ -42,14 +42,4 @@ export function verifyFailedSentence(run: VerifyRun): string {
   }
   if (typeof run.scope === "object" && run.scope.outOfScope.length > 0) return `${head}: the story changed files outside its plan: ${run.scope.outOfScope.join(", ")}`;
   return run.reason ? `${head}: ${run.reason}` : `${head}.`;
-}
-
-export const COULDNT_RUN = "Verify couldn't run: ";
-
-// Why a result is an infrastructure problem and not a verdict: no command ran and the scope check did not fail
-// (no checkout, missing commit, couldn't list the changes). Null for a real pass or failure.
-export function couldNotRun(result: VerifyResult): string | null {
-  if (result.ok || result.commands.length > 0) return null;
-  if (typeof result.scope === "object" && result.scope.outOfScope.length > 0) return null;
-  return result.reason ?? "no reason recorded";
 }

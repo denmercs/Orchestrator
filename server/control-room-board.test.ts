@@ -661,6 +661,17 @@ test("a running row with a PR in a repo with no verify block reads Not verified"
   const [row] = buildRunning(inputs());
 
   assert.equal(row.verifyLabel, "Not verified: no verify commands");
+  assert.equal(row.verify, "skipped");
+});
+
+test("a runner lost twice is a step-blocked card with that reason and Run Verify again", () => {
+  story("1-first", "K3", blocked("step", "2026-12-01T09:00:00.000Z", { pr: "4", blocked_reason: "Verify couldn't run: the runner exited without a result twice" }));
+
+  const card = byStory(build(), "K3");
+
+  assert.equal(card.kind, "step-blocked");
+  assert.equal(card.sentence, "Verify couldn't run: the runner exited without a result twice");
+  assert.equal(card.buttons[0].label, "Run Verify again");
 });
 
 test("a green PR is a ready-to-merge card only when its head is verified; a repo with no verify block is unchanged", () => {
