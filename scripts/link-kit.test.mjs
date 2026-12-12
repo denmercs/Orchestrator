@@ -337,8 +337,9 @@ test("link-kit links the repo's real rules into a temp home", { skip: SKIP_NO_SY
 });
 
 test("the review rule names the deep profile, and Opus only appears as the secondReview reviewer", () => {
+  // Arrange: read the rule text that every agent is told to follow.
   const text = readFileSync(join(REPO, "rules/opus-review-before-ship.mdc"), "utf8");
-  // Arrange: read the rule; it must say what picks the first reviewer and where the second is configured.
+  // Assert: the rule names what picks the first reviewer and where the second is configured.
   assert.ok(text.includes("deep profile"), "rule does not name the deep profile");
   assert.ok(text.includes("profileForTier"), "rule does not name profileForTier");
   assert.ok(text.includes(".orchestrator/pipeline.json") && text.includes("secondReview.paths"), "rule does not name the pipeline.json paths");
