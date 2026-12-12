@@ -13,6 +13,7 @@ import {
   STEP_PHASES,
   stepSkills,
   withKitPlanDefault,
+  withKitReviewDefault,
   withoutSkillsync,
   pipelineSettings,
   type CatalogSkill,
@@ -90,7 +91,7 @@ test("migrating from v3 bumps saved Plan, Implement and Review phases with runs:
   const result = migrate(saved, 3) as { phases: Array<{ id: string; runs: unknown }>; reviewRounds: number };
   assert.deepEqual(result.phases.find((p) => p.id === "plan")?.runs, { name: "story-plan", source: "kit" });
   assert.deepEqual(result.phases.find((p) => p.id === "implement")?.runs, { name: "story-impl", source: "kit" });
-  assert.deepEqual(result.phases.find((p) => p.id === "review")?.runs, { name: "story-review", source: "kit" });
+  assert.deepEqual(result.phases.find((p) => p.id === "review")?.runs, { name: "peer-review", source: "kit" });
   assert.equal(result.phases.find((p) => p.id === "done")?.runs, null);
   assert.equal(result.reviewRounds, 5);
 });
@@ -102,10 +103,10 @@ test("withKitPlanDefault leaves a Plan phase alone when runs is already set", ()
   assert.deepEqual(withKitPlanDefault(review), review);
 });
 
-test("the default pipeline uses the kit's story-plan, story-impl and story-review skills and a built-in Done, never a skillsync command", () => {
+test("the default pipeline uses the kit's story-plan, story-impl and peer-review skills and a built-in Done, never a skillsync command", () => {
   const ticket = { key: "KEY-1", title: "Example", url: null };
   for (const phase of DEFAULT_PHASES) {
-    const kitSkills: Record<string, string> = { plan: "story-plan", implement: "story-impl", review: "story-review" };
+    const kitSkills: Record<string, string> = { plan: "story-plan", implement: "story-impl", review: "peer-review" };
     const kitSkill = kitSkills[phase.id];
     if (kitSkill) {
       assert.deepEqual(phase.runs, { name: kitSkill, source: "kit" });
@@ -188,14 +189,14 @@ test("every loop step loads its mapped phase's extras", () => {
   }
 });
 
-test("a light Review drops peer-review, review-patterns and story-review after round 1; full mode keeps every skill", () => {
+test("a light Review drops peer-review and review-patterns after round 1; full mode keeps every skill", () => {
   const extras = [
     { name: "peer-review", source: "kit" },
     { name: "review-patterns", source: "kit" },
     { name: "security-plan", source: "kit" },
   ];
   const phases = DEFAULT_PHASES.map((p) => (p.id === "review" ? { ...p, extras } : p));
-  assert.deepEqual(LIGHT_REVIEW_SKIPS, ["peer-review", "review-patterns", "story-review"]);
+  assert.deepEqual(LIGHT_REVIEW_SKIPS, ["peer-review", "review-patterns"]);
   assert.deepEqual(stepSkills("review", phases), extras);
   for (const round of [1, 2, 3]) assert.deepEqual(stepSkills("review", phases, { mode: "full", round }), extras);
   assert.deepEqual(stepSkills("review", phases, { mode: "light", round: 1 }), extras);
@@ -207,8 +208,7 @@ test("a light Review drops peer-review, review-patterns and story-review after r
   const both = phases.map((p) => (p.id === "implement" ? { ...p, extras: implement } : p));
   assert.deepEqual(stepSkills("implement", both, { mode: "light", round: 2 }), implement);
   assert.deepEqual(stepSkills("fix", both, { mode: "light", round: 2 }), implement);
-  assert.deepEqual(reviewRoundSkills([{ name: "story-review" }], "light", 2), []);
-  assert.deepEqual(reviewRoundSkills([{ name: "story-review" }], "full", 2), [{ name: "story-review" }]);
+  assert.deepEqual(reviewRoundSkills([{ name: "security-plan" }], "light", 2), [{ name: "security-plan" }]);
 });
 
 test("the Story pipeline's Review prompt follows the repo's review mode", () => {
@@ -220,9 +220,27 @@ test("the Story pipeline's Review prompt follows the repo's review mode", () => 
     assert.equal(phasePrompt(implement, ticket, { round, reviewMode: "light" }), phasePrompt(implement, ticket, { round }));
   }
   const first = phasePrompt(review, ticket, { round: 1, reviewMode: "light" });
-  assert.match(first, /Also use these skills: story-review, peer-review\./);
+  assert.match(first, /Also use these skills: peer-review\./);
   assert.match(first, /Run only the story's own test commands/);
   const later = phasePrompt(review, ticket, { round: 2, reviewMode: "light" });
   assert.doesNotMatch(later, /Also use these skills/);
   assert.match(later, /check the review fixes/);
+});
+
+test("withKitReviewDefault moves the retired story-review, or no skill, to peer-review and drops duplicate extras", () => {
+  const peer = { name: "peer-review", source: "kit" };
+  const base = { id: "review", label: "Review", then: "pass" };
+  const old = { ...base, runs: { name: "story-review", source: "kit" }, extras: [peer, { name: "security-plan", source: "kit" }] };
+  assert.deepEqual(withKitReviewDefault(old), { ...base, runs: peer, extras: [{ name: "security-plan", source: "kit" }] });
+  assert.deepEqual(withKitReviewDefault({ ...base, runs: null, extras: [] }), { ...base, runs: peer, extras: [] });
+  const asExtra = { ...base, runs: { name: "my-review", source: "team" }, extras: [{ name: "story-review", source: "kit" }, peer] };
+  assert.deepEqual(withKitReviewDefault(asExtra), { ...asExtra, extras: [peer] });
+  const custom = { ...base, runs: { name: "my-review", source: "team" }, extras: [peer] };
+  assert.equal(withKitReviewDefault(custom), custom);
+});
+
+test("a Review that runs peer-review and lists it as an extra names it once", () => {
+  const review = { ...DEFAULT_PHASES.find((p) => p.id === "review")!, extras: [{ name: "peer-review", source: "kit" }] };
+  const prompt = phasePrompt(review, { key: "KEY-1", title: "Example", url: null });
+  assert.match(prompt, /Also use these skills: peer-review\./);
 });
