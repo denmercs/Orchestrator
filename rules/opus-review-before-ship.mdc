@@ -1,11 +1,12 @@
 ---
 description: >-
-  Every story and bug fix gets an independent Opus review before it is pushed
-  or a PR is opened. Change-level delivery gate.
+  Every story and bug fix gets an independent review on the deep profile before
+  it is pushed or a PR is opened; high-risk paths set in secondReview get a
+  second reviewer from another model family. Change-level delivery gate.
 alwaysApply: true
 ---
 
-# Opus review before ship
+# Independent review before ship
 
 ## Scope
 
@@ -15,24 +16,36 @@ before the push or the PR. It does not replace them.
 
 ## The rule
 
-1. Before a story or bug fix is pushed or a PR is opened, an **Opus** reviewer
-   that did not write the change reads the diff.
+1. Before a story or bug fix is pushed or a PR is opened, an independent
+   reviewer on the **deep profile** reads the diff. The deep profile is the
+   profile whose name or model carries the deep tier (`deep` or `opus`), as
+   `profileForTier(profiles, "deep", provider)` in `shared/agent-profiles.ts`
+   picks it. The reviewer must not be the model that wrote the change.
 2. Give the reviewer the diff and the ticket text. Do **not** hand it your
    conclusion or your hypothesis; a reviewer told what you found tends to agree.
 3. The reviewer reports findings only. It does not edit files.
 4. Check each finding yourself. Fix the confirmed ones, and say plainly which
    you rejected and why.
-5. **One** Opus reviewer at a time. Never fan out several.
-6. The hand-over states that the review ran, which model ran it, and what it
-   found. If an Opus reviewer is unavailable, say so and stop for a decision.
-   Do not quietly skip the gate or substitute the model that wrote the code.
+5. **One reviewer at a time.** Never fan out several. The one exception: when
+   the repo's `.orchestrator/pipeline.json` has `secondReview` and the diff
+   touches one of its `secondReview.paths`, a second reviewer on the `secondReview.profile`
+   (Opus) reviews after the first passes. Only then.
+6. The second reviewer should be from a different model family than the first.
+   It is skipped when the first review already ran on that same model, and the
+   plugin warns when the two families match.
+7. The hand-over states that the review ran, which model ran it, and what it
+   found. When there were two reviewers, it names both models. If the deep
+   profile (or the `secondReview` profile, when one is due) is unavailable,
+   say so and stop for a decision. Do not quietly skip the gate or substitute
+   the model that wrote the code.
 
 ## Why
 
 The model that wrote a change shares its blind spots with its own review.
 Tests, lint and a self-check catch what the author thought to test. A second,
 stronger reader catches the rest, and an author's confident summary makes that
-harder, which is why the reviewer sees the diff and not the summary.
+harder, which is why the reviewer sees the diff and not the summary. On
+high-risk paths a second model family adds blind spots that do not overlap.
 
 ## Does not change
 

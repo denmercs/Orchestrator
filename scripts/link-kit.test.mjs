@@ -335,3 +335,17 @@ test("link-kit links the repo's real rules into a temp home", { skip: SKIP_NO_SY
     assert.equal(readlinkSync(join(claude, "index.md")), join(REPO, "rules/index.md"));
   });
 });
+
+test("the review rule names the deep profile, and Opus only appears as the secondReview reviewer", () => {
+  const text = readFileSync(join(REPO, "rules/opus-review-before-ship.mdc"), "utf8");
+  // Arrange: the rule must say what picks the first reviewer.
+  assert.ok(text.includes("deep profile"), "rule does not name the deep profile");
+  assert.ok(text.includes("profileForTier"), "rule does not name profileForTier");
+  assert.ok(text.includes(".orchestrator/pipeline.json") && text.includes("secondReview.paths"), "rule does not name the pipeline.json paths");
+  // Act: split into paragraphs and list items (a list item starts with "1." or "-").
+  const items = text.split(/\n\s*\n/).flatMap((block) => block.split(/\n(?=\s*(?:\d+\.|-)\s)/));
+  const opusItems = items.filter((item) => /\bOpus\b/.test(item));
+  // Assert: Opus is named, but never as the general required reviewer.
+  assert.ok(opusItems.length > 0, "rule never names Opus as the secondReview profile");
+  for (const item of opusItems) assert.ok(item.includes("secondReview"), `Opus outside secondReview: ${item.slice(0, 80)}`);
+});
