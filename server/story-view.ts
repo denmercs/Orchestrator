@@ -59,7 +59,7 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
   return [
     node(0, "planned", "Planned", firstAt(/approved/) ?? lastAt(/^Plan started/), plan || null),
     node(1, "implemented", "Implemented", meta.step === "implement" && meta.step_started_at ? meta.step_started_at : lastAt(/^Implement started/), null, true),
-    node(2, "reviewed", meta.second_review ? `Second review · ${meta.second_review}` : "Reviewed", meta.step === "review" && meta.step_started_at ? meta.step_started_at : lastAt(/^Review started/), [...findings, ...secondNotes].join("\n") || null, true),
+    node(2, "reviewed", meta.second_review ? `Second review · ${meta.second_review}` : "Reviewed", meta.step === "review" && meta.step_started_at ? meta.step_started_at : lastAt(/^(Review|Second review · .*) started/), [...findings, ...secondNotes].join("\n") || null, true),
     { ...node(3, "verified", "Verified", verifiedState === "done" ? meta.verified_at || null : null, verifiedDetail), state: verifiedState },
     node(4, "pr", "PR", firstAt(/opened PR/), meta.pr ? `PR #${meta.pr}` : null),
     node(5, "ci", "CI", ciFailed ? meta.blocked_at || null : firstAt(/opened PR/), meta.ci ? `CI ${meta.ci}` : null),

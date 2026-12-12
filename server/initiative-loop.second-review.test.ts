@@ -56,8 +56,10 @@ async function fixture() {
   });
   const init = { root, slug: "demo", dir };
   const story = readStoryFiles(phaseDir)[0]!;
-  const start = (extra: Parameters<typeof startStep>[8]) => startStep(ctx, fake.host, DEFAULT_LOOP_CONFIG, init, phaseDir, story, "review", 1, extra);
-  return { fake, start, story: story.path };
+  // Re-reads the story file each time, so frontmatter a test writes (second_review) reaches the step.
+  const start = (extra: Parameters<typeof startStep>[8]) =>
+    startStep(ctx, fake.host, DEFAULT_LOOP_CONFIG, init, phaseDir, readStoryFiles(phaseDir)[0]!, "review", 1, extra);
+  return { fake, start, story: story.path, root };
 }
 
 test("a second Review starts on the profile's config, labelled loop-second, and records second_review", async () => {
@@ -76,10 +78,39 @@ test("a second Review starts on the profile's config, labelled loop-second, and 
   assert.equal(extra!.labels["loop-second"], "1");
   assert.equal(extra!.config?.provider, "cursor/claude-opus-5-5");
   assert.equal(extra!.config?.thinkingOptionId, "high");
-  assert.match(extra!.title, /^Second review · Business - Opus/);
+  assert.match(extra!.title, /^🔁 S1 · Second review · Business - Opus/);
   assert.match(extra!.prompt ?? "", /second reviewer/);
   const meta = frontmatter(readFileSync(story, "utf8"));
   assert.equal(meta.second_review, "Business - Opus");
+});
+
+test("a second Review restarted without extra.second (dead session, Retry) still runs on the profile", async () => {
+  // Arrange: the story is mid second Review, and the repo still has its secondReview block.
+  const { fake, start, story, root } = await fixture();
+  mkdirSync(join(root, ".orchestrator"), { recursive: true });
+  writeFileSync(join(root, ".orchestrator", "pipeline.json"), JSON.stringify({ secondReview: { paths: ["server/**"], profile: "p-opus" } }), "utf8");
+  writeFrontmatter(story, { second_review: "Business - Opus", review_model: "cursor/grok-4.7" });
+
+  // Act: the supervisor relaunches the Review the plain way.
+  await start({ attempt: 1 });
+
+  // Assert: still the second reviewer, and the first Review's model is not overwritten.
+  const [created] = fake.created;
+  assert.equal(created!.labels["loop-second"], "1");
+  assert.equal(created!.config?.provider, "cursor/claude-opus-5-5");
+  assert.match(created!.prompt ?? "", /second reviewer/);
+  assert.equal(frontmatter(readFileSync(story, "utf8")).review_model, "cursor/grok-4.7");
+});
+
+test("a second Review can't restart once the repo has dropped its secondReview block: the story blocks", async () => {
+  const { fake, start, story } = await fixture();
+  writeFrontmatter(story, { second_review: "Business - Opus" });
+
+  const started = await start({ attempt: 1 });
+
+  assert.equal(started, null);
+  assert.equal(fake.created.length, 0);
+  assert.equal(frontmatter(readFileSync(story, "utf8")).status, "blocked");
 });
 
 test("a first Review records the model it ran on as review_model and no second_review", async () => {
@@ -178,6 +209,29 @@ test("a clear Review whose diff matches starts the second Review on the profile 
   // The handler stays: the story is still in Review, waiting on the second one.
   assert.equal(fx.meta().status, "reviewing");
   assert.equal(fx.meta().second_review, "Business - Opus");
+  assert.ok(fx.activity().some((text) => text === "Second review · Business - Opus started S1"), fx.activity().join("\n"));
+});
+
+test("a clear Review that can't list the changed files blocks instead of passing with one Review", async () => {
+  const fx = reviewEnded({ changed: ["server/loop.ts"] });
+  writeFrontmatter(fx.story, { base: "origin/no-such-branch" });
+
+  await fx.end();
+
+  assert.equal(fx.meta().status, "blocked");
+  assert.match(fx.meta().blocked_reason ?? "", /^secondReview: couldn't list the changed files/);
+  assert.equal(fx.fake.created.length, 0);
+});
+
+test("a clear Review whose diff misses the paths never reads the host's profiles", async () => {
+  openPr();
+  const fx = reviewEnded({ changed: ["docs/notes.md"] });
+  let reads = 0;
+  fx.fake.host.readRunnerProfiles = async () => (reads++, { requestId: "fake", config: { daemon: { agentProfiles: profiles } } }) as never;
+
+  await fx.end();
+
+  assert.equal(reads, 0);
 });
 
 test("the same model as the first Review skips the second, records why, and opens the PR", async () => {

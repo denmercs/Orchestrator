@@ -223,7 +223,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   // Story steps work from the story file and the worktree; none of them needs an MCP server.
   const agent = await withMcpScope(worktree, "none", () =>
     input.create({
-      title: secondProfile ? `Second review · ${secondProfile.name}` : `${MARK} ${ctx.id} · ${label} — ${ctx.title}`.slice(0, 60),
+      title: secondProfile ? `${MARK} ${ctx.id} · Second review · ${secondProfile.name} — ${ctx.title}`.slice(0, 60) : `${MARK} ${ctx.id} · ${label} — ${ctx.title}`.slice(0, 60),
       config: agentConfig,
       prompt: input.attempt ? `${prompt}\n\n${RESTART_LINE}` : prompt,
       labels,

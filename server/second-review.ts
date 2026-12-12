@@ -79,8 +79,21 @@ export async function afterClearReview(
   const worktree = meta.worktree as string;
   const block = repoSecondReview(worktree);
   const head = headSha(worktree);
-  const profile = block ? pickProfile(profilesFromConfigGet(await profilesOf(loopHost).config.get()), block.profile) : null;
-  const decision = secondReviewDecision({ block, changed: block ? secondReviewPaths(worktree, meta.base || "origin/main") : [], head, meta, profile });
+  // Only a repo with a block, and a story not already in its second Review, needs the diff; the profile only when a path matches.
+  let changed: string[] = [];
+  let profile: AgentProfile | null = null;
+  if (block && !meta.second_review) {
+    try {
+      changed = changedPaths(worktree, meta.base || "origin/main");
+    } catch (error) {
+      const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
+      return { kind: "block", reason: `secondReview: couldn't list the changed files (${why})` };
+    }
+    if (changed.some((path) => block.paths.some((glob) => globMatch(glob, path)))) {
+      profile = pickProfile(profilesFromConfigGet(await profilesOf(loopHost).config.get()), block.profile);
+    }
+  }
+  const decision = secondReviewDecision({ block, changed, head, meta, profile });
   switch (decision.kind) {
     case "recorded":
       writeFrontmatter(story.path, { second_review_sha: decision.sha, second_review_profile: decision.profile, second_review: null });
