@@ -35,7 +35,7 @@ const verifyConfig = (init: Initiative, worktree: string | undefined) => {
 
 // The story reaches the Verify node: no agent runs, so the node runs once in the same call. A repo with no verify block
 // passes straight through without the step moving (it stays where it was until the PR opens, as before); a repo with one
-// moves to the Verify step first, and the Review agent stays on the story until the PR opens.
+// moves to the Verify step first. No agent runs there; the Review agent's id stays in `agent` until the PR opens.
 export async function enterVerify(ctx: LoopContext, init: Initiative, phaseDir: string, story: StoryFile, phase: TreePhase): Promise<Outcome> {
   if (!verifyConfig(init, story.meta.worktree)) return runVerifyNode(ctx, init, phaseDir, story, phase);
   writeFrontmatter(story.path, { status: "reviewing", step: phase.id, cycle: null });
@@ -45,12 +45,13 @@ export async function enterVerify(ctx: LoopContext, init: Initiative, phaseDir: 
 // One look at the Verify node: skipped, still running, started, or finished. Every start and every tick comes here.
 export async function runVerifyNode(ctx: LoopContext, init: Initiative, phaseDir: string, story: StoryFile, phase: TreePhase): Promise<Outcome> {
   const worktree = story.meta.worktree;
-  if (!worktree || !isCheckout(worktree)) return STAY;
+  if (!worktree) return STAY;
   const config = verifyConfig(init, worktree);
   if (!config) {
     writeFrontmatter(story.path, { verify: "skipped" });
     return PASS;
   }
+  if (!isCheckout(worktree)) return { kind: "block", reason: "The story's worktree is not a checkout, so Verify cannot run." };
   const head = await readHead(worktree);
   if (!head) return { kind: "block", reason: "Could not read the story's HEAD to verify it." };
   let current = story;

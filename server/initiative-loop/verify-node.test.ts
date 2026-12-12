@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../../shared/initiative-loop";
+import { defaultTree } from "../../shared/loop-tree";
 import { DEFAULT_PHASES } from "../../shared/pipeline";
 import type { LoopHost } from "../../shared/loop-host";
 import type { VerifyJob, VerifyScope, VerifyState } from "../../shared/verify";
@@ -13,15 +14,31 @@ import { fakeLoopHost } from "../../test-support/fake-loop-host";
 import { nodeStub } from "../../test-support/platform.mjs";
 import { frontmatter, writeFrontmatter } from "../harness-layout";
 import type { VerifyDriver } from "../verify-gate";
+import { writeStoryTree } from "../story-tree";
 import { readVerifyRuns } from "../verify-store";
-import { readFileSync } from "node:fs";
 
 // A home of this run's own: the loop's registry and a fake gh live here. gh answers `pr view` with an open PR.
 const home = mkdtempSync(join(tmpdir(), "verify-node-"));
 process.env.HOME = home;
 const ghReply = join(home, "gh-reply.json");
-process.env.GH_BIN = nodeStub(home, "gh.mjs", `import fs from "node:fs";\nif (!fs.existsSync(${JSON.stringify(ghReply)})) process.exit(1);\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(ghReply)}));\n`);
-writeFileSync(ghReply, JSON.stringify({ number: 45, url: "https://pr/45", state: "OPEN", headRefOid: "abc", statusCheckRollup: [], mergeable: "MERGEABLE" }), "utf8");
+const ghCreated = join(home, "gh-created.json");
+const prJson = (headRefOid: string) => JSON.stringify({ number: 45, url: "https://pr/45", state: "OPEN", headRefOid, statusCheckRollup: [], mergeable: "MERGEABLE" });
+// gh answers `pr view` from the reply file (none: no PR yet); `pr create` records its arguments and makes the reply appear.
+process.env.GH_BIN = nodeStub(
+  home,
+  "gh.mjs",
+  `import fs from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "pr" && args[1] === "create") {
+  fs.writeFileSync(${JSON.stringify(ghCreated)}, JSON.stringify(args));
+  fs.writeFileSync(${JSON.stringify(ghReply)}, fs.readFileSync(${JSON.stringify(ghReply + ".next")}));
+  process.exit(0);
+}
+if (!fs.existsSync(${JSON.stringify(ghReply)})) process.exit(1);
+process.stdout.write(fs.readFileSync(${JSON.stringify(ghReply)}));
+`,
+);
+writeFileSync(ghReply, prJson("abc"), "utf8");
 after(() => rmSync(home, { recursive: true, force: true }));
 
 const { createInitiativeLoop, initiativeLoopsFile } = await import("../initiative-loop");
@@ -249,3 +266,67 @@ for (const [status, step] of [["reviewing", "pr"], ["pr-open", "pr"]]) {
     assert.deepEqual([metaOf(fx.story).step, metaOf(fx.story).verify], [step, undefined]);
   });
 }
+
+test("Review's open non-blocking findings reach the PR body when Verify passes on a later tick", async () => {
+  // Arrange: Review passes at its last round with one non-blocking line open, in a repo with a verify block; no PR yet
+  const fx = reviewPassed(true);
+  writeFrontmatter(fx.story, { round: DEFAULT_LOOP_CONFIG.reviewRounds });
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nreview-done\n\n## Review findings\n- [ ] non-blocking: meter.ts:1 — rename it\n", "utf8");
+  const { driver } = fakeDriver();
+  const initiative = loopWith(driver);
+  rmSync(ghReply);
+  writeFileSync(ghReply + ".next", prJson("abc"), "utf8");
+  await initiative.onTurnEnded(fx.api, completed);
+  assert.equal(metaOf(fx.story).step, "verify");
+  // Act: the job passes on a later tick, and the PR opens
+  driver.state = done(fx.git("rev-parse", "HEAD"));
+  await initiative.tick();
+  // Assert: the PR was created with the open line under "Not fixed in review"
+  assert.equal(metaOf(fx.story).status, "pr-open");
+  const args: string[] = JSON.parse(readFileSync(ghCreated, "utf8"));
+  assert.match(args[args.indexOf("--body") + 1], /## Not fixed in review \(non-blocking\)\n- meter\.ts:1 — rename it/);
+});
+
+test("after the PR opens at the verified head, a tick does not verify it again", async () => {
+  // Arrange: Verify passes and the PR opens; gh now reports the pushed head
+  const fx = reviewPassed(true);
+  const { driver, started } = fakeDriver();
+  const initiative = loopWith(driver);
+  await initiative.onTurnEnded(fx.api, completed);
+  const head = fx.git("rev-parse", "HEAD");
+  writeFileSync(ghReply, prJson(head), "utf8");
+  driver.state = done(head);
+  await initiative.tick();
+  assert.equal(metaOf(fx.story).status, "pr-open");
+  // Act: the watcher looks at the open PR
+  await initiative.tick();
+  // Assert: the gate saw verified_sha equal to the PR head, and no second job started
+  assert.deepEqual([started.length, metaOf(fx.story).verified_sha], [1, head]);
+});
+
+test("a verify phase's own retries replaces the default: one failure blocks", async () => {
+  // Arrange: a saved tree whose verify phase allows a single failure
+  const fx = reviewPassed(true);
+  const tree = defaultTree({ phases: DEFAULT_PHASES } as Parameters<typeof defaultTree>[0]);
+  writeStoryTree(fx.worktree, { ...tree, phases: tree.phases.map((phase) => (phase.kind === "verify" ? { ...phase, retries: 1 } : phase)) });
+  const { driver } = fakeDriver();
+  const initiative = loopWith(driver);
+  await initiative.onTurnEnded(fx.api, completed);
+  // Act
+  driver.state = failing(fx.git("rev-parse", "HEAD"), "boom");
+  await initiative.tick();
+  // Assert: blocked on the first failure, not sent back to Implement
+  const meta = metaOf(fx.story);
+  assert.deepEqual([meta.status, meta.verify_attempts, meta.blocked_reason], ["blocked", "1", "Verify failed 1 times; see ## Verify failures"]);
+});
+
+test("a repo with no verify block passes Verify as skipped even when the worktree is not a checkout", async () => {
+  // Arrange: no verify block, and a worktree without a git checkout
+  const fx = reviewPassed(false);
+  rmSync(join(fx.worktree, ".git"), { recursive: true, force: true });
+  const { driver } = fakeDriver();
+  // Act
+  await loopWith(driver).onTurnEnded(fx.api, completed);
+  // Assert: Verify is skipped, not stalled; the PR step then runs (and blocks on its own terms)
+  assert.equal(metaOf(fx.story).verify, "skipped");
+});

@@ -10,7 +10,7 @@ import { repoReviewMode } from "../repo-pipeline";
 import type { ToolItem } from "../../shared/exploration";
 import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prForBranch } from "../pr-checks";
-import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
+import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
 import { carryStuck, turnItems } from "../stuck-carry";
 import { nudgePrompt, planMissing } from "../story-steps";
 import { prepareFeatureMap, featureMapFailure } from "../feature-map";
@@ -124,7 +124,8 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
       return STAY;
     },
     // No agent: the node starts, reads and passes or fails the repo's verify commands (verify-node.ts).
-    verify: () => runVerifyNode(ctx, init, phaseDir, story, phase as TreePhase),
+    // With the loop off its result would not be acted on, and a later call would restart the node for nothing.
+    verify: async () => (on ? runVerifyNode(ctx, init, phaseDir, story, phase as TreePhase) : STAY),
   };
   // Acts on how phase `fromId` ended. Entering Verify runs it once and feeds its outcome back through here.
   const follow = async (outcome: Outcome, fromId: string): Promise<void> => {
@@ -140,7 +141,13 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
         // Review's non-blocking findings ride along to the PR body when the node passes in the same call.
         await follow(next.kind === "pass" && outcome.kind === "pass" ? { ...next, unfixed: outcome.unfixed } : next, to.id);
       }
-      else if (to.kind === "open-pr") { if (on) await openPr(ctx, init, phaseDir, story, outcome.kind === "pass" ? outcome.unfixed : undefined); }
+      else if (to.kind === "open-pr") {
+        // Review's open non-blocking findings go to the PR body. After a Verify wait they are read again from the checklist:
+        // Review passed, so any line still open is a non-blocking one it let through at its limit.
+        const open = () => readFindings(state).filter((item) => !item.done).map((item) => item.text);
+        const unfixed = outcome.kind !== "pass" ? undefined : (outcome.unfixed ?? (phaseOf(tree, fromId)?.kind === "verify" ? open() : undefined));
+        if (on) await openPr(ctx, init, phaseDir, story, unfixed);
+      }
       else if (to.kind === "custom") block(story, `Phase ${to.label} is a custom phase; custom phases run from S4`, "step");
       else if (to.kind === "fix-ci") block(story, `Phase ${to.label} runs from the PR's CI, not from a step.`, "step");
       else if (outcome.kind === "pass" && to.kind === "implement") await nextImplement(to, round);

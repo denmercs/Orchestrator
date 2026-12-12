@@ -22,6 +22,7 @@ import { STUCK_CLEAR, nudgePrompt } from "./story-steps";
 import { sourceId } from "./skill-sources";
 import { activityFile, readActivity } from "./activity-log";
 import { nodeStub } from "../test-support/platform.mjs";
+import { passingVerifyDriver } from "../test-support/passing-verify-driver";
 
 // A home folder of this run's own: the loop's registry and the fake gh live here.
 const home = mkdtempSync(join(tmpdir(), "loop-home-"));
@@ -3632,14 +3633,13 @@ test("openPr writes no snapshot when the repo has verify commands, and does when
   t.after(() => ghPr(null));
   ghPr("OPEN");
   const snapshotFile = (fx: { root: string }) => join(fx.root, ".harness", "initiatives", "demo", "coverage", "S1.json");
-
   const verified = reviewPassed();
   mkdirSync(join(verified.worktree, ".orchestrator"), { recursive: true });
   writeFileSync(join(verified.worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: ["npm test"] } }), "utf8");
-  let sha = ""; const verify = /* a fake runner that passes whatever commit it is given */ { start: async (job: { sha: string }) => ((sha = job.sha), { jobId: "j1" }), read: () => ({ state: "done", result: { sha, tree: "t", ok: true, commands: [], reason: null, scope: "off" } }), finish: async () => {}, snapshot: async () => null } as never;
-  const withRunner = createInitiativeLoop(async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, noExtras, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, verify); await withRunner.onTurnEnded(verified.api, completed); await withRunner.tick();
+  const withRunner = createInitiativeLoop(async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, noExtras, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, passingVerifyDriver());
+  await withRunner.onTurnEnded(verified.api, completed);
+  await withRunner.tick();
   assert.deepEqual([storyMeta(verified.story).status, existsSync(snapshotFile(verified))], ["pr-open", false]);
-
   const plain = reviewPassed();
   await loop().onTurnEnded(plain.api, completed);
   assert.equal(storyMeta(plain.story).status, "pr-open");
