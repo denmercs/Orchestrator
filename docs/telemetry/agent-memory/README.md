@@ -26,6 +26,11 @@ in every repo the loop runs in, and a repo without memory is seeded on its
 first step. It has to earn its place: a no-memory holdout runs alongside it,
 and memory switches itself off in any repo where it doesn't measurably help.
 
+The goal is self-learning: the plugin makes agents better at each repo over
+time through knowledge (Phase 2), corrections (Phase 3), checks and proof
+(Phase 4), and tuning the loop itself (Phase 5). No model is fine-tuned; the
+loop learns by changing its own settings and which model runs each step.
+
 ```mermaid
 flowchart LR
   subgraph Today["Today: every agent starts cold"]
@@ -262,6 +267,7 @@ note that turns out to be wrong.
 | 14 | Phase 2 builds facts only until the replay verdict lands | No evidence for corrections yet (n = 0) | Building corrections on a guess |
 | 15 | Categories are a closed list of the nine starters; anything else is dropped (2026-12-11) | Keeps dedupe and counts meaningful without anyone tidying categories | New categories added by the model or a human |
 | 16 | No human gates: activations, rewrites, promotions and replay labels are all automatic. An optional weekly veto list is the only review, and ignoring it keeps everything (2026-12-11) | The citation check, 1-in-4 holdout, auto-off and retire-after-3-failures do the job approvals were meant to do | Per-merge yes/no, bulk approvals, hand labeling |
+| 17 | Self-learning through settings and routing, not fine-tuning; safety checks are never tuned (2026-12-11) | Loop settings and model choice can be measured, bounded and rolled back per repo with data the loop already has; a protected list in code keeps Verify, the scope check, the merge gate and the second review fixed | Fine-tuning models on repo history; letting the tuner touch safety checks or raise cost caps |
 
 **Pass bar.** Memory stays on in a repo only if all four hold against the
 holdout: exploration tokens drop; review rounds drop ≥30% on areas with active
@@ -277,6 +283,7 @@ flowchart LR
   P1["Phase 1<br/>Baseline + replay<br/>14 of 19 merged"]:::doing --> P2["Phase 2<br/>Knowledge layer<br/>0 of 5"]:::todo
   P2 --> P3["Phase 3<br/>Corrections list<br/>not planned yet"]:::gated
   P3 --> P4["Phase 4<br/>Proof + promotion<br/>not planned yet"]:::gated
+  P4 --> P5["Phase 5<br/>Tune the loop<br/>held until Phase 4"]:::gated
   classDef doing fill:#fde68a,stroke:#b45309,color:#000
   classDef todo fill:#e5e7eb,stroke:#6b7280,color:#000
   classDef gated fill:#fecaca,stroke:#b91c1c,color:#000
@@ -381,6 +388,28 @@ Decided 2026-12-11 (no longer open):
 - Promotion: count ≥5 and 0 failures while loaded. It becomes a `todo` story
   automatically, runs through the normal loop and merges when green like any
   story. Nobody reviews the proposal.
+
+### Phase 5: Tune the loop (held until Phase 4)
+
+Added 2026-12-11. Phases 2 to 4 make the agent know more; this phase makes the
+loop itself work better in each repo: how many review rounds, when to compact,
+light or full review, and which model runs each step. It reuses Phase 4's
+holdout, outcome numbers and auto-off, so its stories stay on hold until
+Phase 4 merges. Fully automatic: nothing to approve, no hand labels.
+
+| Story | What |
+|---|---|
+| L1 | Each story gets an expected result before Plan (cost, review rounds, fix attempts, minutes), the median of recent merged stories of similar size in the same repo. After merge, its outcome records actual vs expected. Code only, no model |
+| L2 | Tunable settings live in one per-repo file, `.harness/memory/tuning.json`, each with a default, bounds and history. A missing or invalid file means defaults, so the loop behaves exactly as today |
+| L3 | After each merge, a tuner moves one setting one small step, only after 12 merged stories since the last change. It keeps the change only if task success holds and cost or rounds improve over the next 12 stories; otherwise it rolls back and blocks that direction for a while. Holdout stories run on defaults |
+| L4 | About 1 in 10 stories per step tries a neighbouring model profile (one cheaper, one stronger). A profile is promoted when it matches task success for less, or clearly helps on high-risk work. Provider-neutral; the second Review never goes to the same model family as the first |
+| L5 | A read-only "What the loop learned" section in the debrief and morning brief: targets hit or missed, settings changed or rolled back and why, model promotions, memory status, and a trend line per repo |
+
+**Protected, never tuned.** A list in code keeps these out of the tuner's
+reach: Verify, the scope check, the merge gate, the second review, review
+severities, raising cost caps, and dropping review rounds below 1. The tuner
+cannot write those keys, and the loop ignores and flags them if they appear in
+the tuning file.
 
 ### Ideas considered and parked
 
