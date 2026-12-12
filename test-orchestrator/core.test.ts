@@ -1202,6 +1202,23 @@ test("a failing test that passed earlier at the same code hash prints FLAKY 1/2 
   assert.ok(summary.text.split("\n").includes("Failed: 2"));
 });
 
+test("a testChanges run writes last-summary.json with flaky and rootCauses", async () => {
+  // Arrange: a prior pass at the same code hash makes this run's failure flaky.
+  const dataDir = tempDataDir();
+  seedPass(dataDir, fakeCodeHash);
+
+  // Act
+  const summary = await orchestrator(dataDir).testChanges();
+
+  // Assert: another process can read the same flaky and rootCauses from disk; the text is left out.
+  const saved = JSON.parse(readFileSync(join(dataDir, "last-summary.json"), "utf8"));
+  assert.deepEqual(saved.flaky, summary.flaky);
+  assert.equal(saved.flaky.length, 1);
+  assert.deepEqual(saved.rootCauses, summary.rootCauses);
+  assert.equal(saved.failed, summary.failed);
+  assert.equal("text" in saved, false);
+});
+
 test("a pass at a different code hash does not mark a failing test flaky", async () => {
   // Arrange: the earlier pass was on other code.
   const dataDir = tempDataDir();

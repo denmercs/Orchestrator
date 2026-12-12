@@ -8,7 +8,7 @@ import { writeFrontmatter } from "./harness-layout";
 import { block, isCheckout, logLoop, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { scopeInputOf } from "./plan-files";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
-import { finishVerify, readVerify, startVerify } from "./verify-run";
+import { finishVerify, readVerify, snapshotFromJob, startVerify } from "./verify-run";
 
 // The repo's `"verify"` block from `.orchestrator/pipeline.json` with defaults filled in, or null when it sets none
 // (or the file is missing or broken), so only a repo that opts in is gated.
@@ -38,12 +38,14 @@ export type VerifyDriver = {
   start: (job: VerifyJob) => Promise<{ jobId: string } | { queued: true }>;
   read: (jobId: string) => VerifyState;
   finish: (jobId: string) => Promise<void>;
+  snapshot: (jobId: string, opts: { initiativeDir: string; storyId: string; base: string | null }) => Promise<string | null>;
 };
 
 export const realVerifyDriver: VerifyDriver = {
   start: (job) => startVerify(job),
   read: (jobId) => readVerify(jobId),
   finish: (jobId) => finishVerify(jobId),
+  snapshot: (jobId, opts) => snapshotFromJob(jobId, opts),
 };
 
 const shortSha = (sha: string) => sha.slice(0, 7);
@@ -105,7 +107,17 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
   }
   const { result } = state;
   const at = new Date().toISOString();
-  appendVerifyRun(init.dir, story.id, { ...result, storyId: story.id, trigger: "new-head", base: `origin/${conflictBase(meta.base)}`, at });
+  const base = `origin/${conflictBase(meta.base)}`;
+  // The coverage snapshot is taken from the job's checkout before `finish` removes it; a failure here never fails the run.
+  let coverage: string | null = null;
+  if (result.ok) {
+    try {
+      coverage = await driver.snapshot(jobId, { initiativeDir: init.dir, storyId: story.id, base });
+    } catch (error) {
+      console.warn(`Coverage snapshot for ${story.id} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  appendVerifyRun(init.dir, story.id, { ...result, storyId: story.id, trigger: "new-head", base, at, coverage });
   // A run that could not run is not a verdict: block the step (Run Verify again) so Fix CI does not chase it.
   const unrun = couldNotRun(result);
   if (unrun !== null) {

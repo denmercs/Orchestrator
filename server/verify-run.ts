@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { VerifyJob, VerifyResult, VerifyRunJob, VerifyState } from "../shared/verify";
+import { writeCoverageSnapshot } from "./coverage-snapshot";
 import { VERIFY_RUNNER, loadVerifyProgram, type VerifyProgram, type VerifyProgramPorts } from "./verify-program";
 
 let loaded: VerifyProgram | null = null;
@@ -133,4 +134,18 @@ export async function finishVerify(jobId: string, ports: VerifyLauncherPorts = r
   } catch {
     // A file lock can hold the folder for a moment; the next start's sweep takes it.
   }
+}
+
+/** The job's checkout folder, read from its job.json; null when the job is unknown or the file is unreadable. */
+export function verifyCheckout(jobId: string, ports: VerifyLauncherPorts = realLauncherPorts()): string | null {
+  if (!plainId(jobId)) return null;
+  return readJson<StoredJob>(join(jobDir(ports.home, jobId), "job.json"))?.checkout ?? null;
+}
+
+/** Writes the story's coverage snapshot from the job's verify checkout; returns its path relative to the initiative folder, or null. */
+export async function snapshotFromJob(jobId: string, opts: { initiativeDir: string; storyId: string; base: string | null }, ports: VerifyLauncherPorts = realLauncherPorts()): Promise<string | null> {
+  const checkout = verifyCheckout(jobId, ports);
+  if (checkout === null || !existsSync(checkout)) return null;
+  await writeCoverageSnapshot({ ...opts, checkout });
+  return `coverage/${opts.storyId}.json`;
 }

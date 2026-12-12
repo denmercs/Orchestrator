@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { RepoVerify } from "../shared/repo-pipeline";
-import { finishVerify, readVerify, realLauncherPorts, realVerifyPorts, startVerify, verifyCommit } from "./verify-run";
+import { finishVerify, readVerify, realLauncherPorts, realVerifyPorts, snapshotFromJob, startVerify, verifyCommit } from "./verify-run";
+import { readCoverageSnapshot } from "./coverage-snapshot";
 import { loadVerifyProgram } from "./verify-program";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -212,6 +213,30 @@ test("verifyCommit with real git: an unplanned edit to shared/stuck.ts fails str
     assert.equal(result.reason, "changed files outside its plan: shared/stuck.ts");
     assert.deepEqual(result.commands, []);
     assert.equal(existsSync(join(f.tmp, "ov", "i-1")), false);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a snapshot written from a verify checkout has headSha equal to the verified sha", async () => {
+  const f = fixture();
+  try {
+    // Arrange: the job's checkout is a worktree at A, while the source repo's HEAD is B
+    const checkout = join(f.tmp, "ov", "s-1");
+    mkdirSync(join(f.tmp, "ov"), { recursive: true });
+    git(f.repo, "worktree", "add", "-q", "--detach", checkout, f.a);
+    const jobDir = join(f.home, ".orchestrator", "verify-jobs", "s-1");
+    mkdirSync(jobDir, { recursive: true });
+    writeFileSync(join(jobDir, "job.json"), JSON.stringify({ repo: f.repo, sha: f.a, checkout, pid: 0 }));
+    const ports = realLauncherPorts({ home: f.home, tmp: f.tmp });
+    const initiativeDir = join(f.root, "initiative");
+    // Act
+    const rel = await snapshotFromJob("s-1", { initiativeDir, storyId: "T4", base: "main" }, ports);
+    // Assert: the snapshot is of the verified sha, not the source repo's HEAD
+    assert.equal(rel, "coverage/T4.json");
+    assert.equal(readCoverageSnapshot(initiativeDir, "T4")?.headSha, f.a);
+    assert.notEqual(f.a, f.b);
+    assert.equal(await snapshotFromJob("missing", { initiativeDir, storyId: "T4", base: "main" }, ports), null);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

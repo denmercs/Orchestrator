@@ -3628,6 +3628,24 @@ test("coverage: opening the PR writes the story's coverage snapshot in the initi
   assert.deepEqual([snapshot.storyId, snapshot.base, snapshot.headSha], ["S1", "origin/main", fx.git("rev-parse", "HEAD")]);
 });
 
+test("openPr writes no snapshot when the repo has verify commands, and does when it has none", async (t) => {
+  t.after(() => ghPr(null));
+  ghPr("OPEN");
+  const snapshotFile = (fx: { root: string }) => join(fx.root, ".harness", "initiatives", "demo", "coverage", "S1.json");
+
+  const verified = reviewPassed();
+  mkdirSync(join(verified.worktree, ".orchestrator"), { recursive: true });
+  writeFileSync(join(verified.worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: ["npm test"] } }), "utf8");
+  await loop().onTurnEnded(verified.api, completed);
+  assert.equal(storyMeta(verified.story).status, "pr-open");
+  assert.equal(existsSync(snapshotFile(verified)), false);
+
+  const plain = reviewPassed();
+  await loop().onTurnEnded(plain.api, completed);
+  assert.equal(storyMeta(plain.story).status, "pr-open");
+  assert.equal(existsSync(snapshotFile(plain)), true);
+});
+
 test("coverage: a snapshot that can't be written warns and leaves the story pr-open", async (t) => {
   t.after(() => ghPr(null));
   ghPr("OPEN");

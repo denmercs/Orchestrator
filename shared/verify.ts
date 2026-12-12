@@ -15,7 +15,7 @@ export type VerifyResult = {
   commands: VerifyCommand[];
   reason: string | null;
   scope: VerifyScope;
-  /** Test-orchestration summary of the failing run, when the runner records one (absent on older runs). */
+  /** The last testorch result read after a testorch command; null when none was readable. */
   testorch?: { flaky: string[]; groups: { cause: string; tests: string[] }[]; failed: number } | null;
   /** A link to the coverage snapshot at this commit, when recorded. */
   coverage?: string | null;
@@ -35,7 +35,7 @@ export type VerifyJob = {
 };
 
 /** One recorded run, as `verify-store` keeps it. */
-export type VerifyRun = VerifyResult & { storyId: string; trigger: string; base: string; at: string };
+export type VerifyRun = VerifyResult & { storyId: string; trigger: string; base: string; at: string; coverage?: string | null };
 
 export type VerifyState = { state: "running" } | { state: "done"; result: VerifyResult } | { state: "lost" };
 
