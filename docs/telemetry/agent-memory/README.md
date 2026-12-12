@@ -7,6 +7,9 @@ the copy in git. Update it whenever a decision changes.
 
 *Last updated: 2026-12-11.*
 
+Where this work fits among the loop's Plan → Execute → Learn gaps: see
+[`docs/agent-loop-gaps.md`](../../agent-loop-gaps.md).
+
 ---
 
 ## In one minute
