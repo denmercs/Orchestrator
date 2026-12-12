@@ -120,3 +120,20 @@ test("ciAction with an unconfigured gate behaves as with no gate", () => {
     }
   }
 });
+
+test("ciAction counts a failed orchestrator/verify status and a failed Verify run as the one Verify failure", () => {
+  const failing = { ...pr("failing"), failing: [{ name: "orchestrator/verify", url: "", runId: null }] };
+  const failed = gateOf({ status: "failed", verifySha: "abc" });
+  // One fix, not two: the failing list names Verify once (read through the maxFixes 0 skip reason).
+  assert.deepEqual(ciAction(failing, fresh, 3, false, failed), { kind: "fix", ci: "failing", attempt: 1, headSha: "abc" });
+  assert.deepEqual(ciAction(failing, fresh, 0, false, failed), {
+    kind: "skip",
+    ci: "failing",
+    headSha: "abc",
+    reason: "Fix CI is off (maxFixes 0); failing: Verify",
+  });
+});
+
+test("ciAction on a green PR with Verify running waits", () => {
+  assert.deepEqual(ciAction(pr("green"), fresh, 3, true, gateOf({ status: "running", verifySha: "abc" })), { kind: "wait", ci: "green" });
+});

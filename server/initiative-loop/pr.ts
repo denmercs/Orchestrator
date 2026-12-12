@@ -13,6 +13,7 @@ import { repoAutoMerge, repoMaxFixes } from "../repo-pipeline";
 import { MARK } from "../story-steps";
 import { mergeAllowed } from "../../shared/verify";
 import { gateOf, ingestVerify, repoVerify, rerunVerify, startStoryVerify, verifyFixReport } from "../verify-gate";
+import { syncVerifyStatus } from "../verify-status";
 import { failureText, openStoryPr, pushStoryFix } from "../story-git";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, logLoop, block } from "./common";
 import { adopted, locateStory } from "./registry";
@@ -108,6 +109,7 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
   if (verifyConfig && pr.state !== "merged" && pr.state !== "closed") {
     if (meta.verify === "running") await ingestVerify(ctx.verify, init, story, verifyConfig);
     else if (meta.verify === "queued" && meta.verify_sha === pr.headSha) await startStoryVerify(ctx.verify, init, story, verifyConfig, pr.headSha);
+    await syncVerifyStatus(init, freshStory(), verifyConfig, cwd, pr.headSha);
     if (freshStory().meta.status !== "pr-open") return;
   }
   const gate = gateOf(freshStory().meta, verifyConfig);

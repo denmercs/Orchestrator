@@ -733,3 +733,35 @@ test("Run Verify again through the loop clears the story on the board", async ()
   assert.deepEqual(result, { error: null });
   assert.equal(readStoryFiles(join(init.dir, "phases", "epic"))[0].meta.verify || "", "");
 });
+
+const statusPosts = () => (existsSync(ghCalls) ? readFileSync(ghCalls, "utf8").split("\n").filter((line) => line.startsWith("api -X POST")) : []);
+
+test("starting Verify with githubStatus and an open PR posts a pending orchestrator/verify status", async () => {
+  rmSync(ghCalls, { force: true });
+  await startStoryVerify(fake().driver, init, writeStory("pr: 45\n"), { ...runConfig, githubStatus: true }, sha);
+  assert.deepEqual(statusPosts(), [
+    `api -X POST repos/{owner}/{repo}/statuses/${sha} -f state=pending -f context=orchestrator/verify -f description=Verify running on ${sha.slice(0, 7)}`,
+  ]);
+  assert.equal(metaOf().verify_status, `pending ${sha}`);
+});
+
+test("starting Verify posts no status without a PR or with githubStatus off", async () => {
+  rmSync(ghCalls, { force: true });
+  await startStoryVerify(fake().driver, init, writeStory(""), { ...runConfig, githubStatus: true }, sha);
+  await startStoryVerify(fake().driver, init, writeStory("pr: 45\n"), runConfig, sha);
+  assert.deepEqual(statusPosts(), []);
+});
+
+test("watchPr posts the stored verdict for the PR head when githubStatus is on, and nothing when it is off", async () => {
+  prRepo({ autoMerge: false, verify: { commands: ["npm test"], githubStatus: true } });
+  appendVerifyRun(init.dir, "s1", { sha: A, tree: "t", ok: true, commands: [{ cmd: "npm test", exit: 0, ms: 5000, tail: "" }], reason: null, scope: "off", storyId: "s1", trigger: "new-head", base: "origin/main", at: "2026-01-01T00:00:00.000Z" });
+  ghPr(A);
+  rmSync(ghCalls, { force: true });
+  await tickOf(fake().driver, fakeLoopHost([]))();
+  assert.deepEqual(statusPosts(), [`api -X POST repos/{owner}/{repo}/statuses/${A} -f state=success -f context=orchestrator/verify -f description=passed in 5s`]);
+
+  prRepo({ autoMerge: false, verify: { commands: ["npm test"] } });
+  rmSync(ghCalls, { force: true });
+  await tickOf(fake().driver, fakeLoopHost([]))();
+  assert.deepEqual(statusPosts(), []);
+});

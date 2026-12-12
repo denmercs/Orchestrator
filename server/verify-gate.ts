@@ -8,6 +8,7 @@ import { writeFrontmatter } from "./harness-layout";
 import { block, isCheckout, logLoop, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { scopeInputOf } from "./plan-files";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
+import { postVerifyStatus } from "./verify-status";
 import { finishVerify, readVerify, snapshotFromJob, startVerify } from "./verify-run";
 
 // The repo's `"verify"` block from `.orchestrator/pipeline.json` with defaults filled in, or null when it sets none
@@ -83,6 +84,7 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
   if ("jobId" in started) {
     writeFrontmatter(story.path, { verify: "running", verify_sha: sha, verify_job: started.jobId, ...lost });
     logLoop(story, `Verify started on ${shortSha(sha)}`);
+    if (config.githubStatus && meta.pr) await postVerifyStatus(story, job.repo, sha, { state: "pending", description: `Verify running on ${shortSha(sha)}` });
   } else {
     writeFrontmatter(story.path, { verify: "queued", verify_sha: sha, verify_job: null, ...lost });
   }

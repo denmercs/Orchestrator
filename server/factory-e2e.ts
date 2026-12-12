@@ -7,7 +7,7 @@ import { preflightFailText, preflightProblems, preflightUrls } from "./factory-p
 import { alsoReport } from "./factory-report";
 import type { TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { gh } from "./pr-checks";
+import { gh, postCommitStatus } from "./pr-checks";
 import { applyFullSuiteReport, weeklyFullDue, type FullSuiteReport } from "./factory-e2e-full-schedule";
 
 // The full browser (e2e) suite, run by the plugin as a plain background command: no agent waits on it and no usage is spent.
@@ -196,7 +196,7 @@ export const defaultE2ePorts: E2ePorts = {
     }
   },
   async postStatus(cwd, sha, state, context, description) {
-    await gh(["api", "-X", "POST", `repos/{owner}/{repo}/statuses/${sha}`, "-f", `state=${state}`, "-f", `context=${context}`, "-f", `description=${description.slice(0, 140)}`], cwd);
+    await postCommitStatus(cwd, sha, state, context, description);
   },
   async markReady(cwd, pr) {
     await gh(["pr", "ready", pr], cwd);
