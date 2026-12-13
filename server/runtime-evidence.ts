@@ -17,9 +17,8 @@ function repoOverride(worktree: string): RepoPipeline | null {
   return existsSync(file) ? parseRepoPipeline(readFileSync(file, "utf8")).override : null;
 }
 
-// What the story changes: `git diff --name-only <base>...HEAD`, uncommitted and untracked files, and the Plan's
-// `**Files:**`, so round 1 (no diff yet) still knows what the story is about. Git failures count as no paths.
-export function storyPaths(worktree: string, base: string): string[] {
+// What the branch changed: `git diff --name-only <base>...HEAD`, plus uncommitted and untracked files. Git failures count as no paths.
+export function changedPaths(worktree: string, base: string): string[] {
   const tryGit = (args: string[]) => {
     try {
       return lines(git(worktree, args));
@@ -29,7 +28,12 @@ export function storyPaths(worktree: string, base: string): string[] {
   };
   const diff = tryGit(["diff", "--name-only", `${base}...HEAD`]);
   const uncommitted = tryGit(["status", "--porcelain", "-uall"]).map((line) => line.slice(3).replace(/^"|"$/g, "").replace(/^.* -> /, ""));
-  return [...new Set([...diff, ...uncommitted, ...planFiles(worktree)])];
+  return [...new Set([...diff, ...uncommitted])];
+}
+
+// What the story changes: `changedPaths` and the Plan's `**Files:**`, so round 1 (no diff yet) still knows what the story is about.
+export function storyPaths(worktree: string, base: string): string[] {
+  return [...new Set([...changedPaths(worktree, base), ...planFiles(worktree)])];
 }
 
 // Whether run-the-app has a way to start the app, and when it has none, why.

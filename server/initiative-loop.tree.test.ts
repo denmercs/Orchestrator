@@ -205,7 +205,7 @@ test("a saved tree moves on the markers through its own edges: scope, build, che
   const cycles = "\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n";
 
   // Plan done starts the phase scope's onPass (build), as the implement step.
-  const planned = await walkFixture(tree, { status: "planning", step: "scope" }, `# S1\n\n## Status\nplan-done\n${cycles}`);
+  const planned = await walkFixture(tree, { status: "planning", step: "scope" }, `# S1\n\n## Status\nplan-done\n\n## Plan\nChange \`server/meter.ts\`.\n\n**Files:**\n- \`server/meter.ts\`\n\n${cycles}`);
   assert.deepEqual(planned.started, [["build", "implement", "1"]]);
   assert.equal(planned.meta.step, "build");
 
@@ -271,7 +271,7 @@ test("a running story keeps its snapshot when the repo's saved tree changes mid-
   const other: LoopTree = { ...builtIn(), start: { story: "plan", bug: "diagnose" } };
 
   // Act: plan is done under the snapshot while readTree answers with the other tree.
-  const run = await walkFixture(renamed(), { status: "planning", step: "scope" }, `# S1\n\n## Status\nplan-done\n${cycles}`, () => other);
+  const run = await walkFixture(renamed(), { status: "planning", step: "scope" }, `# S1\n\n## Status\nplan-done\n\n## Plan\nChange \`server/meter.ts\`.\n\n**Files:**\n- \`server/meter.ts\`\n\n${cycles}`, () => other);
 
   // Assert: the story followed the snapshot's edge (build), not the repo's current tree (implement).
   assert.deepEqual(run.started, [["build", "implement", "1"]]);
@@ -401,7 +401,7 @@ test("a story started on one saved tree keeps it when the repo saves another bef
   const other = builtIn();
   other.phases = other.phases.map((p) => (p.id === "plan" ? { ...p, onPass: "review" } : p));
   current = other;
-  writeFileSync(join(dirname(run.snapshot), "state.md"), "# S1\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
+  writeFileSync(join(dirname(run.snapshot), "state.md"), "# S1\n\n## Status\nplan-done\n\n## Plan\nChange `server/meter.ts`.\n\n**Files:**\n- `server/meter.ts`\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
   await run.loop.onTurnEnded(run.fake.host, { agentId: "n1", outcome: { kind: "completed" } } as Parameters<typeof run.loop.onTurnEnded>[1]);
 
   // Assert: the story followed the tree it started on (scope -> build), not the repo's current one (plan -> review).

@@ -89,7 +89,7 @@ test("a plan-done turn end on the same host starts the Implement agent with loop
   const { root, story, host, created, loop } = todoInitiative();
   await loop.start(host, { repo: root, initiative: "demo" });
   const meta = frontmatter(readFileSync(story, "utf8"));
-  writeFileSync(join(meta.worktree, ".harness", "state.md"), "# S1\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
+  writeFileSync(join(meta.worktree, ".harness", "state.md"), "# S1\n\n## Status\nplan-done\n\n## Plan\nChange `server/meter.ts`.\n\n**Files:**\n- `server/meter.ts`\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
 
   // Act
   await loop.onTurnEnded(host, { agentId: meta.agent, outcome: { kind: "completed" } });

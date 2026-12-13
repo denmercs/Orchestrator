@@ -407,20 +407,20 @@ function tddSource(): SkillSource {
 function planDone() {
   const fx = fixture("a1");
   writeFrontmatter(fx.story, { status: "planning", step: "plan" });
-  const { api, created } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "plan" } }]);
+  const { api, created, sent } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "plan" } }]);
   writeFileSync(
     join(fx.worktree, ".harness", "state.md"),
-    "# S1 — Demo story\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n",
+    "# S1 — Demo story\n\n## Status\nplan-done\n\n## Plan\nChange `server/meter.ts`.\n\n**Files:**\n- `server/meter.ts`\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n",
     "utf8",
   );
   const turnEnded = (id: string) =>
     ({ agentId: id, outcome: { kind: "completed" } }) as unknown as Parameters<ReturnType<typeof loop>["onTurnEnded"]>[1];
-  return { ...fx, api, created, turnEnded };
+  return { ...fx, api, created, sent, turnEnded };
 }
 
 test("plan-done with two unticked cycles starts one parent Implement agent; with subagentCycles off, the Cycle 1 agent", async () => {
   const twoCycles =
-    "# S1 — Demo story\n\n## Status\nplan-done\n\n## Plan\nChange server/meter.ts.\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n- [ ] Cycle 2 — Warns: warning test → warn once\n";
+    "# S1 — Demo story\n\n## Status\nplan-done\n\n## Plan\nChange `server/meter.ts`.\n\n**Files:**\n- `server/meter.ts`\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n- [ ] Cycle 2 — Warns: warning test → warn once\n";
   const parent = planDone();
   writeFileSync(join(parent.worktree, ".harness", "state.md"), twoCycles, "utf8");
 
@@ -454,13 +454,42 @@ test("plan-done with two unticked cycles starts one parent Implement agent; with
   assert.equal(storyMeta(perCycle.story).cycles, undefined);
 });
 
+test("a plan-done turn with no ## Plan nudges the same agent and starts nothing; the third bad turn blocks bad-output", async () => {
+  const fx = planDone();
+  const initiative = loop();
+  const badTurn = async () => {
+    writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
+    await initiative.onTurnEnded(fx.api, fx.turnEnded("a1"));
+  };
+
+  await badTurn();
+
+  assert.equal(fx.created.length, 0);
+  assert.equal(fx.sent.length, 1);
+  assert.equal(fx.sent[0].id, "a1");
+  assert.match(fx.sent[0].text, /`## Plan` is missing or empty/);
+  assert.equal(readMarker(readFileSync(join(fx.worktree, ".harness", "state.md"), "utf8")).marker, "plan-running");
+  assert.equal(storyMeta(fx.story).cause_tally, "bad-output:1");
+  assert.equal(storyMeta(fx.story).stalled, undefined);
+
+  await badTurn();
+  assert.equal(fx.sent.length, 2);
+  assert.equal(storyMeta(fx.story).cause_tally, "bad-output:2");
+
+  await badTurn();
+  assert.equal(fx.sent.length, 2);
+  assert.equal(fx.created.length, 0);
+  assert.equal(storyMeta(fx.story).status, "blocked");
+  assert.equal(storyMeta(fx.story).block_cause, "bad-output");
+});
+
 // Fakes the turn end of the story's Diagnose agent a1 with `## Status` set to `status`.
 function diagnoseEnded(status: string) {
   const fx = planDone();
   writeFrontmatter(fx.story, { step: "diagnose" });
   writeFileSync(
     join(fx.worktree, ".harness", "state.md"),
-    `# S1 — Demo story\n\n## Status\n${status}\n\n## Cycles\n- [ ] Cycle 1 — Reproduces: failing regression test → fix\n`,
+    `# S1 — Demo story\n\n## Status\n${status}\n\n## Plan\nChange \`server/meter.ts\`.\n\n**Files:**\n- \`server/meter.ts\`\n\n## Cycles\n- [ ] Cycle 1 — Reproduces: failing regression test → fix\n`,
     "utf8",
   );
   const { api, created } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "diagnose" } }]);
@@ -563,11 +592,11 @@ test("the parent's implement-done commits once and starts Review; with a cycle u
       `# S1 — Demo story\n\n## Status\nimplement-done\n\n## Cycles\n${cycles}`,
       "utf8",
     );
-    const { api, created } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-cycles": "subagents" } }]);
+    const { api, created, sent } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-cycles": "subagents" } }]);
     const turnEnded = { agentId: "a1", outcome: { kind: "completed" } } as unknown as Parameters<
       ReturnType<typeof loop>["onTurnEnded"]
     >[1];
-    return { ...fx, api, created, turnEnded, git };
+    return { ...fx, api, created, sent, turnEnded, git };
   };
 
   const done = finish("- [x] Cycle 1 — Reads: test → change\n- [x] Cycle 2 — Warns: warning test → warn once\n");
@@ -580,12 +609,26 @@ test("the parent's implement-done commits once and starts Review; with a cycle u
   );
 
   const open = finish("- [x] Cycle 1 — Reads: test → change\n- [ ] Cycle 2 — Warns: warning test → warn once\n");
+  const state = join(open.worktree, ".harness", "state.md");
+  const unticked = readFileSync(state, "utf8");
   await loop().onTurnEnded(open.api, open.turnEnded);
+
+  // The first bad turn is a nudge to the same agent, not a block.
+  assert.equal(open.created.length, 0);
+  assert.equal(open.sent.length, 1);
+  assert.match(open.sent[0].text, /Cycle 2/);
+  assert.equal(storyMeta(open.story).cause_tally, "bad-output:1");
+
+  for (const turn of [2, 3]) {
+    writeFileSync(state, unticked, "utf8");
+    await loop().onTurnEnded(open.api, open.turnEnded);
+    assert.equal(open.sent.length, 2);
+  }
 
   assert.equal(open.created.length, 0);
   assert.equal(storyMeta(open.story).status, "blocked");
+  assert.equal(storyMeta(open.story).block_cause, "bad-output");
   assert.match(storyMeta(open.story).blocked_reason ?? "", /Cycle 2/);
-  assert.equal(storyMeta(open.story).block_kind, "step");
 });
 
 test("a per-cycle agent's implement-done with cycles left hands them to one parent Implement agent", async () => {
