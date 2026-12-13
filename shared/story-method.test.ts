@@ -837,6 +837,15 @@ test("conflictFixerPrompt names the branch, the base, the tests, the commit and 
   assert.match(prompt, /Push feature\/s1/);
 });
 
+test("conflictFixerPrompt keeps both sides' additions and removals and names the size allowlist", () => {
+  const prompt = conflictFixerPrompt("feature/s1", "main");
+  assert.match(prompt, /both sides' additions and removals/);
+  assert.match(prompt, /test-support\/size-allowlist\.json/);
+  assert.match(prompt, /base added an entry A and the story added an entry B, keep both/);
+  assert.match(prompt, /removed stays removed/);
+  assert.match(prompt, /both sides changed the same ceiling, keep the smaller/);
+});
+
 test("baseBranch strips origin/ and defaults to main", () => {
   assert.equal(baseBranch("origin/develop"), "develop");
   assert.equal(baseBranch("release/1"), "release/1");

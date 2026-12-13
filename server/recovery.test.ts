@@ -279,16 +279,38 @@ test("a usage limit pauses the story until the reset and leaves the tally alone"
   assert.deepEqual([created.length, sent.length], [0, 0]);
 });
 
-test("a merge conflict blocks with its cause until the merge-main fix exists", async () => {
+test("a merge conflict under the cap blocks the story on its PR, counts the attempt and starts the conflict fixer", async () => {
   // Arrange
-  const { ctx, story, meta, created } = fixture();
+  const { ctx, story, meta, created, loop } = fixture();
+  const reason = "PR #45 conflicts with its base: GitHub can't merge it until the branch is updated.";
 
   // Act
-  await recover(ctx, story(), "pr-conflict", { reason: "The PR conflicts with main.", kind: "pr" });
+  await recover(ctx, story(), "pr-conflict", { reason, kind: "pr", loop });
 
-  // Assert
+  // Assert: blocked with the conflict wording, attempt 1 counted, one fixer started and recorded, no alert.
   assert.equal(meta().status, "blocked");
   assert.equal(meta().block_cause, "pr-conflict");
+  assert.equal(meta().block_kind, "pr");
+  assert.equal(meta().blocked_reason, reason);
+  assert.equal(meta().cause_tally, "pr-conflict:1");
+  assert.equal(created.length, 1);
+  assert.equal(created[0].labels.kind, "conflict-fixer");
+  assert.equal(meta().conflict_fixer, "n1");
+  assert.equal(meta().alert, undefined);
+});
+
+test("a merge conflict at the cap blocks with `alert: pr-conflict` and starts no fixer", async () => {
+  // Arrange
+  const { ctx, story, meta, created, loop } = fixture();
+  writeFrontmatter(story().path, { cause_tally: "pr-conflict:2" });
+
+  // Act
+  await recover(ctx, story(), "pr-conflict", { reason: "PR #45 conflicts with its base: GitHub can't merge it until the branch is updated.", kind: "pr", loop });
+
+  // Assert: the tally is left at the cap and the person is alerted.
+  assert.equal(meta().status, "blocked");
+  assert.equal(meta().alert, "pr-conflict");
+  assert.equal(meta().cause_tally, "pr-conflict:2");
   assert.equal(created.length, 0);
 });
 

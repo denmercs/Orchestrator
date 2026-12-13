@@ -42,7 +42,7 @@ const RUNNING = new Set(["planning", "implementing", "reviewing", "fixing", "dia
 const NEXT: Partial<Record<CardKind, string>> = {
   cap: "raise the cap or leave it stopped.",
   "round-limit": "grant one more round or leave it blocked.",
-  "pr-conflict": "fix the conflicts (Control Room: Fix conflicts) or pause the story.",
+  "pr-conflict": "the fixer tried twice and the PR still conflicts: resolve it by hand, run Fix conflicts again (Control Room) or pause the story.",
   stuck: "resume the agent, restart the step or pause the story.",
   "step-blocked": "retry or nudge it from the Control Room.",
   "ci-gave-up": "retry it or look at the PR.",
