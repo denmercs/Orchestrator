@@ -225,6 +225,7 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
       live: pluginLive,
       coverage: async (route, params) =>
         serveCoverage({ repos: await controlRepos(), route, params, registry: rerunRegistry }),
+      targets: deps.controlRoom.targets,
       landed: async (params) =>
         resolveLanded({
           repos: await controlRepos(),

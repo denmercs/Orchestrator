@@ -3,7 +3,7 @@ import type { LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost } from "../../shared/loop-host";
 import type { LoopTree } from "../../shared/loop-tree";
 import type { Phase, SkillSource } from "../../shared/pipeline";
-import type { Alerts } from "../alerts";
+import type { AlertEvent, Alerts } from "../alerts";
 import type { ManagerPush } from "../manager-push";
 import type { LoopStep } from "../../shared/story-method";
 import { realVerifyDriver, type VerifyDriver } from "../verify-gate";
@@ -24,7 +24,7 @@ export type LoopContext = {
   registryFile: string;
   managerPush?: ManagerPush;
   // The alerts pass and the full Control Room link to one story (repo root, initiative slug, story id); absent, nothing is sent.
-  alerts?: { alerts: Alerts; link: (root: string, slug: string, storyId: string) => string };
+  alerts?: { alerts: Alerts; link: (root: string, slug: string, storyId: string) => string; targets?: (repo: string) => Promise<AlertEvent[]> };
   readTree?: (repo: string) => LoopTree | null | undefined;
   // The Verify runner the PR watch starts and reads; tests inject a fake.
   verify: VerifyDriver;

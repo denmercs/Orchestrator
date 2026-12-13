@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { alertEvents, createAlerts, type AlertStory } from "./alerts";
+import { alertEvents, createAlerts, type AlertEvent, type AlertStory } from "./alerts";
 
 const freshFile = () => join(mkdtempSync(join(tmpdir(), "alerts-")), "alerts.json");
 const ok = { ok: true, status: 200 } as Response;
@@ -207,4 +207,45 @@ test("an ntfy answer of 500 leaves ntfy unrecorded for the key, and the next sen
   // Assert: ntfy was tried twice (the 500, then the retry), the host once, and nothing after both took it
   assert.equal(posts.length, 2);
   assert.deepEqual(toasts, [alert.key]);
+});
+
+test("schedule(targets, breaches) sends a breach event once through the adapters, not again while its key lasts, sends a new key, and seeds silently when the record is missing", async () => {
+  // Arrange: a breach producer whose current events we can change, in the shape breachEvents gives (story = the repo path)
+  const breach = (since: string): AlertEvent => ({
+    key: `/work/repo:cost:${since}`,
+    title: "Orchestrator: repo cost per story off target",
+    story: "/work/repo",
+    body: `repo: cost per story is off target\nControl Room link ${since}`,
+    ntfyBody: `repo: cost per story is off target\nControl Room: repo ${since}`,
+  });
+  let current: AlertEvent[] = [breach("H1")];
+  const breaches = async () => current;
+  const { alerts, posts, toasts, file } = rig();
+
+  // Act + Assert: no record yet, so the breach counts as told and nothing is sent; the record now exists
+  await alerts.schedule([], breaches);
+  assert.equal(posts.length + toasts.length, 0);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, "utf8")).sent), ["/work/repo"]);
+
+  // The same breach next pass (same streak): still nothing
+  await alerts.schedule([], breaches);
+  assert.equal(posts.length + toasts.length, 0);
+
+  // A new streak (new key) is sent once through each adapter
+  current = [breach("H5")];
+  await alerts.schedule([], breaches);
+  assert.equal(posts.length, 1);
+  assert.equal(toasts.length, 1);
+  assert.equal(posts[0].body, "repo: cost per story is off target\nControl Room: repo H5");
+  assert.equal(toasts[0].key, "/work/repo:cost:H5");
+
+  // And not resent on the next pass while that streak lasts
+  await alerts.schedule([], breaches);
+  assert.equal(posts.length, 1);
+  assert.equal(toasts.length, 1);
+
+  // A producer that throws never rejects the pass, and story alerts in the same pass still go out
+  const blocked: AlertStory = { id: "H10", path: "/work/repo/stories/h10.md", meta: { title: "t", status: "blocked", alert: "guardrail", blocked_at: "t1" } };
+  await assert.doesNotReject(alerts.schedule([{ slug: "repo", stories: [blocked], link: () => "http://x/y" }], async () => Promise.reject(new Error("boom"))));
+  assert.equal(posts.length, 2);
 });

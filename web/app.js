@@ -276,6 +276,7 @@ const App = () => {
   const [landed, setLanded] = useState([]);
   const [query, setQuery] = useState("");
   const [landedPhase, setLandedPhase] = useState(null);
+  const [targets, setTargets] = useState(null);
   // The Story page: which story the address names, and what the server said about it.
   const [route, setRoute] = useState(storyRoute);
   // Back from the Story page (or forward to it) follows the address.
@@ -311,6 +312,14 @@ const App = () => {
     fetch(`${BASE}api/landed?${params}`).then((r) => (r.ok ? r.json() : [])).then((rows) => { if (!stale) setLanded(rows); }).catch(() => {});
     return () => { stale = true; };
   }, [!!board, section, query, landedPhase, landedTick]);
+
+  // The shown repo's targets beside actuals, above the Landed list; read on the same slow timer.
+  useEffect(() => {
+    if (!board || section !== "landed" || !repo) return;
+    let stale = false;
+    fetch(`${BASE}api/targets?${new URLSearchParams({ repo })}`).then((r) => (r.ok ? r.json() : null)).then((view) => { if (!stale) setTargets(view); }).catch(() => {});
+    return () => { stale = true; };
+  }, [!!board, section, repo, landedTick]);
 
   // Refetched with each board update, so the card and the trail follow the story.
   useEffect(() => {
@@ -567,7 +576,7 @@ const App = () => {
             <${PhaseToggle} p=${p} onRun=${run} />
           </div>`)}
       </nav>
-      <main>${!route && repoOption && !repoOption.hasInitiatives ? html`<${EmptyRepo} key=${repoOption.root} option=${repoOption} base=${BASE} connected=${board.connected} notConnected=${NOT_CONNECTED} onDone=${(r) => say(r.agentId ? "The architect started in Paseo." : "Planned; the architect did not start.")} />` : route ? html`<${Story} view=${storyView} repo=${route.repo} initiative=${route.initiative} base=${BASE} onCopyTrace=${copyTrace} card=${storyView?.card ? html`<${Card} card=${storyView.card} focused=${false} result=${results[storyView.card.key]} showFindings=${shown.has(storyView.card.key)} notLive=${board.live?.notLive} merging=${merging.has(storyView.card.key)} onAct=${(b) => act(storyView.card, b)} />` : null} />` : section === "coverage" ? html`<${Coverage} base=${BASE} route=${cov} onPath=${pickPath} onTargets=${(j) => { covJumps.current = j; }} />` : section === "landed" ? html`<${Landed} rows=${landed} base=${BASE} onCopy=${copyCommit} />` : section === "activity" ? html`<${Activity} entries=${activity} initiatives=${board.initiatives} base=${BASE} />` : section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} onLog=${openLog} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
+      <main>${!route && repoOption && !repoOption.hasInitiatives ? html`<${EmptyRepo} key=${repoOption.root} option=${repoOption} base=${BASE} connected=${board.connected} notConnected=${NOT_CONNECTED} onDone=${(r) => say(r.agentId ? "The architect started in Paseo." : "Planned; the architect did not start.")} />` : route ? html`<${Story} view=${storyView} repo=${route.repo} initiative=${route.initiative} base=${BASE} onCopyTrace=${copyTrace} card=${storyView?.card ? html`<${Card} card=${storyView.card} focused=${false} result=${results[storyView.card.key]} showFindings=${shown.has(storyView.card.key)} notLive=${board.live?.notLive} merging=${merging.has(storyView.card.key)} onAct=${(b) => act(storyView.card, b)} />` : null} />` : section === "coverage" ? html`<${Coverage} base=${BASE} route=${cov} onPath=${pickPath} onTargets=${(j) => { covJumps.current = j; }} />` : section === "landed" ? html`<${Landed} rows=${landed} base=${BASE} onCopy=${copyCommit} targets=${targets} />` : section === "activity" ? html`<${Activity} entries=${activity} initiatives=${board.initiatives} base=${BASE} />` : section === "running" ? html`<${Running} board=${board} focusKey=${focusKey} onRun=${run} onLog=${openLog} />` : html`<${NeedsYou} board=${{ ...board, needsYou: cards }} shown=${shown} merging=${merging} focusKey=${focusKey} results=${results} onAct=${act} />`}</main>
     </div>
     ${log ? html`<${AgentLog} log=${log} onClose=${() => setLog(null)} />` : ""}
     ${help ? html`<${Shortcuts} onClose=${() => setHelp(false)} />` : ""}
