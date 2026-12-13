@@ -67,6 +67,31 @@ export type StuckCounters = { idle_turns: number; fail_tests: string[]; fail_run
 
 const FAIL_RUNS = 3;
 
+// What testorch knows about the worktree: ids (`<file> > <full name>`) of flaky tests, and root-cause groups.
+export type TestorchView = { flaky: string[]; groups: { cause: string; tests: string[] }[] };
+
+// A bare brief name matches a testorch id when it equals the id, the id's part after the first ` > `, or the tail of it.
+function sameTest(name: string, id: string): boolean {
+  if (name === id) return true;
+  const at = id.indexOf(" > ");
+  const rest = at < 0 ? id : id.slice(at + 3);
+  return name === rest || rest.endsWith(` > ${name}`) || rest.endsWith(` ${name}`);
+}
+
+// A run's failing names through testorch: a flaky test is dropped, a test in a root-cause group becomes the group's
+// cause (once), the rest stay. With no view the names are returned as they are.
+export function applyTestorch(names: string[], view: TestorchView | null | undefined): string[] {
+  if (!view) return names;
+  const out: string[] = [];
+  for (const name of names) {
+    if (view.flaky.some((id) => sameTest(name, id))) continue;
+    const group = view.groups.find((g) => g.tests.some((id) => sameTest(name, id)));
+    const label = group ? group.cause : name;
+    if (!out.includes(label)) out.push(label);
+  }
+  return out;
+}
+
 // Which check fired: the turn-end ones (`idle`, `fail-tests`, `ceremony`) and the mid-turn ones
 // (`mid-idle`, `mid-fail`, `long-run`).
 export type StuckSignal = "idle" | "fail-tests" | "ceremony" | "mid-idle" | "mid-fail" | "long-run";
@@ -101,12 +126,15 @@ const acked = (ack: StuckSignal | null | undefined, signal: StuckSignal) => ack 
 function foldRuns(
   streak: { fail_tests: string[]; fail_runs: number; fail_edits?: FailEdits },
   runs: readonly TestRun[],
+  testorch: TestorchView | null = null,
 ): { fail_tests: string[]; fail_runs: number; fail_edits: FailEdits; restarted: boolean } {
   let { fail_tests, fail_runs } = streak;
   let fail_edits: FailEdits = fail_runs === 0 ? "none" : streak.fail_edits ?? "none";
   let restarted = false;
   for (const run of runs) {
-    const names = run.failures;
+    const names = applyTestorch(run.failures, testorch);
+    // A run that failed only on flaky tests neither extends nor resets the streak.
+    if (names.length === 0 && run.failures.length > 0) continue;
     if (names.length === 0) {
       fail_tests = [];
       fail_runs = 0;
@@ -203,14 +231,14 @@ const CEREMONY_EXEMPT = new Set(["plan", "diagnose"]);
 export function stuckCheck(
   counters: StuckCounters,
   items: readonly ToolItem[],
-  { step, subagents, stuckTurns, ack }: { step: string | null; subagents: boolean; stuckTurns: number; ack?: StuckSignal | null },
+  { step, subagents, stuckTurns, ack, testorch }: { step: string | null; subagents: boolean; stuckTurns: number; ack?: StuckSignal | null; testorch?: TestorchView | null },
 ): { counters: StuckCounters; evidence: string | null; signal: StuckSignal | null } {
   let { idle_turns, fail_tests, fail_runs, ceremony_turns, fail_edits } = counters;
   if (step === "implement" && !subagents) {
     idle_turns = exploration(toolSteps(items), { step }).edited ? 0 : idle_turns + 1;
   }
   const edited = editedFiles(items);
-  ({ fail_tests, fail_runs, fail_edits } = foldRuns({ fail_tests, fail_runs, fail_edits }, testRunsWithEdits(items)));
+  ({ fail_tests, fail_runs, fail_edits } = foldRuns({ fail_tests, fail_runs, fail_edits }, testRunsWithEdits(items), testorch));
   if (edited.code || edited.test) ceremony_turns = 0;
   else if (edited.harness) ceremony_turns += 1;
   let evidence = acked(ack, "fail-tests") ? null : failEvidence(fail_tests, fail_runs, fail_edits);
@@ -259,7 +287,7 @@ export type MidTurn = { fingerprint: string | null; changed: string | null };
 // (`toolRunningSinceMs`, null = unknown) isn't idle, and the last finished run (`lastRunMs`, pass or
 // fail) restarts the idle clock. A call past the cap is stuck inside it, where a steer can't land, so
 // it skips the nudge (`interrupt`).
-export function midTurnCheck({ runs, codeSinceLastRun, fingerprint, now, mid, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack }: {
+export function midTurnCheck({ runs, codeSinceLastRun, fingerprint, now, mid, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack, testorch }: {
   runs: readonly (string[] | TestRun)[];
   codeSinceLastRun?: boolean;
   fingerprint: string | null;
@@ -271,9 +299,10 @@ export function midTurnCheck({ runs, codeSinceLastRun, fingerprint, now, mid, st
   lastRunMs: number | null;
   toolRunningSinceMs: number | null;
   ack?: StuckSignal | null;
+  testorch?: TestorchView | null;
 }): { mid: MidTurn; evidence: string | null; signal: StuckSignal | null; progressed: boolean; interrupt: boolean } {
   const folded = runs.map((run): TestRun => (Array.isArray(run) ? { failures: run, code: false, test: false } : run));
-  const folded0 = foldRuns({ fail_tests: [], fail_runs: 0 }, folded);
+  const folded0 = foldRuns({ fail_tests: [], fail_runs: 0 }, folded, testorch);
   // A code edit after the last run restarts the streak, as it would at the next red.
   const streak = codeSinceLastRun ? { fail_tests: [], fail_runs: 0, fail_edits: "none" as FailEdits } : folded0;
   let progressed = folded.length > 0 && folded[folded.length - 1].failures.length === 0;

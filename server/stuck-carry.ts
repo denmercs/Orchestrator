@@ -1,6 +1,7 @@
 import type { ToolItem } from "../shared/exploration";
 import { stuckCheck, type StuckCounters, type StuckSignal } from "../shared/stuck";
 import { writeFrontmatter } from "./harness-layout";
+import { testorchView } from "./testorch-view";
 
 // This turn's items: those after the last user message.
 export function turnItems(timeline: readonly unknown[] | undefined): readonly ToolItem[] {
@@ -41,7 +42,11 @@ export function carryStuck(
   items: readonly ToolItem[],
   options: { step: string | null; subagents: boolean; stuckTurns: number },
 ): { evidence: string | null; signal: StuckSignal | null } {
-  const { counters, evidence, signal } = stuckCheck(carried(meta), items, { ...options, ack: ackOf(meta) });
+  const { counters, evidence, signal } = stuckCheck(carried(meta), items, {
+    ...options,
+    ack: ackOf(meta),
+    testorch: meta.worktree ? testorchView(meta.worktree) : null,
+  });
   writeFrontmatter(file, {
     idle_turns: counters.idle_turns || null,
     fail_tests: counters.fail_tests.length ? JSON.stringify(counters.fail_tests) : null,
