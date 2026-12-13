@@ -328,3 +328,16 @@ test("a host that doesn't answer leaves the advisor alone even past the timeout"
   assert.equal(meta().status, "implementing");
   assert.equal(meta().advisor_agent, "n1");
 });
+
+test("advice given in another step restarts that step, not Implement", async () => {
+  // Arrange: the story is in Review when the advisor answers
+  const { finish, created, story } = await advised();
+  writeFileSync(story().path, readFileSync(story().path, "utf8").replace("step: implement", "step: review"), "utf8");
+
+  // Act
+  await finish({ outcome: { kind: "completed" }, reply: "Cause: x.\nChange: y.\nFile: z.ts" });
+
+  // Assert
+  assert.ok(created.find((agent) => agent.labels["loop-step"] === "review"));
+  assert.equal(created.find((agent) => agent.labels["loop-step"] === "implement"), undefined);
+});

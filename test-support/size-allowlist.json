@@ -5,7 +5,7 @@
   "server/context-watch.test.ts": 1171,
   "server/factory-phases.ts": 1306,
   "server/factory-tick.test.ts": 3519,
-  "server/initiative-loop.test.ts": 5011,
+  "server/initiative-loop.test.ts": 5043,
   "skills/kit.test.mjs": 1093,
   "test-orchestrator/core.test.ts": 1684,
   "web/page.e2e.test.mjs": 1312

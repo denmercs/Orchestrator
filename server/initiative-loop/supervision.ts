@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { storyKey } from "../factory-layout";
 import { type LoopConfig } from "../../shared/initiative-loop";
-import type { LoopHost, LoopSession } from "../../shared/loop-host";
+import type { LoopHost } from "../../shared/loop-host";
 import { codeEditedAfter, midTurnCheck, runEdits, toolRunningSince, type TimelineEntry } from "../../shared/stuck";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prStatus } from "../pr-checks";
@@ -16,30 +16,14 @@ import { STUCK_CLEAR, nudgePrompt } from "../story-steps";
 import { inHoldWindow } from "../usage-limit";
 import type { PushTarget } from "../manager-push";
 import { stepOf } from "../story-tree";
-import { SUBAGENT_WAIT_MS, SUPERVISED, SUPERVISED_STEPS, LIMIT_GRACE_MS, type StoryFile, type Initiative, readText, phaseDirs, isCheckout, stateFile, logLoop, block, hasOpenPr, gaveUp } from "./common";
+import { SUBAGENT_WAIT_MS, SUPERVISED, SUPERVISED_STEPS, LIMIT_GRACE_MS, type StoryFile, type Initiative, readText, phaseDirs, isCheckout, stateFile, logLoop, block, hasOpenPr, gaveUp, isDeadSession, confirmGone } from "./common";
+export { isDeadSession, confirmGone };
 import { initiativeAt, readRegistry, adoptedSet, adopted, locateStory } from "./registry";
 import { limitFor, startStep, advance, refreshLimits } from "./steps";
 import { watchPr, recheckPrBlock } from "./pr";
 import { reconcile } from "./turn-end";
 import { checkAdvisor } from "../advisor";
 import type { LoopContext } from "./context";
-
-export const isDeadSession = (session: LoopSession | null) =>
-  !session || Boolean(session.archivedAt) || session.status === "closed" || session.status === "error";
-
-// Asks again before a dead read counts: a second refreshSession, then the host's agent list. Gone only
-// when the second read is dead too and the list doesn't show the agent live. A host that doesn't
-// answer either one (undefined, a throw) says nothing, so that is "not gone" and the next tick asks again.
-export async function confirmGone(loopHost: LoopHost, agentId: string) {
-  try {
-    const again = await loopHost.refreshSession(agentId);
-    if (again === undefined || !isDeadSession(again)) return false;
-    const listed = (await loopHost.listStepAgents()).find((agent) => agent.id === agentId);
-    return !(listed && !listed.archivedAt && ["running", "initializing", "idle"].includes(listed.status ?? ""));
-  } catch {
-    return false;
-  }
-}
 
 // Keeps an in-flight step moving when its session can't. A session that is gone, closed or errored
 // gets a fresh one; a stalled one (a failed turn, or a turn that ended without the step's marker)
@@ -104,7 +88,7 @@ export async function supervise(ctx: LoopContext, loopHost: LoopHost, config: Lo
   // The host didn't answer: that says nothing about the session, so try again next tick.
   if (session === undefined) return;
   if (session?.status === "running" && session.activeTurn) {
-    await midTurnWatch(ctx, loopHost, story, step, session.activeTurn);
+    await midTurnWatch(ctx, loopHost, story, step, session.activeTurn, { init, phaseDir });
     return;
   }
   if (session?.status === "running" || session?.status === "initializing") return;
@@ -154,6 +138,7 @@ export async function midTurnWatch(
   story: StoryFile,
   step: LoopStep,
   turn: { turnId: string; startedAt: string | null },
+  loop?: { init: Initiative; phaseDir: string },
 ) {
   const { meta } = story;
   if (!meta.worktree || !meta.agent) return;
@@ -206,6 +191,7 @@ export async function midTurnWatch(
     kind: "stuck",
     signal: signal ?? undefined,
     turn: interrupt ? "long-run" : "mid-turn",
+    loop,
   });
   // A blocked story's running turn is stopped too.
   if (frontmatter(readFileSync(story.path, "utf8")).status === "blocked") {

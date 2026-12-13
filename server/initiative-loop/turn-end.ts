@@ -326,6 +326,8 @@ export function turnEndMethods(ctx: LoopContext) {
           }
           return;
         }
+        // Its Implement turn was stopped for an advisor: this turn end is that stop, not a stall to act on.
+        if (story.meta.advisor_agent && story.meta.agent === event.agentId) return;
         if (labelStep(labels) === "fix") {
           if (outcome.kind === "completed") await finishFix(ctx, story, init);
           return;
@@ -415,7 +417,7 @@ export function turnEndMethods(ctx: LoopContext) {
           });
           if (evidence) {
             const sent = await recover(ctx, after, signal ? causeOf({ signal }) : "idle", {
-              reason: `You look stuck: ${evidence}.`, blockReason: `stuck: ${evidence}`, kind: "stuck", signal: signal ?? undefined, turn: "idle",
+              reason: `You look stuck: ${evidence}.`, blockReason: `stuck: ${evidence}`, kind: "stuck", signal: signal ?? undefined, turn: "idle", loop: { init, phaseDir },
             });
             // Unsent, the session would sit idle with nothing for the tick to act on: stall it too.
             if (sent === false) writeFrontmatter(after.path, { stalled: `You look stuck: ${evidence}.`, stalled_cause: null });

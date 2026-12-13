@@ -1,14 +1,14 @@
+import { writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { AgentCreateConfig } from "../shared/agent-profiles";
+import type { LoopStep } from "../shared/initiative-loop";
 import type { LoopHost, LoopTurnEnded } from "../shared/loop-host";
 import { clearCauses, formatTally, parseTally } from "../shared/recovery";
 import { readCycles } from "../shared/story-method";
-import { writeFileSync } from "node:fs";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
-import { KIND, block, git, logLoop, readText, stateFile, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { KIND, block, confirmGone, git, isDeadSession, logLoop, readText, stateFile, type Initiative, type StoryFile } from "./initiative-loop/common";
 import type { LoopContext } from "./initiative-loop/context";
 import { startStep, stepAgentConfig } from "./initiative-loop/steps";
-import { confirmGone, isDeadSession } from "./initiative-loop/supervision";
 import { clearStuckTally, type RecoveryEvidence } from "./recovery";
 import { testorchView } from "./testorch-view";
 import { turnItems } from "./stuck-carry";
@@ -180,7 +180,7 @@ export async function finishAdvice(ctx: LoopContext, host: LoopHost, init: Initi
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
   const cycle = readCycles(readText(stateFile(worktree))).find((item) => String(item.number) === meta.cycle);
   logLoop(fresh, `Advisor answered ${story.id}`);
-  await startStep(ctx, host, await ctx.readConfig(), init, phaseDir, fresh, "implement", Number(meta.round) || 1, { cycle, advised: true });
+  await startStep(ctx, host, await ctx.readConfig(), init, phaseDir, fresh, ((meta.step || "implement") as LoopStep), Number(meta.round) || 1, { cycle, advised: true });
 }
 
 // How long an advisor may take before the story blocks for the person.
