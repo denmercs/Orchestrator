@@ -3,7 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { storyKey } from "../factory-layout";
 import type { AgentCreateConfig } from "../../shared/agent-runner";
 import { type LoopConfig } from "../../shared/initiative-loop";
-import { causeOf } from "../../shared/block-cause";
+import { causeOf } from "../block-cause";
 import { branchName } from "../../shared/naming";
 import { phaseLabel } from "../../shared/orchestration";
 import { DEFAULT_PHASES, STEP_PHASES, stepSkills } from "../../shared/pipeline";

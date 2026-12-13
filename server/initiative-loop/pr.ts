@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { writeCoverageSnapshot } from "../coverage-snapshot";
-import { causeOf } from "../../shared/block-cause";
+import { causeOf } from "../block-cause";
 import { ciAction, type CiState } from "../ci-watch";
 import { type LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost } from "../../shared/loop-host";

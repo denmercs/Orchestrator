@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BLOCK_CAUSES, PLAIN_CAUSE, causeOf } from "./block-cause";
-import type { StuckSignal } from "./stuck";
+import { BLOCK_CAUSES, PLAIN_CAUSE } from "../shared/block-cause";
+import { causeOf } from "./block-cause";
+import type { StuckSignal } from "../shared/stuck";
 
 test("the 16 causes are all named, each with plain words", () => {
   // Arrange, Act

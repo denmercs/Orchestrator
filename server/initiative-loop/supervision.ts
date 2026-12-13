@@ -7,7 +7,7 @@ import { dirsIn, initiativeLoopState, initiativesDir, readStoryFiles, writeFront
 import { prStatus } from "../pr-checks";
 import { STEP_LABELS, readCycles, readMarker, writeMarker, type LoopStep } from "../../shared/story-method";
 import { ackOf } from "../stuck-carry";
-import { causeOf } from "../../shared/block-cause";
+import { causeOf } from "../block-cause";
 import { activeBriefRuns, briefRuns, changedFiles, worktreeFingerprint } from "../turn-progress";
 import { STUCK_CLEAR, nudgePrompt } from "../story-steps";
 import { inHoldWindow } from "../usage-limit";
