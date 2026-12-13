@@ -75,7 +75,8 @@ function sameTest(name: string, id: string): boolean {
   if (name === id) return true;
   const at = id.indexOf(" > ");
   const rest = at < 0 ? id : id.slice(at + 3);
-  return name === rest || rest.endsWith(` > ${name}`) || rest.endsWith(` ${name}`);
+  // A plain space tail is a guess, so only a multi-word name may use it; a short name like `works` would match too much.
+  return name === rest || rest.endsWith(` > ${name}`) || (/\s/.test(name) && rest.endsWith(` ${name}`));
 }
 
 // A run's failing names through testorch: a flaky test is dropped, a test in a root-cause group becomes the group's
@@ -131,10 +132,17 @@ function foldRuns(
   let { fail_tests, fail_runs } = streak;
   let fail_edits: FailEdits = fail_runs === 0 ? "none" : streak.fail_edits ?? "none";
   let restarted = false;
-  for (const run of runs) {
-    const names = applyTestorch(run.failures, testorch);
-    // A run that failed only on flaky tests neither extends nor resets the streak.
-    if (names.length === 0 && run.failures.length > 0) continue;
+  // Edits seen in skipped flaky-only runs, merged into the next run that counts.
+  let skipped = { code: false, test: false, testFile: false };
+  for (const original of runs) {
+    const names = applyTestorch(original.failures, testorch);
+    // A run that failed only on flaky tests neither extends nor resets the streak, but its edits still happened.
+    if (names.length === 0 && original.failures.length > 0) {
+      skipped = { code: skipped.code || original.code, test: skipped.test || original.test, testFile: skipped.testFile || !!original.testFile };
+      continue;
+    }
+    const run = { ...original, code: original.code || skipped.code, test: original.test || skipped.test, testFile: !!original.testFile || skipped.testFile };
+    skipped = { code: false, test: false, testFile: false };
     if (names.length === 0) {
       fail_tests = [];
       fail_runs = 0;

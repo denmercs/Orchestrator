@@ -547,6 +547,19 @@ test("stuckCheck does not count three reds of a flaky test, and a flaky-only run
   assert.match(stuckCheck(counters0, [fail("flaky one"), fail("flaky one"), fail("flaky one")], runOpts).evidence ?? "", /flaky one failed 3/);
 });
 
+test("stuckCheck keeps a code edit made before a flaky-only run: real, edit + flaky-only, real restarts at 1", () => {
+  const items = [fail("real"), edit("src/a.ts"), fail("flaky one"), fail("real")];
+  const r = stuckCheck(counters0, items, { ...runOpts, testorch: flakyView });
+  assert.equal(r.counters.fail_runs, 1);
+});
+
+test("applyTestorch keeps a short name that only ends the words of another file's flaky test", () => {
+  const view: TestorchView = { flaky: ["parser.test.ts > parser returns null"], groups: [] };
+  assert.deepEqual(applyTestorch(["null"], view), ["null"]);
+  assert.deepEqual(applyTestorch(["works"], { flaky: ["x.test.ts > it works"], groups: [] }), ["works"]);
+  assert.deepEqual(applyTestorch(["parser returns null"], view), []);
+});
+
 test("stuckCheck names a shared root cause once over three reds", () => {
   const items = [fail("saves", "loads"), fail("saves", "loads"), fail("loads", "saves")];
   const { evidence } = stuckCheck(counters0, items, { ...runOpts, testorch: flakyView });
@@ -557,9 +570,10 @@ test("stuckCheck names a shared root cause once over three reds", () => {
 test("midTurnCheck: a flaky-only last run is not progress, and grouped names fold in the mid-fail evidence", () => {
   const mid = { fingerprint: null, changed: null };
   const base = { fingerprint: null, now: 0, mid, step: "implement", subagents: true, testRunning: false, lastRunMs: null, toolRunningSinceMs: null, testorch: flakyView };
-  const flaky = midTurnCheck({ ...base, runs: [["real"], ["flaky one"]] });
-  assert.equal(flaky.progressed, false);
-  assert.equal(flaky.evidence, null);
+  // The flaky-only run between reds is skipped: three reds of `real`. Without the view the streak would restart.
+  const flaky = midTurnCheck({ ...base, runs: [["real"], ["real"], ["flaky one"], ["real"]] });
+  assert.equal(flaky.signal, "mid-fail");
+  assert.match(flaky.evidence ?? "", /^real failed 3 test runs/);
   const grouped = midTurnCheck({ ...base, runs: [["saves", "loads"], ["loads"], ["saves"]] });
   assert.equal(grouped.signal, "mid-fail");
   assert.match(grouped.evidence ?? "", /^db is down failed 3 test runs/);
