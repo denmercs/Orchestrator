@@ -9,7 +9,7 @@ import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost, type FakeAgent } from "../test-support/fake-loop-host";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { gaveUp } from "./initiative-loop/common";
+import { RESUME_LINE, gaveUp } from "./initiative-loop/common";
 import { nudgePrompt } from "./story-steps";
 
 // A home folder of this run's own, so the loop's registry never touches the real one.
@@ -131,4 +131,43 @@ test("gaveUp is true for a session or idle step block and for an older build's r
 
   // Assert: the legacy kind on disk still counts; a stuck or PR block does not
   assert.deepEqual(verdicts, [true, true, true, false, false, false]);
+});
+
+test("a live session whose turn failed with a full context gets a new session that resumes from state.md", async () => {
+  // Arrange: the turn end stored the context error as the stall's cause; the old session is still open
+  const { story, labels } = fixture();
+  writeFrontmatter(story, { stalled: "Its last turn failed: prompt is too long", stalled_cause: "context-full" });
+  const { host, sent, created } = fakeLoopHost([{ id: "a1", labels } as FakeAgent]);
+  const initiative = loop();
+  initiative.rememberHost(host);
+
+  // Act
+  await initiative.tick();
+
+  // Assert: nothing is nudged into the full context; a new agent starts and its prompt ends with the resume line
+  assert.deepEqual(sent, []);
+  assert.equal(created.length, 1);
+  assert.ok(created[0].prompt?.endsWith(`\n\n${RESUME_LINE}`));
+  assert.equal(storyMeta(story).cause_tally, "context-full:1");
+  assert.equal(storyMeta(story).agent, "n1");
+});
+
+test("a step that starts during a provider-error backoff starts with no backoff or stall cause", async () => {
+  // Arrange: the old step is backing off, then writes its marker
+  const { root, story, labels } = fixture();
+  writeFrontmatter(story, { stalled: "Its last turn failed: API Error: 529 overloaded", stalled_cause: "provider-error", backoff_until: new Date(Date.now() + 300_000).toISOString(), cause_tally: "provider-error:1" });
+  const worktree = storyMeta(story).worktree as string;
+  writeFileSync(join(worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nimplement-done\nShip it\n", "utf8");
+  const { host } = fakeLoopHost([{ id: "a1", labels } as FakeAgent]);
+  const initiative = loop();
+  initiative.rememberHost(host);
+
+  // Act
+  await initiative.tick();
+
+  // Assert: the next step is under way and carries nothing from the old one
+  const meta = storyMeta(story);
+  assert.notEqual(meta.step, "implement");
+  assert.deepEqual([meta.backoff_until, meta.stalled_cause, meta.cause_tally], [undefined, undefined, undefined]);
+  void root;
 });

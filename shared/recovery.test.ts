@@ -112,3 +112,20 @@ test("clearCauses returns a new tally without the named causes and leaves the ol
   assert.deepEqual(after, { "session-died": 1 });
   assert.deepEqual(before, { idle: 1, ceremony: 2, "session-died": 1 });
 });
+
+test("any tally of known causes with positive counts survives formatTally then parseTally", () => {
+  // Arrange: a small seeded generator, so a failure reproduces
+  let seed = 20261212;
+  const next = (max: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % max;
+  for (let round = 0; round < 200; round++) {
+    const tally: Tally = {};
+    for (const cause of BLOCK_CAUSES) if (next(2)) tally[cause] = 1 + next(9);
+
+    // Act
+    const text = formatTally(tally);
+
+    // Assert: the empty tally is null; any other reads back equal
+    assert.deepEqual(parseTally(text), tally);
+    if (Object.keys(tally).length === 0) assert.equal(text, null);
+  }
+});

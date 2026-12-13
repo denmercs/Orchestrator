@@ -42,13 +42,15 @@ export function clearStuckTally(story: StoryFile) {
 
 const BEHAVIOR = { "mid-turn": "steer", "long-run": "interrupt" } as const;
 
-export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence) {
+// Resolves false only when a nudge was meant to go out and its send failed (the attempt is still counted),
+// so a turn end can stall the step for the tick to act on. Every other outcome (acted, waited, blocked) is true.
+export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence): Promise<boolean> {
   const cap = (await ctx.readConfig()).maxRetries;
   const tally = parseTally(story.meta.cause_tally);
   // The backoff was counted when it began; now only the restart is left.
   if (evidence.dueBackoff) {
     writeFrontmatter(story.path, { backoff_until: null });
-    return relaunch(ctx, story, evidence, tally[cause] ?? 1);
+    return relaunch(ctx, story, evidence, tally[cause] ?? 1, undefined, false);
   }
   const next = nextRecovery(cause, tally, { cap, until: evidence.limit?.until.toISOString() });
   if (next.action === "wait") {
@@ -56,7 +58,7 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
     if (!evidence.limit) return escalate(story, cause, evidence);
     writeFrontmatter(story.path, { paused_until: evidence.limit.until.toISOString(), paused_for: evidence.limit.provider, stalled: null });
     logLoop(story, `Loop paused ${story.id} (usage limit)`);
-    return;
+    return true;
   }
   // `advise` is `escalate` until the advisor exists; an escalation blocks with no alert yet.
   // merge-main has no caller until the PR conflict fix exists, so it blocks too.
@@ -67,21 +69,24 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
     cause_tally: formatTally(bump(tally, cause)),
     ...(next.how === "restart-after-backoff" ? { backoff_until: new Date(Date.now() + (next.delaySec ?? 0) * 1000).toISOString() } : {}),
   });
-  if (next.how === "restart-after-backoff" || evidence.recheck) return;
+  if (next.how === "restart-after-backoff" || evidence.recheck) return true;
   if (next.how === "nudge") return nudge(ctx, story, evidence);
-  return relaunch(ctx, story, evidence, attempt, next.how === "fresh-compact" ? RESUME_LINE : undefined);
+  // A full context can't be nudged out of: fresh-compact starts a new session even when the old one is open.
+  const fresh = next.how === "fresh-compact";
+  return relaunch(ctx, story, evidence, attempt, fresh ? RESUME_LINE : undefined, fresh);
 }
 
 async function nudge(ctx: LoopContext, story: StoryFile, evidence: RecoveryEvidence) {
   const behavior = evidence.turn ? BEHAVIOR[evidence.turn as keyof typeof BEHAVIOR] : undefined;
-  if (!ctx.host) return true;
+  // No host means there is nothing to send to: report it as unsent.
+  if (!ctx.host) return false;
   // False when the send failed (the attempt still counts); a turn end stalls the step so the tick acts on it.
   return ctx.host.sendToStep(story.meta.agent, nudgePrompt(evidence.reason), behavior ? { activeTurnBehavior: behavior } : undefined).then(() => true, () => false);
 }
 
 // A live session is nudged; a dead one is replaced by a new session for the same step, resuming from state.md.
-async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEvidence, attempt: number, resumeLine?: string) {
-  if (evidence.alive || !ctx.host || !evidence.loop) return nudge(ctx, story, evidence);
+async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEvidence, attempt: number, resumeLine: string | undefined, replaceLive: boolean): Promise<boolean> {
+  if ((evidence.alive && !replaceLive) || !ctx.host || !evidence.loop) return nudge(ctx, story, evidence);
   const { meta } = story;
   const { init, phaseDir } = evidence.loop;
   const step = stepOf(meta.worktree, meta.step) as LoopStep;
@@ -93,8 +98,10 @@ async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEv
   await startStep(ctx, ctx.host, await ctx.readConfig(), init, phaseDir, fresh, step, Number(meta.round) || 1, {
     cycle, cycles, attempt, phase: meta.step, resumeLine,
   });
+  return true;
 }
 
-function escalate(story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence) {
+function escalate(story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence): boolean {
   block(story, evidence.blockReason ?? evidence.reason, cause, evidence.kind, true, evidence.signal);
+  return true;
 }

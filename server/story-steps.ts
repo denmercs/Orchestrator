@@ -257,7 +257,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     paused_until: null,
     paused_for: null,
     waiting_on: null,
-    ...(input.attempt ? {} : { cause_tally: null }),
+    ...(input.attempt ? {} : { cause_tally: null, backoff_until: null, stalled_cause: null }),
     ...STUCK_CLEAR,
     // A restart of an Implement round after a failed test run lists the same checks again.
     ...(step === "implement" ? { failing: input.failing ? JSON.stringify(input.failing) : null } : {}),
