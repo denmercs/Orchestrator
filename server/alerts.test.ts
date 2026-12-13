@@ -168,3 +168,43 @@ test("schedule(targets) sends each new event once, seeds without sending on firs
   assert.equal(posts.length, 4);
   assert.equal(toasts.length, 4);
 });
+
+test("the ntfy evidence line keeps only the last segment of an absolute path; the host body keeps the full text", () => {
+  // Arrange: a reason carrying a Windows worktree path, a POSIX log path, and "and/or" that is not a path
+  const reason = "Session died, see C:\\Users\\me\\wt\\s4\\run.log and /home/me/.orchestrator/logs/a.log and/or retry";
+
+  // Act
+  const [event] = alertEvents("industry-parity", story({ status: "blocked", alert: "idle", blocked_reason: reason }), link);
+
+  // Assert
+  assert.match(event.body, /C:\\Users\\me\\wt\\s4\\run\.log/);
+  assert.equal(event.ntfyBody.split("\n")[1], "it stopped making edits: Session died, see run.log and a.log and/or retry");
+  assert.doesNotMatch(event.ntfyBody, /Users|home|\.orchestrator/);
+});
+
+test("an ntfy answer of 500 leaves ntfy unrecorded for the key, and the next send retries it", async () => {
+  // Arrange: ntfy answers 500 once, the host works
+  const posts: string[] = [];
+  const toasts: string[] = [];
+  let status = 500;
+  const alerts = createAlerts({
+    file: freshFile(),
+    ntfy: () => "https://ntfy.example/topic",
+    host: () => true,
+    fetch: async (_url, init) => {
+      posts.push(String(init?.body));
+      return { ok: status < 400, status } as Response;
+    },
+    notify: (toast) => void toasts.push(toast.key),
+  });
+
+  // Act
+  await alerts.send(alert);
+  status = 200;
+  await alerts.send(alert);
+  await alerts.send(alert);
+
+  // Assert: ntfy was tried twice (the 500, then the retry), the host once, and nothing after both took it
+  assert.equal(posts.length, 2);
+  assert.deepEqual(toasts, [alert.key]);
+});

@@ -27,6 +27,9 @@ const ACTION: Partial<Record<BlockCause, string>> = {
   guardrail: "Fix the rule violation named above, then Retry",
 };
 const EVIDENCE_MAX = 200;
+// A Windows (C:\x\y) or POSIX (/x/y) absolute path; ntfy gets only its last segment.
+const ABSOLUTE_PATH = /(?<![\w.])(?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|]+/g;
+const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "";
 
 // The alerts a story calls for: only a blocked story with `alert` set (the block sites write it; other blocks never do).
 // The host body carries the full link; the ntfy body names the story instead, so no token or path leaves the machine.
@@ -43,7 +46,7 @@ export function alertEvents(slug: string, story: AlertStory, link: string): Aler
       title: `Orchestrator: ${story.id} needs you`,
       story: story.path,
       body: [...head, link].join("\n"),
-      ntfyBody: [...head, `Control Room: ${slug} / ${story.id}`].join("\n"),
+      ntfyBody: [head[0], evidence ? `${plain}: ${evidence.replace(ABSOLUTE_PATH, basename)}` : plain, head[2], `Control Room: ${slug} / ${story.id}`].join("\n"),
     },
   ];
 }

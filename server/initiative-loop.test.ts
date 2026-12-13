@@ -3078,7 +3078,7 @@ test("retryStep on a cost-cap block raises the cap, so the fresh step isn't bloc
 
 test("raiseCapTo writes the chosen cap and reopens; it refuses a cap at or below spend and a story not blocked on a cost cap", async () => {
   // Arrange: a story blocked on its cost cap with $6 spent.
-  const fx = capBlocked("cost-cap", {}, 6);
+  const fx = capBlocked("cost-cap", { cap_passed: "5.12" }, 6);
   const before = readFileSync(fx.story, "utf8");
 
   // Act and assert: a cap at or below spend is refused and the story is left alone.
@@ -3089,7 +3089,7 @@ test("raiseCapTo writes the chosen cap and reopens; it refuses a cap at or below
   // Act and assert: a cap above spend is written as chosen (not base + cap) and the story reopens.
   assert.deepEqual(await fx.initiative.raiseCapTo(fx.ref, 7.5), { error: null });
   const meta = storyMeta(fx.story);
-  assert.deepEqual([meta.status, Number(meta.cost_cap_usd), meta.block_kind], ["implementing", 7.5, undefined]);
+  assert.deepEqual([meta.status, Number(meta.cost_cap_usd), meta.block_kind, meta.cap_passed], ["implementing", 7.5, undefined, undefined]);
 
   // A story blocked on something else is refused and left alone.
   const other = capBlocked("ci", {}, 1);

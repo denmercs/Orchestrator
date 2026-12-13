@@ -42,6 +42,7 @@ export async function raiseCapTo(ctx: LoopContext, input: StoryRef, capUsd: numb
     cause_tally: null,
     backoff_until: null,
     stalled_cause: null,
+    cap_passed: null,
   });
   return { error: null };
 }

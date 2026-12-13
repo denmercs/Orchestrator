@@ -152,7 +152,8 @@ export function block(story: StoryFile, reason: string, cause: BlockCause, kind?
     block_cause: cause,
     blocked_at: new Date().toISOString(),
     ...(signal ? { stuck_signal: signal } : {}),
-    ...(alert ? { alert } : {}),
+    // Always written: a block that isn't one of the four exceptions must not inherit an earlier block's `alert`.
+    alert: alert ?? null,
   });
   logLoop(story, `Loop blocked ${story.id}${kind ? ` (${kind})` : ""}`);
 }

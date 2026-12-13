@@ -189,3 +189,48 @@ test("blockOnGuardrail blocks with cause guardrail and alert guardrail; the exis
   assert.match(rule.blocked_reason ?? "", /Restricted data would reach an external model/);
   assert.deepEqual([repo.status, repo.block_cause, repo.alert], ["blocked", "guardrail", undefined]);
 });
+
+test("a block without alert on a story that once had one clears the old alert, so the later block sends nothing", () => {
+  // Arrange: a story that escalated with an alert, was retried, and now blocks on CI
+  const { story } = fixture();
+  const read = () => readStoryFiles(dirname(dirname(story)))[0];
+  block(read(), "Gave up after 2 retries.", "session-died", "step", true, undefined, "session-died");
+  assert.equal(storyMeta(story).alert, "session-died");
+
+  // Act
+  block(read(), "CI failed on the PR.", "ci", "ci");
+
+  // Assert: still blocked, with the new cause and no alert left to phone the person about
+  const meta = storyMeta(story);
+  assert.deepEqual([meta.status, meta.block_cause, meta.alert], ["blocked", "ci", undefined]);
+});
+
+test("a tick hands the alerts pass every story, with the story's Control Room link built from repo, initiative and id", async () => {
+  // Arrange: a story blocked with an alert, and a loop with a fake alerts dep
+  const { story, root } = fixture();
+  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "step", block_cause: "session-died", alert: "session-died", blocked_at: "t1", blocked_reason: "Gave up" });
+  const passes: { slug: string; stories: { id: string; meta: Record<string, string> }[]; link: string }[] = [];
+  const alerts = {
+    schedule: (targets: { slug: string; stories: { id: string; meta: Record<string, string> }[]; link: (s: { id: string }) => string }[]) => {
+      for (const target of targets) passes.push({ slug: target.slug, stories: target.stories, link: target.link(target.stories[0]) });
+      return Promise.resolve();
+    },
+  };
+  const initiative = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    undefined, undefined, undefined, undefined, undefined, undefined, registry, undefined, undefined, undefined,
+    { alerts: alerts as never, link: (repo, slug, id) => `link:${repo}|${slug}|${id}` },
+  );
+  initiative.rememberHost(fakeLoopHost([]).host);
+
+  // Act
+  await initiative.tick();
+
+  // Assert
+  const demo = passes.find((pass) => pass.slug === "demo" && pass.stories.some((s) => s.id === "S1"));
+  assert.ok(demo, "the alerts pass got the demo initiative");
+  assert.equal(demo.stories.find((s) => s.id === "S1")?.meta.alert, "session-died");
+  assert.equal(demo.link, `link:${root}|demo|S1`);
+});
