@@ -225,7 +225,7 @@ export async function worktreeGone(ctx: LoopContext, loopHost: LoopHost, config:
   const { meta } = story;
   const pr = meta.branch ? await prStatus(init.root, meta.branch) : null;
   if (pr?.state === "closed") {
-    block(story, `Its worktree is gone and PR #${pr.number} was closed without merging.`, "session-died", "pr");
+    block(story, `Its worktree is gone and PR #${pr.number} was closed without merging.`, "paused", "pr");
     return;
   }
   if (!pr) {

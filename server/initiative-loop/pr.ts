@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { writeCoverageSnapshot } from "../coverage-snapshot";
+import { causeOf } from "../../shared/block-cause";
 import { ciAction, type CiState } from "../ci-watch";
 import { type LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost } from "../../shared/loop-host";
@@ -129,7 +130,7 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
     return;
   }
   if (pr.conflicting) {
-    block(story, conflictReason(pr.number), "pr-conflict", "pr");
+    block(story, conflictReason(pr.number), causeOf({ pr }), "pr");
     writeFrontmatter(story.path, { ci: null });
     return;
   }

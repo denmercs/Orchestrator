@@ -294,7 +294,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
               story: { ...ref, title: meta.title || file.id, phase },
               since: at || null,
               sentence,
-              cause: causeWords(meta.block_cause),
+              cause: meta.status === "blocked" ? causeWords(meta.block_cause) : null,
               cap,
               round,
               buttons,

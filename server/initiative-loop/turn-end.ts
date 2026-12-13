@@ -432,6 +432,7 @@ export function turnEndMethods(ctx: LoopContext) {
           blocked_reason: null,
           blocked_from: null,
           blocked_at: null,
+          block_cause: null,
           waiting_on: null,
         });
       });

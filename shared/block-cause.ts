@@ -39,7 +39,7 @@ export type CauseInput =
   | { signal: StuckSignal }
   | { error: unknown }
   | { session: { status?: string | null; lastError?: string | null } }
-  | { pr: { mergeable?: string | null } }
+  | { pr: { conflicting?: boolean } }
   | { gate: BlockCause };
 
 function fromText(text: string): BlockCause {
@@ -52,7 +52,7 @@ function fromText(text: string): BlockCause {
 export function causeOf(input: CauseInput): BlockCause {
   if ("signal" in input) return SIGNAL_CAUSE[input.signal];
   if ("gate" in input) return input.gate;
-  if ("pr" in input) return input.pr.mergeable === "CONFLICTING" ? "pr-conflict" : "ci";
+  if ("pr" in input) return input.pr.conflicting ? "pr-conflict" : "ci";
   if ("session" in input) return fromText(input.session.lastError ?? "");
   return fromText(input.error instanceof Error ? input.error.message : String(input.error ?? ""));
 }
