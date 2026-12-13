@@ -91,6 +91,8 @@ export async function runAcceptance(ctx: LoopContext, host: LoopHost, config: Lo
     if (meta.acceptance_agent && (await confirmGone(host, meta.acceptance_agent))) return fail("the acceptance agent is gone");
     return `checking ${label} against its goal`;
   }
+  // Claim the check before the first await: advance has three callers, and a second one must see `running`.
+  writeFrontmatter(file, { acceptance: "running", acceptance_agent: null, acceptance_at: new Date().toISOString() });
   try {
     const agentConfig = await stepAgentConfig(ctx, host, config, "review", init.root, init.root, init.slug);
     if (!agentConfig) return fail("the agent config can't be read");
@@ -102,7 +104,7 @@ export async function runAcceptance(ctx: LoopContext, host: LoopHost, config: Lo
       prompt,
       labels: { kind: KIND, "loop-repo": init.root, "loop-initiative": init.slug, "loop-phase": basename(phaseDir), "loop-step": "acceptance" },
     });
-    writeFrontmatter(file, { acceptance: "running", acceptance_agent: agent.id, acceptance_at: new Date().toISOString() });
+    writeFrontmatter(file, { acceptance_agent: agent.id });
     return `checking ${label} against its goal`;
   } catch (error) {
     return fail(`could not start: ${error instanceof Error ? error.message : String(error)}`);
@@ -150,6 +152,8 @@ function fileGapStories(init: Initiative, phaseDir: string, gaps: { title: strin
 // The acceptance agent's turn ended: file its verdict in phase.md, file gap stories, and refresh the index.
 export function finishAcceptance(init: Initiative, phaseDir: string, event: LoopTurnEnded) {
   const file = join(phaseDir, "phase.md");
+  // A late turn end from an agent that phase.md no longer records must not overwrite the current check.
+  if (phaseMeta(phaseDir).acceptance_agent !== event.agentId) return;
   const failed = (why: string) => setVerdict(file, "failed", why);
   const reply = turnItems(event.timeline)
     .filter((item): item is typeof item & { text: string } => item.type === "assistant_message" && typeof (item as { text?: unknown }).text === "string")

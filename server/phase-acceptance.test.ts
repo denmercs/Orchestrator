@@ -13,6 +13,10 @@ import { acceptancePrompt, finishAcceptance, gatherAcceptanceInputs, markAccepta
 import { KIND, phaseMeta } from "./initiative-loop/common";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { readSection } from "../shared/story-method";
+import { existsSync } from "node:fs";
+import { advance } from "./initiative-loop/steps";
+import { turnEndMethods } from "./initiative-loop/turn-end";
+import type { LoopTurnEnded } from "../shared/loop-host";
 
 const roots: string[] = [];
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -24,7 +28,7 @@ function setup(statuses: string[], acceptance?: string) {
   const phaseDir = join(dir, "phases", "1-p");
   mkdirSync(join(phaseDir, "stories"), { recursive: true });
   writeFileSync(join(dir, "initiative.md"), "---\ntitle: T\n---\n");
-  writeFileSync(join(phaseDir, "phase.md"), `---\nphase: 1\n${acceptance ? `acceptance: ${acceptance}\n` : ""}---\n`);
+  writeFileSync(join(phaseDir, "phase.md"), `---\nphase: 1\n${acceptance ? `acceptance: ${acceptance}\nacceptance_agent: a1\n` : ""}---\n`);
   statuses.forEach((status, i) => writeFileSync(join(phaseDir, "stories", `0${i + 1}-s.md`), `---\nid: S${i + 1}\nstatus: ${status}\n---\n`));
   return { phaseDir, init: { root: dir, slug: "t", dir } };
 }
@@ -244,7 +248,7 @@ const phaseText = (phaseDir: string) => readFileSync(join(phaseDir, "phase.md"),
 test("a pass writes Passed <date> under Acceptance, sets pass, and the index shows the phase accepted", () => {
   // Arrange: a running check with an old verdict already in phase.md
   const { phaseDir, init } = setup(["merged", "merged"], "running");
-  writeFileSync(join(phaseDir, "phase.md"), "---\nphase: 1\nacceptance: running\n---\nGoal.\n\n## Acceptance\n\nold failure\n");
+  writeFileSync(join(phaseDir, "phase.md"), "---\nphase: 1\nacceptance: running\nacceptance_agent: a1\n---\nGoal.\n\n## Acceptance\n\nold failure\n");
 
   // Act
   finishAcceptance(init, phaseDir, reply("Looked at it.\nResult: pass"));
@@ -300,3 +304,88 @@ for (const [name, event, why] of [
     assert.match(indexOf(init), /failed/);
   });
 }
+
+// The loop's advance starts the check when the phase is fully merged but not yet accepted.
+test("advance starts one acceptance agent for a fully merged phase that is pending, and says so", async () => {
+  // Arrange: loop on, phase merged, acceptance pending
+  const { ctx, host, created, init } = started(["merged", "merged"], "pending");
+  writeFrontmatter(join(init.dir, "initiative.md"), { loop: "on" });
+
+  // Act
+  const result = await advance(ctx, host, DEFAULT_LOOP_CONFIG, init);
+
+  // Assert
+  assert.match(result.reason, /checking Phase 1 against its goal/);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].labels["loop-step"], "acceptance");
+});
+
+test("two overlapping runs for one pending check start one agent", async () => {
+  // Arrange
+  const { run, created, phaseDir } = started(["merged", "merged"], "pending");
+
+  // Act: both start before either has finished its awaits
+  await Promise.all([run(), run()]);
+
+  // Assert
+  assert.equal(created.length, 1);
+  assert.equal(phaseMeta(phaseDir).acceptance, "running");
+  assert.equal(phaseMeta(phaseDir).acceptance_agent, "n1");
+});
+
+test("a turn end from an agent phase.md no longer records leaves the verdict alone", () => {
+  // Arrange: the current check is run by a2; a1 ended late
+  const { phaseDir, init } = setup(["merged", "merged"], "running");
+  writeFrontmatter(join(phaseDir, "phase.md"), { acceptance_agent: "a2" });
+
+  // Act
+  finishAcceptance(init, phaseDir, reply("Result: pass"));
+
+  // Assert: still running, nothing written
+  assert.equal(phaseMeta(phaseDir).acceptance, "running");
+  assert.ok(!phaseText(phaseDir).includes("## Acceptance"));
+});
+
+test("a turn end labelled for the acceptance step lands in that phase's phase.md, and with no phase label writes nothing", async () => {
+  // Arrange: a repo with an initiative under .harness, and an agent labelled for the check
+  const root = mkdtempSync(join(tmpdir(), "phase-acceptance-route-"));
+  roots.push(root);
+  const dir = join(root, ".harness", "initiatives", "t");
+  const phaseDir = join(dir, "phases", "1-p");
+  mkdirSync(join(phaseDir, "stories"), { recursive: true });
+  writeFileSync(join(dir, "initiative.md"), "---\ntitle: T\n---\n");
+  writeFileSync(join(phaseDir, "phase.md"), "---\nphase: 1\nacceptance: running\nacceptance_agent: a1\n---\n");
+  writeFileSync(join(phaseDir, "stories", "01-s.md"), "---\nid: S1\nstatus: merged\n---\n");
+  const labels = { kind: KIND, "loop-repo": root, "loop-initiative": "t", "loop-step": "acceptance" };
+  const { ctx, host } = started(["merged"], "pending");
+  const fake = fakeLoopHost([{ id: "a1", labels: { ...labels, "loop-phase": "1-p" } }, { id: "a2", labels }]);
+  const methods = turnEndMethods(ctx);
+
+  // Act
+  await methods.onTurnEnded(fake.host, reply("Result: pass") as LoopTurnEnded);
+  await methods.onTurnEnded(fake.host, { ...reply("Result: pass"), agentId: "a2" } as LoopTurnEnded);
+
+  // Assert: the labelled phase has its verdict; no stray phases/phase.md
+  assert.equal(phaseMeta(phaseDir).acceptance, "pass");
+  assert.equal(existsSync(join(dir, "phases", "phase.md")), false);
+  void host;
+});
+
+// Property: gap lines built from generated titles and details survive the parser.
+test("parseAcceptance round-trips generated gap titles and details", () => {
+  // A small seeded generator, so a failing case reproduces.
+  let seed = 12345;
+  const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed % n);
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789 .,/()";
+  const word = (min: number) => {
+    const len = min + rand(20);
+    let out = "";
+    for (let i = 0; i < len; i++) out += alphabet[rand(alphabet.length)];
+    return out.replace(/\s+/g, " ").trim() || "x";
+  };
+  for (let run = 0; run < 200; run++) {
+    const gaps = Array.from({ length: 1 + rand(5) }, () => ({ title: word(1), detail: word(1) }));
+    const text = ["Some intro.", "Result: gaps", ...gaps.map((g) => `- Gap: ${g.title} — ${g.detail}`)].join("\n");
+    assert.deepEqual(parseAcceptance(text), { kind: "gaps", gaps }, text);
+  }
+});

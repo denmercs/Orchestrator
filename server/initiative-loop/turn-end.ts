@@ -311,9 +311,9 @@ export function turnEndMethods(ctx: LoopContext) {
           return;
         }
         // The phase acceptance agent answers: its verdict goes to phase.md, not to a story.
-        if (labels["loop-step"] === "acceptance" && labels["loop-repo"] && labels["loop-initiative"]) {
+        if (labels["loop-step"] === "acceptance" && labels["loop-repo"] && labels["loop-initiative"] && labels["loop-phase"]) {
           const accInit = initiativeAt(labels["loop-repo"], labels["loop-initiative"]);
-          finishAcceptance(accInit, join(accInit.dir, PHASES_DIR, labels["loop-phase"] ?? ""), event);
+          finishAcceptance(accInit, join(accInit.dir, PHASES_DIR, labels["loop-phase"]), event);
           return;
         }
         // The advisor of a stuck story answers (or is stopped) before the step checks below, which it would never match.
