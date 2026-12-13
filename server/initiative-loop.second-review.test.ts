@@ -320,6 +320,36 @@ test("second Review findings send the story to Implement round+1, then the first
   assert.deepEqual(steps().slice(2), [["review", "2", "1"]]);
 });
 
+test("a second Review with findings starts a fix round the first time and blocks with `alert: second-review` (cause `second-review`) the second", async () => {
+  // Arrange: the second Review ended with an open blocking finding.
+  const fx = reviewEnded({
+    changed: ["server/loop.ts"],
+    agent: "a2",
+    meta: { second_review: "Business - Opus" },
+    labels: { "loop-second": "1" },
+    state: checklist("- [ ] blocking: server/loop.ts:1 — leaks — fix it"),
+  });
+
+  // Act 1: the first second-Review failure.
+  await fx.end();
+
+  // Assert: a fix round starts and nothing alerts.
+  assert.deepEqual(fx.fake.created.map((a) => [a.labels["loop-step"], a.labels["loop-round"]]), [["implement", "2"]]);
+  assert.equal(fx.meta().second_review_blocks, "1");
+  assert.equal(fx.meta().alert ?? "", "");
+
+  // Act 2: the story is back in a second Review that ends with findings again.
+  writeFrontmatter(fx.story, { status: "reviewing", step: "review", round: 1, agent: "a2", second_review: "Business - Opus" });
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), checklist("- [ ] blocking: server/loop.ts:1 — still leaks — fix it"), "utf8");
+  await fx.end();
+
+  // Assert: blocked for the person, no further fix round.
+  assert.equal(fx.meta().status, "blocked");
+  assert.equal(fx.meta().block_cause, "second-review");
+  assert.equal(fx.meta().alert, "second-review");
+  assert.equal(fx.fake.created.length, 1);
+});
+
 // ---- Run second Review: the button on a PR whose high-risk files changed after the second Review. ----
 
 const { watchPr } = await import("./initiative-loop/pr");

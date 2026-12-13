@@ -11,7 +11,7 @@ import type { ManagerPush } from "./manager-push";
 import type { LoopTree } from "../shared/loop-tree";
 import type { LoopStep } from "../shared/story-method";
 import type { VerifyDriver } from "./verify-gate";
-import { createContext } from "./initiative-loop/context";
+import { createContext, type LoopContext } from "./initiative-loop/context";
 import { turnEndMethods } from "./initiative-loop/turn-end";
 import { sweep, supervisionMethods } from "./initiative-loop/supervision";
 import { type Initiative, type ReadCost } from "./initiative-loop/common";
@@ -95,8 +95,10 @@ export function createInitiativeLoop(
   managerPush?: ManagerPush,
   readTree?: (repo: string) => LoopTree | null | undefined, // The repo's SAVED loop tree; absent, none (the default tree runs live).
   verify?: VerifyDriver, // The Verify runner; absent, the real one (tests inject a fake).
+  // Alerts (server/alerts.ts): after each tick, a story marked `alert` is sent to the person once. Absent, nothing is sent.
+  alerts?: LoopContext["alerts"],
 ) {
-  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, readTree, verify });
+  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify });
 
   return {
     rememberHost(next: LoopHost) {

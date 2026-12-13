@@ -114,6 +114,15 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
       if (after.kind !== "pr" && meta.second_review) writeFrontmatter(story.path, { second_review: null });
       if (after.kind !== "pr") recordOutcome(story, { kind: "review-failed", round, findings: readSection(state, "Review findings").split("\n") });
       if (after.kind === "blocked") return blocked(after.reason);
+      // A second Review that finds problems twice is an exception: the person is alerted instead of another fix round.
+      if (after.kind === "fix" && meta.second_review) {
+        const blocks = (Math.floor(Number(meta.second_review_blocks)) || 0) + 1;
+        writeFrontmatter(story.path, { second_review_blocks: blocks });
+        if (blocks >= 2) {
+          block(story, "The second Review still has findings after a fix round; read them in the worktree.", "second-review", "step", false, undefined, "second-review");
+          return STAY;
+        }
+      }
       if (after.kind === "pr") return (await afterClearReview(ctx, loopHost, config, init, phaseDir, story, { round, phase: phase?.id, on })) ?? { kind: "pass", unfixed: after.unfixed };
       // This round's fixes come from Review, not from an earlier failed Verify.
       if (meta.verify === "failed") writeFrontmatter(story.path, { verify: null });
@@ -318,7 +327,7 @@ export function turnEndMethods(ctx: LoopContext) {
         if (labels["loop-step"] !== story.meta.step) return;
         if ((labels["loop-cycle"] ?? "") !== (story.meta.cycle ?? "")) return;
         if ((labels["loop-cycles"] ?? "") !== (story.meta.cycles ?? "")) return;
-        // The cost cap: a story at or over it blocks before anything new starts. This turn's cost is the
+        // The cost ceiling (3x the cap): a story at or over it blocks before anything new starts. This turn's cost is the
         // agent's live figure, since the context watch may not have written its row yet. A story that is
         // already blocked keeps the block it has, so Retry still knows what to redo.
         if (ctx.readCost && story.meta.status !== "pr-open" && story.meta.status !== "blocked") {
@@ -329,10 +338,15 @@ export function turnEndMethods(ctx: LoopContext) {
             typeof live === "number" ? { agentId: event.agentId, costUsd: live } : undefined,
           );
           const cap = storyCap(story.meta, await ctx.readCost.cap());
-          if (spent !== null && cap > 0 && spent >= cap) {
-            block(story, `cost cap ($${spent.toFixed(2)} of ${budgetMoney(cap)})`, "cost-ceiling", "cost-cap");
+          if (spent !== null && cap > 0 && spent >= cap * 3) {
+            block(story, `cost cap ($${spent.toFixed(2)} of ${budgetMoney(cap)})`, "cost-ceiling", "cost-cap", true, undefined, "cost-ceiling");
             ctx.onCostCap?.(event.agentId);
             return;
+          }
+          // At 1x the story keeps going: the first turn end past it logs one line and records the spend.
+          if (spent !== null && cap > 0 && spent >= cap && !story.meta.cap_passed) {
+            writeFrontmatter(story.path, { cap_passed: spent.toFixed(2) });
+            logLoop(story, `${story.id} passed its cost cap ($${spent.toFixed(2)} of ${budgetMoney(cap)}); it keeps going until 3x the cap`);
           }
         }
         // A failed turn is retried by the tick, which gives a rate limit or outage time to clear. One

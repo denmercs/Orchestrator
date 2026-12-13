@@ -18,6 +18,7 @@ import { createInitiativeLoop, type ReadCost } from "./server/initiative-loop";
 import { createLoopTrees } from "./server/loop-trees";
 import { repoPipelineConfig } from "./server/repo-pipeline";
 import { createManagerPush, managerPushFile } from "./server/manager-push";
+import { alertsFile, createAlerts, type Toast } from "./server/alerts";
 import { readBranchInitials } from "./server/git-identity";
 import { createContextWatch, paseoPort } from "./server/context-watch";
 import { contextWatchFile, loadContextWatch, saveContextWatch } from "./server/context-watch-store";
@@ -144,9 +145,13 @@ export default function contribute(
   });
   const loopSettings = server.registerSettings(initiativeLoopSettings);
   // The Paseo setting alone, before the Control Room's own override is applied.
+  // The alert settings as the last read left them: the alerts pass needs them synchronously, and the tick reads the setting first.
+  let alertSettings = DEFAULT_LOOP_CONFIG.alerts;
   const readLoopSetting = async () => {
     const state = await loopSettings.read();
-    return state.status === "ready" ? state.values : DEFAULT_LOOP_CONFIG;
+    const values = state.status === "ready" ? state.values : DEFAULT_LOOP_CONFIG;
+    alertSettings = values.alerts;
+    return values;
   };
   // What the loop, the factory and the board read: the Control Room's parallel override wins over the setting.
   const readLoopConfig = async () =>
@@ -167,6 +172,7 @@ export default function contribute(
     },
     rows: () => readTelemetry(),
   };
+  const hostNotify = (server as { notifications?: { send(input: Toast): Promise<unknown> } }).notifications;
   const initiativeLoop = createInitiativeLoop(
     readLoopConfig,
     async (host, step, loop) =>
@@ -189,6 +195,22 @@ export default function contribute(
     createManagerPush(deps.initiativeLoopsFile ? join(dirname(deps.initiativeLoopsFile), "manager-push.json") : managerPushFile()),
     // A story's loop tree: the repo's saved one only (none = the default runs live).
     (repo) => loopTrees.readSaved(repo),
+    undefined,
+    // Alerts: a story that needs you goes to ntfy and/or the host notification, once. Host notifications arrived in
+    // Paseo 0.19; an older host has none, so that adapter fails quietly and ntfy alone carries it. The record sits beside the registry.
+    {
+      alerts: createAlerts({
+        file: deps.initiativeLoopsFile ? join(dirname(deps.initiativeLoopsFile), "alerts.json") : alertsFile(),
+        ntfy: () => alertSettings.ntfyTopicUrl,
+        host: () => alertSettings.host && Boolean(hostNotify),
+        notify: (toast: Toast) => hostNotify?.send(toast),
+      }),
+      // The full link opens the story in the Control Room: the token and bound port come from its state file.
+      link: (root, slug, id) => {
+        const { port, token } = loadControlRoomState(deps.controlRoomFile ?? defaultControlRoomFile());
+        return `http://127.0.0.1:${port}/${token}/story/${encodeURIComponent(id)}?repo=${encodeURIComponent(root)}&initiative=${encodeURIComponent(slug)}`;
+      },
+    },
   );
   // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
   const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });

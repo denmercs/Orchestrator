@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { alertEvents, createAlerts, type AlertStory } from "./alerts";
+
+const freshFile = () => join(mkdtempSync(join(tmpdir(), "alerts-")), "alerts.json");
+const ok = { ok: true, status: 200 } as Response;
+const alert = { key: "s1.md:cap:t1", title: "Orchestrator: H10 needs you", body: "Raise the cap or leave it stopped.", ntfyBody: "Raise the cap (ntfy).", story: "s1.md" };
+
+// A fake ntfy and host that record what they were given; `ntfyDown` makes ntfy fail while it is true.
+function rig(options: { ntfy?: string; host?: boolean; file?: string } = {}) {
+  const posts: { url: string; title: string; body: string }[] = [];
+  const toasts: { title: string; body: string; key: string }[] = [];
+  const state = { ntfyDown: false, hostDown: false };
+  const file = options.file ?? freshFile();
+  const alerts = createAlerts({
+    file,
+    ntfy: () => options.ntfy ?? "https://ntfy.example/topic",
+    host: () => options.host ?? true,
+    fetch: async (url, init) => {
+      if (state.ntfyDown) throw new Error("ntfy unreachable");
+      posts.push({ url: String(url), title: String((init?.headers as Record<string, string>).Title), body: String(init?.body) });
+      return ok;
+    },
+    notify: (toast) => {
+      if (state.hostDown) throw new Error("host notification failed");
+      toasts.push(toast);
+    },
+  });
+  return { alerts, posts, toasts, state, file };
+}
+
+test("send goes through both adapters once per key, and not again after a restart; a failing adapter is retried next call; empty ntfy URL / host off skip that adapter", async () => {
+  const file = freshFile();
+  const first = rig({ file });
+  first.state.ntfyDown = true;
+
+  // A failing adapter is logged, never thrown; the host one still delivers.
+  await first.alerts.send(alert);
+  assert.equal(first.toasts.length, 1);
+  assert.equal(first.posts.length, 0);
+
+  // Next call retries ntfy only: the host toast is not repeated.
+  first.state.ntfyDown = false;
+  await first.alerts.send(alert);
+  assert.deepEqual(first.posts, [{ url: "https://ntfy.example/topic", title: alert.title, body: alert.ntfyBody }]);
+  assert.equal(first.toasts.length, 1);
+  assert.deepEqual(first.toasts[0], { title: alert.title, body: alert.body, key: alert.key });
+
+  // Same key again, and again after a restart (a new store on the same file): nothing more is sent.
+  await first.alerts.send(alert);
+  const restarted = rig({ file });
+  await restarted.alerts.send(alert);
+  assert.equal(first.posts.length, 1);
+  assert.equal(first.toasts.length, 1);
+  assert.equal(restarted.posts.length + restarted.toasts.length, 0);
+  assert.deepEqual(readdirSync(join(file, "..")), ["alerts.json"], "no temp file is left behind");
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).sent["s1.md"][alert.key].sort(), ["host", "ntfy"]);
+
+  // An empty ntfy URL skips ntfy; host off skips the toast. A key counts as sent once every enabled adapter took it.
+  const noNtfy = rig({ ntfy: "" });
+  await noNtfy.alerts.send(alert);
+  assert.equal(noNtfy.posts.length, 0);
+  assert.equal(noNtfy.toasts.length, 1);
+  const noHost = rig({ host: false });
+  await noHost.alerts.send(alert);
+  assert.equal(noHost.posts.length, 1);
+  assert.equal(noHost.toasts.length, 0);
+});
+
+test("only the last 20 keys per story are kept", async () => {
+  const { alerts, file } = rig();
+  for (let i = 0; i < 25; i++) await alerts.send({ ...alert, key: `k${i}` });
+  const keys = Object.keys(JSON.parse(readFileSync(file, "utf8")).sent["s1.md"]);
+  assert.equal(keys.length, 20);
+  assert.equal(keys[0], "k5");
+});
+
+const link = "http://127.0.0.1:4100/SECRET-TOKEN/story/H10?repo=/work/repo&initiative=industry-parity";
+const story = (meta: Record<string, string>) => ({ id: "H10", path: "/work/repo/stories/h10.md", meta: { title: "Harden retries", ...meta } });
+
+test("alertEvents returns only blocked stories with alert set; the body names story, plain cause, one-line evidence, action and link; the ntfy body has no token, repo= or path", () => {
+  // Blocked without `alert` (verify, ci, a repo-setup guardrail), or `alert` on a story that is not blocked: nothing.
+  assert.deepEqual(alertEvents("industry-parity", story({ status: "blocked", block_cause: "verify" }), link), []);
+  assert.deepEqual(alertEvents("industry-parity", story({ status: "in-progress", alert: "guardrail" }), link), []);
+
+  // A blocked story with `alert` set gives one event, keyed by story path, cause and block time.
+  const evidence = "x".repeat(300);
+  const [event, ...rest] = alertEvents(
+    "industry-parity",
+    story({ status: "blocked", alert: "same-test-failing", blocked_at: "t9", blocked_reason: `${evidence}\nsecond line` }),
+    link,
+  );
+  assert.equal(rest.length, 0);
+  assert.equal(event.key, "/work/repo/stories/h10.md:same-test-failing:t9");
+  assert.equal(event.story, "/work/repo/stories/h10.md");
+  assert.equal(event.title, "Orchestrator: H10 needs you");
+
+  // Host body: four lines, with the full link.
+  assert.deepEqual(event.body.split("\n"), [
+    "industry-parity H10 — Harden retries",
+    `the same tests keep failing: ${"x".repeat(200)}`,
+    "Open the session, then Retry or Restart from the Control Room",
+    link,
+  ]);
+
+  // ntfy body: same text, but the link line names where to look, with no token, repo= or path.
+  const lines = event.ntfyBody.split("\n");
+  assert.equal(lines.length, 4);
+  assert.deepEqual(lines.slice(0, 3), event.body.split("\n").slice(0, 3));
+  assert.equal(lines[3], "Control Room: industry-parity / H10");
+  assert.doesNotMatch(event.ntfyBody, /SECRET-TOKEN|repo=|\/work\/repo|127\.0\.0\.1/);
+
+  // Each alert cause has its own fixed action line.
+  const action = (alert: string) => alertEvents("i", story({ status: "blocked", alert }), link)[0].body.split("\n")[2];
+  assert.equal(action("cost-ceiling"), "Raise the cap or leave it stopped");
+  assert.equal(action("second-review"), "Read the second Review's findings and fix or override them");
+  assert.equal(action("guardrail"), "Fix the rule violation named above, then Retry");
+});
+
+test("schedule(targets) sends each new event once, seeds without sending on first run, never rejects when an adapter throws", async () => {
+  const blocked = (blockedAt: string, id = "H10"): AlertStory => ({
+    id,
+    path: `/work/repo/stories/${id}.md`,
+    meta: { title: "Harden retries", status: "blocked", alert: "guardrail", blocked_at: blockedAt },
+  });
+  const target = (...stories: AlertStory[]) => [{ slug: "industry-parity", stories, link: (s: AlertStory) => `http://127.0.0.1:4100/TOKEN/story/${s.id}` }];
+  const { alerts, posts, toasts, state, file } = rig();
+
+  // First run, no record: what is blocked now counts as told, so nothing is sent, and the record now exists.
+  await alerts.schedule(target(blocked("t1")));
+  assert.equal(posts.length + toasts.length, 0);
+  assert.ok(readFileSync(file, "utf8"));
+
+  // A new block (new blocked_at) and a second story are each sent once: ntfy gets the link-free body, the host the full one.
+  const now = [blocked("t1"), blocked("t2"), blocked("t3", "H11")];
+  await alerts.schedule(target(...now));
+  assert.equal(posts.length, 2);
+  assert.equal(toasts.length, 2);
+  assert.match(toasts[0].body, /TOKEN/);
+  assert.doesNotMatch(posts[0].body, /TOKEN|127\.0\.0\.1/);
+  assert.match(posts[0].body, /Control Room: industry-parity \/ H10/);
+
+  // Same events next tick: nothing more.
+  await alerts.schedule(target(...now));
+  assert.equal(posts.length, 2);
+  assert.equal(toasts.length, 2);
+
+  // A host that throws never rejects the pass; ntfy still delivers, and the next tick gives the host its turn only.
+  state.hostDown = true;
+  await assert.doesNotReject(alerts.schedule(target(blocked("t4"))));
+  assert.equal(posts.length, 3);
+  assert.equal(toasts.length, 2);
+  state.hostDown = false;
+  await alerts.schedule(target(blocked("t4")));
+  assert.equal(posts.length, 3, "ntfy already took it");
+  assert.equal(toasts.length, 3);
+  await alerts.settled();
+
+  // An unreadable record is seeded afresh without sending, then the next new block is sent.
+  writeFileSync(file, "{not json");
+  await alerts.schedule(target(blocked("t5")));
+  assert.equal(posts.length, 3);
+  assert.equal(toasts.length, 3);
+  await alerts.schedule(target(blocked("t6")));
+  assert.equal(posts.length, 4);
+  assert.equal(toasts.length, 4);
+});

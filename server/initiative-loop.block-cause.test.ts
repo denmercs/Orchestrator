@@ -8,8 +8,8 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost, type FakeAgent } from "../test-support/fake-loop-host";
-import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { RESUME_LINE, gaveUp } from "./initiative-loop/common";
+import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
+import { RESUME_LINE, block, blockOnGuardrail, gaveUp } from "./initiative-loop/common";
 import { nudgePrompt } from "./story-steps";
 
 // A home folder of this run's own, so the loop's registry never touches the real one.
@@ -170,4 +170,22 @@ test("a step that starts during a provider-error backoff starts with no backoff 
   assert.notEqual(meta.step, "implement");
   assert.deepEqual([meta.backoff_until, meta.stalled_cause, meta.cause_tally], [undefined, undefined, undefined]);
   void root;
+});
+
+test("blockOnGuardrail blocks with cause guardrail and alert guardrail; the existing repo-setup guardrail blocks carry no alert", () => {
+  // Arrange: two copies of a story, one for the new hook and one for a repo-setup block
+  const { story: hooked } = fixture();
+  const { story: setup } = fixture();
+  const read = (path: string) => readStoryFiles(dirname(dirname(path)))[0];
+
+  // Act
+  blockOnGuardrail(read(hooked), "data-classification", "Restricted data would reach an external model");
+  block(read(setup), "The second Review can't restart: this repo no longer has a secondReview block.", "guardrail", "step");
+
+  // Assert: only the org-rule hook marks the story to alert; both are guardrail blocks
+  const [rule, repo] = [hooked, setup].map((path) => frontmatter(readFileSync(path, "utf8")));
+  assert.deepEqual([rule.status, rule.block_cause, rule.alert], ["blocked", "guardrail", "guardrail"]);
+  assert.match(rule.blocked_reason ?? "", /data-classification/);
+  assert.match(rule.blocked_reason ?? "", /Restricted data would reach an external model/);
+  assert.deepEqual([repo.status, repo.block_cause, repo.alert], ["blocked", "guardrail", undefined]);
 });

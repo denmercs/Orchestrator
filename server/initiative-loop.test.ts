@@ -2816,26 +2816,43 @@ function capped(
   return { ...fx, api, created, end };
 }
 
-test("a turn that brings the story to the cap blocks it as cost-cap and starts no next step", async () => {
-  const fx = capped(4.12, 5);
+test("at 1x of the cap the story continues and logs once; no block, no card", async () => {
+  // Arrange: $5.12 spent against a $5 cap.
+  const hit: string[] = [];
+  const fx = capped(4.12, 5, "completed", "implement-done", (id) => hit.push(id));
+  // Act
   await fx.end();
-  assert.equal(storyMeta(fx.story).status, "blocked");
-  assert.equal(storyMeta(fx.story).block_kind, "cost-cap");
-  assert.equal(storyMeta(fx.story).blocked_reason, "cost cap ($5.12 of $5)");
-  assert.deepEqual(fx.created, []);
+  // Assert: it moved on to review, recorded the pass once, and raised no cap card.
+  const meta = storyMeta(fx.story);
+  assert.notEqual(meta.status, "blocked");
+  assert.equal(meta.cap_passed, "5.12");
+  assert.deepEqual(fx.created.map((agent) => agent.labels["loop-step"]), ["review"]);
+  assert.deepEqual(hit, []);
+  assert.equal(loopLines(fx.story).filter((line) => /passed its cost cap/.test(line)).length, 1);
 
-  const over = capped(4, 5, "completed", "plan-done");
-  await over.end();
-  assert.equal(storyMeta(over.story).block_kind, "cost-cap");
-  assert.equal(storyMeta(over.story).blocked_reason, "cost cap ($5.00 of $5)");
-  assert.deepEqual(over.created, []);
+  // A second turn end past the cap doesn't log it again.
+  writeFrontmatter(fx.story, { status: "implementing", step: "implement", agent: "a1" });
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nimplement-done\n", "utf8");
+  await fx.end();
+  assert.equal(loopLines(fx.story).filter((line) => /passed its cost cap/.test(line)).length, 1);
 });
 
-test("cost-cap block calls onCostCap(agentId), and a turn under the cap doesn't", async () => {
+test("at 3x of the cap it blocks as cost-cap with cause and alert cost-ceiling, calls onCostCap, and starts no next step", async () => {
   const hit: string[] = [];
-  await capped(4.12, 5, "completed", "implement-done", (id) => hit.push(id)).end();
+  const fx = capped(14, 5, "completed", "implement-done", (id) => hit.push(id));
+  await fx.end();
+  const meta = storyMeta(fx.story);
+  assert.equal(meta.status, "blocked");
+  assert.equal(meta.block_kind, "cost-cap");
+  assert.equal(meta.block_cause, "cost-ceiling");
+  assert.equal(meta.alert, "cost-ceiling");
+  assert.equal(meta.blocked_reason, "cost cap ($15.00 of $5)");
+  assert.deepEqual(fx.created, []);
   assert.deepEqual(hit, ["a1"]);
-  await capped(3.9, 5, "completed", "implement-done", (id) => hit.push(id)).end();
+
+  const under = capped(13.9, 5, "completed", "plan-done", (id) => hit.push(id));
+  await under.end();
+  assert.notEqual(storyMeta(under.story).status, "blocked");
   assert.deepEqual(hit, ["a1"]);
 });
 
@@ -2944,11 +2961,11 @@ test("a nudge nobody received stays pending: no round_nudged, and a later tick s
 });
 
 test("a failed turn at the cap blocks; a canceled one and one under the cap do not", async () => {
-  const failed = capped(6, 5, "failed", "implement-running");
+  const failed = capped(14, 5, "failed", "implement-running");
   await failed.end();
   assert.equal(storyMeta(failed.story).block_kind, "cost-cap");
 
-  const canceled = capped(6, 5, "canceled");
+  const canceled = capped(14, 5, "canceled");
   await canceled.end();
   assert.equal(storyMeta(canceled.story).status, "implementing");
 
@@ -2959,15 +2976,15 @@ test("a failed turn at the cap blocks; a canceled one and one under the cap do n
 });
 
 test("a story's cost_cap_usd overrides the base cap; no cost data and a pr-open story never block", async () => {
-  const raised = capped(6, 5);
+  const raised = capped(14, 5);
   writeFrontmatter(raised.story, { cost_cap_usd: 10 });
   await raised.end();
   assert.notEqual(storyMeta(raised.story).block_kind, "cost-cap");
 
-  const lowered = capped(2.5, 5);
+  const lowered = capped(8, 5);
   writeFrontmatter(lowered.story, { cost_cap_usd: 3 });
   await lowered.end();
-  assert.equal(storyMeta(lowered.story).blocked_reason, "cost cap ($3.50 of $3)");
+  assert.equal(storyMeta(lowered.story).blocked_reason, "cost cap ($9.00 of $3)");
 
   const open = capped(9, 5);
   writeFrontmatter(open.story, { status: "pr-open" });
@@ -2976,7 +2993,7 @@ test("a story's cost_cap_usd overrides the base cap; no cost data and a pr-open 
 });
 
 test("a turn ending on a story that is already blocked keeps its block, even over the cap", async () => {
-  const fx = capped(6, 5, "failed", "implement-running");
+  const fx = capped(14, 5, "failed", "implement-running");
   writeFrontmatter(fx.story, { status: "blocked", blocked_from: "implementing", block_kind: "step", block_cause: "idle", blocked_reason: "Gave up" });
   await fx.end();
   const meta = storyMeta(fx.story);

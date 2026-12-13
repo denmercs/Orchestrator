@@ -42,6 +42,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **CI watch** · docs/context/loop.md · How a story PR's checks are followed to merge: merged, wait, fix, skip, give-up; Merge commit, Conflict fixer.
 - **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work, with timeout, scope and GitHub status.
 - **Second review** · docs/context/loop.md · The repo pipeline file's `secondReview` block: high-risk path globs and the profile that reviews them twice.
+- **Alerts** · docs/context/loop.md · The pass that sends one ntfy and host alert per HITL-1 exception, keyed so none repeats.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.
 - **Sulti panel** · docs/context/voice.md · The Sulti Explorer workspace panel and its session list.
 - **Tighten** · docs/context/context-and-usage.md · The user-facing name of the rephrase feature (code still says Rephrase).

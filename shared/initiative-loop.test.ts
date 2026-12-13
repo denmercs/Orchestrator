@@ -23,7 +23,16 @@ test("stored loop settings without profiles or maxRetries still parse, with the 
     profiles: emptyProfiles,
     subagentCycles: true,
     managerPush: true,
+    alerts: { ntfyTopicUrl: "", host: true },
   });
+});
+
+test("loop settings default `alerts` to { ntfyTopicUrl: \"\", host: true }, and keep a stored topic URL", () => {
+  // Arrange and act: nothing stored, then a stored ntfy topic without a host flag.
+  const stored = initiativeLoopSettings.schema.parse({ alerts: { ntfyTopicUrl: "https://ntfy.sh/mine" } });
+  // Assert: ntfy off and host notification on by default; a stored URL survives.
+  assert.deepEqual(DEFAULT_LOOP_CONFIG.alerts, { ntfyTopicUrl: "", host: true });
+  assert.deepEqual(stored.alerts, { ntfyTopicUrl: "https://ntfy.sh/mine", host: true });
 });
 
 test("stuckTurns defaults to 8, parses within 3..30, and rejects 2 and 31", () => {
