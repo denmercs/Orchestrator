@@ -30,14 +30,18 @@ function markerIndex(lines: string[]): number {
   return lines.slice(0, MARKER_LINES).findIndex((line) => MARKER.test(line));
 }
 
-/** The ceiling from a `// size-ceiling: N` marker in the first 5 lines: null if there is none, an error if N is not a whole number. */
-export function readCeiling(text: string): number | null {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+/** Finds the marker once: its line index and ceiling, or null if there is none. Throws if N is not a whole number. */
+function parseMarker(lines: string[]): { index: number; ceiling: number } | null {
   const index = markerIndex(lines);
   if (index === -1) return null;
   const value = (MARKER.exec(lines[index]) as RegExpExecArray)[1].trim();
   if (!/^\d+$/.test(value)) throw new Error(`size-ceiling marker "${value}" is not a whole number`);
-  return Number(value);
+  return { index, ceiling: Number(value) };
+}
+
+/** The ceiling from a `// size-ceiling: N` marker in the first 5 lines: null if there is none, an error if N is not a whole number. */
+export function readCeiling(text: string): number | null {
+  return parseMarker(text.replace(/\r\n/g, "\n").split("\n"))?.ceiling ?? null;
 }
 
 export interface SizedFile {
@@ -75,16 +79,19 @@ export function checkSizes(files: SizedFile[]): string[] {
 /** Sizes a text. The marker line is left out of the count, so a ceiling keeps its number. */
 export function sizeText(path: string, text: string): SizedFile {
   const lf = text.replace(/\r\n/g, "\n").split("\n");
-  const index = markerIndex(lf);
-  const lines = countLines(index === -1 ? text : lf.filter((_, i) => i !== index).join("\n"));
+  let marker: { index: number; ceiling: number } | null = null;
+  let ceilingError: string | undefined;
   try {
-    return { path, lines, ceiling: readCeiling(text) };
+    marker = parseMarker(lf);
   } catch (error) {
-    return { path, lines, ceiling: null, ceilingError: (error as Error).message };
+    ceilingError = (error as Error).message;
   }
+  const index = marker?.index ?? (ceilingError === undefined ? -1 : markerIndex(lf));
+  const lines = countLines(index === -1 ? text : lf.filter((_, i) => i !== index).join("\n"));
+  return ceilingError === undefined ? { path, lines, ceiling: marker?.ceiling ?? null } : { path, lines, ceiling: null, ceilingError };
 }
 
-/** Guarded files in the repo (tracked, plus untracked and not ignored) with their sizes. A listed file missing from disk is gone. */
+/** Guarded files in the repo (tracked, plus untracked and not ignored) with their sizes. Files missing from disk (deleted but still in the index) are skipped. */
 export function listRepoFiles(root: string): SizedFile[] {
   const out = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
     cwd: root,

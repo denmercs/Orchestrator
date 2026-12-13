@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -190,7 +189,8 @@ test("control: one shared ceilings file conflicts on the same two edits, so the 
     git(dir, "commit", "-q", "-am", "grow b");
     git(dir, "checkout", "-q", "main");
     git(dir, "merge", "-q", "--no-edit", "story-a");
-    assert.throws(() => git(dir, "merge", "-q", "--no-edit", "story-b"), /conflict|CONFLICT|exit|failed/i);
+    assert.throws(() => git(dir, "merge", "--no-edit", "story-b"), (error: { stdout?: Buffer | string }) => /CONFLICT/.test(String(error.stdout)));
+    assert.equal(git(dir, "diff", "--name-only", "--diff-filter=U").trim(), "allow.json");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
