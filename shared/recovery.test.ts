@@ -129,3 +129,26 @@ test("any tally of known causes with positive counts survives formatTally then p
     if (Object.keys(tally).length === 0) assert.equal(text, null);
   }
 });
+
+test("once advised, same-test-failing escalates at the cap instead of advising again", () => {
+  // Arrange + Act: the advisor already ran; the tally is at the cap
+  const result = nextRecovery("same-test-failing", { "same-test-failing": 2 }, { cap: 2, advised: true });
+
+  // Assert
+  assert.deepEqual(result, { action: "escalate", atCap: true });
+});
+
+test("once advised, one more same-test-failing detection escalates even under the cap", () => {
+  const result = nextRecovery("same-test-failing", { "same-test-failing": 1 }, { cap: 2, advised: true });
+  assert.deepEqual(result, { action: "escalate", atCap: true });
+});
+
+test("once advised, the first same-test-failing detection still gets one nudge", () => {
+  const result = nextRecovery("same-test-failing", {}, { cap: 2, advised: true });
+  assert.deepEqual(result, { action: "retry", how: "nudge" });
+});
+
+test("advised only changes same-test-failing", () => {
+  const result = nextRecovery("idle", { idle: 1 }, { cap: 2, advised: true });
+  assert.deepEqual(result, { action: "retry", how: "nudge" });
+});

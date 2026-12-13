@@ -12,6 +12,7 @@ import type { ToolItem } from "../../shared/exploration";
 import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prForBranch } from "../pr-checks";
 import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
+import { finishAdvice } from "../advisor";
 import { carryStuck, turnItems } from "../stuck-carry";
 import { clearStuckTally, recover } from "../recovery";
 import { causeOf } from "../block-cause";
@@ -302,6 +303,12 @@ export function turnEndMethods(ctx: LoopContext) {
           if (stopped?.meta.second_review_recheck === event.agentId) writeFrontmatter(stopped.path, { second_review_recheck: null });
           return;
         }
+        // The advisor of a stuck story answers (or is stopped) before the step checks below, which it would never match.
+        if (labels["loop-step"] === "advisor") {
+          const found = labelledStory(labels);
+          if (found) await finishAdvice(ctx, loopHost, found.init, found.phaseDir, found.story, event);
+          return;
+        }
         // You stopped it: the loop leaves it to you.
         if (outcome.kind === "canceled") return;
         // A factory slice's seat is the factory's: index.server.ts hands its turn to factorySeatTurnEnded first.
@@ -319,6 +326,8 @@ export function turnEndMethods(ctx: LoopContext) {
           }
           return;
         }
+        // Its Implement turn was stopped for an advisor: this turn end is that stop, not a stall to act on.
+        if (story.meta.advisor_agent && story.meta.agent === event.agentId) return;
         if (labelStep(labels) === "fix") {
           if (outcome.kind === "completed") await finishFix(ctx, story, init);
           return;
@@ -408,7 +417,7 @@ export function turnEndMethods(ctx: LoopContext) {
           });
           if (evidence) {
             const sent = await recover(ctx, after, signal ? causeOf({ signal }) : "idle", {
-              reason: `You look stuck: ${evidence}.`, blockReason: `stuck: ${evidence}`, kind: "stuck", signal: signal ?? undefined, turn: "idle",
+              reason: `You look stuck: ${evidence}.`, blockReason: `stuck: ${evidence}`, kind: "stuck", signal: signal ?? undefined, turn: "idle", loop: { init, phaseDir },
             });
             // Unsent, the session would sit idle with nothing for the tick to act on: stall it too.
             if (sent === false) writeFrontmatter(after.path, { stalled: `You look stuck: ${evidence}.`, stalled_cause: null });

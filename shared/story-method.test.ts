@@ -859,3 +859,17 @@ test("second review: the prompt names the paths and the [2nd] tag; the plain Rev
   assert.match(capped, /f29\.ts and 5 more\./);
   assert.doesNotMatch(capped, /f30\.ts/);
 });
+
+test("implement with advised set starts with a line to read ## Advisor in state.md first, and the same prompt without it has none", () => {
+  // Arrange
+  const cycles = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser"));
+  const extra: StepExtra = { round: 1, cycle: cycles[0] };
+  // Act
+  const advised = stepPrompt("implement", story, { ...extra, advised: true });
+  const plain = stepPrompt("implement", story, extra);
+  // Assert: the line comes first, and says why; other steps and unadvised prompts are untouched
+  assert.match(advised.split("\n")[0], /Read `## Advisor` in `\.harness\/state\.md` first/);
+  assert.match(advised.split("\n")[0], /advisor/i);
+  assert.doesNotMatch(plain, /## Advisor/);
+  assert.doesNotMatch(stepPrompt("review", story, { round: 1, advised: true }), /## Advisor/);
+});

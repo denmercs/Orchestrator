@@ -1326,6 +1326,38 @@ test("three brief runs failing the same test in one turn send one stuck nudge na
   assert.equal(meta.stalled, undefined);
 });
 
+test("a same-test-failing streak at the cap ends a turn by starting the read-only advisor", async () => {
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, { cause_tally: "same-test-failing:2" });
+  const { api, created } = fakePaseo([{ id: "a1", labels }]);
+  const initiative = stuckLoop();
+  const edit = { type: "tool_call", status: "completed", detail: { type: "edit", filePath: "src/a.ts", newString: "x" } };
+
+  await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, edit, failingRun, failingRun, failingRun]));
+
+  const advisor = created.find((agent) => agent.labels["loop-step"] === "advisor");
+  assert.ok(advisor);
+  assert.equal(advisor.labels["loop-story"], "S1");
+  const meta = storyMeta(story);
+  assert.equal(meta.status, "implementing");
+  assert.ok(meta.advisor_agent);
+});
+
+test("an Implement turn that ends while its advisor looks sends nothing and leaves the story running", async () => {
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, { advisor_agent: "adv1", advised_at: new Date().toISOString() });
+  const { api, sent, created } = fakePaseo([{ id: "a1", labels }]);
+  const initiative = stuckLoop();
+
+  await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, readCall]));
+
+  assert.deepEqual(sent, []);
+  assert.deepEqual(created, []);
+  const meta = storyMeta(story);
+  assert.equal(meta.status, "implementing");
+  assert.equal(meta.stalled, undefined);
+});
+
 test("a stuck nudge that can't be sent leaves the step stalled for the tick", async () => {
   const { story, labels } = fixture("a1");
   writeFrontmatter(story, { idle_turns: 2 });
@@ -3222,7 +3254,7 @@ test("a fingerprint change within a turn records a new mid_changed without a nud
 test("evidence again after the mid-turn nudge blocks the story as stuck and interrupts the turn", async () => {
   const { worktree, story, labels } = fixture("a1");
   const nudged = new Date(Date.now() - 30_000).toISOString();
-  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: nudged, cause_tally: "same-test-failing:2" });
+  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: nudged, cause_tally: "same-test-failing:2", advised_for: "implement:1" });
   // Runs from before the nudge are old evidence; three newer failing runs are new.
   failingLog(worktree, "implement-2026-10-11T09-00-01.log", "old failure");
   utimesSync(join(worktree, ".harness", "logs", "implement-2026-10-11T09-00-01.log"), new Date(Date.now() - 50_000), new Date(Date.now() - 50_000));
@@ -3245,7 +3277,7 @@ test("evidence again after the mid-turn nudge blocks the story as stuck and inte
 test("a mid-turn stuck block records which signal fired, and an acknowledged signal does not block", async () => {
   const run = async (ack: Record<string, string>) => {
     const { worktree, story, labels } = fixture("a1");
-    writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() - 30_000).toISOString(), cause_tally: "same-test-failing:2", ...ack });
+    writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() - 30_000).toISOString(), cause_tally: "same-test-failing:2", advised_for: "implement:1", ...ack });
     for (const stamp of ["01", "02", "03"]) failingLog(worktree, `implement-2026-10-11T10-00-${stamp}.log`, "parses a turn");
     const { api, sent } = fakePaseo(runningTurn(labels));
     const initiative = loop();
@@ -4983,4 +5015,29 @@ test("Retry with a cap a person typed writes a You line, not a Loop line", async
   assert.deepEqual(loopLines(fx.story).filter((l) => /cap/.test(l)), []);
   const lines = readActivity([activityFile(dirname(dirname(dirname(dirname(fx.story)))))], { who: "you" });
   assert.ok(lines.some((l) => l.who === "you" && l.text === "You raised S1's cap to $12 before retrying"), JSON.stringify(lines));
+});
+
+test("a stalled story waiting on its advisor is not nudged, while the same story without one is", async () => {
+  // Arrange: two identical stalled stories; only the first has an advisor running
+  const stall = "It ended its turn without writing the step's marker.";
+  const advised = fixture("a1");
+  writeFrontmatter(advised.story, { stalled: stall, advisor_agent: "adv1", advised_at: new Date().toISOString() });
+  const advisedHost = fakePaseo([{ id: "a1", labels: advised.labels }, { id: "adv1", labels: { ...advised.labels, "loop-step": "advisor" } }]);
+  // Act
+  const first = loop();
+  first.rememberHost(advisedHost.api);
+  await first.tick();
+  // The registry holds one repo at a time, so the plain story is set up after the first tick
+  const plain = fixture("a1");
+  writeFrontmatter(plain.story, { stalled: stall });
+  const plainHost = fakePaseo([{ id: "a1", labels: plain.labels }]);
+  const second = loop();
+  second.rememberHost(plainHost.api);
+  await second.tick();
+
+  // Assert: the stalled story is nudged without an advisor and left alone with one
+  assert.equal(plainHost.sent.length, 1);
+  assert.deepEqual(advisedHost.sent, []);
+  assert.equal(storyMeta(advised.story).stalled, stall);
+  assert.equal(storyMeta(advised.story).advisor_agent, "adv1");
 });
