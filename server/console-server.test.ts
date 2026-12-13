@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
-import type { BoardView, LiveStatus } from "../shared/control-room";
+import type { BoardView, LiveStatus, RepoTargetsView } from "../shared/control-room";
 import { appendActivity, readActivity } from "./activity-log";
 import { startConsoleServer, type ConsoleServerOptions } from "./console-server";
 import { safeRead } from "./coverage-reader";
@@ -56,14 +56,15 @@ after(() => {
 
 async function start(
   port = 0,
-  wired: { live?: () => LiveStatus | Promise<LiveStatus>; coverage?: ConsoleServerOptions["coverage"]; activity?: ConsoleServerOptions["activity"]; landed?: ConsoleServerOptions["landed"]; story?: ConsoleServerOptions["story"]; agentLog?: ConsoleServerOptions["agentLog"]; act?: ConsoleServerOptions["act"] } = {},
+  wired: { live?: () => LiveStatus | Promise<LiveStatus>; coverage?: ConsoleServerOptions["coverage"]; activity?: ConsoleServerOptions["activity"]; landed?: ConsoleServerOptions["landed"]; targets?: ConsoleServerOptions["targets"]; story?: ConsoleServerOptions["story"]; agentLog?: ConsoleServerOptions["agentLog"]; act?: ConsoleServerOptions["act"] } = {},
 ) {
-  const { live, coverage, activity, landed, story, agentLog } = wired;
+  const { live, coverage, activity, landed, targets, story, agentLog } = wired;
   const server = await startConsoleServer({
     port,
     coverage,
     activity,
     landed,
+    targets,
     story,
     agentLog,
     stateFile,
@@ -556,6 +557,32 @@ test("api/landed answers the filtered rows, ignores a repo that is not listed, a
   assert.equal(unwired.body, "");
 });
 
+test("api/targets?repo= answers each metric's target and actual, and is a 404 without the option", async () => {
+  // Arrange: a read that reports the view for the repo it was asked about
+  const view: RepoTargetsView = {
+    cost: { target: 1.5, actual: 2.25, breach: null },
+    cycleMinutes: { target: 12, actual: 30, breach: { since: "S3", stories: ["S3", "S4", "S5"], actuals: [30, 31, 32] } },
+    errorRate: { target: null, actual: 0.1, breach: null },
+    stuckRate: { target: 0.05, actual: 0, breach: null },
+    completion: { target: 0.9, actual: 1, breach: null },
+  };
+  const asked: string[] = [];
+  const server = await start(0, { targets: async (repo) => (asked.push(repo), view) });
+  const bare = await start();
+  const token = tokenOf();
+  // Act
+  const res = await send(server, `/${token}/api/targets?repo=${encodeURIComponent("/some/repo")}`);
+  const unwired = await send(bare, `/${tokenOf()}/api/targets?repo=x`);
+  // Assert
+  assert.equal(res.status, 200);
+  assert.match(String(res.headers["content-type"]), /application\/json/);
+  assert.equal(res.headers["cache-control"], "no-store");
+  assert.deepEqual(JSON.parse(res.body), view);
+  assert.deepEqual(asked, ["/some/repo"]);
+  assert.equal(unwired.status, 404);
+  assert.equal(unwired.body, "");
+});
+
 test("api/story/<id> answers the StoryView, says notFound for an unknown id, refuses non-plain names, and is a 404 without the option", async () => {
   // Arrange: one listed repo with a merged story
   const repo = join(dir, "listed-story");
@@ -665,4 +692,11 @@ test("POST api/act/rerun-tests starts one background run without Paseo; api/cove
   assert.deepEqual(spawned, [["run", "testorch", "--", "test", "--base", "origin/main"]]);
   assert.equal(view.rerun.state, "running");
   assert.equal(view.header, "Running tests…");
+});
+
+test("api/targets?repo= is a 404 when the read refuses the repo", async () => {
+  const server = await start(0, { targets: async () => null });
+  const res = await send(server, `/${tokenOf()}/api/targets?repo=${encodeURIComponent("/stranger")}`);
+  assert.equal(res.status, 404);
+  assert.equal(res.body, "");
 });

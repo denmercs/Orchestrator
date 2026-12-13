@@ -343,13 +343,16 @@ export function tick(ctx: LoopContext) {
 function scheduleAlerts(ctx: LoopContext, swept: Initiative[]) {
   if (!ctx.alerts) return;
   try {
-    const { alerts, link } = ctx.alerts;
+    const { alerts, link, targets: repoTargets } = ctx.alerts;
     const targets = swept.map((init) => ({
       slug: init.slug,
       stories: phaseDirs(init).flatMap((dir) => readStoryFiles(dir)),
       link: (story: { id: string }) => link(init.root, init.slug, story.id),
     }));
-    void alerts.schedule(targets);
+    // The swept repos' breach events (each repo once); absent, the pass sends story alerts only.
+    const repos = [...new Set(swept.map((init) => init.root))];
+    const breaches = repoTargets ? async () => (await Promise.all(repos.map((repo) => repoTargets(repo)))).flat() : undefined;
+    void alerts.schedule(targets, breaches);
   } catch (error) {
     console.warn("orchestrator: alerts", error);
   }

@@ -53,6 +53,8 @@ export function alertEvents(slug: string, story: AlertStory, link: string): Aler
 }
 
 export type AlertTarget = { slug: string; stories: AlertStory[]; link: (story: AlertStory) => string };
+// The repo-target breach events for the repos being swept; built by the caller from `breachEvents`.
+export type BreachProducer = () => Promise<AlertEvent[]>;
 export type Toast = { title: string; body: string; key: string };
 type Adapter = "ntfy" | "host";
 // sent[story][key] = the adapters that took it.
@@ -139,8 +141,17 @@ export function createAlerts(deps: AlertsDeps) {
 
   let running: Promise<void> | null = null;
 
-  async function pass(targets: AlertTarget[]) {
+  async function pass(targets: AlertTarget[], breaches?: BreachProducer) {
     const events = targets.flatMap((target) => target.stories.flatMap((story) => alertEvents(target.slug, story, target.link(story))));
+    // Breach events (see S11) ride the same record; their `story` is the repo path, so their keys never meet a story's.
+    // A producer that fails costs only this pass's breach events.
+    if (breaches) {
+      try {
+        events.push(...(await breaches()));
+      } catch (error) {
+        console.warn("orchestrator: breach alerts unavailable this pass", error);
+      }
+    }
     // No record to trust: what is blocked now counts as told, so a first run or a lost file is no burst.
     if (readState(file) === null) {
       const state: AlertState = { sent: {} };
@@ -154,9 +165,9 @@ export function createAlerts(deps: AlertsDeps) {
   return {
     send,
     // Starts a pass and returns at once-ish (a pass already running makes it a no-op); it never rejects, so the tick is safe.
-    schedule(targets: AlertTarget[]): Promise<void> {
+    schedule(targets: AlertTarget[], breaches?: BreachProducer): Promise<void> {
       if (running) return running;
-      running = pass(targets)
+      running = pass(targets, breaches)
         .catch((error) => console.warn("orchestrator: alerts pass failed", error))
         .finally(() => {
           running = null;

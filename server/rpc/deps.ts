@@ -10,6 +10,7 @@ import type { SlackDrawerDeps } from "../slack-drawer-poller";
 import type { ContextConfig } from "../../shared/context";
 import type { LoopConfig } from "../../shared/initiative-loop";
 import type { LoopStep } from "../../shared/story-method";
+import type { RepoTargetsView } from "../../shared/control-room";
 import type { createInitiativeLoop, ReadCost } from "../initiative-loop";
 import type { createLoopTrees } from "../loop-trees";
 import type { VoiceEvent } from "../../shared/voice/voice-loop";
@@ -90,6 +91,8 @@ export type RpcDeps = {
     port?: number;
     repos?: () => Promise<string[]>;
     initiativeLoopsFile?: string;
+    // The memoised repo targets the Control Room's api/targets reads.
+    targets?: (repo: string) => Promise<RepoTargetsView>;
   };
   readLoopStepAgentConfig: (paseo: Parameters<typeof loadRunnerConfig>[0], repo: string, step: LoopStep) => ReturnType<typeof loadRunnerConfig>;
   initiativeLoop: ReturnType<typeof createInitiativeLoop>;

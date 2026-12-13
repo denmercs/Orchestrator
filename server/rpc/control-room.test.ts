@@ -118,3 +118,35 @@ test("the board lists every Paseo project, attributes a worktree agent to its re
     stop();
   }
 });
+
+test("api/targets answers a listed repo through the deps' targets read and refuses an unlisted one", async () => {
+  // Arrange: one listed repo; the targets read records what it was asked.
+  const listed = repo("cr-targets-");
+  const stranger = scratch("cr-targets-stranger-");
+  const asked: string[] = [];
+  const metric = { target: 1, actual: 2, breach: null };
+  const view = { cost: metric, cycleMinutes: metric, errorRate: metric, stuckRate: metric, completion: metric };
+  const base = deps(scratch("cr-targets-state-"), { projects: { list: async () => ({ projects: [] }) }, agents: { list: async () => ({ entries: [] }) } });
+  const rpcDeps: RpcDeps = { ...base, controlRoom: { ...base.controlRoom, repos: async () => [listed], targets: async (r) => (asked.push(r), view) } };
+  const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
+  const server = { handle: (rpc: { name: string }, h: never) => void handlers.set(rpc.name, h) } as unknown as PluginServerContext;
+  const { stop } = registerControlRoom(server, rpcDeps);
+  try {
+    const badge = (await handlers.get("orchestration.control.badge")!({}, { paseo: {} })) as { url: string };
+    const root = badge.url.replace(/\/?$/, "/");
+    const host = new URL(badge.url).host;
+    const get = (r: string) => fetch(`${root}api/targets?repo=${encodeURIComponent(r)}`, { headers: { Host: host } });
+
+    // Act
+    const ok = await get(listed);
+    const refused = await get(stranger);
+
+    // Assert: the listed repo is read; the stranger is a 404 and never reaches the read.
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), view);
+    assert.equal(refused.status, 404);
+    assert.deepEqual(asked, [listed]);
+  } finally {
+    stop();
+  }
+});

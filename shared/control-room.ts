@@ -395,6 +395,11 @@ export type LandedRow = {
   live: "live" | "not-live" | "unknown";
 };
 
+// Repo targets (S11). Per metric: the repo's usual value (null under 5 merged stories), the latest story's value (null when
+// unknown) and a sustained breach if there is one. Cost is USD, cycle time minutes, the others 0-1.
+export type TargetsMetric = { target: number | null; actual: number | null; breach: { since: string; stories: string[]; actuals: number[] } | null };
+export type RepoTargetsView = Record<"cost" | "cycleMinutes" | "errorRate" | "stuckRate" | "completion", TargetsMetric>;
+
 // Story page trail (H7): Planned > Implemented > Reviewed > Verified > PR > CI > Merged > Live. No cost anywhere.
 export type TrailNode = {
   key: "planned" | "implemented" | "reviewed" | "verified" | "pr" | "ci" | "merged" | "live";

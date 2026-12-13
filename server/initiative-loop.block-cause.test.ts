@@ -234,3 +234,28 @@ test("a tick hands the alerts pass every story, with the story's Control Room li
   assert.equal(demo.stories.find((s) => s.id === "S1")?.meta.alert, "session-died");
   assert.equal(demo.link, `link:${root}|demo|S1`);
 });
+
+test("a tick hands the alerts pass the swept repos' breach producer, which asks alerts.targets for each repo", async () => {
+  // Arrange: a loop whose alerts dep records the producer and whose targets read yields one event per repo
+  const { root } = fixture();
+  let producer: (() => Promise<{ key: string }[]>) | undefined;
+  const alerts = { schedule: (_targets: unknown, breaches?: () => Promise<{ key: string }[]>) => { producer = breaches; return Promise.resolve(); } };
+  const asked: string[] = [];
+  const initiative = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    undefined, undefined, undefined, undefined, undefined, undefined, registry, undefined, undefined, undefined,
+    { alerts: alerts as never, link: () => "", targets: async (repo: string) => { asked.push(repo); return [{ key: `breach:${repo}` }] as never; } },
+  );
+  initiative.rememberHost(fakeLoopHost([]).host);
+
+  // Act
+  await initiative.tick();
+  const events = await producer?.();
+
+  // Assert
+  assert.ok(producer, "schedule got a breach producer");
+  assert.deepEqual(asked, [root], "targets was asked once for the swept repo");
+  assert.ok(events?.some((event) => event.key === `breach:${root}`));
+});

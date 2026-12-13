@@ -225,6 +225,8 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
       live: pluginLive,
       coverage: async (route, params) =>
         serveCoverage({ repos: await controlRepos(), route, params, registry: rerunRegistry }),
+      // Only a listed repo is read, like api/landed: any other repo answers 404.
+      targets: deps.controlRoom.targets && (async (repo) => ((await controlRepos()).includes(repo) ? deps.controlRoom.targets!(repo) : null)),
       landed: async (params) =>
         resolveLanded({
           repos: await controlRepos(),

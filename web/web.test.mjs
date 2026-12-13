@@ -119,3 +119,38 @@ test("the Verify section hides flaky, root-cause and coverage rows when the run 
   assert.doesNotMatch(text, /Flaky|Root cause|Coverage|Outside the plan/);
   assert.match(none, /No Verify runs yet/);
 });
+
+test("the Landed section shows each metric's target beside its actual above the list, as %, USD and minutes, with no-target-yet and breaches marked", async () => {
+  const { Landed } = await import(new URL("sections/landed.js", dir));
+  const targets = {
+    cost: { target: 1.5, actual: 2.25, breach: null },
+    cycleMinutes: { target: 12, actual: 30, breach: { since: "S3", stories: ["S3", "S4", "S5"], actuals: [30, 31, 32] } },
+    errorRate: { target: null, actual: 0.1, breach: null },
+    stuckRate: { target: 0.05, actual: 0, breach: null },
+    completion: { target: 0.9, actual: 1, breach: null },
+  };
+
+  const text = words(Landed({ rows: [], base: "/t/", onCopy: () => {}, targets })).join(" ");
+
+  assert.match(text, /Cost per story\s+\$1\.50\s+\$2\.25/);
+  assert.match(text, /Step cycle time\s+12 min\s+30 min/);
+  assert.match(text, /Step error rate\s+no target yet\s+10%/);
+  assert.match(text, /Stuck rate\s+5%\s+0%/);
+  assert.match(text, /Completion rate\s+90%\s+finished alone/);
+  // Only the breached metric is marked, and the strip comes before the list.
+  assert.equal((text.match(/off target/g) ?? []).length, 1);
+  assert.match(text, /Step cycle time\s+12 min\s+30 min\s+off target/);
+  assert.ok(text.indexOf("Cost per story") < text.indexOf("Nothing landed yet"));
+  // No targets read yet: no strip.
+  assert.doesNotMatch(words(Landed({ rows: [], base: "/t/", onCopy: () => {}, targets: null })).join(" "), /Cost per story/);
+});
+
+test("Landed labels the latest completion per story, not as a rate", async () => {
+  const { Landed } = await import(new URL("sections/landed.js", dir));
+  const metric = (target, actual) => ({ target, actual, breach: null });
+  const targets = { cost: metric(1, 1), cycleMinutes: metric(1, 1), errorRate: metric(0, 0), stuckRate: metric(0, 0), completion: metric(0.8, 0) };
+
+  const text = words(Landed({ rows: [], base: "/t/", onCopy: () => {}, targets })).join(" ");
+
+  assert.match(text, /Completion rate\s+80%\s+needed you/);
+});
