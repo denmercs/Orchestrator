@@ -357,7 +357,11 @@ test("a turn end labelled for the acceptance step lands in that phase's phase.md
   writeFileSync(join(phaseDir, "phase.md"), "---\nphase: 1\nacceptance: running\nacceptance_agent: a1\n---\n");
   writeFileSync(join(phaseDir, "stories", "01-s.md"), "---\nid: S1\nstatus: merged\n---\n");
   const labels = { kind: KIND, "loop-repo": root, "loop-initiative": "t", "loop-step": "acceptance" };
-  const { ctx, host } = started(["merged"], "pending");
+  // A stray phases/phase.md that records a2 as its agent: the old code, with no phase label, would write its verdict here.
+  const stray = join(dir, "phases", "phase.md");
+  const strayText = "---\nacceptance: running\nacceptance_agent: a2\n---\n";
+  writeFileSync(stray, strayText);
+  const { ctx } = started(["merged"], "pending");
   const fake = fakeLoopHost([{ id: "a1", labels: { ...labels, "loop-phase": "1-p" } }, { id: "a2", labels }]);
   const methods = turnEndMethods(ctx);
 
@@ -367,8 +371,7 @@ test("a turn end labelled for the acceptance step lands in that phase's phase.md
 
   // Assert: the labelled phase has its verdict; no stray phases/phase.md
   assert.equal(phaseMeta(phaseDir).acceptance, "pass");
-  assert.equal(existsSync(join(dir, "phases", "phase.md")), false);
-  void host;
+  assert.equal(readFileSync(stray, "utf8"), strayText);
 });
 
 // Property: gap lines built from generated titles and details survive the parser.
