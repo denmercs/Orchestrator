@@ -24,6 +24,7 @@ const RETRY_ACTION = "Open the session, then Retry or Restart from the Control R
 const ACTION: Partial<Record<BlockCause, string>> = {
   "cost-ceiling": "Raise the cap or leave it stopped",
   "second-review": "Read the second Review's findings and fix or override them",
+  "same-test-failing": "Read the advisor's verdict (## Advisor in .harness/state.md), then Retry",
   guardrail: "Fix the rule violation named above, then Retry",
 };
 const EVIDENCE_MAX = 200;

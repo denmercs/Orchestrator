@@ -12,6 +12,7 @@ import type { ToolItem } from "../../shared/exploration";
 import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prForBranch } from "../pr-checks";
 import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
+import { finishAdvice } from "../advisor";
 import { carryStuck, turnItems } from "../stuck-carry";
 import { clearStuckTally, recover } from "../recovery";
 import { causeOf } from "../block-cause";
@@ -300,6 +301,12 @@ export function turnEndMethods(ctx: LoopContext) {
           const stopInit = initiativeAt(labels["loop-repo"], labels["loop-initiative"]);
           const stopped = readStoryFiles(join(stopInit.dir, PHASES_DIR, labels["loop-phase"] ?? "")).find((item) => item.id === labels["loop-story"]);
           if (stopped?.meta.second_review_recheck === event.agentId) writeFrontmatter(stopped.path, { second_review_recheck: null });
+          return;
+        }
+        // The advisor of a stuck story answers (or is stopped) before the step checks below, which it would never match.
+        if (labels["loop-step"] === "advisor") {
+          const found = labelledStory(labels);
+          if (found) await finishAdvice(ctx, loopHost, found.init, found.phaseDir, found.story, event);
           return;
         }
         // You stopped it: the loop leaves it to you.

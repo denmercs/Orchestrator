@@ -4984,3 +4984,28 @@ test("Retry with a cap a person typed writes a You line, not a Loop line", async
   const lines = readActivity([activityFile(dirname(dirname(dirname(dirname(fx.story)))))], { who: "you" });
   assert.ok(lines.some((l) => l.who === "you" && l.text === "You raised S1's cap to $12 before retrying"), JSON.stringify(lines));
 });
+
+test("a stalled story waiting on its advisor is not nudged, while the same story without one is", async () => {
+  // Arrange: two identical stalled stories; only the first has an advisor running
+  const stall = "It ended its turn without writing the step's marker.";
+  const advised = fixture("a1");
+  writeFrontmatter(advised.story, { stalled: stall, advisor_agent: "adv1", advised_at: new Date().toISOString() });
+  const advisedHost = fakePaseo([{ id: "a1", labels: advised.labels }, { id: "adv1", labels: { ...advised.labels, "loop-step": "advisor" } }]);
+  // Act
+  const first = loop();
+  first.rememberHost(advisedHost.api);
+  await first.tick();
+  // The registry holds one repo at a time, so the plain story is set up after the first tick
+  const plain = fixture("a1");
+  writeFrontmatter(plain.story, { stalled: stall });
+  const plainHost = fakePaseo([{ id: "a1", labels: plain.labels }]);
+  const second = loop();
+  second.rememberHost(plainHost.api);
+  await second.tick();
+
+  // Assert: the stalled story is nudged without an advisor and left alone with one
+  assert.equal(plainHost.sent.length, 1);
+  assert.deepEqual(advisedHost.sent, []);
+  assert.equal(storyMeta(advised.story).stalled, stall);
+  assert.equal(storyMeta(advised.story).advisor_agent, "adv1");
+});

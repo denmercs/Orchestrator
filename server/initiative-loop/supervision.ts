@@ -21,6 +21,7 @@ import { initiativeAt, readRegistry, adoptedSet, adopted, locateStory } from "./
 import { limitFor, startStep, advance, refreshLimits } from "./steps";
 import { watchPr, recheckPrBlock } from "./pr";
 import { reconcile } from "./turn-end";
+import { checkAdvisor } from "../advisor";
 import type { LoopContext } from "./context";
 
 export const isDeadSession = (session: LoopSession | null) =>
@@ -77,6 +78,11 @@ export async function reopenFound(ctx: LoopContext, found: ReturnType<typeof loc
 export async function supervise(ctx: LoopContext, loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, story: StoryFile, owned?: Set<string>) {
   if (await adopted(ctx, init, story, owned)) return;
   const { meta } = story;
+  // Its Implement turn was stopped on purpose while an advisor looks: no nudge, restart or mid-turn watch, only the advisor is checked.
+  if (meta.advisor_agent) {
+    await checkAdvisor(ctx, loopHost, story);
+    return;
+  }
   const step = stepOf(meta.worktree, meta.step) as LoopStep;
   if (!meta.worktree || !meta.agent || !SUPERVISED.has(meta.status ?? "") || !SUPERVISED_STEPS.has(step)) return;
   if (!isCheckout(meta.worktree)) {

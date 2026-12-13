@@ -134,6 +134,18 @@ test("onTurnEnded: one turn end writes one turn row with provider and step", asy
   ]);
 });
 
+test("onTurnEnded: an advisor turn writes a turn row with step advisor and its story", async () => {
+  const { port, rows } = fakePort({
+    a1: agent(30_000, { "loop-step": "advisor", "loop-story": "S4", "loop-initiative": "industry-parity" }),
+  });
+  await createContextWatch(port).onTurnEnded(turn("a1"));
+
+  assert.deepEqual(
+    rows.map((r) => [r.event, r.step, r.story, r.initiative]),
+    [["turn", "advisor", "S4", "industry-parity"]],
+  );
+});
+
 test("onTurnEnded: the same turn end twice, at once or later, writes one turn row", async () => {
   const { port, rows } = fakePort({ a1: agent(40_000) });
   const watch = createContextWatch(port);

@@ -4,6 +4,7 @@ import { bump, clearCauses, formatTally, nextRecovery, parseTally } from "../sha
 import type { StuckSignal } from "../shared/stuck";
 import { readCycles } from "../shared/story-method";
 import type { LoopStep } from "../shared/story-method";
+import { adviseOnce } from "./advisor";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { RESUME_LINE, block, logLoop, readText, stateFile, type BlockKind, type Initiative, type StoryFile } from "./initiative-loop/common";
 import type { LoopContext } from "./initiative-loop/context";
@@ -52,7 +53,9 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
     writeFrontmatter(story.path, { backoff_until: null });
     return relaunch(ctx, story, evidence, tally[cause] ?? 1, undefined, false);
   }
-  const next = nextRecovery(cause, tally, { cap, until: evidence.limit?.until.toISOString() });
+  // The advisor speaks once per step and round, in the same format `adviseOnce` writes.
+  const advised = story.meta.advised_for === `${story.meta.step || "implement"}:${Number(story.meta.round) || 1}`;
+  const next = nextRecovery(cause, tally, { cap, until: evidence.limit?.until.toISOString(), advised });
   if (next.action === "wait") {
     // A limit with no reset time can't be waited out. A pause is never counted.
     if (!evidence.limit) return escalate(story, cause, evidence);
@@ -60,9 +63,10 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
     logLoop(story, `Loop paused ${story.id} (usage limit)`);
     return true;
   }
-  // `advise` is `escalate` until the advisor exists; only a tally at the cap alerts the person.
+  // `advise` starts the one read-only advisor (it blocks on its own failures); only a tally at the cap alerts the person.
   // merge-main has no caller until the PR conflict fix exists, so it blocks too (no alert).
-  if (next.action !== "retry") return escalate(story, cause, evidence, next.atCap);
+  if (next.action === "advise") return adviseOnce(ctx, story, evidence);
+  if (next.action !== "retry") return escalate(story, cause, evidence, next.atCap, Boolean(story.meta.advised_for));
   if (next.how === "merge-main") return escalate(story, cause, evidence);
   // The attempt counts even if the send fails, so a dead send can't be retried forever.
   const attempt = (tally[cause] ?? 0) + 1;
@@ -102,7 +106,10 @@ async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEv
   return true;
 }
 
-function escalate(story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence, atCap?: true): boolean {
-  block(story, evidence.blockReason ?? evidence.reason, cause, evidence.kind, true, evidence.signal, atCap ? cause : undefined);
+const ADVISED_NOTE = "Retries and the advisor couldn't fix it; read ## Advisor in .harness/state.md.";
+
+function escalate(story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence, atCap?: true, advised = false): boolean {
+  const reason = evidence.blockReason ?? evidence.reason;
+  block(story, advised && cause === "same-test-failing" ? `${reason} ${ADVISED_NOTE}` : reason, cause, evidence.kind, true, evidence.signal, atCap ? cause : undefined);
   return true;
 }

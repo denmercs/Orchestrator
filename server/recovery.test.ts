@@ -317,3 +317,51 @@ test("an escalation because the tally reached the cap writes `alert: <cause>`; a
     assert.equal(rig.meta().alert, undefined);
   }
 });
+
+test("a test that keeps failing past the cap starts the advisor instead of blocking", async () => {
+  // Arrange: the tally is at the cap and the story has not been advised
+  const { ctx, story, meta, created, loop } = fixture();
+  writeFrontmatter(story().path, { cause_tally: "same-test-failing:2" });
+
+  // Act
+  const handled = await recover(ctx, story(), "same-test-failing", { reason: "stuck: same test failing", kind: "stuck", signal: "fail-tests", loop });
+
+  // Assert: one advisor agent is running and the story is still going, not blocked
+  assert.equal(handled, true);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].labels["loop-step"], "advisor");
+  assert.equal(meta().advised_for, "implement:1");
+  assert.notEqual(meta().status, "blocked");
+});
+
+test("once advised, a detection after the cap blocks with an alert that points to the advisor's section", async () => {
+  // Arrange: advised for this step and round, and the one more nudge is used up
+  const { ctx, story, meta, created, loop } = fixture();
+  writeFrontmatter(story().path, { cause_tally: "same-test-failing:1", advised_for: "implement:1" });
+
+  // Act
+  await recover(ctx, story(), "same-test-failing", { reason: "stuck: same test failing", kind: "stuck", signal: "fail-tests", loop });
+
+  // Assert: blocked with the alert, no second advisor, and the reason names ## Advisor
+  assert.equal(meta().status, "blocked");
+  assert.equal(meta().alert, "same-test-failing");
+  assert.match(meta().blocked_reason ?? "", /## Advisor/);
+  assert.equal(created.length, 0);
+});
+
+test("the same step and round never starts a second advisor, and a new round may", async () => {
+  // Arrange: advised for implement round 1, with the tally back at 0
+  const same = fixture();
+  writeFrontmatter(same.story().path, { cause_tally: "same-test-failing:0", advised_for: "implement:1" });
+  const later = fixture();
+  writeFrontmatter(later.story().path, { cause_tally: "same-test-failing:2", advised_for: "implement:0" });
+
+  // Act
+  await recover(same.ctx, same.story(), "same-test-failing", { reason: "stuck", kind: "stuck", loop: same.loop });
+  await recover(later.ctx, later.story(), "same-test-failing", { reason: "stuck", kind: "stuck", loop: later.loop });
+
+  // Assert: the advised round gets a nudge; advice for another round does not count
+  assert.equal(same.created.length, 0);
+  assert.equal(same.sent.length, 1);
+  assert.equal(later.created.length, 1);
+});
