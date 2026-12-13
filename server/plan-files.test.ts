@@ -72,3 +72,60 @@ test("unreadableScopeNotes lists bullets that do not parse or have no reason, no
   assert.deepEqual(scopeInputOf(worktreeWith(text)).unreadable, ["c.ts", "d.ts", "e.ts"]);
   assert.deepEqual(scopeChanges(text), [{ path: "a.ts", reason: "fine" }]);
 });
+
+const scoped = (bullets: string) => state("") + `\n## Scope changes\n${bullets}\n`;
+
+test("scopeChanges reads bare paths, one per bullet, with a colon or a parenthetical note (T15, T7)", () => {
+  // Fix agents wrote these without backticks; Verify blocked on them until a manager rewrote the bullet.
+  const text = scoped(
+    [
+      "- docs/context/loop.md: documents the one-Verify-per-repo slot.",
+      "- server/verify-status.test.ts: its fake job list needed the repo key.",
+      "- test-support/passing-verify-driver.ts (new): a driver that always passes, for the Verify node tests.",
+    ].join("\n"),
+  );
+  assert.deepEqual(scopeChanges(text), [
+    { path: "docs/context/loop.md", reason: "documents the one-Verify-per-repo slot." },
+    { path: "server/verify-status.test.ts", reason: "its fake job list needed the repo key." },
+    { path: "test-support/passing-verify-driver.ts", reason: "a driver that always passes, for the Verify node tests." },
+  ]);
+  assert.deepEqual(unreadableScopeNotes(text), []);
+});
+
+test("scopeChanges gives every comma-listed path the bullet's reason, and keeps backticked words in a reason out of the paths (T9)", () => {
+  const board = "the `second-review-stale` card and its ORDER entry live in the board builder (Plan names it as `kindOf` and the card builder).";
+  const text = scoped(
+    [
+      `- server/control-room-board.ts, server/control-room-board.test.ts: ${board}`,
+      "- server/story-steps.ts: `launchStep` takes `extra.recheck` (Plan lists it).",
+      "- server/initiative-loop/split.test.ts: its loop method list had to include `recheckSecondReview`.",
+    ].join("\n"),
+  );
+  assert.deepEqual(scopeChanges(text), [
+    { path: "server/control-room-board.ts", reason: board },
+    { path: "server/control-room-board.test.ts", reason: board },
+    { path: "server/story-steps.ts", reason: "`launchStep` takes `extra.recheck` (Plan lists it)." },
+    { path: "server/initiative-loop/split.test.ts", reason: "its loop method list had to include `recheckSecondReview`." },
+  ]);
+  assert.deepEqual(unreadableScopeNotes(text), []);
+});
+
+test("a bare path with no reason explains nothing and is reported as unreadable", () => {
+  const text = scoped("- server/x.ts\n- server/y.ts:\n- server/z.ts — fine");
+  assert.deepEqual(scopeChanges(text), [{ path: "server/z.ts", reason: "fine" }]);
+  assert.deepEqual(unreadableScopeNotes(text), ["server/x.ts", "server/y.ts"]);
+});
+
+test("a path named only inside another bullet's reason is not explained", () => {
+  const text = scoped("- a/b.ts: moved the helper out of c/d.ts");
+  assert.deepEqual(scopeChanges(text), [{ path: "a/b.ts", reason: "moved the helper out of c/d.ts" }]);
+});
+
+test("paths compare whole, after normalising a leading ./", () => {
+  const paths = scopeChanges(scoped("- ./a.ts: one\n- x/a.ts: two")).map((note) => note.path);
+  assert.deepEqual(paths, ["a.ts", "x/a.ts"]);
+});
+
+test("a hyphen inside a bare path is not a separator", () => {
+  assert.deepEqual(scopeChanges(scoped("- server/verify-gate.ts - why")), [{ path: "server/verify-gate.ts", reason: "why" }]);
+});
