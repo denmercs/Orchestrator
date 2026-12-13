@@ -2992,6 +2992,16 @@ test("the builder seat's prompt carries the undo guard; other seats' don't", asy
   assert.match(UNDO_GUARD, /never run a whole-file `git checkout`, `git restore` or `git stash` on a file with uncommitted work/i);
 });
 
+test("the reviewer seat's prompt names review-done and review-failed markers", () => {
+  const { root } = setup("", "on", "ship");
+  const slice = readFactory(root).missions[0].slices[0];
+  const prompt = seatPrompt("reviewer", slice, "o", "p", "/h");
+  assert.match(prompt, /set `## Status`.*`review-done`/);
+  assert.match(prompt, /`review-failed`/);
+  assert.match(prompt, /Do not write `approved`/);
+  assert.ok(!seatPrompt("qa", slice, "o", "p", "/h").includes("review-done"));
+});
+
 test("a seat on a Cursor profile never falls back to a Claude model", async () => {
   const composer: AgentProfile = { id: "p_comp", name: "Composer", provider: "cursor", model: "composer-2.5" };
   const { root } = setup("agent: dead-1", "on", "test");

@@ -7,6 +7,7 @@ import type { Phase, SkillSource } from "../shared/pipeline";
 import { branchName } from "../shared/naming";
 import type { LoopHost } from "../shared/loop-host";
 import type { LoopStep, StoryContext } from "../shared/story-method";
+import { MARKERS } from "../shared/story-method";
 import {
   type ManagerPaseo,
   MANAGER_MODELS,
@@ -183,6 +184,13 @@ export const isDead = (session: { status?: string; archivedAt?: string | null } 
 
 // The QA seat's brief: run the checks the spec names (they're in the spec above), fill proof.md, and give a verdict where the
 // loop steps write theirs, the `## Status` of `.harness/state.md` in the worktree. The tick reads the verdict once the turn ends.
+const reviewLines = (statusRel: string) => [
+  "Review the diff and the spec's checks. Write what you ran in the slice folder `proof.md`; add `.harness/pr-body.md` in the worktree when opening a PR.",
+  `When the review is complete, set \`## Status\` in \`${statusRel}\` in the worktree to exactly \`${MARKERS.reviewDone}\` with nothing after it on that line when there are no open blocking findings. If the review cannot approve, set it to \`${MARKERS.reviewFailed}\` and list failing checks as lines below \`## Status\`. Do not write \`approved\`, \`verdict: approved\`, or other words — the factory plugin only recognizes those markers.`,
+  "Use `## Review findings` checklist lines (`- [ ] blocking:` / `- [ ] non-blocking:`) per story-method; leave findings empty when clean.",
+  "Do not leave the worktree dirty: do not modify tracked evidence or `.wp-env-data` unless the commit includes those changes.",
+];
+
 const qaLines = (statusRel: string) => [
   "Run the checks the spec names, and no others. Write what you ran and what it showed in `proof.md` in the slice folder.",
   `Then set \`## Status\` in \`${statusRel}\` in the worktree to \`${TEST_DONE}\` when every check passes. If any fails, set it to \`${TEST_FAILED}\` and put one failing check per line below it, with what you saw. Do not fix the code.`,
@@ -233,7 +241,7 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
       ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
       : []),
     ...(seat === "qa" ? qaLines(statusRel) : []),
-    ...(seat === "reviewer" ? deltaReviewLines(home) : []),
+    ...(seat === "reviewer" ? [...reviewLines(statusRel), ...deltaReviewLines(home)] : []),
     ...(seat === "builder" ? fixListLines(home) : []),
     ...quickpressSeatLines(slice, seat, fullAtShip(home)),
     ...shipProvenLines(existsSync(join(home, "state.md")) ? readFileSync(join(home, "state.md"), "utf8") : "", seat, fullAtShip(home)),
