@@ -1,3 +1,4 @@
+import { PLAIN_CAUSE } from "../shared/block-cause";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -810,4 +811,15 @@ test("a second Review that found issues says how many, with Read findings primar
 
   assert.equal(card.sentence, "Second Review found 2 issues at abc1234");
   assert.deepEqual(labels(card), ["read-findings*", "second-review", "open-pr"]);
+});
+
+test("a blocked card shows its cause in plain words, and none when the story has no cause", () => {
+  fixture();
+  story("1-first", "S6", blocked("stuck", "2026-12-01T09:30:00.000Z", { block_cause: "same-test-failing" }));
+  story("1-first", "S7", blocked("step", "2026-12-01T09:31:00.000Z"));
+
+  const cards = build();
+
+  assert.equal(byStory(cards, "S6").cause, PLAIN_CAUSE["same-test-failing"]);
+  assert.equal(byStory(cards, "S7").cause, null);
 });

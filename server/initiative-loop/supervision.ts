@@ -7,6 +7,7 @@ import { dirsIn, initiativeLoopState, initiativesDir, readStoryFiles, writeFront
 import { prStatus } from "../pr-checks";
 import { STEP_LABELS, readCycles, readMarker, writeMarker, type LoopStep } from "../../shared/story-method";
 import { ackOf } from "../stuck-carry";
+import { causeOf } from "../../shared/block-cause";
 import { activeBriefRuns, briefRuns, changedFiles, worktreeFingerprint } from "../turn-progress";
 import { STUCK_CLEAR, nudgePrompt } from "../story-steps";
 import { inHoldWindow } from "../usage-limit";
@@ -56,6 +57,7 @@ export async function reopenFound(ctx: LoopContext, found: ReturnType<typeof loc
     blocked_at: null,
     limit_recovered: null,
     block_kind: null,
+    block_cause: null,
     waiting_on: null,
     stalled: null,
     paused_until: null,
@@ -120,7 +122,7 @@ export async function supervise(ctx: LoopContext, loopHost: LoopHost, config: Lo
   }
   const retries = Number(meta.retries) || 0;
   if (retries >= config.maxRetries) {
-    block(story, `${STEP_LABELS[step]}: ${why} Gave up after ${retries} ${retries === 1 ? "retry" : "retries"}.`, "retry-limit");
+    block(story, `${STEP_LABELS[step]}: ${why} Gave up after ${retries} ${retries === 1 ? "retry" : "retries"}.`, dead ? causeOf({ session: { status: session?.status, lastError: session?.lastError } }) : "idle", "retry-limit");
     return;
   }
   writeFrontmatter(story.path, { retries: retries + 1, stalled: null, paused_until: null, paused_for: null, waiting_subagent_since: null });
@@ -190,7 +192,7 @@ export async function midTurnWatch(
   // Already nudged (here or at a turn end), or stuck inside one call a steer can't reach: block, then
   // stop the running turn.
   if (interrupt || meta.stuck_nudged || (carried && meta.mid_nudged)) {
-    block(story, `stuck: ${evidence}`, "stuck", true, signal ?? undefined);
+    block(story, `stuck: ${evidence}`, signal ? causeOf({ signal }) : "idle", "stuck", true, signal ?? undefined);
     await loopHost
       .sendToStep(meta.agent, `The loop blocked this story as stuck: ${evidence}; stop and wait.`, { activeTurnBehavior: "interrupt" })
       .catch(() => undefined);
@@ -223,12 +225,12 @@ export async function worktreeGone(ctx: LoopContext, loopHost: LoopHost, config:
   const { meta } = story;
   const pr = meta.branch ? await prStatus(init.root, meta.branch) : null;
   if (pr?.state === "closed") {
-    block(story, `Its worktree is gone and PR #${pr.number} was closed without merging.`, "pr");
+    block(story, `Its worktree is gone and PR #${pr.number} was closed without merging.`, "session-died", "pr");
     return;
   }
   if (!pr) {
     const retries = Number(meta.retries) || 0;
-    if (retries >= config.maxRetries) block(story, `Its worktree is gone and ${meta.branch || "its branch"} has no PR.`, "pr");
+    if (retries >= config.maxRetries) block(story, `Its worktree is gone and ${meta.branch || "its branch"} has no PR.`, "session-died", "pr");
     else writeFrontmatter(story.path, { retries: retries + 1 });
     return;
   }
@@ -259,6 +261,7 @@ export async function recoverLimitBlock(ctx: LoopContext, loopHost: LoopHost, co
     blocked_from: null,
     blocked_at: null,
     block_kind: null,
+    block_cause: null,
     retries: null,
     stalled: null,
     paused_until: limit.until.toISOString(),

@@ -117,6 +117,12 @@ Later work, still on Paseo calls: architecture sessions (`server/harness-archite
 
 _Avoid_: Paseo adapter (for the interface name alone; say LoopHost or host port in loop code).
 
+## Block cause
+
+Why the initiative loop blocked a story, written as frontmatter `block_cause` by `block()` beside `block_kind`. One of 16 names from `shared/block-cause.ts` (`session-died`, `provider-error`, `usage-limit`, `context-full`, `same-test-failing`, `idle`, `ceremony`, `bad-output`, `pr-conflict`, `cost-ceiling`, `second-review`, `guardrail`, `verify`, `ci`, `permission`, `paused`), each with plain words in `PLAIN_CAUSE`. `causeOf` is the one classifier: a stuck signal, a failed turn's error or a dead session's `lastError` (through `classifyFailure`; a full context wins), a conflicting PR or a gate. `block_kind` still says what Retry redoes and is unchanged; the cause says what went wrong. A tree-less setup stop is `guardrail`, a PR a person closed is `paused`, an agent-declared `*-blocked` marker is `bad-output`. Every `block(` call must pass one (a source-scan test checks), and every `block_kind: null` clear also clears `block_cause`. The Control Room card shows the plain words in its header and the Manager push line names them. Factory slices and the Story pipeline write `block_kind` alone. Stories blocked before this are not backfilled.
+
+_Avoid_: block reason (that is the free text `blocked_reason`), block kind (what Retry redoes).
+
 ## Manager push
 
 The initiative loop telling a repo's factory manager what needs the human, so nobody has to run a poller. After each tick, off the loop's chain, it reads the loop's own stories (not the ones a factory slice owns) and sends the manager one `[system]` steer per new event: a story blocked (with `block_kind` and reason, and what to do, by the Control Room board's card rule, so Leave stopped and a manager pause stay quiet), a story waiting on permission, a PR opened, a story merged (only within a day of `merged_at`), and the story's current step agent in `error`. Each event has a key (the block's `blocked_at`, the PR number, the agent id), and keys already told are kept in `~/.orchestrator/manager-push.json` (beside the loop registry), so a tick or a restart never resends one. With no record (the first run) or one that won't parse (logged), the pass seeds it with what is true now and sends nothing; the record is written to a temp file and renamed into place. When the manager has heard nothing for 45 minutes while loop stories run, it gets one heartbeat line listing them and their steps.

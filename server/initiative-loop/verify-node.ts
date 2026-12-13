@@ -51,9 +51,9 @@ export async function runVerifyNode(ctx: LoopContext, init: Initiative, phaseDir
     writeFrontmatter(story.path, { verify: "skipped" });
     return PASS;
   }
-  if (!isCheckout(worktree)) return { kind: "block", reason: "The story's worktree is not a checkout, so Verify cannot run." };
+  if (!isCheckout(worktree)) return { kind: "block", reason: "The story's worktree is not a checkout, so Verify cannot run.", cause: "verify" };
   const head = await readHead(worktree);
-  if (!head) return { kind: "block", reason: "Could not read the story's HEAD to verify it." };
+  if (!head) return { kind: "block", reason: "Could not read the story's HEAD to verify it.", cause: "verify" };
   let current = story;
   // A started job: take its result, or wait for it. This is also how a job survives a plugin reload.
   if (current.meta.verify === "running" && current.meta.verify_job) {
@@ -74,7 +74,7 @@ export async function runVerifyNode(ctx: LoopContext, init: Initiative, phaseDir
   // Just entered, a Retry, or a result for an older commit: commit leftovers and verify what HEAD is now.
   await commitStory(worktree, commitSubject(readText(stateFile(worktree)), "Commit remaining changes"));
   const now = await readHead(worktree);
-  if (!now) return { kind: "block", reason: "Could not read the story's HEAD to verify it." };
+  if (!now) return { kind: "block", reason: "Could not read the story's HEAD to verify it.", cause: "verify" };
   await startStoryVerify(ctx.verify, init, current, config, now.sha, "node");
   return STAY;
 }
@@ -88,6 +88,6 @@ function failed(init: Initiative, story: StoryFile, worktree: string, phase: Tre
   writeVerifyFailures(stateFile(worktree), `Round ${round}, ${sha}:
 ${run ? verifyFailureReport(run) : "Verify failed"}`);
   writeFrontmatter(story.path, { verify_attempts: attempts });
-  if (attempts >= (phase.retries ?? VERIFY_RETRIES)) return { kind: "block", reason: `Verify failed ${attempts} times; see ## Verify failures` };
+  if (attempts >= (phase.retries ?? VERIFY_RETRIES)) return { kind: "block", reason: `Verify failed ${attempts} times; see ## Verify failures`, cause: "verify" };
   return { kind: "fail", round: round + 1 };
 }

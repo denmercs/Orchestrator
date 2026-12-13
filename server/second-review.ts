@@ -124,7 +124,7 @@ export async function afterClearReview(
       changed = changedPaths(worktree, meta.base || "origin/main");
     } catch (error) {
       const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
-      return { kind: "block", reason: `secondReview: couldn't list the changed files (${why})` };
+      return { kind: "block", reason: `secondReview: couldn't list the changed files (${why})`, cause: "second-review" };
     }
     if (changed.some((path) => block.paths.some((glob) => globMatch(glob, path)))) {
       profile = pickProfile(profilesFromConfigGet(await profilesOf(loopHost).config.get()), block.profile);
@@ -138,7 +138,7 @@ export async function afterClearReview(
     case "skip":
       return null;
     case "blocked":
-      return { kind: "block", reason: decision.text };
+      return { kind: "block", reason: decision.text, cause: "second-review" };
     case "skipped":
       if (meta.second_review_skipped_sha !== head) {
         writeFrontmatter(story.path, { second_review_skipped: decision.text, second_review_skipped_sha: head });

@@ -34,6 +34,7 @@ export async function raiseCapTo(ctx: LoopContext, input: StoryRef, capUsd: numb
     blocked_from: null,
     blocked_at: null,
     block_kind: null,
+    block_cause: null,
     waiting_on: null,
     stalled: null,
     paused_until: null,

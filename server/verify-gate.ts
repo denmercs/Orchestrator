@@ -109,7 +109,7 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
   if (state.state === "lost") {
     if (Number(meta.verify_lost) >= 1) {
       writeFrontmatter(story.path, { verify: null, verify_job: null, verify_lost: null });
-      block(story, COULDNT_RUN + "the runner exited without a result twice", "step");
+      block(story, COULDNT_RUN + "the runner exited without a result twice", "verify", "step");
       return;
     }
     await startStoryVerify(driver, init, story, config, meta.verify_sha ?? "", trigger);
@@ -135,7 +135,7 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
   const unrun = couldNotRun(result);
   if (unrun !== null) {
     writeFrontmatter(story.path, { verify: null, verify_job: null, verify_lost: null });
-    block(story, COULDNT_RUN + unrun, "step");
+    block(story, COULDNT_RUN + unrun, "verify", "step");
     await driver.finish(jobId);
     return;
   }
@@ -161,7 +161,7 @@ export function rerunVerify(story: StoryFile, config: RepoVerify | null): { erro
     return { error: `${story.id} is blocked for another reason; retry or fix that first.` };
   }
   if (!blocked && meta.status !== "pr-open") return { error: `${story.id} has no open PR.` };
-  const unblock: Record<string, string | null> = blocked ? { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null } : {};
+  const unblock: Record<string, string | null> = blocked ? { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null, block_cause: null } : {};
   writeFrontmatter(story.path, { verify: null, verify_job: null, verify_lost: null, ...unblock });
   logLoop(story, "Verify cleared: it runs again on the next check");
   return { error: null };
