@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { stepOutputProblems } from "./step-output";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -14,8 +14,9 @@ function put(dir: string, file: string, text: string) {
 }
 
 // A throwaway repo on a `story` branch with `server/initiative-loop/supervision.ts` committed as a change from `main`.
-function repo() {
+function repo(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "step-output-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "t");
@@ -40,8 +41,8 @@ function check(dir: string, state: string) {
   return stepOutputProblems(dir, "implement", text, { worktree: dir, base: "main", cycle: "1" });
 }
 
-test("S2's short-name scope bullets do not name the changed file, so its full path is reported missing", () => {
-  const dir = repo();
+test("S2's short-name scope bullets do not name the changed file, so its full path is reported missing", (t) => {
+  const dir = repo(t);
   // The planned file is elsewhere; the real bullets from S2 name `supervision.ts`, not the full path.
   const state = PLAN("- `server/other.ts`") + SCOPE("- `supervision.ts`: needed for the board\n- `server/control-room-board.ts` and its test: moved the board");
   const problems = check(dir, state);
@@ -51,24 +52,24 @@ test("S2's short-name scope bullets do not name the changed file, so its full pa
   assert.match(problems[1], /server\/control-room-board\.ts/);
 });
 
-test("a full-path scope bullet with a reason passes", () => {
-  const dir = repo();
+test("a full-path scope bullet with a reason passes", (t) => {
+  const dir = repo(t);
   const state = PLAN("- `server/other.ts`") + SCOPE("- `server/initiative-loop/supervision.ts`: needed for the board");
   assert.deepEqual(check(dir, state), []);
 });
 
-test("no Files list means no scope problem", () => {
-  const dir = repo();
+test("no Files list means no scope problem", (t) => {
+  const dir = repo(t);
   assert.deepEqual(check(dir, "## Plan\n\nJust do it.\n\n## Cycles\n\n- [x] Cycle 1 — do it\n"), []);
 });
 
-test("a planned file that changed is not a problem", () => {
-  const dir = repo();
+test("a planned file that changed is not a problem", (t) => {
+  const dir = repo(t);
   assert.deepEqual(check(dir, PLAN("- `server/initiative-loop/supervision.ts`")), []);
 });
 
-test("an unreadable scope note is reported with the missing path", () => {
-  const dir = repo();
+test("an unreadable scope note is reported with the missing path", (t) => {
+  const dir = repo(t);
   const state = PLAN("- `server/other.ts`") + SCOPE("- `server/initiative-loop/supervision.ts`");
   const problems = check(dir, state);
   assert.equal(problems.length, 2);

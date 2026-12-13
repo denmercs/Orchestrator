@@ -30,6 +30,22 @@ export const MARKERS = {
   fixDone: "fix-done",
 } as const;
 
+// The markers a supervised step answers with; the loop acts on each of them.
+export const STEP_ANSWERS: Record<string, string[]> = {
+  plan: [MARKERS.planDone],
+  diagnose: [MARKERS.diagnoseDone, MARKERS.diagnoseBlocked],
+  implement: [MARKERS.implementDone, MARKERS.implementBlocked],
+  review: [MARKERS.reviewDone, MARKERS.reviewFailed],
+};
+// The markers that mean a step finished its work (the blocked ones are not).
+export const STEP_DONE: Record<string, string[]> = {
+  plan: [MARKERS.planDone],
+  diagnose: [MARKERS.diagnoseDone],
+  implement: [MARKERS.implementDone],
+  review: [MARKERS.reviewDone, MARKERS.reviewFailed],
+  pr: [MARKERS.prDone],
+};
+
 export type StoryContext = {
   id: string;
   title: string;

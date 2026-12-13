@@ -11,7 +11,7 @@ import { type StuckSignal } from "../../shared/stuck";
 import { type BlockCause } from "../../shared/block-cause";
 import { appendOutcome, type OutcomeEvent } from "../../shared/story-outcome";
 import { PHASES_DIR, PHASE_FILE, dirsIn, frontmatter, initiativeTitle, readStoryFiles, writeFrontmatter } from "../harness-layout";
-import { MARKERS, type StoryContext } from "../../shared/story-method";
+import { MARKERS, STEP_ANSWERS, STEP_DONE, type StoryContext } from "../../shared/story-method";
 import type { LoopHost } from "../../shared/loop-host";
 import { edge } from "../story-tree";
 
@@ -30,21 +30,7 @@ export const ACTIVE = new Set(["planning", "awaiting-approval", "implementing", 
 // has its own watcher.
 export const SUPERVISED = new Set(["planning", "implementing", "reviewing"]);
 export const SUPERVISED_STEPS = new Set<string>(["plan", "diagnose", "implement", "review"]);
-// The markers a supervised step answers with; reconcile acts on each of them.
-export const STEP_ANSWERS: Record<string, string[]> = {
-  plan: [MARKERS.planDone],
-  diagnose: [MARKERS.diagnoseDone, MARKERS.diagnoseBlocked],
-  implement: [MARKERS.implementDone, MARKERS.implementBlocked],
-  review: [MARKERS.reviewDone, MARKERS.reviewFailed],
-};
-// The markers that mean a step finished its work (the blocked ones are not).
-export const STEP_DONE: Record<string, string[]> = {
-  plan: [MARKERS.planDone],
-  diagnose: [MARKERS.diagnoseDone],
-  implement: [MARKERS.implementDone],
-  review: [MARKERS.reviewDone, MARKERS.reviewFailed],
-  pr: [MARKERS.prDone],
-};
+export { STEP_ANSWERS, STEP_DONE };
 // How a phase's handler says it ended: pass or fail follow the tree's edge, again restarts the phase on its next cycle.
 export type Outcome = { kind: "pass"; unfixed?: string[] } | { kind: "fail"; round: number } | { kind: "again" } | { kind: "stay" } | { kind: "block"; reason: string; cause: BlockCause; at?: BlockKind };
 export const PASS: Outcome = { kind: "pass" };

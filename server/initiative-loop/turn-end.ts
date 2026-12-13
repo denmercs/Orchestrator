@@ -48,7 +48,7 @@ export async function roundNudge(ctx: LoopContext, init: Initiative, story: Stor
 }
 
 // Moves an in-flight story to its next step from the marker its current step wrote. True when the step's output was
-// malformed and its agent was sent back to fix it.
+// malformed and its agent was sent back to fix it (or the story was blocked); false when the nudge could not be sent.
 export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, given: StoryFile, turnEnded: boolean): Promise<boolean | void> {
   const story = resumeLateAnswer(ctx, phaseDir, given);
   const { meta } = story;
@@ -69,8 +69,7 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
   }
   const problems = stepOutputProblems(meta.worktree, step, state, meta);
   if (problems.length) {
-    await retryBadOutput(ctx, story, step, state, problems, { init, phaseDir });
-    return true;
+    return retryBadOutput(ctx, story, step, state, problems, { init, phaseDir });
   }
   const { marker, detail } = readMarker(state);
   const [round, on] = [Number(meta.round) || 1, initiativeLoopState(init.dir) === "on"];

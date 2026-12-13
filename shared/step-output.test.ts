@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { checkStepOutput } from "./step-output";
+
+// A real plan-done state.md (this story's own, trimmed), and the malformed shapes an agent really produces from it.
+const REAL = readFileSync(new URL("../test-support/fixtures/state-plan-done.md", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+
+test("a real plan-done state.md passes for plan and for diagnose", () => {
+  assert.deepEqual(checkStepOutput("plan", REAL), []);
+  assert.deepEqual(checkStepOutput("diagnose", REAL.replace("plan-done", "diagnose-done")), []);
+});
+
+test("the real state.md with its ## Plan section removed is flagged", () => {
+  const noPlan = REAL.replace(/^## Plan[\s\S]*?(?=^## Open decisions)/m, "");
+  assert.deepEqual(checkStepOutput("plan", noPlan).map((p) => /## Plan/.test(p)), [true]);
+});
+
+test("the real state.md with its **Files:** list removed is flagged", () => {
+  const noFiles = REAL.replace(/^\*\*Files:\*\*[\s\S]*?(?=^\*\*Calls)/m, "");
+  assert.deepEqual(checkStepOutput("plan", noFiles).map((p) => /\*\*Files:\*\*/.test(p)), [true]);
+});
+
+test("the real state.md with its cycles written as plain bullets is flagged", () => {
+  const plain = REAL.replace(/- \[ \] Cycle \d+ — /g, "- ");
+  assert.deepEqual(checkStepOutput("plan", plain).map((p) => /## Cycles/.test(p)), [true]);
+});
 
 const FILES = `**Files:**
 - \`shared/step-output.ts\` (new)

@@ -483,6 +483,35 @@ test("a plan-done turn with no ## Plan nudges the same agent and starts nothing;
   assert.equal(storyMeta(fx.story).block_cause, "bad-output");
 });
 
+test("a bad plan-done whose nudge can't be sent leaves the step stalled for the tick, not silently running", async () => {
+  const fx = planDone();
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
+  const failing: LoopHost = { ...fx.api, sendToStep: async () => { throw new Error("daemon gone"); } };
+
+  await loop().onTurnEnded(failing, fx.turnEnded("a1"));
+
+  const meta = storyMeta(fx.story);
+  assert.equal(meta.cause_tally, "bad-output:1");
+  assert.equal(meta.stalled, "It ended its turn without writing the step's marker.");
+  assert.equal(fx.created.length, 0);
+});
+
+test("the tick nudges an idle agent whose plan-done is malformed and starts no Implement", async () => {
+  const fx = planDone();
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
+  const initiative = loop();
+  // Any turn end hands the loop its host; this one belongs to no story.
+  await initiative.onTurnEnded(fx.api, fx.turnEnded("nobody"));
+
+  await initiative.tick();
+
+  assert.equal(fx.created.length, 0);
+  assert.equal(fx.sent.length, 1);
+  assert.equal(fx.sent[0].id, "a1");
+  assert.match(fx.sent[0].text, /`## Plan` is missing or empty/);
+  assert.equal(storyMeta(fx.story).cause_tally, "bad-output:1");
+});
+
 // Fakes the turn end of the story's Diagnose agent a1 with `## Status` set to `status`.
 function diagnoseEnded(status: string) {
   const fx = planDone();
@@ -619,15 +648,18 @@ test("the parent's implement-done commits once and starts Review; with a cycle u
   assert.match(open.sent[0].text, /Cycle 2/);
   assert.equal(storyMeta(open.story).cause_tally, "bad-output:1");
 
-  for (const turn of [2, 3]) {
-    writeFileSync(state, unticked, "utf8");
-    await loop().onTurnEnded(open.api, open.turnEnded);
-    assert.equal(open.sent.length, 2);
-  }
+  // The second bad turn nudges again; the third is past the cap.
+  writeFileSync(state, unticked, "utf8");
+  await loop().onTurnEnded(open.api, open.turnEnded);
+  assert.equal(open.sent.length, 2);
+  writeFileSync(state, unticked, "utf8");
+  await loop().onTurnEnded(open.api, open.turnEnded);
+  assert.equal(open.sent.length, 2);
 
   assert.equal(open.created.length, 0);
   assert.equal(storyMeta(open.story).status, "blocked");
   assert.equal(storyMeta(open.story).block_cause, "bad-output");
+  assert.equal(storyMeta(open.story).block_kind, "step");
   assert.match(storyMeta(open.story).blocked_reason ?? "", /Cycle 2/);
 });
 

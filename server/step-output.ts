@@ -28,10 +28,11 @@ export function stepOutputProblems(worktree: string, step: LoopStep, state: stri
 }
 
 // Bad output at turn end: the step's marker goes back to `<step>-running` and the same agent is nudged with the problems
-// (one line each). The policy counts it in `cause_tally` and blocks `bad-output` once the retries are used up.
-export async function retryBadOutput(ctx: LoopContext, story: StoryFile, step: LoopStep, state: string, problems: string[], loop: { init: Initiative; phaseDir: string }) {
+// (one line each). The policy counts it in `cause_tally` and blocks `bad-output` once the retries are used up. False when
+// the nudge could not be sent, so a turn end can stall the step for the tick to act on.
+export async function retryBadOutput(ctx: LoopContext, story: StoryFile, step: LoopStep, state: string, problems: string[], loop: { init: Initiative; phaseDir: string }): Promise<boolean> {
   writeFileSync(stateFile(story.meta.worktree as string), writeMarker(state, `${step}-running`), "utf8");
-  await recover(ctx, story, "bad-output", {
+  return recover(ctx, story, "bad-output", {
     reason: problems.join("\n"), blockReason: `bad output: ${problems.join(" ")}`, kind: "step", turn: "idle", alive: true, loop,
   });
 }

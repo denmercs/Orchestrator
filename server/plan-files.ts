@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { filesBlock as filesBlockOf } from "../shared/step-output";
 
 export type ScopeExplained = { path: string; reason: string };
 export type ScopeInput = { files: string[] | null; explained: ScopeExplained[]; unreadable: string[] };
@@ -14,7 +15,7 @@ const readState = (worktree: string) => {
 
 function filesBlock(state: string): string | null {
   const plan = /^## Plan\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(state)?.[1] ?? "";
-  return /^\*\*Files:\*\*\s*$([\s\S]*?)(?=^\*\*|(?![\s\S]))/m.exec(plan)?.[1] ?? null;
+  return filesBlockOf(plan);
 }
 
 // The paths in the `**Files:**` list of `## Plan`: the first backticked path of each bullet.
