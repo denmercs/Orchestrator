@@ -680,7 +680,7 @@ export function conflictFixerPrompt(branch: string, base: string) {
     "   Keep both sides' additions and removals: what the base added stays, what the story added stays,",
     "   and an entry either side removed stays removed.",
     "   Example, test-support/size-allowlist.json: if the base added an entry A and the story added an entry B, keep both A and B;",
-    "   an entry either side removed stays removed. The file must stay valid JSON.",
+    "   if both sides changed the same ceiling, keep the smaller unless the story's file really grew past it. The file must stay valid JSON.",
     "3. Run the tests with .harness/bin/brief npm test and fix anything the merge broke.",
     "4. Commit the merge.",
     `5. Push ${branch} to origin. Never force-push.`,

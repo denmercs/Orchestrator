@@ -168,9 +168,11 @@ test("a fixer that ends with the PR still conflicting is followed by a second, t
   await initiative.tick();
   assert.equal(created.length, 2);
   assert.equal(meta().cause_tally, "pr-conflict:2");
+  assert.equal(meta().blocked_from, "pr-open");
   endFixerTurn();
   await initiative.tick();
   assert.deepEqual([meta().status, meta().block_cause, meta().alert, meta().blocked_reason], ["blocked", "pr-conflict", "pr-conflict", CONFLICT_REASON]);
+  assert.equal(meta().blocked_from, "pr-open");
   await initiative.tick();
   assert.equal(created.length, 2);
 });

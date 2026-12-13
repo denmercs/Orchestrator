@@ -90,7 +90,8 @@ async function mergeMain(ctx: LoopContext, story: StoryFile, cause: BlockCause, 
   if (!ctx.host || !evidence.loop) return true;
   const { init, phaseDir } = evidence.loop;
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
-  await startConflictFixer(ctx, ctx.host, init, fresh);
+  const { error } = await startConflictFixer(ctx, ctx.host, init, fresh);
+  if (error) logLoop(story, `Conflict fixer for ${story.id} did not start: ${error}`);
   return true;
 }
 

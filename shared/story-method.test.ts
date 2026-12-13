@@ -843,6 +843,7 @@ test("conflictFixerPrompt keeps both sides' additions and removals and names the
   assert.match(prompt, /test-support\/size-allowlist\.json/);
   assert.match(prompt, /base added an entry A and the story added an entry B, keep both/);
   assert.match(prompt, /removed stays removed/);
+  assert.match(prompt, /both sides changed the same ceiling, keep the smaller/);
 });
 
 test("baseBranch strips origin/ and defaults to main", () => {
