@@ -17,17 +17,21 @@ export function splitStories(stories, { ciStart, verifyAt, cutoff }) {
 const mean = (xs) => (xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length);
 const share = (n, d) => (d === 0 ? null : n / d);
 
-// side: stories with failedCi (failed CI runs in the PR window) and reviewRounds (null when unknown).
-// First-pass green = review_rounds <= 1 and no failed CI run; stories with no review_rounds are left out of that rate.
+// Fix CI rounds for one story: the loop starts Fix CI on a failed CI run or on a failed Verify of the PR head, and a human
+// can fix a failed run too, so take the largest of the three signals (failed CI runs, `Fix CI started` lines, `fix_attempts`).
+export const fixRounds = (s) => Math.max(s.failedCi ?? 0, s.fixCiStarted ?? 0, s.fixAttempts ?? 0);
+
+// side: stories with the three fix signals and reviewRounds (null when unknown).
+// First-pass green = review_rounds <= 1 and no Fix CI round; stories with no review_rounds are left out of that rate.
 export function summarize(side) {
   const known = side.filter((s) => s.reviewRounds != null);
-  const green = known.filter((s) => s.reviewRounds <= 1 && s.failedCi === 0).length;
-  const withFailedCi = side.filter((s) => s.failedCi > 0).length;
+  const green = known.filter((s) => s.reviewRounds <= 1 && fixRounds(s) === 0).length;
+  const withFixRounds = side.filter((s) => fixRounds(s) > 0).length;
   return {
     stories: side.length,
-    meanFailedCi: mean(side.map((s) => s.failedCi)),
-    withFailedCi,
-    shareWithFailedCi: share(withFailedCi, side.length),
+    meanFixRounds: mean(side.map(fixRounds)),
+    withFixRounds,
+    shareWithFixRounds: share(withFixRounds, side.length),
     firstPassKnown: known.length,
     firstPassGreen: green,
     firstPassUnknown: side.length - known.length,
@@ -52,21 +56,20 @@ export function fisherTwoSided(a, b, c, d) {
 export const MIN_PER_SIDE = 12;
 export const ALPHA = 0.05;
 
-// Fisher test on the share of stories with at least one failed CI run, before vs after.
+// Fisher test on the share of stories with at least one Fix CI round, before vs after.
 export function verdict(before, after) {
   const b = summarize(before), a = summarize(after);
-  const p = fisherTwoSided(b.withFailedCi, b.stories - b.withFailedCi, a.withFailedCi, a.stories - a.withFailedCi);
+  const p = fisherTwoSided(b.withFixRounds, b.stories - b.withFixRounds, a.withFixRounds, a.stories - a.withFixRounds);
   const pText = p < 0.001 ? "p<0.001" : `p=${p.toFixed(3)}`;
   if (b.stories < MIN_PER_SIDE || a.stories < MIN_PER_SIDE) return { p, text: `Too small to say: need at least ${MIN_PER_SIDE} stories per side, have ${b.stories} before and ${a.stories} after (${pText}).` };
   if (p >= ALPHA) return { p, text: `Too small to say: the difference is not significant (${pText}, bar p<${ALPHA}).` };
-  const dropped = a.shareWithFailedCi < b.shareWithFailedCi;
+  const dropped = a.shareWithFixRounds < b.shareWithFixRounds;
   return { p, text: dropped ? `Verify measurably cut Fix CI rounds (${pText}).` : `Fix CI rounds rose after Verify, the opposite of a cut (${pText}).` };
 }
 
 export const HAND_WRITTEN = "<!-- hand-written -->";
 const pct = (x) => (x == null ? "—" : `${Math.round(100 * x)}%`);
 const num = (x) => (x == null ? "—" : (Math.round(x * 100) / 100).toFixed(2));
-const day = (iso) => iso;
 
 export function render(snapshot) {
   const { ciStart, verifyAt, cutoff, stories } = snapshot;
@@ -85,25 +88,25 @@ export function render(snapshot) {
     "",
     "## Date split",
     "",
-    `- Window opens: ${day(ciStart)} (the \`CI\` workflow was added; before it there was no CI and so no Fix CI).`,
-    `- Verify lands: ${day(verifyAt)} (Verify PR #403 merged; that story counts as before).`,
-    `- Window closes: ${day(cutoff)} (fixed cutoff written into the snapshot).`,
+    `- Window opens: ${ciStart} (the \`CI\` workflow was added; before it there was no CI and so no Fix CI).`,
+    `- Verify lands: ${verifyAt} (Verify PR #403 merged; that story counts as before).`,
+    `- Window closes: ${cutoff} (fixed cutoff written into the snapshot).`,
     `- Sensitivity split: after-stories where Verify actually ran, because the plugin was reloaded some hours after #403 merged.`,
     "",
     "## Results",
     "",
-    ...table(["Stories", "Mean failed CI runs per story", "Stories with ≥1 failed CI run", "First-pass green"], (i) => [
-      sums[i].stories, num(sums[i].meanFailedCi), `${sums[i].withFailedCi} (${pct(sums[i].shareWithFailedCi)})`,
+    ...table(["Stories", "Mean Fix CI rounds per story", "Stories with ≥1 Fix CI round", "First-pass green"], (i) => [
+      sums[i].stories, num(sums[i].meanFixRounds), `${sums[i].withFixRounds} (${pct(sums[i].shareWithFixRounds)})`,
       `${sums[i].firstPassGreen} of ${sums[i].firstPassKnown} (${pct(sums[i].shareFirstPassGreen)}), ${sums[i].firstPassUnknown} unknown`,
     ]),
     "",
-    "Cross-checks, per side (loop Fix CI only, so lower than the failed-run count when a human fixed CI):",
+    "The three signals behind a Fix CI round, summed per side (a story counts the largest of its three):",
     "",
-    ...table(["`fix_attempts` total", "`Fix CI started` log lines"], (i) => [sum(rows[i][1], "fixAttempts"), sum(rows[i][1], "fixCiStarted")]),
+    ...table(["Failed `CI` runs", "`fix_attempts` total", "`Fix CI started` log lines"], (i) => [sum(rows[i][1], "failedCi"), sum(rows[i][1], "fixAttempts"), sum(rows[i][1], "fixCiStarted")]),
     "",
     "## Where failures moved",
     "",
-    `Verify catches before the PR what CI used to catch after it. After Verify, ${verifyFailedStories} of ${after.length} stories had a \`Verify failed on\` line (${sum(after, "verifyFailed")} in total).`,
+    `Verify runs on the PR head after the PR opens, can fail it before merge, and can start Fix CI itself, so a Fix CI round no longer needs a failed \`CI\` run. After Verify, ${verifyFailedStories} of ${after.length} stories had a \`Verify failed on\` line (${sum(after, "verifyFailed")} in total).`,
     "",
     "## Holdout",
     "",
@@ -113,16 +116,17 @@ export function render(snapshot) {
     "",
     "## Test",
     "",
-    `Two-sided Fisher exact test on the share of stories with ≥1 failed CI run, before vs after: ${v.text}`,
+    `Two-sided Fisher exact test on the share of stories with ≥1 Fix CI round, before vs after: ${v.text}`,
     "",
     `Sensitivity (before vs after-with-Verify-ran): ${vSensitivity.text}`,
     "",
     "## How each number was computed",
     "",
     "- Stories: merged stories in `.harness/initiatives/*/phases/*/stories/*.md`, keyed by initiative and id, dated by PR `mergedAt`.",
-    "- Failed CI runs: runs of the `CI` workflow with conclusion `failure` on the PR's head branch, created between the PR's `createdAt` and `mergedAt` (`gh run list --workflow CI`). Each failed run needed one fix, by the loop or a human. Cancelled and skipped runs, and GitGuardian, do not count.",
-    "- First-pass green: `review_rounds` ≤ 1 and no failed CI run. A story with no `review_rounds` is left out of this rate and shown as unknown.",
-    "- `fix_attempts` and `Fix CI started` are cross-checks: the first is the story file's count, the second counts lines in `activity.jsonl` (kept only from 2026-12-11).",
+    "- Fix CI rounds per story: the largest of the story's failed `CI` runs, `Fix CI started` log lines and `fix_attempts`. The loop starts Fix CI on a failed CI run or on a failed Verify of the PR head, so failed runs alone undercount after Verify.",
+    "- Failed CI runs: runs of the `CI` workflow with conclusion `failure` on the PR's head branch, created between the PR's `createdAt` and `mergedAt` (`gh run list --workflow CI`). Cancelled and skipped runs, and GitGuardian, do not count.",
+    "- First-pass green: `review_rounds` ≤ 1 and no Fix CI round. A story with no `review_rounds` is left out of this rate and shown as unknown.",
+    "- `fix_attempts` and `Fix CI started` are two of the three signals: the first is the story file's count, the second counts lines in `activity.jsonl` (kept only from 2026-12-11).",
     "- `Verify failed on` lines come from `activity.jsonl`; Verify ran when the story has `merged_verified` or a verify record.",
     `- Verdict bar: at least ${MIN_PER_SIDE} stories per side and p < ${ALPHA}, else too small to say.`,
     "- Reproduce: `node docs/measurements/verify-sc3/collect.mjs` (owner's machine, needs `gh`) then `node docs/measurements/verify-sc3/report.mjs`.",

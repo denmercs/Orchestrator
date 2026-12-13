@@ -58,3 +58,8 @@ test("snapshotRow: missing numbers become null for review rounds and 0 for count
   assert.equal(row.reviewRounds, null);
   assert.deepEqual([row.fixAttempts, row.fixCiStarted, row.verifyFailed, row.verifyRan], [0, 0, 0, true]);
 });
+
+test("snapshotRow: merged_verified counts only when it says yes or true", () => {
+  const ran = (v) => snapshotRow({ initiative: "i", fm: { id: "S3", merged_verified: v }, pr: { number: 9, mergedAt: PR.mergedAt }, failedCi: 0, counts: undefined, verifyRecord: false }).verifyRan;
+  assert.deepEqual(["yes", "true", "false", "no", ""].map(ran), [true, true, false, false, false]);
+});

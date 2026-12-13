@@ -43,7 +43,7 @@ export function snapshotRow({ initiative, fm, pr, failedCi, counts, verifyRecord
     fixAttempts: count(fm.fix_attempts),
     reviewRounds: Number.isFinite(rounds) ? rounds : null,
     verifyFailed: counts?.verifyFailed ?? 0,
-    verifyRan: Boolean(fm.merged_verified) || verifyRecord,
+    verifyRan: ["yes", "true"].includes(String(fm.merged_verified).toLowerCase()) || verifyRecord,
   };
 }
 
