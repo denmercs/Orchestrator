@@ -19,11 +19,12 @@ import { excludeHarness } from "./harness-layout";
 import { recordTelemetry, type FactoryAgentRole, type TelemetryEvent, type TelemetryRow } from "./context-telemetry";
 import { factoryAgentLookup } from "./factory-agents";
 import { createAgentInFolder } from "../shared/folder-agent";
+import type { ContextWatchSnapshot, ContextWatchStore } from "./context-watch-store";
 
 // The context watch (see CONTEXT.md, "Context watch"): on each turn end it takes a context
 // reading, records telemetry and decides on a warning. It talks to Paseo only through the
-// port, so tests use fakes. Warning memory and readings live in server memory and are never
-// persisted; a restart can repeat a warning once.
+// port, so tests use fakes. Readings, warning memory and pending fresh compacts live in server
+// memory and are saved through an optional store after every change, so a restart keeps them.
 
 export type WatchAgent = {
   usage: ContextSnapshot["usage"];
@@ -58,6 +59,8 @@ export type WatchPort = {
   stepActive(labels: Record<string, string>, agentId: string): Promise<boolean>;
   // A factory agent with no seat labels (a manager): its role and mission. Absent: no lookup.
   attribute?(agentId: string): FactoryAgentRole | null;
+  // The ids of Paseo's sessions that are not archived; null when Paseo is not connected yet. Absent: no pruning.
+  liveAgents?(): Promise<Set<string> | null>;
 };
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -163,6 +166,12 @@ export function paseoPort(
     fresh: paseoFreshPort(paseo, loop),
     stepActive: (labels, agentId) => loop.stepActive(labels, agentId),
     attribute: factoryAgentLookup(),
+    async liveAgents() {
+      const api = paseo();
+      if (!api) return null;
+      const listed = await api.agents.list({ filter: { includeArchived: false } });
+      return new Set(listed.entries.map((entry) => entry.agent.id));
+    },
   };
 }
 
@@ -251,7 +260,7 @@ function runningCount(state: SessionState, step: string): Explore | null {
   return explore.frozen ?? exploration(explore.steps, { step });
 }
 
-export function createContextWatch(port: WatchPort) {
+export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
   const sessions = new Map<string, SessionState>();
   const native = nativeCompactor(port.send);
   const fresh = freshCompactor(port.fresh);
@@ -266,6 +275,62 @@ export function createContextWatch(port: WatchPort) {
   const autoPending = new Set<string>();
   // Turn ends still being processed, so a status read waits for the warning they may write.
   const turnEnds = new Map<string, Promise<void>>();
+
+  // Restore what the last run saved.
+  const restored = store?.load();
+  for (const [id, saved] of Object.entries(restored?.sessions ?? {})) {
+    sessions.set(id, {
+      provider: saved.provider,
+      reading: saved.reading,
+      memory: { ...saved.memory, warned: [...saved.memory.warned] },
+      // No cursor: the first turn end after a restart takes the first-sight path, so old compactions aren't recounted.
+      cursor: null,
+      ...(saved.replay === undefined ? {} : { replay: saved.replay }),
+      ...(saved.labels ? { labels: saved.labels } : {}),
+      lastTurnId: saved.lastTurnId,
+      lastTurnCost: null,
+      split: null,
+      explore: null,
+    });
+  }
+  for (const [id, entry] of Object.entries(restored?.pendingFresh ?? {})) pendingFresh.set(id, entry);
+  for (const id of restored?.autoPending ?? []) autoPending.add(id);
+
+  // Drops restored entries for sessions Paseo no longer has. It runs once, on first use, and only once Paseo
+  // answers: at start-up it often isn't connected yet, and an unanswered question must not wipe every entry.
+  let pruned = false;
+  async function pruneGone(): Promise<void> {
+    if (pruned || !port.liveAgents) return;
+    const live = await port.liveAgents().catch(() => null);
+    if (!live || pruned) return;
+    pruned = true;
+    for (const id of [...sessions.keys()]) if (!live.has(id)) sessions.delete(id);
+    for (const id of [...pendingFresh.keys()]) if (!live.has(id)) pendingFresh.delete(id);
+    for (const id of [...autoPending]) if (!live.has(id)) autoPending.delete(id);
+    persist();
+  }
+
+  // Saves are best effort: a failed write is logged and the watch carries on in memory.
+  function persist(): void {
+    if (!store) return;
+    const snapshot: ContextWatchSnapshot = { version: 1, sessions: {}, pendingFresh: {}, autoPending: [...autoPending] };
+    for (const [id, state] of sessions) {
+      snapshot.sessions[id] = {
+        provider: state.provider,
+        reading: state.reading,
+        memory: state.memory,
+        ...(state.labels ? { labels: state.labels } : {}),
+        ...(state.replay === undefined ? {} : { replay: state.replay }),
+        lastTurnId: state.lastTurnId,
+      };
+    }
+    for (const [id, entry] of pendingFresh) snapshot.pendingFresh[id] = entry;
+    try {
+      store.save(snapshot);
+    } catch (cause) {
+      console.warn(`orchestrator: context watch save failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
   // A factory manager: labelled as one, or named in the factory's manager list. It compacts in place by
   // MANAGER_ACT_TOKENS whatever the autoCompact setting, and is never replaced by a fresh session.
   const isManager = (agentId: string, labels: Record<string, string>) =>
@@ -291,6 +356,7 @@ export function createContextWatch(port: WatchPort) {
       });
       // The old session is archived and sends no more turn ends.
       sessions.delete(agentId);
+      persist();
       return { ok: true, error: null, agentId: result.agentId };
     } catch (cause) {
       return { ok: false, error: cause instanceof Error ? cause.message : String(cause), agentId: null };
@@ -331,6 +397,14 @@ export function createContextWatch(port: WatchPort) {
   }
 
   async function processTurnEnd(event: TurnEnded): Promise<void> {
+    try {
+      await handleTurnEnd(event);
+    } finally {
+      persist();
+    }
+  }
+
+  async function handleTurnEnd(event: TurnEnded): Promise<void> {
     const agentId = event.agent.id;
     if (event.turnId !== null && sessions.get(agentId)?.lastTurnId === event.turnId) return;
     const agent = await port.readAgent(agentId);
@@ -444,6 +518,7 @@ export function createContextWatch(port: WatchPort) {
         });
       } else {
         autoPending.add(agentId);
+        persist();
         try {
           await native.compact(agentId, keepList(agent.labels));
         } catch (cause) {
@@ -458,6 +533,7 @@ export function createContextWatch(port: WatchPort) {
   return {
     async onTurnEnded(event: TurnEnded): Promise<void> {
       const agentId = event.agent.id;
+      await pruneGone();
       // One at a time per agent: a second event for the same turn must see the first one's state.
       const done = (turnEnds.get(agentId) ?? Promise.resolve()).then(() => processTurnEnd(event));
       const tracked = done.catch(() => {});
@@ -472,6 +548,7 @@ export function createContextWatch(port: WatchPort) {
     // Each session's pill status. A session the watch has seen gives its reading from the last
     // turn end; one it has not is read now, with empty memory; a gone one is null.
     async sessions(agentIds: readonly string[]): Promise<(ContextStatus | null)[]> {
+      await pruneGone();
       const config = await port.policy();
       const enabled = await port.autoCompact();
       return Promise.all(
@@ -504,6 +581,7 @@ export function createContextWatch(port: WatchPort) {
     // (read now when the watch has not seen it), its current labels and the split inputs. null
     // when the agent is gone.
     async live(agentId: string): Promise<LiveSession | null> {
+      await pruneGone();
       await turnEnds.get(agentId);
       const agent = await port.readAgent(agentId);
       if (!agent) return null;
@@ -516,6 +594,7 @@ export function createContextWatch(port: WatchPort) {
     // `compact.native` row is written by the next turn end. Start fresh, and Compact on a session
     // without `/compact`, hand over to a new agent and return its id.
     async act({ agentId, action }: { agentId: string; action: ContextAction }): Promise<ActResult> {
+      await pruneGone();
       const agent = await port.readAgent(agentId);
       if (!agent) return { ok: false, error: "That session is no longer running.", agentId: null };
       const reading = readContext(agent, meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels)));
@@ -541,6 +620,7 @@ export function createContextWatch(port: WatchPort) {
       sessions.set(agentId, state);
       if (action === "skip-auto") state.memory.auto = "skipped";
       else state.memory.mode = action;
+      persist();
       await record(agentId, state, agent, action);
       return { ok: true, error: null, agentId };
     },
