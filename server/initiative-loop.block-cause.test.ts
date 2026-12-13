@@ -9,6 +9,8 @@ import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost, type FakeAgent } from "../test-support/fake-loop-host";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { gaveUp } from "./initiative-loop/common";
+import { nudgePrompt } from "./story-steps";
 
 // A home folder of this run's own, so the loop's registry never touches the real one.
 const home = mkdtempSync(join(tmpdir(), "loop-cause-home-"));
@@ -39,9 +41,9 @@ function fixture() {
 const loop = () => createInitiativeLoop(async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, async () => ({ phases: DEFAULT_PHASES, sources: [] }), undefined, undefined, undefined, undefined, undefined, undefined, registry);
 const storyMeta = (file: string) => frontmatter(readFileSync(file, "utf8"));
 
-async function blockAtRetryLimit(agent: Partial<FakeAgent>, fields: Record<string, string> = {}) {
+async function blockAtRetryLimit(agent: Partial<FakeAgent>, tally: string, fields: Record<string, string> = {}) {
   const { story, labels } = fixture();
-  writeFrontmatter(story, { retries: 2, ...fields });
+  writeFrontmatter(story, { cause_tally: tally, ...fields });
   const initiative = loop();
   initiative.rememberHost(fakeLoopHost([{ id: "a1", labels, ...agent } as FakeAgent]).host);
   await initiative.tick();
@@ -50,16 +52,16 @@ async function blockAtRetryLimit(agent: Partial<FakeAgent>, fields: Record<strin
 
 test("a dead session whose last error is a provider overload blocks at the retry limit with the provider-error cause", async () => {
   // Arrange, Act
-  const meta = await blockAtRetryLimit({ status: "error", lastError: "API Error: 529 overloaded" });
+  const meta = await blockAtRetryLimit({ status: "error", lastError: "API Error: 529 overloaded" }, "provider-error:2");
 
   // Assert
-  assert.equal(meta.block_kind, "retry-limit");
+  assert.equal(meta.block_kind, "step");
   assert.equal(meta.block_cause, "provider-error");
 });
 
 test("a dead session with an unrecognised error blocks at the retry limit with the session-died cause", async () => {
   // Arrange, Act
-  const meta = await blockAtRetryLimit({ status: "error", lastError: "provider crashed" });
+  const meta = await blockAtRetryLimit({ status: "error", lastError: "provider crashed" }, "session-died:2");
 
   // Assert
   assert.equal(meta.block_cause, "session-died");
@@ -67,10 +69,10 @@ test("a dead session with an unrecognised error blocks at the retry limit with t
 
 test("a live session that stalled blocks at the retry limit with the idle cause", async () => {
   // Arrange, Act
-  const meta = await blockAtRetryLimit({}, { stalled: "Its last turn failed: rate limited" });
+  const meta = await blockAtRetryLimit({}, "idle:2", { stalled: "Its last turn failed: rate limited" });
 
   // Assert
-  assert.equal(meta.block_kind, "retry-limit");
+  assert.equal(meta.block_kind, "step");
   assert.equal(meta.block_cause, "idle");
 });
 
@@ -86,4 +88,47 @@ test("pausing a stuck story replaces its stuck cause with paused", async () => {
   assert.equal(result.error, null);
   assert.equal(storyMeta(story).block_kind, "manager-pause");
   assert.equal(storyMeta(story).block_cause, "paused");
+});
+
+test("a stalled turn that failed on a provider overload waits out its backoff, then nudges once without a second count", async () => {
+  // Arrange: the turn end stored the overload as the stall's cause
+  const { story, labels } = fixture();
+  writeFrontmatter(story, { stalled: "Its last turn failed: API Error: 529 overloaded", stalled_cause: "provider-error" });
+  const { host, sent } = fakeLoopHost([{ id: "a1", labels } as FakeAgent]);
+  const initiative = loop();
+  initiative.rememberHost(host);
+
+  // Act: the first tick counts the overload and starts the backoff
+  await initiative.tick();
+  await initiative.tick();
+
+  // Assert: counted once, nothing sent while the backoff runs
+  assert.equal(storyMeta(story).cause_tally, "provider-error:1");
+  assert.ok(Date.parse(storyMeta(story).backoff_until ?? "") > Date.now());
+  assert.deepEqual(sent, []);
+
+  // Act: the backoff runs out
+  writeFrontmatter(story, { backoff_until: new Date(Date.now() - 1000).toISOString() });
+  await initiative.tick();
+
+  // Assert: one nudge into the live session, the tally unchanged, the stall cleared
+  assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("Its last turn failed: API Error: 529 overloaded") }]);
+  assert.equal(storyMeta(story).cause_tally, "provider-error:1");
+  assert.equal(storyMeta(story).backoff_until, undefined);
+  assert.equal(storyMeta(story).stalled, undefined);
+});
+
+test("gaveUp is true for a session or idle step block and for an older build's retry-limit block, false for the rest", () => {
+  // Arrange, Act
+  const verdicts = ([
+    { block_kind: "step", block_cause: "session-died" },
+    { block_kind: "step", block_cause: "idle" },
+    { block_kind: "retry-limit" },
+    { block_kind: "step", block_cause: "guardrail" },
+    { block_kind: "stuck", block_cause: "idle" },
+    { block_kind: "pr", block_cause: "session-died" },
+  ] as Record<string, string>[]).map(gaveUp);
+
+  // Assert: the legacy kind on disk still counts; a stuck or PR block does not
+  assert.deepEqual(verdicts, [true, true, true, false, false, false]);
 });

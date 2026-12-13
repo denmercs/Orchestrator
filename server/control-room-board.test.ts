@@ -111,9 +111,9 @@ test("the Stuck card offers Resume agent, Restart step and an enabled Pause stor
   assert.deepEqual(card.buttons[0].input, { repo, initiative: "init", storyId: "S4" });
 });
 
-test("step-blocked, retry-limit and ci-gave-up cards all have Retry as their primary", () => {
+test("step-blocked, given-up step and ci-gave-up cards all have Retry as their primary", () => {
   story("1-first", "A1", blocked("step", "2026-12-01T09:00:00.000Z"));
-  story("1-first", "A2", blocked("retry-limit", "2026-12-01T09:01:00.000Z"));
+  story("1-first", "A2", blocked("step", "2026-12-01T09:01:00.000Z", { block_cause: "session-died" }));
   story("1-first", "A3", blocked("ci", "2026-12-01T09:02:00.000Z", { pr: "9" }));
 
   const cards = build();

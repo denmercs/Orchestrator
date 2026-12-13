@@ -13,6 +13,7 @@ import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } fro
 import { prForBranch } from "../pr-checks";
 import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
 import { carryStuck, turnItems } from "../stuck-carry";
+import { clearStuckTally, recover } from "../recovery";
 import { causeOf } from "../block-cause";
 import { nudgePrompt, planMissing } from "../story-steps";
 import { prepareFeatureMap, featureMapFailure } from "../feature-map";
@@ -24,7 +25,7 @@ import { maybeRoundNudge } from "../round-nudge";
 import { behaviourStep, edge, labelStep, phaseOf, stepOf, treeOf } from "../story-tree";
 import type { PhaseKind, TreePhase } from "../../shared/loop-tree";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeLine, roundNudgeDue } from "../../shared/round-nudge";
-import { KIND, ACTIVE, SUPERVISED, SUPERVISED_STEPS, STEP_ANSWERS, STEP_DONE, PASS, STAY, PERMISSION, RESUME_LINE, type StoryFile, type Initiative, type Outcome, readText, autoApprovesPlans, storyContext, stateFile, recordOutcome, storyCap, logLoop, block } from "./common";
+import { KIND, ACTIVE, SUPERVISED, SUPERVISED_STEPS, STEP_ANSWERS, STEP_DONE, PASS, STAY, PERMISSION, RESUME_LINE, type StoryFile, type Initiative, type Outcome, readText, autoApprovesPlans, storyContext, stateFile, recordOutcome, storyCap, logLoop, block, gaveUp } from "./common";
 import { initiativeAt, labelledStory, adopted } from "./registry";
 import { resumeSkills, startStep, advance } from "./steps";
 import { openPr, finishFix } from "./pr";
@@ -172,7 +173,7 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
 // put the story back where it was so reconcile acts on it.
 export function resumeLateAnswer(ctx: LoopContext, phaseDir: string, story: StoryFile) {
   const { meta } = story;
-  if (meta.status !== "blocked" || meta.block_kind !== "retry-limit" || !meta.worktree) return story;
+  if (meta.status !== "blocked" || !gaveUp(meta) || !meta.worktree) return story;
   const marker = readMarker(readText(stateFile(meta.worktree))).marker ?? "";
   if (!STEP_ANSWERS[stepOf(meta.worktree, meta.step)]?.includes(marker)) return story;
   writeFrontmatter(story.path, {
@@ -180,8 +181,10 @@ export function resumeLateAnswer(ctx: LoopContext, phaseDir: string, story: Stor
     blocked_reason: null,
     blocked_from: null,
     blocked_at: null,
-    retries: null,
+    cause_tally: null,
+    backoff_until: null,
     stalled: null,
+    stalled_cause: null,
     paused_until: null,
     paused_for: null,
     block_kind: null,
@@ -340,8 +343,8 @@ export function turnEndMethods(ctx: LoopContext) {
             writeFrontmatter(
               story.path,
               resumeAt
-                ? { paused_until: resumeAt.toISOString(), stalled: null }
-                : { stalled: `Its last turn failed: ${outcome.message}` },
+                ? { paused_until: resumeAt.toISOString(), stalled: null, stalled_cause: null }
+                : { stalled: `Its last turn failed: ${outcome.message}`, stalled_cause: causeOf({ error: outcome.message }) },
             );
             if (resumeAt) logLoop(story, `Loop paused ${story.id} (usage limit)`);
           }
@@ -359,7 +362,7 @@ export function turnEndMethods(ctx: LoopContext) {
           readMarker(state).marker === `${stepOf(after.meta.worktree, after.meta.step)}-running`
         ) {
           const turn = turnItems(event.timeline);
-          // A parent that ticked a cycle since the last turn end is making progress: its retries start
+          // A parent that ticked a cycle since the last turn end is making progress: its recovery tally starts
           // over. One whose turn ended on a subagent call is waiting on it, and that isn't a stall until
           // the wait outlasts SUBAGENT_WAIT_MS (supervise).
           const ticked = readCycles(state).filter((cycle) => cycle.done).length;
@@ -368,7 +371,7 @@ export function turnEndMethods(ctx: LoopContext) {
           const waiting = lastCall?.detail?.type === "sub_agent";
           writeFrontmatter(after.path, {
             ...(ticked !== before ? { ticked_cycles: ticked || null } : {}),
-            ...(ticked > before ? { retries: null } : {}),
+            ...(ticked > before ? { cause_tally: null } : {}),
             waiting_subagent_since: waiting ? new Date().toISOString() : null,
           });
           // Claude Code can end the turn normally with the plan limit as its only reply, rather than
@@ -380,7 +383,7 @@ export function turnEndMethods(ctx: LoopContext) {
             .at(-1)?.text;
           const resumeAt = reply ? limitNotice(reply, new Date()) : null;
           if (resumeAt) {
-            writeFrontmatter(after.path, { paused_until: resumeAt.toISOString(), paused_for: "claude", stalled: null });
+            writeFrontmatter(after.path, { paused_until: resumeAt.toISOString(), paused_for: "claude", stalled: null, stalled_cause: null });
             logLoop(after, `Loop paused ${after.id} (usage limit)`);
             return;
           }
@@ -389,15 +392,18 @@ export function turnEndMethods(ctx: LoopContext) {
             subagents: after.meta.cycles === "subagents",
             stuckTurns: (await ctx.readConfig()).stuckTurns,
           });
-          if (evidence && after.meta.stuck_nudged) {
-            block(after, `stuck: ${evidence}`, signal ? causeOf({ signal }) : "idle", "stuck", true, signal ?? undefined);
-          } else if (evidence) {
-            const why = `You look stuck: ${evidence}.`;
-            // Unsent, the session would sit idle with nothing for the tick to act on: stall it instead.
-            const sent = await loopHost.sendToStep(event.agentId, nudgePrompt(why)).then(() => true, () => false);
-            writeFrontmatter(after.path, sent ? { stuck_nudged: 1 } : { stalled: why });
-          } else if (!waiting) {
-            writeFrontmatter(after.path, { stalled: "It ended its turn without writing the step's marker." });
+          if (evidence) {
+            const sent = await recover(ctx, after, signal ? causeOf({ signal }) : "idle", {
+              reason: `You look stuck: ${evidence}.`, blockReason: `stuck: ${evidence}`, kind: "stuck", signal: signal ?? undefined, turn: "idle",
+            });
+            // Unsent, the session would sit idle with nothing for the tick to act on: stall it too.
+            if (sent === false) writeFrontmatter(after.path, { stalled: `You look stuck: ${evidence}.`, stalled_cause: null });
+          } else {
+            // A spell that has ended (its counters were running, the turn shows none) is progress: the stuck
+            // causes start over. A stall with no spell keeps its idle count.
+            const { idle_turns, fail_runs, ceremony_turns, fail_tests } = after.meta;
+            if (idle_turns || fail_runs || ceremony_turns || fail_tests) clearStuckTally(after);
+            if (!waiting) writeFrontmatter(after.path, { stalled: "It ended its turn without writing the step's marker.", stalled_cause: null });
           }
         }
         await advance(ctx, loopHost, await ctx.readConfig(), init);

@@ -39,7 +39,9 @@ export async function raiseCapTo(ctx: LoopContext, input: StoryRef, capUsd: numb
     stalled: null,
     paused_until: null,
     paused_for: null,
-    retries: null,
+    cause_tally: null,
+    backoff_until: null,
+    stalled_cause: null,
   });
   return { error: null };
 }
@@ -133,7 +135,7 @@ export function controlMethods(ctx: LoopContext) {
     },
 
     // A gate action got the agent going again: the story goes back to the step it blocked from, with
-    // its retries reset, so the marker flow and supervision pick it up. A CI block gets a fresh fix
+    // its recovery tally reset, so the marker flow and supervision pick it up. A CI block gets a fresh fix
     // budget, and a step block's marker goes back to running so reconcile doesn't block it again.
     // Only a blocked story that knows where it came from moves; anything else is left alone.
     reopen(input: StoryRef): Promise<void> {

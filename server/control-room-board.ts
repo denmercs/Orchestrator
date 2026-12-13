@@ -63,7 +63,7 @@ const KIND_LABEL: Partial<Record<CardKind, string>> = {
 };
 
 // Which card a story's state makes, or null: stuck → stuck; cost-cap → cap; ci → ci-gave-up; cost-cap-left → none;
-// every other block kind (step, retry-limit, start, pr, none) → step-blocked.
+// every other block kind (step, start, pr, none) → step-blocked.
 // A usage pause whose reset has passed on a story that is neither blocked nor merged also makes a card.
 export const pauseOver = (meta: Record<string, string>, now: number) =>
   meta.status !== "blocked" && meta.status !== "merged" && Date.parse(meta.paused_until ?? "") <= now;

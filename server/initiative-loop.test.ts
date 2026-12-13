@@ -499,7 +499,7 @@ test("diagnose-blocked blocks the story with its reason", async () => {
 
 test("a Diagnose blocked by the retry limit that then writes diagnose-done is resumed and starts Implement", async () => {
   const fx = diagnoseEnded("diagnose-done");
-  writeFrontmatter(fx.story, { status: "blocked", blocked_from: "planning", block_kind: "retry-limit", retries: 2 });
+  writeFrontmatter(fx.story, { status: "blocked", blocked_from: "planning", block_kind: "step", block_cause: "idle", cause_tally: "idle:2" });
 
   await loop().onTurnEnded(fx.api, fx.turnEnded("a1"));
 
@@ -826,23 +826,22 @@ type TurnEnded = Parameters<ReturnType<typeof loop>["onTurnEnded"]>[1];
 const ended = (id: string, outcome: Record<string, unknown>, timeline: unknown[] = []): TurnEnded =>
   loopTurnEnded({ agent: { id } as PluginHookAgent, outcome: outcome as unknown as PluginTurnOutcome, timeline });
 
-test("a failed turn marks the step stalled; the tick nudges that session once and counts a retry", async () => {
+test("a failed turn marks the step stalled with its cause; the tick nudges that session once and tallies the cause", async () => {
   const { story, labels } = fixture("a1");
   const { api, created, sent } = fakePaseo([{ id: "a1", labels }]);
   const initiative = loop();
 
-  await initiative.onTurnEnded(api, ended("a1", { kind: "failed", error: { message: "rate limited" } }));
-  assert.equal(storyMeta(story).stalled, "Its last turn failed: rate limited");
+  await initiative.onTurnEnded(api, ended("a1", { kind: "failed", error: { message: "boom" } }));
+  assert.deepEqual([storyMeta(story).stalled, storyMeta(story).stalled_cause], ["Its last turn failed: boom", "session-died"]);
   assert.deepEqual(sent, [], "the turn end itself sends nothing; the tick does");
 
   await initiative.tick();
   await initiative.tick();
 
-  assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("Its last turn failed: rate limited") }]);
+  assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("Its last turn failed: boom") }]);
   assert.deepEqual(created, []);
-  assert.equal(storyMeta(story).retries, "1");
-  assert.equal(storyMeta(story).stalled, undefined);
-  assert.equal(storyMeta(story).status, "implementing");
+  assert.equal(storyMeta(story).cause_tally, "session-died:1");
+  assert.deepEqual([storyMeta(story).stalled, storyMeta(story).stalled_cause, storyMeta(story).status], [undefined, undefined, "implementing"]);
 });
 
 const limitMessage = (resets: Date) => `Claude AI usage limit reached|${Math.floor(resets.getTime() / 1000)}`;
@@ -860,7 +859,7 @@ test("a turn that hit the usage limit pauses the story until the reset: no nudge
   await initiative.tick();
 
   assert.deepEqual([sent, created], [[], []]);
-  assert.equal(storyMeta(story).retries, undefined);
+  assert.equal(storyMeta(story).cause_tally, undefined);
   assert.equal(storyMeta(story).status, "implementing");
 });
 
@@ -880,7 +879,7 @@ test("a turn that ends on the usage limit as its reply pauses the story too, not
   await initiative.tick();
 
   assert.deepEqual([sent, created], [[], []]);
-  assert.equal(storyMeta(story).retries, undefined);
+  assert.equal(storyMeta(story).cause_tally, undefined);
 });
 
 test("a reply that only talks about the usage limit mid-work is still a stall", async () => {
@@ -926,7 +925,7 @@ test("the real notice as the reply pauses the story for Claude, so only Claude's
 
 test("once the reset has passed, the tick nudges the paused session without counting a retry", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { retries: 1, paused_until: new Date(Date.now() - 1000).toISOString() });
+  writeFrontmatter(story, { cause_tally: "idle:1", paused_until: new Date(Date.now() - 1000).toISOString() });
   const { api, created, sent } = fakePaseo([{ id: "a1", labels }]);
   const initiative = loop();
   initiative.rememberHost(api);
@@ -937,12 +936,12 @@ test("once the reset has passed, the tick nudges the paused session without coun
   assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("The usage limit has reset.") }]);
   assert.deepEqual(created, []);
   assert.equal(storyMeta(story).paused_until, undefined);
-  assert.equal(storyMeta(story).retries, "1");
+  assert.equal(storyMeta(story).cause_tally, "idle:1");
 });
 
 test("a paused story at maxRetries still resumes: the pause isn't a retry", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { retries: 2, paused_until: new Date(Date.now() - 1000).toISOString() });
+  writeFrontmatter(story, { cause_tally: "idle:2", paused_until: new Date(Date.now() - 1000).toISOString() });
   const { api, sent } = fakePaseo([{ id: "a1", labels }]);
   const initiative = loop();
   initiative.rememberHost(api);
@@ -989,7 +988,7 @@ const cursorAt = (usedPct: number, resetsAt = new Date(Date.now() + 3_600_000)) 
 
 test("a stalled step whose provider is at its plan limit is paused, not nudged: no retry counted", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { stalled: "It ended its turn without writing the step's marker.", retries: 1 });
+  writeFrontmatter(story, { stalled: "It ended its turn without writing the step's marker.", cause_tally: "idle:1" });
   const { api, created, sent } = fakePaseo([{ id: "a1", labels }], { providers: cursorAt(100) });
   const initiative = loop();
   initiative.rememberHost(api);
@@ -1002,7 +1001,7 @@ test("a stalled step whose provider is at its plan limit is paused, not nudged: 
   assert.ok(Date.parse(meta.paused_until ?? "") > Date.now() + 3_600_000);
   assert.equal(meta.paused_for, "cursor");
   assert.equal(meta.stalled, undefined);
-  assert.equal(meta.retries, "1");
+  assert.equal(meta.cause_tally, "idle:1");
   assert.equal(meta.status, "implementing");
 });
 
@@ -1016,7 +1015,7 @@ test("a dead session whose provider is at its plan limit isn't restarted into it
 
   assert.deepEqual(created, []);
   assert.equal(storyMeta(story).paused_for, "cursor");
-  assert.equal(storyMeta(story).retries, undefined);
+  assert.equal(storyMeta(story).cause_tally, undefined);
 });
 
 test("a pause whose reset passed while the limit still holds is paused again, not nudged", async () => {
@@ -1079,16 +1078,16 @@ test("a daemon that can't answer leaves the last known limit in place", async ()
   assert.equal(storyMeta(story).paused_for, undefined);
 });
 
-test("a retry-limit block makes the block time and the step's provider at its limit turns it back into a pause", async () => {
+test("a given-up block makes the block time and the step's provider at its limit turns it back into a pause", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { stalled: "It ended its turn without writing the step's marker.", retries: 2 });
+  writeFrontmatter(story, { stalled: "It ended its turn without writing the step's marker.", cause_tally: "idle:2" });
   const usage: { providers: unknown[] | null } = { providers: cursorAt(10) };
   const { api, sent } = fakePaseo([{ id: "a1", labels }], usage);
   const initiative = loop();
   initiative.rememberHost(api);
 
   await initiative.tick();
-  assert.equal(storyMeta(story).block_kind, "retry-limit");
+  assert.equal(storyMeta(story).block_kind, "step");
   assert.ok(Date.parse(storyMeta(story).blocked_at ?? "") <= Date.now());
 
   usage.providers = cursorAt(100);
@@ -1096,7 +1095,7 @@ test("a retry-limit block makes the block time and the step's provider at its li
 
   const meta = storyMeta(story);
   assert.equal(meta.status, "implementing");
-  assert.deepEqual([meta.blocked_reason, meta.blocked_from, meta.block_kind, meta.retries], [undefined, undefined, undefined, undefined]);
+  assert.deepEqual([meta.blocked_reason, meta.blocked_from, meta.block_kind, meta.cause_tally], [undefined, undefined, undefined, undefined]);
   assert.equal(meta.paused_for, "cursor");
   assert.ok(Date.parse(meta.paused_until ?? "") > Date.now());
   assert.deepEqual(sent, []);
@@ -1139,34 +1138,35 @@ test("a limit whose reset passed while the daemon can't answer is dropped: the s
   assert.equal(created.length, 1);
 });
 
-test("a story recovered from a retry-limit block once stays blocked when it blocks again in the same limit", async () => {
+test("a story recovered from a given-up block once stays blocked when it blocks again in the same limit", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { stalled: "It ended its turn without writing the step's marker.", retries: 2 });
+  writeFrontmatter(story, { stalled: "It ended its turn without writing the step's marker.", cause_tally: "idle:2" });
   const usage: { providers: unknown[] | null } = { providers: cursorAt(10) };
   const { api } = fakePaseo([{ id: "a1", labels }], usage);
   const initiative = loop();
   initiative.rememberHost(api);
   await initiative.tick();
-  assert.equal(storyMeta(story).block_kind, "retry-limit");
+  assert.equal(storyMeta(story).block_kind, "step");
 
   usage.providers = cursorAt(100);
   await initiative.tick();
   assert.equal(storyMeta(story).status, "implementing");
   assert.ok(storyMeta(story).limit_recovered);
 
-  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "retry-limit", blocked_reason: "gave up", blocked_at: new Date().toISOString() });
+  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "step", block_cause: "idle", blocked_reason: "gave up", blocked_at: new Date().toISOString() });
   await initiative.tick();
 
   assert.equal(storyMeta(story).status, "blocked");
 });
 
-test("a retry-limit block from well before the limit started stays blocked", async () => {
+test("a given-up block from well before the limit started stays blocked", async () => {
   const { story, labels } = fixture("a1");
   writeFrontmatter(story, {
     status: "blocked",
     blocked_reason: "Implement: gave up.",
     blocked_from: "implementing",
-    block_kind: "retry-limit",
+    block_kind: "step",
+    block_cause: "idle",
     blocked_at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
   });
   const { api } = fakePaseo([{ id: "a1", labels }], { providers: cursorAt(100) });
@@ -1209,7 +1209,7 @@ test("a turn that ends without the step's marker is nudged by the tick", async (
 
   assert.deepEqual(sent.map((item) => item.id), ["a1"]);
   assert.match(sent[0].text, /^It ended its turn without writing the step's marker\./);
-  assert.equal(storyMeta(story).retries, "1");
+  assert.equal(storyMeta(story).cause_tally, "idle:1");
 });
 
 const stuckLoop = () =>
@@ -1223,7 +1223,7 @@ const failingRun = {
 
 test("a parent turn that ticked a cycle resets its retries, so the tick nudges it instead of blocking", async () => {
   const { story, worktree, labels } = fixture("a1");
-  writeFrontmatter(story, { cycles: "subagents", retries: 2, ticked_cycles: 1 });
+  writeFrontmatter(story, { cycles: "subagents", cause_tally: "idle:2", ticked_cycles: 1 });
   writeFileSync(
     join(worktree, ".harness", "state.md"),
     "# S1 — Demo story\n\n## Status\nimplement-running\n\n## Cycles\n- [x] Cycle 1 — A: a\n- [x] Cycle 2 — B: b\n- [ ] Cycle 3 — C: c\n",
@@ -1237,12 +1237,12 @@ test("a parent turn that ticked a cycle resets its retries, so the tick nudges i
 
   assert.deepEqual(sent.map((item) => item.id), ["a1"]);
   const meta = storyMeta(story);
-  assert.deepEqual([meta.status, meta.retries, meta.ticked_cycles], ["implementing", "1", "2"]);
+  assert.deepEqual([meta.status, meta.cause_tally, meta.ticked_cycles], ["implementing", "idle:1", "2"]);
 });
 
 test("a turn that ended on a subagent call is waiting on it, not stalled", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { retries: 2 });
+  writeFrontmatter(story, { cause_tally: "idle:2" });
   const { api, sent } = fakePaseo([{ id: "a1", labels }]);
   const initiative = loop();
   const subagent = { type: "tool_call", status: "running", detail: { type: "sub_agent", description: "Cycle 3" } };
@@ -1252,7 +1252,7 @@ test("a turn that ended on a subagent call is waiting on it, not stalled", async
 
   assert.deepEqual(sent, []);
   const meta = storyMeta(story);
-  assert.deepEqual([meta.status, meta.stalled, meta.retries], ["implementing", undefined, "2"]);
+  assert.deepEqual([meta.status, meta.stalled, meta.cause_tally], ["implementing", undefined, "idle:2"]);
 });
 
 test("a subagent wait over 30 minutes is nudged as a stall; a fresh one is left alone", async () => {
@@ -1269,12 +1269,12 @@ test("a subagent wait over 30 minutes is nudged as a stall; a fresh one is left 
   await initiative.tick();
   assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("It waited on a subagent for over 30 minutes.") }]);
   const meta = storyMeta(story);
-  assert.deepEqual([meta.retries, meta.waiting_subagent_since], ["1", undefined]);
+  assert.deepEqual([meta.cause_tally, meta.waiting_subagent_since], ["idle:1", undefined]);
 });
 
 test("a Cycles list that starts over with fewer ticks still resets retries on its next tick", async () => {
   const { story, worktree, labels } = fixture("a1");
-  writeFrontmatter(story, { cycles: "subagents", retries: 2, ticked_cycles: 3 });
+  writeFrontmatter(story, { cycles: "subagents", cause_tally: "idle:2", ticked_cycles: 3 });
   const cycles = (ticks: string) =>
     writeFileSync(
       join(worktree, ".harness", "state.md"),
@@ -1287,11 +1287,11 @@ test("a Cycles list that starts over with fewer ticks still resets retries on it
 
   cycles("- [x] Cycle 1 — A: a\n- [ ] Cycle 2 — B: b");
   await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, subagent]));
-  assert.deepEqual([storyMeta(story).ticked_cycles, storyMeta(story).retries], ["1", "2"]);
+  assert.deepEqual([storyMeta(story).ticked_cycles, storyMeta(story).cause_tally], ["1", "idle:2"]);
 
   cycles("- [x] Cycle 1 — A: a\n- [x] Cycle 2 — B: b");
   await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, subagent]));
-  assert.deepEqual([storyMeta(story).ticked_cycles, storyMeta(story).retries], ["2", undefined]);
+  assert.deepEqual([storyMeta(story).ticked_cycles, storyMeta(story).cause_tally], ["2", undefined]);
 });
 
 test("an Implement turn end with no edit at stuckTurns sends one stuck nudge, with no retry and no stall", async () => {
@@ -1305,9 +1305,8 @@ test("an Implement turn end with no edit at stuckTurns sends one stuck nudge, wi
 
   assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("You look stuck: no file edits in 3 turns.") }]);
   const meta = storyMeta(story);
-  assert.equal(meta.stuck_nudged, "1");
+  assert.equal(meta.cause_tally, "idle:1");
   assert.equal(meta.idle_turns, "3");
-  assert.equal(meta.retries, undefined);
   assert.equal(meta.stalled, undefined);
 });
 
@@ -1322,9 +1321,8 @@ test("three brief runs failing the same test in one turn send one stuck nudge na
 
   assert.deepEqual(sent, [{ id: "a1", text: nudgePrompt("You look stuck: parses a turn failed 3 test runs in a row with no code change between them.") }]);
   const meta = storyMeta(story);
-  assert.equal(meta.stuck_nudged, "1");
+  assert.equal(meta.cause_tally, "same-test-failing:1");
   assert.equal(meta.fail_runs, "3");
-  assert.equal(meta.retries, undefined);
   assert.equal(meta.stalled, undefined);
 });
 
@@ -1342,32 +1340,33 @@ test("a stuck nudge that can't be sent leaves the step stalled for the tick", as
   await stuckLoop().onTurnEnded(failing, ended("a1", { kind: "completed" }, [{ type: "user_message" }, readCall]));
 
   const meta = storyMeta(story);
-  assert.equal(meta.stuck_nudged, undefined);
+  assert.equal(meta.cause_tally, "idle:1");
   assert.equal(meta.stalled, "You look stuck: no file edits in 3 turns.");
 });
-
-test("still stuck on the next turn end blocks the story as a stuck gate", async () => {
+test("a third stuck turn end blocks the story as a stuck gate, after two evidence nudges", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { idle_turns: 3, stuck_nudged: 1 });
+  writeFrontmatter(story, { idle_turns: 2 });
   const { api, sent } = fakePaseo([{ id: "a1", labels }]);
   const initiative = stuckLoop();
+  const turn = () => initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, readCall]));
+  await turn();
+  await turn();
+  assert.deepEqual([sent.length, storyMeta(story).cause_tally, storyMeta(story).status], [2, "idle:2", "implementing"]);
+  await turn();
 
-  await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, readCall]));
-
-  assert.deepEqual(sent, []);
+  assert.equal(sent.length, 2);
   const meta = storyMeta(story);
   assert.equal(meta.status, "blocked");
-  assert.equal(meta.blocked_reason, "stuck: no file edits in 4 turns");
-  assert.equal(meta.block_kind, "stuck");
-  assert.equal(meta.retries, undefined);
+  assert.equal(meta.blocked_reason, "stuck: no file edits in 5 turns");
+  assert.deepEqual([meta.block_kind, meta.block_cause, meta.cause_tally], ["stuck", "idle", "idle:2"]);
   const board = { repo: "r", initiative: "demo", state: { initiative: "Demo", epic: { id: "1" }, repoUrl: "", stories: readStories(join(dirname(story), "..")) } };
   const gates = gatesOf([board as unknown as Parameters<typeof gatesOf>[0][number]]);
-  assert.deepEqual(gates.map((gate) => [gate.kind, gate.text]), [["stuck", "stuck: no file edits in 4 turns"]]);
+  assert.deepEqual(gates.map((gate) => [gate.kind, gate.text]), [["stuck", "stuck: no file edits in 5 turns"]]);
 });
 
 test("a stuck block at a turn end records which signal fired", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { idle_turns: 3, stuck_nudged: 1 });
+  writeFrontmatter(story, { idle_turns: 3, cause_tally: "idle:2" });
   const { api } = fakePaseo([{ id: "a1", labels }]);
 
   await stuckLoop().onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, readCall]));
@@ -1387,16 +1386,16 @@ test("a turn end with the idle signal acknowledged does not nudge on it", async 
 
   const unacked = await run({});
   assert.equal(unacked.sent.length, 1);
-  assert.equal(unacked.meta.stuck_nudged, "1");
+  assert.equal(unacked.meta.cause_tally, "idle:1");
 
   const acked = await run({ stuck_ack: "idle" });
   assert.deepEqual(acked.sent, []);
-  assert.deepEqual([acked.meta.status, acked.meta.stuck_nudged, acked.meta.stuck_signal], ["implementing", undefined, undefined]);
+  assert.deepEqual([acked.meta.status, acked.meta.cause_tally, acked.meta.stuck_signal], ["implementing", undefined, undefined]);
 });
 
 test("an edit after the nudge clears it instead of blocking", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { idle_turns: 3, stuck_nudged: 1 });
+  writeFrontmatter(story, { idle_turns: 3, cause_tally: "idle:1" });
   const { api, sent } = fakePaseo([{ id: "a1", labels }]);
   const initiative = stuckLoop();
   const edit = { type: "tool_call", status: "completed", detail: { type: "edit", filePath: "src/a.ts", newString: "x" } };
@@ -1406,7 +1405,7 @@ test("an edit after the nudge clears it instead of blocking", async () => {
   assert.deepEqual(sent, []);
   const meta = storyMeta(story);
   assert.equal(meta.status, "implementing");
-  assert.equal(meta.stuck_nudged, undefined);
+  assert.equal(meta.cause_tally, undefined);
   assert.equal(meta.idle_turns, undefined);
 });
 
@@ -1421,7 +1420,7 @@ test("a no-marker turn with no stuck evidence still stalls and counts a retry", 
 
   assert.equal(sent.length, 1);
   const meta = storyMeta(story);
-  assert.equal(meta.retries, "1");
+  assert.equal(meta.cause_tally, "idle:1");
   assert.equal(meta.status, "implementing");
 });
 
@@ -1502,7 +1501,7 @@ test("a closed session is replaced by a fresh one on the same step that resumes 
   assert.ok(created[0].prompt?.endsWith(`\n\n${RESTART_LINE}`), created[0].prompt);
   assert.deepEqual(sent, []);
   assert.equal(storyMeta(story).agent, "n1");
-  assert.equal(storyMeta(story).retries, "1");
+  assert.equal(storyMeta(story).cause_tally, "session-died:1");
 });
 
 test("a session Paseo no longer knows is replaced too", async () => {
@@ -1549,7 +1548,7 @@ test("a running session read as gone once spends no retry and starts no agent", 
   assert.deepEqual(bad.calls(), { reads: 3, lists: 0 });
   assert.deepEqual([sent, created], [[], []]);
   assert.equal(storyMeta(story).agent, "a1");
-  assert.equal(storyMeta(story).retries, undefined);
+  assert.equal(storyMeta(story).cause_tally, undefined);
   assert.equal(storyMeta(story).status, "implementing");
 });
 
@@ -1565,12 +1564,12 @@ test("a running session read once as a stale closed record spends no retry and s
   assert.deepEqual(bad.calls(), { reads: 3, lists: 0 });
   assert.deepEqual([sent, created], [[], []]);
   assert.equal(storyMeta(story).agent, "a1");
-  assert.equal(storyMeta(story).retries, undefined);
+  assert.equal(storyMeta(story).cause_tally, undefined);
 });
 
 test("a story at its last retry is not blocked by one read of its live session as gone", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { retries: 2 });
+  writeFrontmatter(story, { cause_tally: "idle:2" });
   const { api, created, sent } = fakePaseo([{ id: "a1", labels, status: "running" }]);
   const bad = badReads(api, [null]);
   const initiative = loop();
@@ -1581,7 +1580,7 @@ test("a story at its last retry is not blocked by one read of its live session a
   assert.deepEqual(bad.calls(), { reads: 3, lists: 0 });
   assert.deepEqual([sent, created], [[], []]);
   assert.equal(storyMeta(story).status, "implementing");
-  assert.equal(storyMeta(story).retries, "2");
+  assert.equal(storyMeta(story).cause_tally, "idle:2");
 });
 
 test("two empty reads of a session the host lists as running spend no retry and start no agent", async () => {
@@ -1598,7 +1597,7 @@ test("two empty reads of a session the host lists as running spend no retry and 
     assert.deepEqual(bad.calls(), { reads: 3, lists: 1 }, status);
     assert.deepEqual([sent, created], [[], []], status);
     assert.equal(storyMeta(story).agent, "a1", status);
-    assert.equal(storyMeta(story).retries, undefined, status);
+    assert.equal(storyMeta(story).cause_tally, undefined, status);
   }
 });
 
@@ -1621,7 +1620,7 @@ test("a confirming read the host can't answer, or an agent list that fails, leav
     assert.deepEqual(bad.calls(), expected, name);
     assert.deepEqual([sent, created], [[], []], name);
     assert.equal(storyMeta(story).agent, "a1", name);
-    assert.equal(storyMeta(story).retries, undefined, name);
+    assert.equal(storyMeta(story).cause_tally, undefined, name);
   }
 });
 
@@ -1636,7 +1635,7 @@ test("a story at retries 2 starts Review, a second Implement round and the next 
     initiative: ReturnType<typeof loop>,
   ) => {
     const fx = fixture("a1");
-    writeFrontmatter(fx.story, { retries: 2, ...frontmatter });
+    writeFrontmatter(fx.story, { cause_tally: "idle:2", ...frontmatter });
     const git = (...args: string[]) => execFileSync("git", args, { cwd: fx.worktree, encoding: "utf8" }).trim();
     git("config", "user.email", "test@example.com");
     git("config", "user.name", "Test");
@@ -1666,7 +1665,7 @@ test("a story at retries 2 starts Review, a second Implement round and the next 
   assert.deepEqual(review.created.map((agent) => agent.labels["loop-step"]), ["review"]);
   assert.deepEqual(round2.created.map((agent) => [agent.labels["loop-step"], agent.labels["loop-round"]]), [["implement", "2"]]);
   assert.deepEqual(cycle2.created.map((agent) => [agent.labels["loop-step"], agent.labels["loop-cycle"]]), [["implement", "2"]]);
-  assert.deepEqual([review.meta.retries, round2.meta.retries, cycle2.meta.retries], [undefined, undefined, undefined]);
+  assert.deepEqual([review.meta.cause_tally, round2.meta.cause_tally, cycle2.meta.cause_tally], [undefined, undefined, undefined]);
 });
 
 test("a compact hand-over between two ticks never reads as gone: no new agent, no retry", async () => {
@@ -1683,7 +1682,7 @@ test("a compact hand-over between two ticks never reads as gone: no new agent, n
 
   assert.deepEqual([sent, created], [[], []]);
   const meta = storyMeta(story);
-  assert.deepEqual([meta.agent, meta.status, meta.retries, meta.blocked_reason], ["f1", "implementing", undefined, undefined]);
+  assert.deepEqual([meta.agent, meta.status, meta.cause_tally, meta.blocked_reason], ["f1", "implementing", undefined, undefined]);
 });
 
 // Both reads dead and the agent not listed live: a real death restarts once, then blocks at maxRetries.
@@ -1703,10 +1702,10 @@ for (const [death, agents] of deaths) {
     await initiative.tick();
 
     assert.deepEqual(first.created.map((agent) => agent.labels["loop-attempt"]), ["1"]);
-    assert.equal(storyMeta(restart.story).retries, "1");
+    assert.equal(storyMeta(restart.story).cause_tally, "session-died:1");
 
     const spent = fixture("a1");
-    writeFrontmatter(spent.story, { retries: 2 });
+    writeFrontmatter(spent.story, { cause_tally: "session-died:2" });
     const second = fakePaseo(agents(spent.labels));
     const blocking = loop();
     blocking.rememberHost(second.api);
@@ -1715,13 +1714,14 @@ for (const [death, agents] of deaths) {
 
     assert.deepEqual([second.sent, second.created], [[], []]);
     assert.equal(storyMeta(spent.story).status, "blocked");
-    assert.equal(storyMeta(spent.story).blocked_reason, "Implement: Its session is gone. Gave up after 2 retries.");
+    assert.equal(storyMeta(spent.story).blocked_reason, "Implement: Its session is gone.");
+    assert.equal(storyMeta(spent.story).block_cause, "session-died");
   });
 }
 
 test("past maxRetries the story blocks with the reason instead of retrying", async () => {
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { retries: 2 });
+  writeFrontmatter(story, { cause_tally: "session-died:2" });
   const { api, created, sent } = fakePaseo([{ id: "a1", labels, status: "error", lastError: "provider crashed" }]);
   const initiative = loop();
   initiative.rememberHost(api);
@@ -1730,13 +1730,13 @@ test("past maxRetries the story blocks with the reason instead of retrying", asy
 
   assert.deepEqual([sent, created], [[], []]);
   assert.equal(storyMeta(story).status, "blocked");
-  assert.equal(storyMeta(story).blocked_reason, "Implement: Its session failed: provider crashed. Gave up after 2 retries.");
+  assert.equal(storyMeta(story).blocked_reason, "Implement: Its session failed: provider crashed.");
   assert.equal(storyMeta(story).blocked_from, "implementing");
 });
 
 test("a step blocked by the retry limit that then writes implement-done is resumed, committed and moved to Review", async () => {
   const { story, worktree, labels } = fixture("a1");
-  writeFrontmatter(story, { retries: 2, stalled: "Its last turn failed: rate limited" });
+  writeFrontmatter(story, { cause_tally: "idle:2", stalled: "Its last turn failed: rate limited" });
   const { api, created, sent } = fakePaseo([{ id: "a1", labels }]);
   const initiative = loop();
   initiative.rememberHost(api);
@@ -1744,8 +1744,8 @@ test("a step blocked by the retry limit that then writes implement-done is resum
   await initiative.tick();
   assert.deepEqual([sent, created], [[], []]);
   assert.equal(storyMeta(story).status, "blocked");
-  assert.equal(storyMeta(story).blocked_reason, "Implement: Its last turn failed: rate limited Gave up after 2 retries.");
-  assert.equal(storyMeta(story).block_kind, "retry-limit");
+  assert.equal(storyMeta(story).blocked_reason, "Implement: Its last turn failed: rate limited");
+  assert.equal(storyMeta(story).block_kind, "step");
 
   // The session was still working: its answer lands after the loop gave up.
   const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, encoding: "utf8" }).trim();
@@ -1759,7 +1759,7 @@ test("a step blocked by the retry limit that then writes implement-done is resum
   assert.deepEqual(created.map((agent) => agent.labels["loop-step"]), ["review"]);
   const meta = storyMeta(story);
   assert.deepEqual(
-    [meta.status, meta.blocked_reason, meta.blocked_from, meta.retries, meta.stalled, meta.block_kind],
+    [meta.status, meta.blocked_reason, meta.blocked_from, meta.cause_tally, meta.stalled, meta.block_kind],
     ["reviewing", undefined, undefined, undefined, undefined, undefined],
   );
   const text = readFileSync(story, "utf8");
@@ -1791,9 +1791,9 @@ test("review-done resolves an open Review block in the story's Outcome", async (
   assert.doesNotMatch(text, /### Blocked\n/);
 });
 
-test("a retry-limit block stays blocked when state.md holds no answer from the step", async () => {
+test("a given-up block stays blocked when state.md holds no answer from the step", async () => {
   const { story, worktree, labels } = fixture("a1");
-  writeFrontmatter(story, { retries: 2, stalled: "Its last turn failed: rate limited" });
+  writeFrontmatter(story, { cause_tally: "idle:2", stalled: "Its last turn failed: rate limited" });
   const { api, created, sent } = fakePaseo([{ id: "a1", labels }]);
   const initiative = loop();
   initiative.rememberHost(api);
@@ -1812,15 +1812,15 @@ test("a retry-limit block stays blocked when state.md holds no answer from the s
 
 test("a permission block with implement-done in state.md stays blocked through a turn end and a tick", async () => {
   const { story, worktree, labels } = fixture("a1");
-  writeFrontmatter(story, { retries: 2, stalled: "Its last turn failed: rate limited" });
+  writeFrontmatter(story, { cause_tally: "idle:2", stalled: "Its last turn failed: rate limited" });
   const { api, created, sent } = fakePaseo([{ id: "a1", labels }]);
   const initiative = loop();
   initiative.rememberHost(api);
 
   // First a retry-limit block, then reset by hand with its kind left behind.
   await initiative.tick();
-  assert.equal(storyMeta(story).block_kind, "retry-limit");
-  writeFrontmatter(story, { status: "implementing", blocked_reason: null, blocked_from: null, retries: null, stalled: null });
+  assert.equal(storyMeta(story).block_kind, "step");
+  writeFrontmatter(story, { status: "implementing", blocked_reason: null, blocked_from: null, cause_tally: null, stalled: null });
 
   const request = { name: "Bash", title: "Run npm install" };
   await initiative.onPermissionRequested(api, { agentId: "a1", request } as never);
@@ -2102,6 +2102,7 @@ test("a merged PR stamps the merge time GitHub reports, not the time the loop no
 test("a step whose worktree is gone with an open PR is handed to the PR watcher", async (t) => {
   t.after(() => ghPr(null));
   const { story, worktree, labels } = fixture("a1");
+  writeFrontmatter(story, { cause_tally: "session-died:1" });
   rmSync(worktree, { recursive: true });
   ghPr("OPEN");
   const { api, created } = fakePaseo([{ id: "a1", labels }]);
@@ -2111,7 +2112,7 @@ test("a step whose worktree is gone with an open PR is handed to the PR watcher"
   await initiative.tick();
 
   const meta = storyMeta(story);
-  assert.deepEqual([meta.status, meta.step, meta.pr, meta.ci], ["pr-open", "pr", "45", "none"]);
+  assert.deepEqual([meta.status, meta.step, meta.pr, meta.ci, meta.cause_tally], ["pr-open", "pr", "45", "none", undefined]);
   assert.deepEqual(created, []);
 });
 
@@ -2131,7 +2132,7 @@ test("a step whose worktree is gone with a closed PR blocks", async (t) => {
   assert.equal(storyMeta(story).block_kind, "pr");
 });
 
-test("a step whose worktree is gone with no PR retries, then blocks past maxRetries", async () => {
+test("a step whose worktree is gone with no PR counts session-died each tick, then blocks past maxRetries", async () => {
   const { story, worktree, labels } = fixture("a1");
   rmSync(worktree, { recursive: true });
   const { api, created } = fakePaseo([{ id: "a1", labels }]);
@@ -2140,12 +2141,12 @@ test("a step whose worktree is gone with no PR retries, then blocks past maxRetr
 
   for (let tick = 0; tick < DEFAULT_LOOP_CONFIG.maxRetries; tick++) await initiative.tick();
   assert.equal(storyMeta(story).status, "implementing");
-  assert.equal(storyMeta(story).retries, String(DEFAULT_LOOP_CONFIG.maxRetries));
+  assert.equal(storyMeta(story).cause_tally, `session-died:${DEFAULT_LOOP_CONFIG.maxRetries}`);
 
   await initiative.tick();
   assert.equal(storyMeta(story).status, "blocked");
   assert.equal(storyMeta(story).blocked_reason, "Its worktree is gone and feature/s1 has no PR.");
-  assert.equal(storyMeta(story).block_kind, "pr");
+  assert.deepEqual([storyMeta(story).block_kind, storyMeta(story).block_cause], ["pr", "session-died"]);
   assert.deepEqual(created, []);
 });
 
@@ -2546,8 +2547,9 @@ test("reopen puts a blocked story back on blocked_from with the block fields cle
     blocked_reason: "Implement: stuck. Gave up after 2 retries.",
     blocked_from: "implementing",
     stalled: "Its last turn failed: boom",
-    retries: 2,
-    block_kind: "retry-limit",
+    cause_tally: "idle:2",
+    block_kind: "step",
+    block_cause: "idle",
     waiting_on: "permission",
   });
   const initiative = loop();
@@ -2556,7 +2558,7 @@ test("reopen puts a blocked story back on blocked_from with the block fields cle
   await initiative.reopen(ref);
   const meta = storyMeta(story);
   assert.deepEqual(
-    [meta.status, meta.blocked_reason, meta.blocked_from, meta.stalled, meta.retries, meta.block_kind, meta.waiting_on, meta.agent],
+    [meta.status, meta.blocked_reason, meta.blocked_from, meta.stalled, meta.cause_tally, meta.block_kind, meta.waiting_on, meta.agent],
     ["implementing", undefined, undefined, undefined, undefined, undefined, undefined, "a1"],
   );
 
@@ -2564,7 +2566,7 @@ test("reopen puts a blocked story back on blocked_from with the block fields cle
   const reopened = readFileSync(story, "utf8");
   await initiative.reopen(ref);
   assert.equal(readFileSync(story, "utf8"), reopened);
-  writeFrontmatter(story, { status: "blocked", retries: 1 });
+  writeFrontmatter(story, { status: "blocked", cause_tally: "idle:1" });
   const noFrom = readFileSync(story, "utf8");
   await initiative.reopen(ref);
   await initiative.reopen({ ...ref, storyId: "S9" });
@@ -2717,10 +2719,11 @@ test("retryStep starts one fresh session for a blocked story's step, round and c
     status: "blocked",
     blocked_reason: "Implement: Its session is gone. Gave up after 2 retries.",
     blocked_from: "implementing",
-    block_kind: "retry-limit",
+    block_kind: "step",
+    block_cause: "session-died",
     waiting_on: "permission",
     stalled: "Its last turn failed: boom",
-    retries: 2,
+    cause_tally: "session-died:2",
     round: 2,
     cycle: 2,
   });
@@ -2741,8 +2744,8 @@ test("retryStep starts one fresh session for a blocked story's step, round and c
   assert.ok(created[0].labels["loop-retry"], "a fresh retry carries a loop-retry label");
   const meta = storyMeta(story);
   assert.deepEqual(
-    [meta.status, meta.agent, meta.blocked_reason, meta.blocked_from, meta.block_kind, meta.waiting_on, meta.stalled],
-    ["implementing", "n1", undefined, undefined, undefined, undefined, undefined],
+    [meta.status, meta.agent, meta.blocked_reason, meta.blocked_from, meta.block_kind, meta.waiting_on, meta.stalled, meta.cause_tally],
+    ["implementing", "n1", undefined, undefined, undefined, undefined, undefined, undefined],
   );
   assert.equal(readMarker(readFileSync(join(worktree, ".harness", "state.md"), "utf8")).marker, "implement-running");
 });
@@ -2974,10 +2977,10 @@ test("a story's cost_cap_usd overrides the base cap; no cost data and a pr-open 
 
 test("a turn ending on a story that is already blocked keeps its block, even over the cap", async () => {
   const fx = capped(6, 5, "failed", "implement-running");
-  writeFrontmatter(fx.story, { status: "blocked", blocked_from: "implementing", block_kind: "retry-limit", blocked_reason: "Gave up" });
+  writeFrontmatter(fx.story, { status: "blocked", blocked_from: "implementing", block_kind: "step", block_cause: "idle", blocked_reason: "Gave up" });
   await fx.end();
   const meta = storyMeta(fx.story);
-  assert.equal(meta.block_kind, "retry-limit");
+  assert.equal(meta.block_kind, "step");
   assert.equal(meta.blocked_from, "implementing");
   assert.equal(meta.blocked_reason, "Gave up");
 });
@@ -3117,10 +3120,10 @@ test("a running step whose turn has 3 failing test runs gets one steered nudge, 
   assert.deepEqual(sent[0].options, { activeTurnBehavior: "steer" });
   assert.match(sent[0].text, /You look stuck: .*parses a turn/);
   const meta = storyMeta(story);
-  assert.equal(meta.stuck_nudged, "1");
+  assert.equal(meta.cause_tally, "same-test-failing:1");
   assert.ok(Date.parse(meta.mid_nudged ?? ""));
   assert.equal(meta.mid_turn, "t1");
-  assert.deepEqual([meta.retries, meta.stalled, meta.status], [undefined, undefined, "implementing"]);
+  assert.deepEqual([meta.backoff_until, meta.stalled, meta.status], [undefined, undefined, "implementing"]);
 });
 
 // Makes the fixture's worktree a git repo with one commit, so its fingerprint is real.
@@ -3162,7 +3165,7 @@ test("a running Implement turn with no file edits for 21 minutes gets one steere
   assert.deepEqual(sent[0].options, { activeTurnBehavior: "steer" });
   assert.match(sent[0].text, /You look stuck: no file edits in 20 minutes/);
   const meta = storyMeta(fx.story);
-  assert.equal(meta.stuck_nudged, "1");
+  assert.equal(meta.cause_tally, "idle:1");
   assert.ok(Date.parse(meta.mid_nudged ?? ""));
 });
 
@@ -3178,7 +3181,7 @@ test("a new turn id resets the mid-turn fields and sends no nudge, however old t
   const meta = storyMeta(fx.story);
   assert.equal(meta.mid_turn, "t1");
   assert.equal(meta.mid_nudged, undefined);
-  assert.equal(meta.stuck_nudged, undefined);
+  assert.equal(meta.cause_tally, undefined);
   // The fresh turn's first sight of the worktree starts its own idle clock.
   assert.equal(meta.mid_fingerprint, worktreeFingerprint(fx.worktree) ?? "");
   assert.ok(Date.now() - Date.parse(meta.mid_changed ?? "") < 60_000);
@@ -3202,7 +3205,7 @@ test("a fingerprint change within a turn records a new mid_changed without a nud
 test("evidence again after the mid-turn nudge blocks the story as stuck and interrupts the turn", async () => {
   const { worktree, story, labels } = fixture("a1");
   const nudged = new Date(Date.now() - 30_000).toISOString();
-  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: nudged, stuck_nudged: 1 });
+  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: nudged, cause_tally: "same-test-failing:2" });
   // Runs from before the nudge are old evidence; three newer failing runs are new.
   failingLog(worktree, "implement-2026-10-11T09-00-01.log", "old failure");
   utimesSync(join(worktree, ".harness", "logs", "implement-2026-10-11T09-00-01.log"), new Date(Date.now() - 50_000), new Date(Date.now() - 50_000));
@@ -3225,7 +3228,7 @@ test("evidence again after the mid-turn nudge blocks the story as stuck and inte
 test("a mid-turn stuck block records which signal fired, and an acknowledged signal does not block", async () => {
   const run = async (ack: Record<string, string>) => {
     const { worktree, story, labels } = fixture("a1");
-    writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() - 30_000).toISOString(), stuck_nudged: 1, ...ack });
+    writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() - 30_000).toISOString(), cause_tally: "same-test-failing:2", ...ack });
     for (const stamp of ["01", "02", "03"]) failingLog(worktree, `implement-2026-10-11T10-00-${stamp}.log`, "parses a turn");
     const { api, sent } = fakePaseo(runningTurn(labels));
     const initiative = loop();
@@ -3245,7 +3248,7 @@ test("a mid-turn stuck block records which signal fired, and an acknowledged sig
 test("runs from before the mid-turn nudge are not evidence again", async () => {
   const { worktree, story, labels } = fixture("a1");
   for (const stamp of ["01", "02", "03"]) failingLog(worktree, `implement-2026-10-11T10-00-${stamp}.log`, "parses a turn");
-  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() + 60_000).toISOString(), stuck_nudged: 1 });
+  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() + 60_000).toISOString(), cause_tally: "same-test-failing:2" });
   const { api, sent } = fakePaseo(runningTurn(labels));
   const initiative = loop();
   initiative.rememberHost(api);
@@ -3258,7 +3261,7 @@ test("runs from before the mid-turn nudge are not evidence again", async () => {
 
 test("a passing test run after the mid-turn nudge clears both nudge fields and sends nothing", async () => {
   const { worktree, story, labels } = fixture("a1");
-  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() - 30_000).toISOString(), stuck_nudged: 1 });
+  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() - 30_000).toISOString(), cause_tally: "same-test-failing:1" });
   mkdirSync(join(worktree, ".harness", "logs"), { recursive: true });
   writeFileSync(join(worktree, ".harness", "logs", "implement-2026-10-11T10-00-01.log"), "brief: exit 0\n# tests 3\n# pass 3\n# fail 0\n", "utf8");
   const { api, sent } = fakePaseo(runningTurn(labels));
@@ -3269,12 +3272,12 @@ test("a passing test run after the mid-turn nudge clears both nudge fields and s
 
   assert.equal(sent.length, 0);
   const meta = storyMeta(story);
-  assert.deepEqual([meta.stuck_nudged, meta.mid_nudged, meta.status], [undefined, undefined, "implementing"]);
+  assert.deepEqual([meta.cause_tally, meta.mid_nudged, meta.status], [undefined, undefined, "implementing"]);
 });
 
 test("a fingerprint change after the mid-turn nudge clears both nudge fields and sends nothing", async () => {
   const fx = idleFixture("t1", 60, "stale-fingerprint");
-  writeFrontmatter(fx.story, { stuck_nudged: 1 });
+  writeFrontmatter(fx.story, { cause_tally: "idle:1" });
   const { api, sent } = fakePaseo(runningTurn(fx.labels));
   const initiative = loop();
   initiative.rememberHost(api);
@@ -3283,7 +3286,7 @@ test("a fingerprint change after the mid-turn nudge clears both nudge fields and
 
   assert.equal(sent.length, 0);
   const meta = storyMeta(fx.story);
-  assert.deepEqual([meta.stuck_nudged, meta.mid_nudged, meta.status], [undefined, undefined, "implementing"]);
+  assert.deepEqual([meta.cause_tally, meta.mid_nudged, meta.status], [undefined, undefined, "implementing"]);
 });
 
 test("idle evidence after a mid-turn nudge counts from the nudge, so it does not block on the next tick", async () => {
@@ -3322,7 +3325,7 @@ test("a turn with no start time counts runs from when the tick first saw it", as
   assert.deepEqual(sent[0].options, { activeTurnBehavior: "steer" });
 });
 
-test("a steered nudge that fails to send is still recorded, so the next evidence blocks", async () => {
+test("a steered nudge that fails to send still counts against the cause", async () => {
   const fx = idleFixture("t1", 21);
   writeFrontmatter(fx.story, { mid_nudged: null });
   const { api, sent } = fakePaseo(runningTurn(fx.labels));
@@ -3341,23 +3344,9 @@ test("a steered nudge that fails to send is still recorded, so the next evidence
 
   assert.equal(sent.length, 1);
   const meta = storyMeta(fx.story);
-  assert.equal(meta.stuck_nudged, "1");
+  assert.equal(meta.cause_tally, "idle:1");
   assert.ok(Date.parse(meta.mid_nudged ?? ""));
   assert.equal(meta.status, "implementing");
-
-  // Three failing runs since the nudge are evidence again: the story blocks instead of nudging again.
-  // Their mtimes are set after the nudge: Linux stamps files from a coarser clock than Date.now(), so a log
-  // written in the same millisecond can read as older than the nudge.
-  const afterNudge = new Date(Date.parse(meta.mid_nudged ?? "") + 1_000);
-  for (const stamp of ["01", "02", "03"]) {
-    const name = `implement-2099-01-01T00-00-${stamp}.log`;
-    failingLog(fx.worktree, name, "parses a turn");
-    utimesSync(join(fx.worktree, ".harness", "logs", name), afterNudge, afterNudge);
-  }
-  await initiative.tick();
-
-  assert.equal(storyMeta(fx.story).status, "blocked");
-  assert.deepEqual(sent.map((item) => item.options?.activeTurnBehavior), ["steer", "interrupt"]);
 });
 
 test("a brief run still going keeps a 21-minute idle Implement turn from being nudged", async () => {
@@ -3404,10 +3393,10 @@ test("a tool call still running, without brief, keeps a 21-minute idle Implement
   await initiative.tick();
 
   assert.equal(sent.length, 0);
-  assert.deepEqual([storyMeta(fx.story).status, storyMeta(fx.story).stuck_nudged], ["implementing", undefined]);
+  assert.deepEqual([storyMeta(fx.story).status, storyMeta(fx.story).cause_tally], ["implementing", undefined]);
 });
 
-test("a tool call running over an hour skips the nudge and blocks and interrupts at once", async () => {
+test("a tool call running over an hour interrupts with a counted idle nudge, then blocks on the third", async () => {
   const fx = idleFixture("t1", 61);
   writeFrontmatter(fx.story, { mid_nudged: null });
   const { api, sent } = fakePaseo(runningCall(fx.labels, 61));
@@ -3415,12 +3404,18 @@ test("a tool call running over an hour skips the nudge and blocks and interrupts
   initiative.rememberHost(api);
 
   await initiative.tick();
+  await initiative.tick();
+
+  // The first two interrupt the call with a nudge and count as idle; the story keeps running.
+  assert.deepEqual(sent.map((item) => item.options), [{ activeTurnBehavior: "interrupt" }, { activeTurnBehavior: "interrupt" }]);
+  assert.match(sent[0].text, /You look stuck: one command running over 60 minutes/);
+  assert.deepEqual([storyMeta(fx.story).status, storyMeta(fx.story).cause_tally], ["implementing", "idle:2"]);
+
+  await initiative.tick();
 
   const meta = storyMeta(fx.story);
-  assert.deepEqual([meta.status, meta.block_kind, meta.blocked_reason], ["blocked", "stuck", "stuck: one command running over 60 minutes"]);
-  assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].options, { activeTurnBehavior: "interrupt" });
-  assert.match(sent[0].text, /stuck: one command running over 60 minutes; stop and wait/);
+  assert.deepEqual([meta.status, meta.block_kind, meta.block_cause, meta.blocked_reason], ["blocked", "stuck", "idle", "stuck: one command running over 60 minutes"]);
+  assert.match(sent[2].text, /stuck: one command running over 60 minutes; stop and wait/);
 });
 
 test("a timeline that can't be read falls back to the brief marker and never blocks on its own", async () => {
@@ -4864,7 +4859,7 @@ test("starting a story writes a Loop started line and a step-started line to its
 test("blocking a story as stuck writes one Loop blocked line with the kind", async () => {
   // Arrange: a story already nudged, so the next stuck turn end blocks it.
   const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { idle_turns: 3, stuck_nudged: 1 });
+  writeFrontmatter(story, { idle_turns: 3, cause_tally: "idle:2" });
   const { api } = fakePaseo([{ id: "a1", labels }]);
 
   // Act
