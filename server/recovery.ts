@@ -1,12 +1,13 @@
 // Acts on a blocked cause: the policy (shared/recovery.ts) says what to do, this does it.
 import type { BlockCause } from "../shared/block-cause";
-import { bump, clearCauses, formatTally, nextRecovery, parseTally } from "../shared/recovery";
+import { bump, clearCauses, formatTally, nextRecovery, parseTally, type Tally } from "../shared/recovery";
 import type { StuckSignal } from "../shared/stuck";
 import { readCycles } from "../shared/story-method";
 import type { LoopStep } from "../shared/story-method";
 import { adviseOnce } from "./advisor";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { RESUME_LINE, block, logLoop, readText, stateFile, type BlockKind, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { startConflictFixer } from "./initiative-loop/conflict-fixer";
 import type { LoopContext } from "./initiative-loop/context";
 import { startStep } from "./initiative-loop/steps";
 import { nudgePrompt } from "./story-steps";
@@ -64,10 +65,9 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
     return true;
   }
   // `advise` starts the one read-only advisor (it blocks on its own failures); only a tally at the cap alerts the person.
-  // merge-main has no caller until the PR conflict fix exists, so it blocks too (no alert).
   if (next.action === "advise") return adviseOnce(ctx, story, evidence);
   if (next.action !== "retry") return escalate(story, cause, evidence, next.atCap, Boolean(story.meta.advised_for));
-  if (next.how === "merge-main") return escalate(story, cause, evidence);
+  if (next.how === "merge-main") return mergeMain(ctx, story, cause, tally, evidence);
   // The attempt counts even if the send fails, so a dead send can't be retried forever.
   const attempt = (tally[cause] ?? 0) + 1;
   writeFrontmatter(story.path, {
@@ -79,6 +79,19 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
   // A full context can't be nudged out of: fresh-compact starts a new session even when the old one is open.
   const fresh = next.how === "fresh-compact";
   return relaunch(ctx, story, evidence, attempt, fresh ? RESUME_LINE : undefined, fresh);
+}
+
+// A conflicting PR: the attempt is counted, the story blocks on its PR (the board card and the Fix conflicts button
+// read that block), and one conflict fixer starts to merge the base in. Without a host or a place for the story
+// to live there is no fixer to start, so it stays blocked.
+async function mergeMain(ctx: LoopContext, story: StoryFile, cause: BlockCause, tally: Tally, evidence: RecoveryEvidence): Promise<boolean> {
+  writeFrontmatter(story.path, { cause_tally: formatTally(bump(tally, cause)) });
+  escalate(story, cause, { ...evidence, kind: evidence.kind ?? "pr" });
+  if (!ctx.host || !evidence.loop) return true;
+  const { init, phaseDir } = evidence.loop;
+  const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
+  await startConflictFixer(ctx, ctx.host, init, fresh);
+  return true;
 }
 
 async function nudge(ctx: LoopContext, story: StoryFile, evidence: RecoveryEvidence) {
