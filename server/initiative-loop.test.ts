@@ -240,7 +240,6 @@ test("a story marked pause_after_step blocks as a manager pause when Implement f
   const meta = storyMeta(story);
   assert.equal(meta.status, "blocked");
   assert.equal(meta.block_kind, "manager-pause");
-  assert.equal(meta.block_cause, "paused");
   assert.equal(meta.blocked_from, "implementing");
   assert.equal(meta.blocked_reason, "Paused after Implement, as you asked.");
   assert.ok(!meta.pause_after_step);
@@ -288,14 +287,13 @@ test("pauseStory turns a stuck block into a manager pause that keeps where it ca
   assert.equal(running.status, "implementing");
   assert.equal(storyMeta(story).status, "implementing");
 
-  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "stuck", block_cause: "same-test-failing", blocked_reason: "Going in circles." });
+  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "stuck", blocked_reason: "Going in circles." });
   const paused = await initiative.pauseStory(ref);
 
   assert.equal(paused.error, null);
   const meta = storyMeta(story);
   assert.equal(meta.status, "blocked");
   assert.equal(meta.block_kind, "manager-pause");
-  assert.equal(meta.block_cause, "paused");
   assert.equal(meta.blocked_from, "implementing");
 
   // Pausing again is refused: it is no longer a stuck block.
@@ -1734,23 +1732,6 @@ test("past maxRetries the story blocks with the reason instead of retrying", asy
   assert.equal(storyMeta(story).status, "blocked");
   assert.equal(storyMeta(story).blocked_reason, "Implement: Its session failed: provider crashed. Gave up after 2 retries.");
   assert.equal(storyMeta(story).blocked_from, "implementing");
-  assert.equal(storyMeta(story).block_cause, "session-died");
-});
-
-test("a dead session whose last error is a provider overload blocks at the retry limit with the provider-error cause", async () => {
-  // Arrange
-  const { story, labels } = fixture("a1");
-  writeFrontmatter(story, { retries: 2 });
-  const { api } = fakePaseo([{ id: "a1", labels, status: "error", lastError: "API Error: 529 overloaded" }]);
-  const initiative = loop();
-  initiative.rememberHost(api);
-
-  // Act
-  await initiative.tick();
-
-  // Assert
-  assert.equal(storyMeta(story).block_kind, "retry-limit");
-  assert.equal(storyMeta(story).block_cause, "provider-error");
 });
 
 test("a step blocked by the retry limit that then writes implement-done is resumed, committed and moved to Review", async () => {
@@ -1765,7 +1746,6 @@ test("a step blocked by the retry limit that then writes implement-done is resum
   assert.equal(storyMeta(story).status, "blocked");
   assert.equal(storyMeta(story).blocked_reason, "Implement: Its last turn failed: rate limited Gave up after 2 retries.");
   assert.equal(storyMeta(story).block_kind, "retry-limit");
-  assert.equal(storyMeta(story).block_cause, "idle");
 
   // The session was still working: its answer lands after the loop gave up.
   const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, encoding: "utf8" }).trim();
