@@ -197,7 +197,7 @@ export default function contribute(
     (repo) => loopTrees.readSaved(repo),
     undefined,
     // Alerts: a story that needs you goes to ntfy and/or the host notification, once. Host notifications arrived in
-    // Paseo 0.19; an older host has none, so so the host adapter is off and ntfy alone carries it. The record sits beside the registry.
+    // Paseo 0.19; an older host has none, so the host adapter is off and ntfy alone carries it. The record sits beside the registry.
     {
       alerts: createAlerts({
         file: deps.initiativeLoopsFile ? join(dirname(deps.initiativeLoopsFile), "alerts.json") : alertsFile(),
