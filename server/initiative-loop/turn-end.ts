@@ -13,7 +13,7 @@ import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } fro
 import { prForBranch } from "../pr-checks";
 import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
 import { carryStuck, turnItems } from "../stuck-carry";
-import { causeOf } from "../../shared/block-cause";
+import { causeOf } from "../block-cause";
 import { nudgePrompt, planMissing } from "../story-steps";
 import { prepareFeatureMap, featureMapFailure } from "../feature-map";
 import { prepareStepRuntime, runtimeFailure } from "../runtime-evidence";

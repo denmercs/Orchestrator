@@ -1,6 +1,3 @@
-import { classifyFailure } from "../server/infra-error";
-import type { StuckSignal } from "./stuck";
-
 // Why a story is blocked, named once by one classifier. `block_kind` says what Retry redoes; this says what went wrong.
 export const BLOCK_CAUSES = [
   "session-died", "provider-error", "usage-limit", "context-full", "same-test-failing", "idle", "ceremony", "bad-output",
@@ -28,31 +25,3 @@ export const PLAIN_CAUSE: Record<BlockCause, string> = {
   paused: "it was paused by a person",
 };
 
-const SIGNAL_CAUSE: Record<StuckSignal, BlockCause> = {
-  "fail-tests": "same-test-failing", "mid-fail": "same-test-failing",
-  idle: "idle", "mid-idle": "idle", "long-run": "idle", ceremony: "ceremony",
-};
-
-const CONTEXT_FULL = /context (?:window|length|limit)|prompt is too long|maximum context|too many tokens/i;
-
-export type CauseInput =
-  | { signal: StuckSignal }
-  | { error: unknown }
-  | { session: { status?: string | null; lastError?: string | null } }
-  | { pr: { conflicting?: boolean } }
-  | { gate: BlockCause };
-
-function fromText(text: string): BlockCause {
-  if (CONTEXT_FULL.test(text)) return "context-full";
-  const kind = classifyFailure(text);
-  return kind === "infra" ? "provider-error" : kind === "limit" ? "usage-limit" : "session-died";
-}
-
-// One cause from what the caller knows: a stuck signal, a failed turn's error, a dead session, a PR or a gate.
-export function causeOf(input: CauseInput): BlockCause {
-  if ("signal" in input) return SIGNAL_CAUSE[input.signal];
-  if ("gate" in input) return input.gate;
-  if ("pr" in input) return input.pr.conflicting ? "pr-conflict" : "ci";
-  if ("session" in input) return fromText(input.session.lastError ?? "");
-  return fromText(input.error instanceof Error ? input.error.message : String(input.error ?? ""));
-}
