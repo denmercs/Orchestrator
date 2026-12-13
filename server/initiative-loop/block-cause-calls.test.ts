@@ -30,6 +30,7 @@ test("block() writes the cause beside the kind and leaves the kind alone", () =>
 const files = (): string[] => [
   ...readdirSync(here).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts")).map((name) => join(here, name)),
   join(here, "..", "verify-gate.ts"),
+  join(here, "..", "recovery.ts"),
 ];
 
 // Every `block(` call's argument count and, where the cause is a string literal, that literal.

@@ -1,19 +1,21 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { storyKey } from "../factory-layout";
 import { type LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost, LoopSession } from "../../shared/loop-host";
 import { codeEditedAfter, midTurnCheck, runEdits, toolRunningSince, type TimelineEntry } from "../../shared/stuck";
-import { dirsIn, initiativeLoopState, initiativesDir, readStoryFiles, writeFrontmatter } from "../harness-layout";
+import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prStatus } from "../pr-checks";
-import { STEP_LABELS, readCycles, readMarker, writeMarker, type LoopStep } from "../../shared/story-method";
+import { STEP_LABELS, readMarker, writeMarker, type LoopStep } from "../../shared/story-method";
 import { ackOf } from "../stuck-carry";
 import { causeOf } from "../block-cause";
+import { BLOCK_CAUSES, type BlockCause } from "../../shared/block-cause";
+import { clearStuckTally, recover } from "../recovery";
 import { activeBriefRuns, briefRuns, changedFiles, worktreeFingerprint } from "../turn-progress";
 import { STUCK_CLEAR, nudgePrompt } from "../story-steps";
 import { inHoldWindow } from "../usage-limit";
 import type { PushTarget } from "../manager-push";
 import { stepOf } from "../story-tree";
-import { SUBAGENT_WAIT_MS, SUPERVISED, SUPERVISED_STEPS, LIMIT_GRACE_MS, type StoryFile, type Initiative, readText, phaseDirs, isCheckout, stateFile, logLoop, block, hasOpenPr } from "./common";
+import { SUBAGENT_WAIT_MS, SUPERVISED, SUPERVISED_STEPS, LIMIT_GRACE_MS, type StoryFile, type Initiative, readText, phaseDirs, isCheckout, stateFile, logLoop, block, hasOpenPr, gaveUp } from "./common";
 import { initiativeAt, readRegistry, adoptedSet, adopted, locateStory } from "./registry";
 import { limitFor, startStep, advance, refreshLimits } from "./steps";
 import { watchPr, recheckPrBlock } from "./pr";
@@ -39,7 +41,7 @@ export async function confirmGone(loopHost: LoopHost, agentId: string) {
 
 // Keeps an in-flight step moving when its session can't. A session that is gone, closed or errored
 // gets a fresh one; a stalled one (a failed turn, or a turn that ended without the step's marker)
-// gets a nudge. Each counts as a retry; past maxRetries the story blocks for you.
+// gets a nudge. `recover` tallies each by cause; past maxRetries the story blocks for you.
 // What `reopen` does for a located story; false when it was left alone. Runs inside the serial chain.
 export async function reopenFound(ctx: LoopContext, found: ReturnType<typeof locateStory>): Promise<boolean> {
   const story = found?.story;
@@ -62,7 +64,9 @@ export async function reopenFound(ctx: LoopContext, found: ReturnType<typeof loc
     stalled: null,
     paused_until: null,
     paused_for: null,
-    retries: null,
+    cause_tally: null,
+    backoff_until: null,
+    stalled_cause: null,
     ...STUCK_CLEAR,
     ...(kind === "ci" ? { fix_attempts: null, fixed_sha: null } : {}),
   });
@@ -85,6 +89,10 @@ export async function supervise(ctx: LoopContext, loopHost: LoopHost, config: Lo
   const pausedUntil = Date.parse(meta.paused_until ?? "");
   const resuming = !Number.isNaN(pausedUntil);
   if (resuming && (Date.now() < pausedUntil || inHoldWindow(config.holdFrom, config.holdUntil, new Date()))) return;
+  // A provider-error backoff that hasn't run out: nothing to do yet. Once it has, the restart runs below.
+  const backoffUntil = Date.parse(meta.backoff_until ?? "");
+  const backoffDue = !Number.isNaN(backoffUntil);
+  if (backoffDue && Date.now() < backoffUntil) return;
   const session = await loopHost.refreshSession(meta.agent);
   // The host didn't answer: that says nothing about the session, so try again next tick.
   if (session === undefined) return;
@@ -99,13 +107,12 @@ export async function supervise(ctx: LoopContext, loopHost: LoopHost, config: Lo
   if (dead && !(await confirmGone(loopHost, meta.agent))) return;
   const waitedSince = Date.parse(meta.waiting_subagent_since ?? "");
   const waitedOut = !Number.isNaN(waitedSince) && Date.now() - waitedSince >= SUBAGENT_WAIT_MS;
-  if (!dead && !meta.stalled && !resuming && !waitedOut) return;
+  if (!dead && !meta.stalled && !resuming && !waitedOut && !backoffDue) return;
   // Its provider is at its plan limit (or still is, past an earlier pause): wait out the reset rather
   // than nudge or restart into it. Not a retry.
   const limit = await limitFor(ctx, loopHost, config, step, meta.worktree || null, init.root, init.slug);
   if (limit) {
-    writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider, stalled: null });
-    logLoop(story, `Loop paused ${story.id} (usage limit)`);
+    await recover(ctx, story, "usage-limit", { reason: "Its provider is at its usage limit.", kind: "step", limit });
     return;
   }
   const why = dead
@@ -115,33 +122,25 @@ export async function supervise(ctx: LoopContext, loopHost: LoopHost, config: Lo
     : meta.stalled ||
       (resuming ? "The usage limit has reset." : `It waited on a subagent for over ${SUBAGENT_WAIT_MS / 60_000} minutes.`);
   if (resuming && !dead) {
-    writeFrontmatter(story.path, { paused_until: null, paused_for: null, stalled: null });
+    writeFrontmatter(story.path, { paused_until: null, paused_for: null, stalled: null, stalled_cause: null });
     logLoop(story, `Loop resumed ${story.id}`);
     await loopHost.sendToStep(meta.agent, nudgePrompt(why));
     return;
   }
-  const retries = Number(meta.retries) || 0;
-  if (retries >= config.maxRetries) {
-    block(story, `${STEP_LABELS[step]}: ${why} Gave up after ${retries} ${retries === 1 ? "retry" : "retries"}.`, dead ? causeOf({ session: { status: session?.status, lastError: session?.lastError } }) : "idle", "retry-limit");
-    return;
+  // A failed turn names its own cause; a dead session is read from its last error; any other stall is idle.
+  const stalledCause = BLOCK_CAUSES.find((item) => item === meta.stalled_cause);
+  const cause: BlockCause = dead ? causeOf({ session: { status: session?.status, lastError: session?.lastError } }) : (stalledCause ?? "idle");
+  // A provider error backs off before it restarts, so its stall stays until the backoff has run out.
+  if (cause !== "provider-error" || backoffDue) {
+    writeFrontmatter(story.path, { stalled: null, stalled_cause: null, paused_until: null, paused_for: null, waiting_subagent_since: null });
   }
-  writeFrontmatter(story.path, { retries: retries + 1, stalled: null, paused_until: null, paused_for: null, waiting_subagent_since: null });
-  if (!dead) {
-    await loopHost.sendToStep(meta.agent, nudgePrompt(why));
-    return;
-  }
-  const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
-  const cycle = meta.cycle ? readCycles(state).find((item) => String(item.number) === meta.cycle) : undefined;
-  // A subagent-cycles parent comes back as a parent, with the cycles still open.
-  const cycles = meta.cycles === "subagents" ? readCycles(state).filter((item) => !item.done) : undefined;
-  await startStep(ctx, loopHost, config, init, phaseDir, fresh, step, Number(meta.round) || 1, { cycle, cycles, attempt: retries + 1, phase: meta.step });
+  await recover(ctx, story, cause, { reason: why, blockReason: `${STEP_LABELS[step]}: ${why}`, kind: "step", loop: { init, phaseDir }, alive: !dead, dueBackoff: backoffDue });
 }
 
 
 // Reads a running turn's progress from disk (the brief logs since it started) and the timeline (a tool
 // call still running). The first evidence is one nudge steered into the running turn, so it isn't
-// interrupted; the nudge is shared with the turn-end check (`stuck_nudged`). A send that fails still
-// records the nudge, so the next evidence blocks rather than retrying the nudge every tick.
+// interrupted; `recover` tallies each nudge by cause and blocks past the cap. A send that fails still counts.
 export async function midTurnWatch(
   ctx: LoopContext,
   loopHost: LoopHost,
@@ -185,24 +184,28 @@ export async function midTurnWatch(
   }
   // Progress after a nudge starts the spell over.
   if (progressed) {
-    if (meta.stuck_nudged || meta.mid_nudged) writeFrontmatter(story.path, { stuck_nudged: null, mid_nudged: null });
+    if (meta.mid_nudged) writeFrontmatter(story.path, { mid_nudged: null });
+    clearStuckTally(story);
     return;
   }
   if (!evidence) return;
-  // Already nudged (here or at a turn end), or stuck inside one call a steer can't reach: block, then
-  // stop the running turn.
-  if (interrupt || meta.stuck_nudged || (carried && meta.mid_nudged)) {
-    block(story, `stuck: ${evidence}`, signal ? causeOf({ signal }) : "idle", "stuck", true, signal ?? undefined);
+  // Idleness is judged again from the nudge, not from the stale edit time.
+  const nudgedAt = new Date().toISOString();
+  writeFrontmatter(story.path, { mid_nudged: nudgedAt, mid_changed: nudgedAt });
+  // The tally decides: a nudge (steered in, or interrupting a call a steer can't reach) or, past the cap, a block.
+  await recover(ctx, story, signal ? causeOf({ signal }) : "idle", {
+    reason: `You look stuck: ${evidence}.`,
+    blockReason: `stuck: ${evidence}`,
+    kind: "stuck",
+    signal: signal ?? undefined,
+    turn: interrupt ? "long-run" : "mid-turn",
+  });
+  // A blocked story's running turn is stopped too.
+  if (frontmatter(readFileSync(story.path, "utf8")).status === "blocked") {
     await loopHost
       .sendToStep(meta.agent, `The loop blocked this story as stuck: ${evidence}; stop and wait.`, { activeTurnBehavior: "interrupt" })
       .catch(() => undefined);
-    return;
   }
-  const text = nudgePrompt(`You look stuck: ${evidence}.`);
-  await loopHost.sendToStep(meta.agent, text, { activeTurnBehavior: "steer" }).catch(() => undefined);
-  // Idleness is judged again from the nudge, not from the stale edit time.
-  const nudgedAt = new Date().toISOString();
-  writeFrontmatter(story.path, { stuck_nudged: 1, mid_nudged: nudgedAt, mid_changed: nudgedAt });
 }
 
 // When the oldest tool call running in the agent's turn started, from the timeline's tail. Null when
@@ -229,17 +232,16 @@ export async function worktreeGone(ctx: LoopContext, loopHost: LoopHost, config:
     return;
   }
   if (!pr) {
-    const retries = Number(meta.retries) || 0;
-    if (retries >= config.maxRetries) block(story, `Its worktree is gone and ${meta.branch || "its branch"} has no PR.`, "session-died", "pr");
-    else writeFrontmatter(story.path, { retries: retries + 1 });
+    const why = `Its worktree is gone and ${meta.branch || "its branch"} has no PR.`;
+    await recover(ctx, story, "session-died", { reason: why, kind: "pr", recheck: true });
     return;
   }
-  writeFrontmatter(story.path, { status: "pr-open", step: "pr", round: 1, cycle: null, agent: null, retries: null, pr: pr.number, ci: "pending" });
+  writeFrontmatter(story.path, { status: "pr-open", step: "pr", round: 1, cycle: null, agent: null, cause_tally: null, pr: pr.number, ci: "pending" });
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
   await watchPr(ctx, loopHost, config, init, phaseDir, fresh);
 }
 
-// A story the loop gave up on while its step's provider was hitting its plan limit: those retries
+// A story the loop gave up on while its step's provider was hitting its plan limit: those attempts
 // went into the wall, so it goes back to its step as a pause and resumes after the reset. A block
 // from well before the limit began (30 minutes' grace) had another cause and stays. `since` is when
 // this process first saw the limit, so after a restart only blocks from then on are recovered. Each
@@ -247,7 +249,7 @@ export async function worktreeGone(ctx: LoopContext, loopHost: LoopHost, config:
 export async function recoverLimitBlock(ctx: LoopContext, loopHost: LoopHost, config: LoopConfig, init: Initiative, story: StoryFile) {
   const { meta } = story;
   const step = stepOf(meta.worktree, meta.step) as LoopStep;
-  if (meta.status !== "blocked" || meta.block_kind !== "retry-limit" || !SUPERVISED_STEPS.has(step)) return false;
+  if (meta.status !== "blocked" || !gaveUp(meta) || !SUPERVISED_STEPS.has(step)) return false;
   const blockedAt = Date.parse(meta.blocked_at ?? "");
   const limit = Number.isNaN(blockedAt) ? null : await limitFor(ctx, loopHost, config, step, meta.worktree || null, init.root, init.slug);
   if (!limit || blockedAt < limit.since - LIMIT_GRACE_MS) return false;
@@ -262,8 +264,9 @@ export async function recoverLimitBlock(ctx: LoopContext, loopHost: LoopHost, co
     blocked_at: null,
     block_kind: null,
     block_cause: null,
-    retries: null,
+    cause_tally: null,
     stalled: null,
+    stalled_cause: null,
     paused_until: limit.until.toISOString(),
     paused_for: limit.provider,
   });

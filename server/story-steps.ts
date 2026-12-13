@@ -110,6 +110,8 @@ export type LaunchInput = {
   cycles?: Cycle[];
   // A supervised restart of a step whose session died; it keeps the story's retry count.
   attempt?: number;
+  // The line a restarted prompt ends with; RESTART_LINE unless the caller says why it restarted.
+  resumeLine?: string;
   // Review only: the second Review, by this profile (id or name), over these high-risk paths.
   second?: { profile: string; paths: string[] };
   // With `second`: a recheck of a PR head (its sha). The story keeps its status and step; only `second_review_recheck` is written.
@@ -230,7 +232,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     input.create({
       title: secondProfile ? `${MARK} ${ctx.id} · Second review · ${secondProfile.name} — ${ctx.title}`.slice(0, 60) : `${MARK} ${ctx.id} · ${label} — ${ctx.title}`.slice(0, 60),
       config: agentConfig,
-      prompt: input.attempt ? `${prompt}\n\n${RESTART_LINE}` : prompt,
+      prompt: input.attempt ? `${prompt}\n\n${input.resumeLine ?? RESTART_LINE}` : prompt,
       labels,
     }),
   );
@@ -255,7 +257,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     paused_until: null,
     paused_for: null,
     waiting_on: null,
-    ...(input.attempt ? {} : { retries: null }),
+    ...(input.attempt ? {} : { cause_tally: null, backoff_until: null, stalled_cause: null }),
     ...STUCK_CLEAR,
     // A restart of an Implement round after a failed test run lists the same checks again.
     ...(step === "implement" ? { failing: input.failing ? JSON.stringify(input.failing) : null } : {}),

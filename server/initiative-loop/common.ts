@@ -50,7 +50,7 @@ export type Outcome = { kind: "pass"; unfixed?: string[] } | { kind: "fail"; rou
 export const PASS: Outcome = { kind: "pass" };
 export const STAY: Outcome = { kind: "stay" };
 export const PERMISSION = "permission";
-// How long before the loop first saw a plan limit a retry-limit block can be and still be put down to it.
+// How long before the loop first saw a plan limit a given-up block can be and still be put down to it.
 export const LIMIT_GRACE_MS = 30 * 60 * 1000;
 export const execFileAsync = promisify(execFile);
 
@@ -120,9 +120,14 @@ export function recordOutcome(story: StoryFile, event: OutcomeEvent) {
 }
 
 // `kind` names what blocked it, so the loop can tell its own give-up from the rest and Retry knows what
-// to redo: `start` and `pr` and `ci` need no agent, `retry-limit`, `step` and `stuck` do. A permission wait has none.
+// to redo: `start` and `pr` and `ci` need no agent, `step` and `stuck` do. A permission wait has none.
 // `cost-cap` is a story over its cost cap; `cost-cap-left` is the same block after Leave stopped.
-export type BlockKind = "start" | "pr" | "ci" | "retry-limit" | "step" | "stuck" | "cost-cap" | "cost-cap-left" | "manager-pause";
+// A step the loop gave up on: recover escalated a session or idle cause (or an older build's `retry-limit` block, still on disk).
+const GAVE_UP_CAUSES: ReadonlySet<string> = new Set(["session-died", "provider-error", "context-full", "idle"]);
+export const gaveUp = (meta: Record<string, string>) =>
+  // Legacy: `retry-limit` is no longer a BlockKind, but story files written by an older build still carry it.
+  meta.block_kind === "retry-limit" || (meta.block_kind === "step" && GAVE_UP_CAUSES.has(meta.block_cause ?? ""));
+export type BlockKind = "start" | "pr" | "ci" | "step" | "stuck" | "cost-cap" | "cost-cap-left" | "manager-pause";
 // What the cost cap needs: the base cap in dollars and the telemetry rows to total a story's spend from.
 export type ReadCost = { cap: () => number | Promise<number>; rows: () => TelemetryRow[] | Promise<TelemetryRow[]> };
 // A story's cost cap, from its frontmatter: its own `cost_cap_usd` once Continue has raised it, else the base cap.

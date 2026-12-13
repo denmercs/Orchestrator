@@ -1,0 +1,107 @@
+// Acts on a blocked cause: the policy (shared/recovery.ts) says what to do, this does it.
+import type { BlockCause } from "../shared/block-cause";
+import { bump, clearCauses, formatTally, nextRecovery, parseTally } from "../shared/recovery";
+import type { StuckSignal } from "../shared/stuck";
+import { readCycles } from "../shared/story-method";
+import type { LoopStep } from "../shared/story-method";
+import { readStoryFiles, writeFrontmatter } from "./harness-layout";
+import { RESUME_LINE, block, logLoop, readText, stateFile, type BlockKind, type Initiative, type StoryFile } from "./initiative-loop/common";
+import type { LoopContext } from "./initiative-loop/context";
+import { startStep } from "./initiative-loop/steps";
+import { nudgePrompt } from "./story-steps";
+import { stepOf } from "./story-tree";
+
+// What the caller saw: why in words, the block kind and stuck signal to use if it gives up, and where
+// the turn was (mid-turn steers the nudge in, long-run interrupts it, otherwise a plain send).
+export type RecoveryEvidence = {
+  reason: string;
+  // What the block says when it gives up, when that differs from the nudge (e.g. it names the step).
+  blockReason?: string;
+  kind?: BlockKind;
+  signal?: StuckSignal;
+  turn?: "idle" | "mid-turn" | "long-run";
+  // Where the story lives, so a restart can start its step again.
+  loop?: { init: Initiative; phaseDir: string };
+  // A usage limit's reset and provider, from the caller's `limitFor`.
+  limit?: { until: Date; provider: string };
+  // A provider-error backoff that has run out: act on it now, without counting the error again.
+  dueBackoff?: boolean;
+  // The step's session is still alive, so a restart is a nudge into it.
+  alive?: boolean;
+  // No session to act on: a counted retry is a re-check on the next tick (a gone worktree).
+  recheck?: boolean;
+};
+
+// Progress answers these: a step that moves again starts its stuck spells over (session causes reset by step).
+const STUCK_CAUSES = ["idle", "ceremony", "same-test-failing"] as const;
+
+export function clearStuckTally(story: StoryFile) {
+  const tally = parseTally(story.meta.cause_tally);
+  if (STUCK_CAUSES.some((cause) => tally[cause])) writeFrontmatter(story.path, { cause_tally: formatTally(clearCauses(tally, STUCK_CAUSES)) });
+}
+
+const BEHAVIOR = { "mid-turn": "steer", "long-run": "interrupt" } as const;
+
+// Resolves false only when a nudge was meant to go out and its send failed (the attempt is still counted),
+// so a turn end can stall the step for the tick to act on. Every other outcome (acted, waited, blocked) is true.
+export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence): Promise<boolean> {
+  const cap = (await ctx.readConfig()).maxRetries;
+  const tally = parseTally(story.meta.cause_tally);
+  // The backoff was counted when it began; now only the restart is left.
+  if (evidence.dueBackoff) {
+    writeFrontmatter(story.path, { backoff_until: null });
+    return relaunch(ctx, story, evidence, tally[cause] ?? 1, undefined, false);
+  }
+  const next = nextRecovery(cause, tally, { cap, until: evidence.limit?.until.toISOString() });
+  if (next.action === "wait") {
+    // A limit with no reset time can't be waited out. A pause is never counted.
+    if (!evidence.limit) return escalate(story, cause, evidence);
+    writeFrontmatter(story.path, { paused_until: evidence.limit.until.toISOString(), paused_for: evidence.limit.provider, stalled: null });
+    logLoop(story, `Loop paused ${story.id} (usage limit)`);
+    return true;
+  }
+  // `advise` is `escalate` until the advisor exists; an escalation blocks with no alert yet.
+  // merge-main has no caller until the PR conflict fix exists, so it blocks too.
+  if (next.action !== "retry" || next.how === "merge-main") return escalate(story, cause, evidence);
+  // The attempt counts even if the send fails, so a dead send can't be retried forever.
+  const attempt = (tally[cause] ?? 0) + 1;
+  writeFrontmatter(story.path, {
+    cause_tally: formatTally(bump(tally, cause)),
+    ...(next.how === "restart-after-backoff" ? { backoff_until: new Date(Date.now() + (next.delaySec ?? 0) * 1000).toISOString() } : {}),
+  });
+  if (next.how === "restart-after-backoff" || evidence.recheck) return true;
+  if (next.how === "nudge") return nudge(ctx, story, evidence);
+  // A full context can't be nudged out of: fresh-compact starts a new session even when the old one is open.
+  const fresh = next.how === "fresh-compact";
+  return relaunch(ctx, story, evidence, attempt, fresh ? RESUME_LINE : undefined, fresh);
+}
+
+async function nudge(ctx: LoopContext, story: StoryFile, evidence: RecoveryEvidence) {
+  const behavior = evidence.turn ? BEHAVIOR[evidence.turn as keyof typeof BEHAVIOR] : undefined;
+  // No host means there is nothing to send to: report it as unsent.
+  if (!ctx.host) return false;
+  // False when the send failed (the attempt still counts); a turn end stalls the step so the tick acts on it.
+  return ctx.host.sendToStep(story.meta.agent, nudgePrompt(evidence.reason), behavior ? { activeTurnBehavior: behavior } : undefined).then(() => true, () => false);
+}
+
+// A live session is nudged; a dead one is replaced by a new session for the same step, resuming from state.md.
+async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEvidence, attempt: number, resumeLine: string | undefined, replaceLive: boolean): Promise<boolean> {
+  if ((evidence.alive && !replaceLive) || !ctx.host || !evidence.loop) return nudge(ctx, story, evidence);
+  const { meta } = story;
+  const { init, phaseDir } = evidence.loop;
+  const step = stepOf(meta.worktree, meta.step) as LoopStep;
+  const state = readText(stateFile(meta.worktree));
+  const cycle = meta.cycle ? readCycles(state).find((item) => String(item.number) === meta.cycle) : undefined;
+  // A subagent-cycles parent comes back as a parent, with the cycles still open.
+  const cycles = meta.cycles === "subagents" ? readCycles(state).filter((item) => !item.done) : undefined;
+  const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
+  await startStep(ctx, ctx.host, await ctx.readConfig(), init, phaseDir, fresh, step, Number(meta.round) || 1, {
+    cycle, cycles, attempt, phase: meta.step, resumeLine,
+  });
+  return true;
+}
+
+function escalate(story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence): boolean {
+  block(story, evidence.blockReason ?? evidence.reason, cause, evidence.kind, true, evidence.signal);
+  return true;
+}

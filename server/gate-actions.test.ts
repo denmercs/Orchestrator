@@ -302,7 +302,7 @@ test("retry: a retry message that can't be sent comes back as an error after the
   assert.deepEqual(calls, ["reopen", "send"]);
 });
 
-for (const blockKind of ["retry-limit", "step", null] as const) {
+for (const blockKind of ["step", null] as const) {
   test(`retry: a ${blockKind ?? "kind-less"} block with an open session is reopened, then told to carry on`, async () => {
     const { port, sent, calls } = fakePort(
       { S12: { status: "blocked", agent: "a1", waitingOn: null, blockKind } },

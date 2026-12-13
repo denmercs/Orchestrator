@@ -29,14 +29,15 @@ import { register, initiativeAt } from "./initiative-loop/registry";
 //                    story merged, archives its workspace and starts the next ready story.
 //   supervision      keeps a step moving without an agent watching it. A failed turn, or a turn that
 //                    ends without the step's marker, marks the story `stalled` and the tick nudges that
-//                    session; a session that is gone, closed or errored is replaced by a fresh one. After
-//                    maxRetries the story blocks, and resumes if the step's marker arrives late. A story
+//                    session; a session that is gone, closed or errored is replaced by a fresh one. Each recovery is
+//                    counted per cause (cause_tally, see recovery.ts); after maxRetries of one cause the story blocks,
+//                    and resumes if the step's marker arrives late. A story
 //                    whose worktree is gone goes to its branch's PR.
 //                    A failed turn that hit the plan's usage limit isn't a retry: the story is paused until
 //                    the reset time in the message (an hour on if it names none), then nudged.
 //                    Each tick also reads live plan usage from Paseo. While a step's provider is at its limit
 //                    the loop starts no story on it and pauses a stalled or dead step (paused_until,
-//                    paused_for) instead of nudging into the wall; a retry-limit block from around when the
+//                    paused_for) instead of nudging into the wall; a given-up step block from around when the
 //                    limit hit goes back to a pause, so it resumes after the reset.
 //                    A permission request blocks the story until it's answered.
 //                    A turn you cancel is left alone.
