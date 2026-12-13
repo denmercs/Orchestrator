@@ -26,7 +26,7 @@ The IDs are fixed: never renumber or reuse one.
 |---|---|
 | SC-1 | Cost per story is down ≥30% vs the holdout |
 | SC-2 | Review rounds per story are down ≥30% vs the holdout |
-| SC-3 | No regression in task success (Review passes, CI green without fixes) vs the holdout |
+| SC-3 | No regression in task success (Review passes, CI green without fixes) vs the holdout. Verify measured, no holdout yet: [verify-sc3](measurements/verify-sc3.md) |
 | SC-4 | ≥90% of stories merge with no human involvement (only the four HITL exceptions may involve a human) |
 | SC-5 | At least one repo besides Orchestrator runs on the loop and meets SC-1 to SC-4 |
 
@@ -35,7 +35,7 @@ The IDs are fixed: never renumber or reuse one.
 | ID | Criterion |
 |---|---|
 | SC-6 | Loop overhead: the share of spend and wall time not spent in a story step (stalls, recoveries, retries caused by the loop itself, not by the story) stays under 15%, and loop-caused failures trend down |
-| SC-7 | Code budget: non-test source is about 66k lines on 2026-12-11 (baseline). Each phase reports net lines added; a phase that adds more than ~5k net lines must include a story that deletes, merges or simplifies something before the next phase starts. Every new subsystem has an off switch and its own measured benefit, or it is removed |
+| SC-7 | Code budget: non-test source is about 66k lines on 2026-12-11 (baseline). Each phase reports net lines added; a phase that adds more than ~5k net lines must include a story that deletes, merges or simplifies something before the next phase starts. Every new subsystem has an off switch and its own measured benefit, or it is removed. Verify measured: [verify-sc3](measurements/verify-sc3.md) |
 | SC-8 | One repo, one install: adding a new repo needs no code change, only the plugin install and the repo pipeline file (ties to industry-parity Phase 5 packaging) |
 
 If after 50 stories a criterion clearly fails, the feature that owns it is cut
