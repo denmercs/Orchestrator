@@ -2054,7 +2054,7 @@ test("a step whose worktree is gone and whose PR merged is recorded merged and i
   const stamped = Date.parse(String(meta.merged_at));
   assert.ok(stamped >= before && stamped <= Date.now(), `merged_at ${meta.merged_at} is not within the run`);
   assert.deepEqual(archived, ["ws1"]);
-  assert.deepEqual([created, sent], [[], []]);
+  assert.deepEqual([created.filter((agent) => agent.labels["loop-step"] !== "acceptance"), sent], [[], []]); // the merge finished the phase, so only its acceptance check starts
 });
 
 test("a worktree folder left behind without its .git counts as gone, for a step and for an open PR", async (t) => {
@@ -2075,7 +2075,7 @@ test("a worktree folder left behind without its .git counts as gone, for a step 
     // Assert: the PR was read from the initiative root and the merge recorded; no step was started in the dead folder.
     const meta = storyMeta(story);
     assert.deepEqual([meta.status, meta.merged_at], ["merged", "2026-12-07T05:36:10Z"], status);
-    assert.deepEqual(created, [], status);
+    assert.deepEqual(created.filter((agent) => agent.labels["loop-step"] !== "acceptance"), [], status);
   }
 });
 
