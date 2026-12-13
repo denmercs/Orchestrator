@@ -20,6 +20,7 @@ import { repoPipelineConfig } from "./server/repo-pipeline";
 import { createManagerPush, managerPushFile } from "./server/manager-push";
 import { readBranchInitials } from "./server/git-identity";
 import { createContextWatch, paseoPort } from "./server/context-watch";
+import { contextWatchFile, loadContextWatch, saveContextWatch } from "./server/context-watch-store";
 import { createControlRoomConnection } from "./server/control-room-connection";
 import { controlRoomFile as defaultControlRoomFile, loadControlRoomState, withParallelOverride } from "./server/control-room-state";
 import { readTelemetry } from "./server/context-telemetry";
@@ -200,7 +201,10 @@ export default function contribute(
     const state = await context.read();
     return state.status === "ready" ? state.values.autoCompact : true;
   };
-  const contextWatch = createContextWatch(paseoPort(() => connection.paseo(), readPolicy, readAutoCompact, initiativeLoop));
+  const contextWatch = createContextWatch(paseoPort(() => connection.paseo(), readPolicy, readAutoCompact, initiativeLoop), {
+    load: () => loadContextWatch(contextWatchFile()),
+    save: (snapshot) => saveContextWatch(contextWatchFile(), snapshot),
+  });
   const readPipeline = async () => {
     const values = await readPipelineValues();
     return values?.enabled ? values : null;
