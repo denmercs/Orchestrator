@@ -169,8 +169,16 @@ export function paseoPort(
     async liveAgents() {
       const api = paseo();
       if (!api) return null;
-      const listed = await api.agents.list({ filter: { includeArchived: false } });
-      return new Set(listed.entries.map((entry) => entry.agent.id));
+      // Every page: a session on a later page is still live, and must not be pruned.
+      const ids = new Set<string>();
+      let cursor: string | undefined;
+      for (let pages = 0; pages < 100; pages++) {
+        const listed = await api.agents.list({ filter: { includeArchived: false }, page: { limit: 200, ...(cursor ? { cursor } : {}) } });
+        for (const entry of listed.entries) ids.add(entry.agent.id);
+        if (!listed.pageInfo.hasMore || !listed.pageInfo.nextCursor) return ids;
+        cursor = listed.pageInfo.nextCursor;
+      }
+      return null;
     },
   };
 }

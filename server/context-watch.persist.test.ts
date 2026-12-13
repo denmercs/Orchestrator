@@ -125,18 +125,22 @@ test("an auto compact in flight at the restart still tags its compaction row as 
 });
 
 test("a turn end replayed after the restart is not counted twice", async () => {
+  // Arrange: the same turn id is seen by the first watch, then again after the "restart"
   const first = setup({ a1: agentAt(40_000) });
   const { store } = fakeStore();
   await createContextWatch(first.port, store).onTurnEnded(turn("a1", "t1"));
-
   const second = setup({ a1: agentAt(40_000) });
+
+  // Act
   await createContextWatch(second.port, store).onTurnEnded(turn("a1", "t1"));
 
+  // Assert: only the first run wrote a turn row
   assert.deepEqual(events(first.rows), ["turn"]);
   assert.deepEqual(events(second.rows), []);
 });
 
 test("a failing save is logged and never breaks the turn end", async () => {
+  // Arrange: a store whose save always throws
   const warn = console.warn;
   const logged: string[] = [];
   console.warn = (...args: unknown[]) => void logged.push(args.join(" "));
@@ -148,7 +152,11 @@ test("a failing save is logged and never breaks the turn end", async () => {
         throw new Error("disk full");
       },
     });
+
+    // Act
     await watch.onTurnEnded(turn("a1", "t1"));
+
+    // Assert: the turn row was still written, and the failure was logged
     assert.deepEqual(events(run.rows), ["turn"]);
     assert.match(logged.join("\n"), /context watch save failed/);
   } finally {

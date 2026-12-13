@@ -58,16 +58,55 @@ test("a missing file loads as empty without a warning", () => {
 });
 
 test("a corrupt file loads as empty and logs a warning", () => {
+  // Arrange
   mkdirSync(join(dir, "nested"));
   writeFileSync(file, "{ not json", "utf8");
+
+  // Act + Assert
   assert.deepEqual(loadContextWatch(file), { version: 1, sessions: {}, pendingFresh: {}, autoPending: [] });
   assert.equal(warnings.length, 1);
   assert.match(warnings[0] ?? "", /context watch/);
 });
 
 test("a file in another version loads as empty and logs a warning", () => {
+  // Arrange
   mkdirSync(join(dir, "nested"));
   writeFileSync(file, JSON.stringify({ ...FULL, version: 2 }), "utf8");
+
+  // Act + Assert
   assert.deepEqual(loadContextWatch(file), { version: 1, sessions: {}, pendingFresh: {}, autoPending: [] });
   assert.equal(warnings.length, 1);
+});
+
+test("a file that cannot be read (a folder in its place) loads as empty and logs a warning", () => {
+  // Arrange: the path is a directory, so reading fails with something other than "missing"
+  mkdirSync(file, { recursive: true });
+
+  // Act + Assert
+  assert.deepEqual(loadContextWatch(file), { version: 1, sessions: {}, pendingFresh: {}, autoPending: [] });
+  assert.equal(warnings.length, 1);
+});
+
+test("a malformed session entry is dropped while a good one stays", () => {
+  // Arrange: one session with an empty reading and numbers in warned, one intact
+  mkdirSync(join(dir, "nested"));
+  const good = FULL.sessions.a1;
+  const bad = { provider: "claude", reading: {}, memory: { warned: [1], mode: "normal", auto: "armed" }, lastTurnId: null };
+  writeFileSync(file, JSON.stringify({ ...FULL, sessions: { good, bad } }), "utf8");
+
+  // Act
+  const loaded = loadContextWatch(file);
+
+  // Assert
+  assert.deepEqual(Object.keys(loaded.sessions), ["good"]);
+});
+
+test("a session saved without a lastTurnId loads with null", () => {
+  // Arrange
+  mkdirSync(join(dir, "nested"));
+  const { lastTurnId: _omitted, ...rest } = FULL.sessions.a1!;
+  writeFileSync(file, JSON.stringify({ ...FULL, sessions: { a1: rest } }), "utf8");
+
+  // Act + Assert
+  assert.equal(loadContextWatch(file).sessions.a1?.lastTurnId, null);
 });

@@ -35,12 +35,17 @@ const empty = (): ContextWatchSnapshot => ({ version: 1, sessions: {}, pendingFr
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+const isNumberOrNull = (value: unknown) => value === null || typeof value === "number";
+
 function storedSession(raw: unknown): StoredSession | null {
   if (!isRecord(raw) || typeof raw.provider !== "string" || !isRecord(raw.memory)) return null;
-  const { memory } = raw;
-  if (!Array.isArray(memory.warned) || !["normal", "remind", "ignore"].includes(String(memory.mode)) || !["armed", "sent", "skipped"].includes(String(memory.auto))) return null;
-  if (raw.reading !== null && !isRecord(raw.reading)) return null;
-  return raw as unknown as StoredSession;
+  const { memory, reading, labels } = raw;
+  if (!Array.isArray(memory.warned) || !memory.warned.every((level) => typeof level === "string")) return null;
+  if (!["normal", "remind", "ignore"].includes(String(memory.mode)) || !["armed", "sent", "skipped"].includes(String(memory.auto))) return null;
+  if (reading !== null && (!isRecord(reading) || !isNumberOrNull(reading.used) || !isNumberOrNull(reading.max) || typeof reading.level !== "string")) return null;
+  if (labels !== undefined && (!isRecord(labels) || !Object.values(labels).every((value) => typeof value === "string"))) return null;
+  if (raw.lastTurnId !== undefined && raw.lastTurnId !== null && typeof raw.lastTurnId !== "string") return null;
+  return { ...(raw as unknown as StoredSession), lastTurnId: typeof raw.lastTurnId === "string" ? raw.lastTurnId : null };
 }
 
 function storedPending(raw: unknown): StoredPendingFresh | null {
@@ -57,7 +62,10 @@ export function loadContextWatch(file: string): ContextWatchSnapshot {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
-  } catch {
+  } catch (cause) {
+    // Only a missing file is expected; anything else (permissions, a folder in its place) is worth a line.
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return empty();
+    console.warn(`orchestrator: context watch file ${file} ignored: ${cause instanceof Error ? cause.message : String(cause)}`);
     return empty();
   }
   try {
