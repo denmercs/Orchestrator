@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// size-ceiling: 1297
 /**
  * Portable Paseo factory nudger (Windows and macOS).
  * Polls the local Paseo daemon; keeps configured factory managers alive;

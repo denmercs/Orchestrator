@@ -1,3 +1,4 @@
+// size-ceiling: 1306
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

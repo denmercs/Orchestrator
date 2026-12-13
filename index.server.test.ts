@@ -1,3 +1,4 @@
+// size-ceiling: 1793
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
