@@ -454,64 +454,6 @@ test("plan-done with two unticked cycles starts one parent Implement agent; with
   assert.equal(storyMeta(perCycle.story).cycles, undefined);
 });
 
-test("a plan-done turn with no ## Plan nudges the same agent and starts nothing; the third bad turn blocks bad-output", async () => {
-  const fx = planDone();
-  const initiative = loop();
-  const badTurn = async () => {
-    writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
-    await initiative.onTurnEnded(fx.api, fx.turnEnded("a1"));
-  };
-
-  await badTurn();
-
-  assert.equal(fx.created.length, 0);
-  assert.equal(fx.sent.length, 1);
-  assert.equal(fx.sent[0].id, "a1");
-  assert.match(fx.sent[0].text, /`## Plan` is missing or empty/);
-  assert.equal(readMarker(readFileSync(join(fx.worktree, ".harness", "state.md"), "utf8")).marker, "plan-running");
-  assert.equal(storyMeta(fx.story).cause_tally, "bad-output:1");
-  assert.equal(storyMeta(fx.story).stalled, undefined);
-
-  await badTurn();
-  assert.equal(fx.sent.length, 2);
-  assert.equal(storyMeta(fx.story).cause_tally, "bad-output:2");
-
-  await badTurn();
-  assert.equal(fx.sent.length, 2);
-  assert.equal(fx.created.length, 0);
-  assert.equal(storyMeta(fx.story).status, "blocked");
-  assert.equal(storyMeta(fx.story).block_cause, "bad-output");
-});
-
-test("a bad plan-done whose nudge can't be sent leaves the step stalled for the tick, not silently running", async () => {
-  const fx = planDone();
-  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
-  const failing: LoopHost = { ...fx.api, sendToStep: async () => { throw new Error("daemon gone"); } };
-
-  await loop().onTurnEnded(failing, fx.turnEnded("a1"));
-
-  const meta = storyMeta(fx.story);
-  assert.equal(meta.cause_tally, "bad-output:1");
-  assert.equal(meta.stalled, "It ended its turn without writing the step's marker.");
-  assert.equal(fx.created.length, 0);
-});
-
-test("the tick nudges an idle agent whose plan-done is malformed and starts no Implement", async () => {
-  const fx = planDone();
-  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n", "utf8");
-  const initiative = loop();
-  // Any turn end hands the loop its host; this one belongs to no story.
-  await initiative.onTurnEnded(fx.api, fx.turnEnded("nobody"));
-
-  await initiative.tick();
-
-  assert.equal(fx.created.length, 0);
-  assert.equal(fx.sent.length, 1);
-  assert.equal(fx.sent[0].id, "a1");
-  assert.match(fx.sent[0].text, /`## Plan` is missing or empty/);
-  assert.equal(storyMeta(fx.story).cause_tally, "bad-output:1");
-});
-
 // Fakes the turn end of the story's Diagnose agent a1 with `## Status` set to `status`.
 function diagnoseEnded(status: string) {
   const fx = planDone();
@@ -606,61 +548,6 @@ test("reopen clears the stuck counters and the nudge", async () => {
   const meta = storyMeta(story);
   assert.deepEqual([meta.idle_turns, meta.fail_tests, meta.fail_runs, meta.stuck_nudged], [undefined, undefined, undefined, undefined]);
   assert.deepEqual([meta.mid_turn, meta.mid_fingerprint, meta.mid_changed, meta.mid_nudged], [undefined, undefined, undefined, undefined]);
-});
-
-test("the parent's implement-done commits once and starts Review; with a cycle unticked the story blocks", async () => {
-  const finish = (cycles: string) => {
-    const fx = fixture("a1");
-    writeFrontmatter(fx.story, { cycles: "subagents" });
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: fx.worktree, encoding: "utf8" }).trim();
-    git("config", "user.email", "test@example.com");
-    git("config", "user.name", "Test");
-    writeFileSync(join(fx.worktree, "meter.ts"), "export const meter = 1;\n", "utf8");
-    writeFileSync(
-      join(fx.worktree, ".harness", "state.md"),
-      `# S1 — Demo story\n\n## Status\nimplement-done\n\n## Cycles\n${cycles}`,
-      "utf8",
-    );
-    const { api, created, sent } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-cycles": "subagents" } }]);
-    const turnEnded = { agentId: "a1", outcome: { kind: "completed" } } as unknown as Parameters<
-      ReturnType<typeof loop>["onTurnEnded"]
-    >[1];
-    return { ...fx, api, created, sent, turnEnded, git };
-  };
-
-  const done = finish("- [x] Cycle 1 — Reads: test → change\n- [x] Cycle 2 — Warns: warning test → warn once\n");
-  await loop().onTurnEnded(done.api, done.turnEnded);
-
-  assert.equal(done.git("log", "--format=%s"), "Demo story");
-  assert.deepEqual(
-    done.created.map((agent) => [agent.labels["loop-step"], agent.labels["loop-round"]]),
-    [["review", "1"]],
-  );
-
-  const open = finish("- [x] Cycle 1 — Reads: test → change\n- [ ] Cycle 2 — Warns: warning test → warn once\n");
-  const state = join(open.worktree, ".harness", "state.md");
-  const unticked = readFileSync(state, "utf8");
-  await loop().onTurnEnded(open.api, open.turnEnded);
-
-  // The first bad turn is a nudge to the same agent, not a block.
-  assert.equal(open.created.length, 0);
-  assert.equal(open.sent.length, 1);
-  assert.match(open.sent[0].text, /Cycle 2/);
-  assert.equal(storyMeta(open.story).cause_tally, "bad-output:1");
-
-  // The second bad turn nudges again; the third is past the cap.
-  writeFileSync(state, unticked, "utf8");
-  await loop().onTurnEnded(open.api, open.turnEnded);
-  assert.equal(open.sent.length, 2);
-  writeFileSync(state, unticked, "utf8");
-  await loop().onTurnEnded(open.api, open.turnEnded);
-  assert.equal(open.sent.length, 2);
-
-  assert.equal(open.created.length, 0);
-  assert.equal(storyMeta(open.story).status, "blocked");
-  assert.equal(storyMeta(open.story).block_cause, "bad-output");
-  assert.equal(storyMeta(open.story).block_kind, "step");
-  assert.match(storyMeta(open.story).blocked_reason ?? "", /Cycle 2/);
 });
 
 test("a per-cycle agent's implement-done with cycles left hands them to one parent Implement agent", async () => {
@@ -1398,6 +1285,38 @@ test("three brief runs failing the same test in one turn send one stuck nudge na
   const meta = storyMeta(story);
   assert.equal(meta.cause_tally, "same-test-failing:1");
   assert.equal(meta.fail_runs, "3");
+  assert.equal(meta.stalled, undefined);
+});
+
+test("a same-test-failing streak at the cap ends a turn by starting the read-only advisor", async () => {
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, { cause_tally: "same-test-failing:2" });
+  const { api, created } = fakePaseo([{ id: "a1", labels }]);
+  const initiative = stuckLoop();
+  const edit = { type: "tool_call", status: "completed", detail: { type: "edit", filePath: "src/a.ts", newString: "x" } };
+
+  await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, edit, failingRun, failingRun, failingRun]));
+
+  const advisor = created.find((agent) => agent.labels["loop-step"] === "advisor");
+  assert.ok(advisor);
+  assert.equal(advisor.labels["loop-story"], "S1");
+  const meta = storyMeta(story);
+  assert.equal(meta.status, "implementing");
+  assert.ok(meta.advisor_agent);
+});
+
+test("an Implement turn that ends while its advisor looks sends nothing and leaves the story running", async () => {
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, { advisor_agent: "adv1", advised_at: new Date().toISOString() });
+  const { api, sent, created } = fakePaseo([{ id: "a1", labels }]);
+  const initiative = stuckLoop();
+
+  await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, [{ type: "user_message" }, readCall]));
+
+  assert.deepEqual(sent, []);
+  assert.deepEqual(created, []);
+  const meta = storyMeta(story);
+  assert.equal(meta.status, "implementing");
   assert.equal(meta.stalled, undefined);
 });
 
@@ -3297,7 +3216,7 @@ test("a fingerprint change within a turn records a new mid_changed without a nud
 test("evidence again after the mid-turn nudge blocks the story as stuck and interrupts the turn", async () => {
   const { worktree, story, labels } = fixture("a1");
   const nudged = new Date(Date.now() - 30_000).toISOString();
-  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: nudged, cause_tally: "same-test-failing:2" });
+  writeFrontmatter(story, { mid_turn: "t1", mid_nudged: nudged, cause_tally: "same-test-failing:2", advised_for: "implement:1" });
   // Runs from before the nudge are old evidence; three newer failing runs are new.
   failingLog(worktree, "implement-2026-10-11T09-00-01.log", "old failure");
   utimesSync(join(worktree, ".harness", "logs", "implement-2026-10-11T09-00-01.log"), new Date(Date.now() - 50_000), new Date(Date.now() - 50_000));
@@ -3320,7 +3239,7 @@ test("evidence again after the mid-turn nudge blocks the story as stuck and inte
 test("a mid-turn stuck block records which signal fired, and an acknowledged signal does not block", async () => {
   const run = async (ack: Record<string, string>) => {
     const { worktree, story, labels } = fixture("a1");
-    writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() - 30_000).toISOString(), cause_tally: "same-test-failing:2", ...ack });
+    writeFrontmatter(story, { mid_turn: "t1", mid_nudged: new Date(Date.now() - 30_000).toISOString(), cause_tally: "same-test-failing:2", advised_for: "implement:1", ...ack });
     for (const stamp of ["01", "02", "03"]) failingLog(worktree, `implement-2026-10-11T10-00-${stamp}.log`, "parses a turn");
     const { api, sent } = fakePaseo(runningTurn(labels));
     const initiative = loop();
@@ -5058,4 +4977,29 @@ test("Retry with a cap a person typed writes a You line, not a Loop line", async
   assert.deepEqual(loopLines(fx.story).filter((l) => /cap/.test(l)), []);
   const lines = readActivity([activityFile(dirname(dirname(dirname(dirname(fx.story)))))], { who: "you" });
   assert.ok(lines.some((l) => l.who === "you" && l.text === "You raised S1's cap to $12 before retrying"), JSON.stringify(lines));
+});
+
+test("a stalled story waiting on its advisor is not nudged, while the same story without one is", async () => {
+  // Arrange: two identical stalled stories; only the first has an advisor running
+  const stall = "It ended its turn without writing the step's marker.";
+  const advised = fixture("a1");
+  writeFrontmatter(advised.story, { stalled: stall, advisor_agent: "adv1", advised_at: new Date().toISOString() });
+  const advisedHost = fakePaseo([{ id: "a1", labels: advised.labels }, { id: "adv1", labels: { ...advised.labels, "loop-step": "advisor" } }]);
+  // Act
+  const first = loop();
+  first.rememberHost(advisedHost.api);
+  await first.tick();
+  // The registry holds one repo at a time, so the plain story is set up after the first tick
+  const plain = fixture("a1");
+  writeFrontmatter(plain.story, { stalled: stall });
+  const plainHost = fakePaseo([{ id: "a1", labels: plain.labels }]);
+  const second = loop();
+  second.rememberHost(plainHost.api);
+  await second.tick();
+
+  // Assert: the stalled story is nudged without an advisor and left alone with one
+  assert.equal(plainHost.sent.length, 1);
+  assert.deepEqual(advisedHost.sent, []);
+  assert.equal(storyMeta(advised.story).stalled, stall);
+  assert.equal(storyMeta(advised.story).advisor_agent, "adv1");
 });

@@ -26,12 +26,15 @@ const RETRY: Partial<Record<BlockCause, RetryHow>> = {
 // Seconds to wait before attempt 1, 2, ... of a provider error.
 const BACKOFF_SEC = [60, 300];
 
-export function nextRecovery(cause: BlockCause, tally: Tally, opts: { cap: number; until?: string }): Recovery {
+export function nextRecovery(cause: BlockCause, tally: Tally, opts: { cap: number; until?: string; advised?: boolean }): Recovery {
   if (cause === "usage-limit") return { action: "wait", until: opts.until };
   const how = RETRY[cause];
   if (!how) return { action: "escalate" };
   const count = tally[cause] ?? 0;
-  if (count >= opts.cap) return { action: cause === "same-test-failing" ? "advise" : "escalate", atCap: true };
+  // After the advisor has run, same-test-failing gets one more nudge, then escalates instead of advising again.
+  const advised = cause === "same-test-failing" && opts.advised === true;
+  const threshold = advised ? Math.min(opts.cap, 1) : opts.cap;
+  if (count >= threshold) return { action: cause === "same-test-failing" && !advised ? "advise" : "escalate", atCap: true };
   if (how === "restart-after-backoff") return { action: "retry", how, delaySec: BACKOFF_SEC[Math.min(count, BACKOFF_SEC.length - 1)] };
   return { action: "retry", how };
 }

@@ -156,7 +156,7 @@ export async function startStep(
   round: number,
   // attempt: a supervised restart of a step whose session died; it keeps the story's retry count.
   // retry: a Retry from the board, labelled with its time so a closed earlier session doesn't match.
-  extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; resumeLine?: string; retry?: string; phase?: string; second?: { profile: string; paths: string[] }; recheck?: string } = {},
+  extra: { failing?: string; cycle?: Cycle; cycles?: Cycle[]; attempt?: number; resumeLine?: string; retry?: string; advised?: boolean; phase?: string; second?: { profile: string; paths: string[] }; recheck?: string } = {},
 ) {
   const { workspace, worktree } = story.meta;
   if (!workspace || !worktree) throw new Error(`${story.id} has no workspace.`);
@@ -178,6 +178,7 @@ export async function startStep(
     ...(extra.cycles ? { "loop-cycles": "subagents" } : {}),
     ...(extra.attempt ? { "loop-attempt": String(extra.attempt) } : {}),
     ...(extra.retry ? { "loop-retry": extra.retry } : {}),
+    ...(extra.advised ? { "loop-advised": "1" } : {}),
     // Also keeps the second Review's started-key apart from the first Review's.
     ...(extra.second ? { "loop-second": "1" } : {}),
     // A recheck of a PR head: keyed by the head, so a later head can be rechecked again.
@@ -213,6 +214,7 @@ export async function startStep(
       verifyFailed: step === "implement" && (readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story).meta.verify === "failed",
       cycle: extra.cycle,
       cycles: extra.cycles,
+      advised: extra.advised,
       attempt: extra.attempt,
       resumeLine: extra.resumeLine,
       second: extra.second,

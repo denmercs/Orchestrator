@@ -108,6 +108,8 @@ export type LaunchInput = {
   verifyFailed?: boolean;
   cycle?: Cycle;
   cycles?: Cycle[];
+  // Implement after the advisor: the prompt starts by pointing at `## Advisor`.
+  advised?: boolean;
   // A supervised restart of a step whose session died; it keeps the story's retry count.
   attempt?: number;
   // The line a restarted prompt ends with; RESTART_LINE unless the caller says why it restarted.
@@ -218,6 +220,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     ...(input.verifyFailed ? { verifyFailed: true } : {}),
     cycle: input.cycle,
     cycles: input.cycles,
+    ...(input.advised ? { advised: true } : {}),
     plan: readSection(state, "Plan"),
     missing: planMissing(step, state, worktree),
     skills,

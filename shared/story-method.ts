@@ -104,6 +104,8 @@ export type StepExtra = {
   featureMap?: { path: string; ids: string[] };
   // Review: the code's feature map verdict. Ignored by a findings-only review.
   featureCheck?: FeatureVerdict;
+  // Implement: an advisor has looked at the repeated test failure, so the prompt starts by pointing at its verdict.
+  advised?: boolean;
 };
 
 export type StepSkill = { name: string; path?: string };
@@ -240,10 +242,14 @@ export function stepPrompt(step: LoopStep, story: StoryContext, extra: StepExtra
   const mapImplement = step === "implement" && !isParent(step, extra) ? featureMapImplementLine(extra.featureMap) : "";
   const mapReview = step === "review" && !extra.findingsOnly ? featureMapReviewLine(extra.featureCheck) : "";
   const second = step === "review" ? secondReviewLine(extra.second) : "";
-  return [FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, mapImplement, mapReview, second, "", head, skills, "", data, "", context(story, extra.missing)]
+  const advisor = step === "implement" && extra.advised ? ADVISED_LINE : "";
+  return [...(advisor ? [advisor] : []), FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, mapImplement, mapReview, second, "", head, skills, "", data, "", context(story, extra.missing)]
     .filter((line, i, all) => line !== "" || all[i - 1] !== "")
     .join("\n");
 }
+
+// The first line of an Implement prompt that follows the advisor.
+const ADVISED_LINE = "Read `## Advisor` in `.harness/state.md` first: an advisor has looked at the repeated test failure and left a verdict there.";
 
 // Implement's first round with unticked cycles and no single cycle: one parent runs them in subagents.
 const isParent = (step: LoopStep, { round, cycle, cycles }: StepExtra) =>

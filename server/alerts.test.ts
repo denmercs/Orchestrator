@@ -102,7 +102,7 @@ test("alertEvents returns only blocked stories with alert set; the body names st
   assert.deepEqual(event.body.split("\n"), [
     "industry-parity H10 — Harden retries",
     `the same tests keep failing: ${"x".repeat(200)}`,
-    "Open the session, then Retry or Restart from the Control Room",
+    "Read the advisor's verdict (## Advisor in .harness/state.md), then Retry",
     link,
   ]);
 

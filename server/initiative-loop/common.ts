@@ -12,7 +12,7 @@ import { type BlockCause } from "../../shared/block-cause";
 import { appendOutcome, type OutcomeEvent } from "../../shared/story-outcome";
 import { PHASES_DIR, PHASE_FILE, dirsIn, frontmatter, initiativeTitle, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { MARKERS, STEP_ANSWERS, STEP_DONE, type StoryContext } from "../../shared/story-method";
-import type { LoopHost } from "../../shared/loop-host";
+import type { LoopHost, LoopSession } from "../../shared/loop-host";
 import { edge } from "../story-tree";
 
 // How long a parent may sit waiting on a subagent before the tick counts it as stalled: a subagent that
@@ -165,3 +165,21 @@ export type PhaseControlResult = {
   held: boolean;
   realDependencies?: { storyId: string; blockedBy: string }[];
 };
+
+export const isDeadSession = (session: LoopSession | null) =>
+  !session || Boolean(session.archivedAt) || session.status === "closed" || session.status === "error";
+
+// Asks again before a dead read counts: a second refreshSession, then the host's agent list. Gone only
+// when the second read is dead too and the list doesn't show the agent live. A host that doesn't
+// answer either one (undefined, a throw) says nothing, so that is "not gone" and the next tick asks again.
+export async function confirmGone(loopHost: LoopHost, agentId: string) {
+  try {
+    const again = await loopHost.refreshSession(agentId);
+    if (again === undefined || !isDeadSession(again)) return false;
+    const listed = (await loopHost.listStepAgents()).find((agent) => agent.id === agentId);
+    return !(listed && !listed.archivedAt && ["running", "initializing", "idle"].includes(listed.status ?? ""));
+  } catch {
+    return false;
+  }
+}
+

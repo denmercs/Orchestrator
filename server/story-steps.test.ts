@@ -282,3 +282,27 @@ test("launchStep for implement on a non-UI story has no run-the-app line, and a 
   assert.doesNotMatch(plainPrompt, /run-the-app/);
   assert.match(uiPrompt, /run-the-app/);
 });
+
+test("launchStep passes advised to the implement prompt, which then starts with the read-the-advisor line", async () => {
+  // Arrange
+  const { worktree, storyFile, ctx } = committed("notes.md");
+  const prompts: string[] = [];
+  // Act
+  await launchStep({
+    api: { config: { get: async () => ({}) } },
+    storyFile,
+    worktree,
+    ctx,
+    step: "implement",
+    round: 1,
+    labels: { ...labels, "loop-step": "implement" },
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    create: async (spec) => (prompts.push(spec.prompt), { id: "agent-9" }),
+    advised: true,
+  });
+  const plain = await promptFor("implement", worktree, storyFile, ctx);
+  // Assert
+  assert.match(prompts[0].split("\n")[0], /Read `## Advisor` in `\.harness\/state\.md` first/);
+  assert.doesNotMatch(plain, /## Advisor/);
+});
