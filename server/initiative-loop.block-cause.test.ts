@@ -256,6 +256,6 @@ test("a tick hands the alerts pass the swept repos' breach producer, which asks 
 
   // Assert
   assert.ok(producer, "schedule got a breach producer");
-  assert.ok(asked.includes(root), "targets was asked for the swept repo");
+  assert.deepEqual(asked, [root], "targets was asked once for the swept repo");
   assert.ok(events?.some((event) => event.key === `breach:${root}`));
 });

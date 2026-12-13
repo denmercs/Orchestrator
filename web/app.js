@@ -230,7 +230,7 @@ const App = () => {
   useEffect(() => { if (heldDefault === null && fullBoard?.picker?.defaultRepo) setHeldDefault(fullBoard.picker.defaultRepo); }, [fullBoard]);
   const board = useMemo(() => (fullBoard && fullBoard.picker ? scopeBoard(fullBoard, repo) : fullBoard), [fullBoard, repo]);
   const repoOption = fullBoard?.picker?.repos.find((r) => r.root === repo) ?? null;
-  const [section, setSection] = useState(() => (coverageRoute() ? "coverage" : "needs-you"));
+  const [section, setSection] = useState(() => (coverageRoute() ? "coverage" : new URLSearchParams(location.search).get("section") === "landed" ? "landed" : "needs-you"));
   // The Coverage page: which repo, story and file the address names, and the stops of n / N in the open file.
   const [cov, setCov] = useState(coverageRoute);
   const covJumps = useRef({});

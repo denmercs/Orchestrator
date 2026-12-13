@@ -160,6 +160,9 @@ const LABEL: Record<MetricKey, string> = {
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 const show = (key: MetricKey, value: number) => (key === "cost" ? `$${value.toFixed(2)}` : key === "cycleMinutes" ? `${+value.toFixed(1)} min` : String(+value.toFixed(3)));
 
+// The Control Room link a breach alert carries: the Landed section on that repo, where each target shows beside its actual.
+export const targetsLink = (base: string, repo: string) => `${base}?repo=${encodeURIComponent(repo)}&section=landed`;
+
 // One alert per metric in breach, keyed `<repo>:<metric>:<since>`. The host body carries the link; the ntfy body does not,
 // and both name the repo by its basename only.
 export function breachEvents(repo: string, targets: RepoTargets, link: string): AlertEvent[] {
@@ -201,7 +204,8 @@ export async function statTelemetry(file: string = TELEMETRY_FILE): Promise<Tele
 export function createRepoTargets({ source, stat = () => statTelemetry() }: { source: TargetSource; stat?: () => Promise<TelemetryStat> }) {
   const memo = new Map<string, { key: string; targets: RepoTargets }>();
   return async function repoTargets(repo: string): Promise<RepoTargets> {
-    const ids = source.stories(repo).map((story) => `${story.initiative}/${story.id}`).sort();
+    // Each story's text length and merge time too: a Blocked entry added to a merged story changes its numbers.
+    const ids = source.stories(repo).map((story) => `${story.initiative}/${story.id}/${story.mergedAt}/${story.text.length}`).sort();
     const key = JSON.stringify([ids, await stat()]);
     const hit = memo.get(repo);
     if (hit?.key === key) return hit.targets;

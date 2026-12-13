@@ -22,7 +22,7 @@ export type ConsoleServerOptions = {
   /** The landed read behind GET api/landed (query params as sent); without it that route is 404. */
   landed?: (params: Record<string, string>) => Promise<LandedRow[]>;
   /** The repo targets read behind GET api/targets?repo= (target and actual per metric); without it that route is 404. */
-  targets?: (repo: string) => Promise<RepoTargetsView>;
+  targets?: (repo: string) => Promise<RepoTargetsView | null>;
   /** The story read behind GET api/story/<id> (id and query params as sent); null refuses the request (400). Without it that route is 404. */
   story?: (params: Record<string, string>) => Promise<StoryView | null>;
   /** The agent log behind GET api/agent-log (query params as sent; the reader finds the story's own agent); null refuses the request (400). Without it that route is 404. */
@@ -246,7 +246,9 @@ export async function startConsoleServer(options: ConsoleServerOptions): Promise
       }
       if (rest === "api/targets" && options.targets) {
         const repo = new URL(req.url ?? "", "http://127.0.0.1").searchParams.get("repo") ?? "";
-        return reply(res, 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, JSON.stringify(await options.targets(repo)));
+        const view = await options.targets(repo);
+        if (!view) return reply(res, 404);
+        return reply(res, 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, JSON.stringify(view));
       }
       if (rest.startsWith("api/story/") && options.story) {
         const params = Object.fromEntries(new URL(req.url ?? "", "http://127.0.0.1").searchParams);

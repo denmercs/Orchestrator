@@ -136,11 +136,21 @@ test("the Landed section shows each metric's target beside its actual above the 
   assert.match(text, /Step cycle time\s+12 min\s+30 min/);
   assert.match(text, /Step error rate\s+no target yet\s+10%/);
   assert.match(text, /Stuck rate\s+5%\s+0%/);
-  assert.match(text, /Completion rate\s+90%\s+100%/);
+  assert.match(text, /Completion rate\s+90%\s+finished alone/);
   // Only the breached metric is marked, and the strip comes before the list.
   assert.equal((text.match(/off target/g) ?? []).length, 1);
   assert.match(text, /Step cycle time\s+12 min\s+30 min\s+off target/);
   assert.ok(text.indexOf("Cost per story") < text.indexOf("Nothing landed yet"));
   // No targets read yet: no strip.
   assert.doesNotMatch(words(Landed({ rows: [], base: "/t/", onCopy: () => {}, targets: null })).join(" "), /Cost per story/);
+});
+
+test("Landed labels the latest completion per story, not as a rate", async () => {
+  const { Landed } = await import(new URL("sections/landed.js", dir));
+  const metric = (target, actual) => ({ target, actual, breach: null });
+  const targets = { cost: metric(1, 1), cycleMinutes: metric(1, 1), errorRate: metric(0, 0), stuckRate: metric(0, 0), completion: metric(0.8, 0) };
+
+  const text = words(Landed({ rows: [], base: "/t/", onCopy: () => {}, targets })).join(" ");
+
+  assert.match(text, /Completion rate\s+80%\s+needed you/);
 });

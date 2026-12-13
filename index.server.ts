@@ -24,7 +24,7 @@ import { createContextWatch, paseoPort } from "./server/context-watch";
 import { contextWatchFile, loadContextWatch, saveContextWatch } from "./server/context-watch-store";
 import { createControlRoomConnection } from "./server/control-room-connection";
 import { controlRoomFile as defaultControlRoomFile, loadControlRoomState, withParallelOverride } from "./server/control-room-state";
-import { breachEvents, createRepoTargets, fileSource } from "./server/repo-targets";
+import { breachEvents, createRepoTargets, fileSource, targetsLink } from "./server/repo-targets";
 import { readTelemetry } from "./server/context-telemetry";
 import { kiroUsageSource } from "./server/kiro-usage";
 import { createMemoryReplay } from "./server/memory-replay";
@@ -213,10 +213,10 @@ export default function contribute(
         const { port, token } = loadControlRoomState(deps.controlRoomFile ?? defaultControlRoomFile());
         return `http://127.0.0.1:${port}/${token}/story/${encodeURIComponent(id)}?repo=${encodeURIComponent(root)}&initiative=${encodeURIComponent(slug)}`;
       },
-      // A repo's breach alerts link to the Control Room on that repo.
+      // A repo's breach alerts link to the Landed section of the Control Room on that repo, where the targets show.
       targets: async (repo) => {
         const { port, token } = loadControlRoomState(deps.controlRoomFile ?? defaultControlRoomFile());
-        return breachEvents(repo, await repoTargets(repo), `http://127.0.0.1:${port}/${token}/?repo=${encodeURIComponent(repo)}`);
+        return breachEvents(repo, await repoTargets(repo), targetsLink(`http://127.0.0.1:${port}/${token}/`, repo));
       },
     },
   );
@@ -276,6 +276,7 @@ export default function contribute(
       port: deps.controlPort,
       repos: deps.controlRepos,
       initiativeLoopsFile: deps.initiativeLoopsFile,
+      targets: repoTargets,
     },
     readLoopStepAgentConfig,
     initiativeLoop,

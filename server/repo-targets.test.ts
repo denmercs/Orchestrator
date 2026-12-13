@@ -4,7 +4,7 @@ import type { TelemetryRow } from "./context-telemetry";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { breachEvents, createRepoTargets, fileSource, storyMetrics, targetsFor, type StoryInput, type TargetSource } from "./repo-targets";
+import { breachEvents, createRepoTargets, fileSource, storyMetrics, targetsFor, targetsLink, type StoryInput, type TargetSource } from "./repo-targets";
 
 function row(at: string, agentId: string, event: TelemetryRow["event"], extra: Partial<TelemetryRow> = {}): TelemetryRow {
   return { at, agentId, provider: "claude", step: null, used: 1000, max: 200_000, event, initiative: "init", story: "s1", ...extra };
@@ -243,4 +243,28 @@ test("a second call with the same story ids and telemetry stat reuses the result
   assert.equal(telemetryReads, 5);
   await targets("/repo");
   assert.equal(telemetryReads, 5);
+});
+
+test("an edit to a merged story's text recomputes even when ids and the telemetry stat are unchanged", async () => {
+  // Arrange: six clean stories, one of which will later gain a Blocked entry in its Outcome.
+  const base = sourceOf(6, (i) => i);
+  let edited = false;
+  const source: TargetSource = {
+    stories: (repo) => base.stories(repo).map((s) => (edited && s.id === "s6" ? { ...s, text: BLOCKED } : s)),
+    telemetry: base.telemetry,
+  };
+  const targets = createRepoTargets({ source, stat: async () => ({ size: 1, mtimeMs: 1 }) });
+  const before = await targets("/repo");
+
+  // Act
+  edited = true;
+  const after = await targets("/repo");
+
+  // Assert: the latest story now needed the person.
+  assert.notEqual(after, before);
+  assert.equal(after.completion.actual, 0);
+});
+
+test("targetsLink opens the Landed section on the repo", () => {
+  assert.equal(targetsLink("http://127.0.0.1:1/tok/", "C:\\a b"), "http://127.0.0.1:1/tok/?repo=C%3A%5Ca%20b&section=landed");
 });

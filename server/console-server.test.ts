@@ -693,3 +693,10 @@ test("POST api/act/rerun-tests starts one background run without Paseo; api/cove
   assert.equal(view.rerun.state, "running");
   assert.equal(view.header, "Running tests…");
 });
+
+test("api/targets?repo= is a 404 when the read refuses the repo", async () => {
+  const server = await start(0, { targets: async () => null });
+  const res = await send(server, `/${tokenOf()}/api/targets?repo=${encodeURIComponent("/stranger")}`);
+  assert.equal(res.status, 404);
+  assert.equal(res.body, "");
+});
