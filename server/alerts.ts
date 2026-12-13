@@ -1,0 +1,169 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { PLAIN_CAUSE, type BlockCause } from "../shared/block-cause";
+
+// Alerts (see S4): a story that needs the person is sent to them once, through each adapter that is on. Built like the
+// Manager push: the record is a small JSON file written temp-then-rename, so a restart doesn't resend; a send that fails
+// is logged and tried again on the next call. Delivery is recorded per adapter, so a host success isn't sent again
+// while ntfy retries.
+
+// A send that hasn't answered by then counts as failed.
+const SEND_TIMEOUT_MS = 20_000;
+// Keys remembered per story; old ones fall off.
+const KEEP_KEYS = 20;
+
+export const alertsFile = (home = homedir()) => join(home, ".orchestrator", "alerts.json");
+
+export type Alert = { key: string; title: string; body: string; story: string };
+export type AlertEvent = Alert & { ntfyBody: string };
+export type AlertStory = { id: string; path: string; meta: Record<string, string> };
+
+// The one thing that unblocks each cause, in the person's words.
+const RETRY_ACTION = "Open the session, then Retry or Restart from the Control Room";
+const ACTION: Partial<Record<BlockCause, string>> = {
+  "cost-ceiling": "Raise the cap or leave it stopped",
+  "second-review": "Read the second Review's findings and fix or override them",
+  guardrail: "Fix the rule violation named above, then Retry",
+};
+const EVIDENCE_MAX = 200;
+// A Windows (C:\x\y) or POSIX (/x/y) absolute path; ntfy gets only its last segment.
+const ABSOLUTE_PATH = /(?<![\w.])(?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|]+/g;
+const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+
+// The alerts a story calls for: only a blocked story with `alert` set (the block sites write it; other blocks never do).
+// The host body carries the full link; the ntfy body names the story instead, so no token or path leaves the machine.
+export function alertEvents(slug: string, story: AlertStory, link: string): AlertEvent[] {
+  const { meta } = story;
+  const cause = meta.alert as BlockCause | undefined;
+  if (meta.status !== "blocked" || !cause) return [];
+  const evidence = (meta.blocked_reason ?? "").split("\n")[0].trim().slice(0, EVIDENCE_MAX);
+  const plain = PLAIN_CAUSE[cause] ?? cause;
+  const head = [`${slug} ${story.id} — ${meta.title || story.id}`, evidence ? `${plain}: ${evidence}` : plain, ACTION[cause] ?? RETRY_ACTION];
+  return [
+    {
+      key: `${story.path}:${cause}:${meta.blocked_at ?? ""}`,
+      title: `Orchestrator: ${story.id} needs you`,
+      story: story.path,
+      body: [...head, link].join("\n"),
+      ntfyBody: [head[0], evidence ? `${plain}: ${evidence.replace(ABSOLUTE_PATH, basename)}` : plain, head[2], `Control Room: ${slug} / ${story.id}`].join("\n"),
+    },
+  ];
+}
+
+export type AlertTarget = { slug: string; stories: AlertStory[]; link: (story: AlertStory) => string };
+export type Toast = { title: string; body: string; key: string };
+type Adapter = "ntfy" | "host";
+// sent[story][key] = the adapters that took it.
+type AlertState = { sent: Record<string, Record<string, Adapter[]>> };
+
+export type AlertsDeps = {
+  file?: string;
+  // The ntfy topic URL ("" = off) and whether the host notification is on; getters so settings changes apply.
+  ntfy: () => string;
+  host: () => boolean;
+  fetch?: typeof fetch;
+  notify: (toast: Toast) => unknown;
+  sendMs?: number;
+};
+
+// The record, or null when there is none to trust (missing, or not JSON): the pass then seeds it from what is true now.
+function readState(file: string): AlertState | null {
+  if (!existsSync(file)) return null;
+  try {
+    return { sent: (JSON.parse(readFileSync(file, "utf8")) as Partial<AlertState>).sent ?? {} };
+  } catch (error) {
+    console.warn("orchestrator: alerts record unreadable, seeding it afresh without sending", file, error);
+    return null;
+  }
+}
+
+// Written to a temp file and renamed over the record, so a crash mid-write never leaves half a file.
+function writeState(file: string, state: AlertState) {
+  mkdirSync(dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(state, null, 2), "utf8");
+  renameSync(temp, file);
+}
+
+const withTimeout = <T>(work: Promise<T>, ms: number, what: string) =>
+  new Promise<T>((done, fail) => {
+    const timer = setTimeout(() => fail(new Error(`${what}: no answer in ${ms / 1000}s`)), ms);
+    work.then(
+      (value) => (clearTimeout(timer), done(value)),
+      (error) => (clearTimeout(timer), fail(error)),
+    );
+  });
+
+export type Alerts = ReturnType<typeof createAlerts>;
+
+export function createAlerts(deps: AlertsDeps) {
+  const file = deps.file ?? alertsFile();
+  const sendMs = deps.sendMs ?? SEND_TIMEOUT_MS;
+  const doFetch = deps.fetch ?? fetch;
+
+  async function send(alert: AlertEvent): Promise<void> {
+    const url = deps.ntfy().trim();
+    const enabled: Adapter[] = [];
+    if (url) enabled.push("ntfy");
+    if (deps.host()) enabled.push("host");
+    const state = readState(file) ?? { sent: {} };
+    const story = (state.sent[alert.story] ??= {});
+    const done = new Set(story[alert.key] ?? []);
+    const todo = enabled.filter((adapter) => !done.has(adapter));
+    if (!todo.length) return;
+    for (const adapter of todo) {
+      try {
+        if (adapter === "ntfy") {
+          const response = await withTimeout(doFetch(url, { method: "POST", headers: { Title: alert.title }, body: alert.ntfyBody }), sendMs, "ntfy");
+          if (!response.ok) throw new Error(`ntfy answered ${response.status}`);
+        } else {
+          await withTimeout(Promise.resolve(deps.notify({ title: alert.title, body: alert.body, key: alert.key })), sendMs, "host notification");
+        }
+        done.add(adapter);
+      } catch (error) {
+        console.warn(`orchestrator: alert ${adapter} send failed, will retry`, alert.key, error);
+      }
+    }
+    if (!done.size) return;
+    delete story[alert.key];
+    story[alert.key] = [...done];
+    for (const key of Object.keys(story).slice(0, -KEEP_KEYS)) delete story[key];
+    try {
+      writeState(file, state);
+    } catch (error) {
+      console.warn("orchestrator: alerts record not written", file, error);
+    }
+  }
+
+  let running: Promise<void> | null = null;
+
+  async function pass(targets: AlertTarget[]) {
+    const events = targets.flatMap((target) => target.stories.flatMap((story) => alertEvents(target.slug, story, target.link(story))));
+    // No record to trust: what is blocked now counts as told, so a first run or a lost file is no burst.
+    if (readState(file) === null) {
+      const state: AlertState = { sent: {} };
+      for (const event of events) (state.sent[event.story] ??= {})[event.key] = ["ntfy", "host"];
+      writeState(file, state);
+      return;
+    }
+    for (const event of events) await send(event);
+  }
+
+  return {
+    send,
+    // Starts a pass and returns at once-ish (a pass already running makes it a no-op); it never rejects, so the tick is safe.
+    schedule(targets: AlertTarget[]): Promise<void> {
+      if (running) return running;
+      running = pass(targets)
+        .catch((error) => console.warn("orchestrator: alerts pass failed", error))
+        .finally(() => {
+          running = null;
+        });
+      return running;
+    },
+    settled(): Promise<void> {
+      return running ?? Promise.resolve();
+    },
+  };
+}

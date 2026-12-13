@@ -60,9 +60,10 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
     logLoop(story, `Loop paused ${story.id} (usage limit)`);
     return true;
   }
-  // `advise` is `escalate` until the advisor exists; an escalation blocks with no alert yet.
-  // merge-main has no caller until the PR conflict fix exists, so it blocks too.
-  if (next.action !== "retry" || next.how === "merge-main") return escalate(story, cause, evidence);
+  // `advise` is `escalate` until the advisor exists; only a tally at the cap alerts the person.
+  // merge-main has no caller until the PR conflict fix exists, so it blocks too (no alert).
+  if (next.action !== "retry") return escalate(story, cause, evidence, next.atCap);
+  if (next.how === "merge-main") return escalate(story, cause, evidence);
   // The attempt counts even if the send fails, so a dead send can't be retried forever.
   const attempt = (tally[cause] ?? 0) + 1;
   writeFrontmatter(story.path, {
@@ -101,7 +102,7 @@ async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEv
   return true;
 }
 
-function escalate(story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence): boolean {
-  block(story, evidence.blockReason ?? evidence.reason, cause, evidence.kind, true, evidence.signal);
+function escalate(story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence, atCap?: true): boolean {
+  block(story, evidence.blockReason ?? evidence.reason, cause, evidence.kind, true, evidence.signal, atCap ? cause : undefined);
   return true;
 }

@@ -142,7 +142,7 @@ export function logLoop(story: { path: string; id: string }, text: string, who: 
 }
 // `cause` names why (shared/block-cause.ts); `kind` still says what Retry redoes.
 // A permission wait is answered in the session, so it passes `record = false` and stays out of ## Outcome.
-export function block(story: StoryFile, reason: string, cause: BlockCause, kind?: BlockKind, record = true, signal?: StuckSignal) {
+export function block(story: StoryFile, reason: string, cause: BlockCause, kind?: BlockKind, record = true, signal?: StuckSignal, alert?: BlockCause) {
   if (record) recordOutcome(story, { kind: "blocked", reason });
   writeFrontmatter(story.path, {
     status: "blocked",
@@ -152,8 +152,15 @@ export function block(story: StoryFile, reason: string, cause: BlockCause, kind?
     block_cause: cause,
     blocked_at: new Date().toISOString(),
     ...(signal ? { stuck_signal: signal } : {}),
+    // Always written: a block that isn't one of the four exceptions must not inherit an earlier block's `alert`.
+    alert: alert ?? null,
   });
   logLoop(story, `Loop blocked ${story.id}${kind ? ` (${kind})` : ""}`);
+}
+
+// The hook Phase 5's org-rule check calls when a rule is violated: a guardrail block that alerts the person.
+export function blockOnGuardrail(story: StoryFile, rule: string, reason: string) {
+  block(story, `Guardrail ${rule}: ${reason}`, "guardrail", "step", true, undefined, "guardrail");
 }
 
 // A stopped initiative still records merges and CI for PRs it opened.

@@ -16,7 +16,7 @@ export const PLAIN_CAUSE: Record<BlockCause, string> = {
   ceremony: "it only edited .harness files",
   "bad-output": "the agent's output was unusable",
   "pr-conflict": "the PR conflicts with its base",
-  "cost-ceiling": "it hit its cost cap",
+  "cost-ceiling": "it reached 3× its cost cap",
   "second-review": "the second review stopped it",
   guardrail: "the repo setup stops it",
   verify: "Verify could not pass",

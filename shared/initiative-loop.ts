@@ -62,6 +62,14 @@ const loopValues = z.object({
   // errored) goes to the repo's factory manager as one [system] line, plus a heartbeat after 45 quiet minutes.
   // False turns it off. See CONTEXT.md, "Manager push".
   managerPush: z.boolean().default(true),
+  // Alerts: a story that needs you (a retry cap, the cost ceiling, a second Review that keeps finding things, a guardrail)
+  // is sent once to your phone through an ntfy topic ("" = off) and/or as a host notification. See server/alerts.ts.
+  alerts: z
+    .object({
+      ntfyTopicUrl: z.string().default(""),
+      host: z.boolean().default(true),
+    })
+    .prefault({}),
 });
 
 export type LoopConfig = z.infer<typeof loopValues>;

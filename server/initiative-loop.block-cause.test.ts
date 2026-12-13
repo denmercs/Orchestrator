@@ -8,8 +8,8 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost, type FakeAgent } from "../test-support/fake-loop-host";
-import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { RESUME_LINE, gaveUp } from "./initiative-loop/common";
+import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
+import { RESUME_LINE, block, blockOnGuardrail, gaveUp } from "./initiative-loop/common";
 import { nudgePrompt } from "./story-steps";
 
 // A home folder of this run's own, so the loop's registry never touches the real one.
@@ -170,4 +170,67 @@ test("a step that starts during a provider-error backoff starts with no backoff 
   assert.notEqual(meta.step, "implement");
   assert.deepEqual([meta.backoff_until, meta.stalled_cause, meta.cause_tally], [undefined, undefined, undefined]);
   void root;
+});
+
+test("blockOnGuardrail blocks with cause guardrail and alert guardrail; the existing repo-setup guardrail blocks carry no alert", () => {
+  // Arrange: two copies of a story, one for the new hook and one for a repo-setup block
+  const { story: hooked } = fixture();
+  const { story: setup } = fixture();
+  const read = (path: string) => readStoryFiles(dirname(dirname(path)))[0];
+
+  // Act
+  blockOnGuardrail(read(hooked), "data-classification", "Restricted data would reach an external model");
+  block(read(setup), "The second Review can't restart: this repo no longer has a secondReview block.", "guardrail", "step");
+
+  // Assert: only the org-rule hook marks the story to alert; both are guardrail blocks
+  const [rule, repo] = [hooked, setup].map((path) => frontmatter(readFileSync(path, "utf8")));
+  assert.deepEqual([rule.status, rule.block_cause, rule.alert], ["blocked", "guardrail", "guardrail"]);
+  assert.match(rule.blocked_reason ?? "", /data-classification/);
+  assert.match(rule.blocked_reason ?? "", /Restricted data would reach an external model/);
+  assert.deepEqual([repo.status, repo.block_cause, repo.alert], ["blocked", "guardrail", undefined]);
+});
+
+test("a block without alert on a story that once had one clears the old alert, so the later block sends nothing", () => {
+  // Arrange: a story that escalated with an alert, was retried, and now blocks on CI
+  const { story } = fixture();
+  const read = () => readStoryFiles(dirname(dirname(story)))[0];
+  block(read(), "Gave up after 2 retries.", "session-died", "step", true, undefined, "session-died");
+  assert.equal(storyMeta(story).alert, "session-died");
+
+  // Act
+  block(read(), "CI failed on the PR.", "ci", "ci");
+
+  // Assert: still blocked, with the new cause and no alert left to phone the person about
+  const meta = storyMeta(story);
+  assert.deepEqual([meta.status, meta.block_cause, meta.alert], ["blocked", "ci", undefined]);
+});
+
+test("a tick hands the alerts pass every story, with the story's Control Room link built from repo, initiative and id", async () => {
+  // Arrange: a story blocked with an alert, and a loop with a fake alerts dep
+  const { story, root } = fixture();
+  writeFrontmatter(story, { status: "blocked", blocked_from: "implementing", block_kind: "step", block_cause: "session-died", alert: "session-died", blocked_at: "t1", blocked_reason: "Gave up" });
+  const passes: { slug: string; stories: { id: string; meta: Record<string, string> }[]; link: string }[] = [];
+  const alerts = {
+    schedule: (targets: { slug: string; stories: { id: string; meta: Record<string, string> }[]; link: (s: { id: string }) => string }[]) => {
+      for (const target of targets) passes.push({ slug: target.slug, stories: target.stories, link: target.link(target.stories[0]) });
+      return Promise.resolve();
+    },
+  };
+  const initiative = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    undefined, undefined, undefined, undefined, undefined, undefined, registry, undefined, undefined, undefined,
+    { alerts: alerts as never, link: (repo, slug, id) => `link:${repo}|${slug}|${id}` },
+  );
+  initiative.rememberHost(fakeLoopHost([]).host);
+
+  // Act
+  await initiative.tick();
+
+  // Assert
+  const demo = passes.find((pass) => pass.slug === "demo" && pass.stories.some((s) => s.id === "S1"));
+  assert.ok(demo, "the alerts pass got the demo initiative");
+  assert.equal(demo.stories.find((s) => s.id === "S1")?.meta.alert, "session-died");
+  assert.equal(demo.link, `link:${root}|demo|S1`);
 });

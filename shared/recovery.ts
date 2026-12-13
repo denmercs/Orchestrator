@@ -6,8 +6,8 @@ export type RetryHow = "nudge" | "restart" | "restart-after-backoff" | "fresh-co
 export type Recovery =
   | { action: "retry"; how: RetryHow; delaySec?: number }
   | { action: "wait"; until?: string }
-  | { action: "advise" }
-  | { action: "escalate" };
+  | { action: "advise"; atCap?: true }
+  | { action: "escalate"; atCap?: true };
 
 // Attempts already made per cause, before this one.
 export type Tally = Partial<Record<BlockCause, number>>;
@@ -31,7 +31,7 @@ export function nextRecovery(cause: BlockCause, tally: Tally, opts: { cap: numbe
   const how = RETRY[cause];
   if (!how) return { action: "escalate" };
   const count = tally[cause] ?? 0;
-  if (count >= opts.cap) return { action: cause === "same-test-failing" ? "advise" : "escalate" };
+  if (count >= opts.cap) return { action: cause === "same-test-failing" ? "advise" : "escalate", atCap: true };
   if (how === "restart-after-backoff") return { action: "retry", how, delaySec: BACKOFF_SEC[Math.min(count, BACKOFF_SEC.length - 1)] };
   return { action: "retry", how };
 }

@@ -341,7 +341,25 @@ export function tick(ctx: LoopContext) {
         console.warn("orchestrator: manager push", error);
       }
     }
+    scheduleAlerts(ctx, swept);
   });
+}
+
+// The alerts pass over every swept story (the factory's own included: a story that needs the person alerts wherever it lives).
+// Like the Manager push it runs off the chain, so a slow or failing send never holds a tick.
+function scheduleAlerts(ctx: LoopContext, swept: Initiative[]) {
+  if (!ctx.alerts) return;
+  try {
+    const { alerts, link } = ctx.alerts;
+    const targets = swept.map((init) => ({
+      slug: init.slug,
+      stories: phaseDirs(init).flatMap((dir) => readStoryFiles(dir)),
+      link: (story: { id: string }) => link(init.root, init.slug, story.id),
+    }));
+    void alerts.schedule(targets);
+  } catch (error) {
+    console.warn("orchestrator: alerts", error);
+  }
 }
 
 // The tick: the supervision share of the public object.

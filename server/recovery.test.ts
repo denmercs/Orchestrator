@@ -291,3 +291,29 @@ test("a merge conflict blocks with its cause until the merge-main fix exists", a
   assert.equal(meta().block_cause, "pr-conflict");
   assert.equal(created.length, 0);
 });
+
+test("an escalation because the tally reached the cap writes `alert: <cause>`; an escalation for a cause with no retry policy, or a usage limit with no reset time, doesn't", async () => {
+  // Arrange: one story per case, each in its own repo.
+  const capped = fixture();
+  writeFrontmatter(capped.story().path, { cause_tally: "idle:2" });
+  const advised = fixture();
+  writeFrontmatter(advised.story().path, { cause_tally: "same-test-failing:2" });
+  const noPolicy = fixture();
+  const noReset = fixture();
+  const verify = fixture();
+
+  // Act
+  await recover(capped.ctx, capped.story(), "idle", { reason: "stuck", kind: "stuck" });
+  await recover(advised.ctx, advised.story(), "same-test-failing", { reason: "stuck", kind: "stuck" });
+  await recover(noPolicy.ctx, noPolicy.story(), "guardrail", { reason: "Touched a protected file.", kind: "step" });
+  await recover(noReset.ctx, noReset.story(), "usage-limit", { reason: "Plan limit.", kind: "step" });
+  await recover(verify.ctx, verify.story(), "verify", { reason: "Verify failed.", kind: "step" });
+
+  // Assert: only the two at-cap give-ups are blocked with the alert; the rest are blocked without it.
+  assert.equal(capped.meta().alert, "idle");
+  assert.equal(advised.meta().alert, "same-test-failing");
+  for (const rig of [noPolicy, noReset, verify]) {
+    assert.equal(rig.meta().status, "blocked");
+    assert.equal(rig.meta().alert, undefined);
+  }
+});

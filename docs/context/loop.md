@@ -137,6 +137,10 @@ The manager for a repo is, in order: a live session labelled `loop-manager: <rep
 
 _Avoid_: watcher, poller (for this; those were the hand-run shell scripts it replaces).
 
+## Alerts
+
+The one place the loop alerts the person, only for the four HITL-1 exceptions. A block site writes `alert: <cause>` beside `block_cause` (`block()` takes it as an optional last argument): retries at their cap (`recover`), the cost ceiling at 3× the story cap (`cost-ceiling`), a second Review with findings twice (`second-review`), and `blockOnGuardrail(story, rule, reason)` (`guardrail`; Phase 5's check will call it). Other blocks never write it, so repo-setup `guardrail` blocks and Verify or CI give-ups stay quiet. After each tick, off the chain, `server/alerts.ts` reads blocked stories with `alert` set; each gets the key `<story path>:<cause>:<blocked_at>` and is sent once through ntfy (the `alerts.ntfyTopicUrl` setting) and the host notification (`alerts.host`), recorded per adapter in `~/.orchestrator/alerts.json` so a failed adapter is retried alone. The first run seeds the file without sending. The ntfy text carries no token or repo path.
+
 ## Review findings
 
 The checklist a Review agent writes under `## Review findings` in `.harness/state.md`, and the plain-code decision the plugin makes from it. Code: `readFindings` and `afterReview` in `shared/story-method.ts`, used by both the initiative loop and the Story pipeline.
