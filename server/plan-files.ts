@@ -31,24 +31,28 @@ function scopeBlock(state: string): string {
 }
 
 // One path token: backticked, or bare and path-like (has a `/`, or ends in `.ext`), then an optional short `(note)`.
-const TOKEN = /^(?:`([^`]+)`|([^\s,:`]*(?:\/|\.\w+(?=$|[\s,:(]))[^\s,:`]*))(?:\s*\([^)]{1,40}\))?/;
+const TOKEN = /^(?:`([^`]+)`|([^\s,:;—`]*(?:\/|\.\w+(?=$|[\s,:;—(]))[^\s,:;—`]*))(?:\s*\([^)]{1,40}\))?/;
 // A separator: `:` or `—`, or a `-` with spaces around it.
 const SEPARATOR = /^(?:\s*[:—]|\s+-(?=\s))\s*/;
+// After a backticked path the closing backtick already ends the path, so a bare `-` works too.
+const AFTER_BACKTICK = /^\s*[:—-]\s*/;
 
 // Each bullet under `## Scope changes` as its path head and the reason after the separator. The reason is never scanned for paths.
 function scopeNotes(state: string): { paths: string[]; reason: string }[] {
   return scopeBlock(state).split(/\r?\n/).flatMap((line) => {
     let rest = /^\s*[-*]\s+(.*)$/.exec(line)?.[1] ?? "";
     const paths: string[] = [];
+    let ticked = false;
     for (let token = TOKEN.exec(rest); token; token = TOKEN.exec(rest)) {
-      paths.push(normalise(token[1] ?? token[2]));
+      ticked = token[1] !== undefined;
+      paths.push(normalise((token[1] ?? token[2]).replace(/\.+$/, "")));
       rest = rest.slice(token[0].length);
       const comma = /^\s*,\s*/.exec(rest);
       if (!comma) break;
       rest = rest.slice(comma[0].length);
     }
     if (!paths.length) return [];
-    const separator = SEPARATOR.exec(rest);
+    const separator = (ticked ? AFTER_BACKTICK : SEPARATOR).exec(rest);
     return [{ paths, reason: separator ? rest.slice(separator[0].length).trim() : "" }];
   });
 }

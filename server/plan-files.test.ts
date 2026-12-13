@@ -111,9 +111,9 @@ test("scopeChanges gives every comma-listed path the bullet's reason, and keeps 
 });
 
 test("a bare path with no reason explains nothing and is reported as unreadable", () => {
-  const text = scoped("- server/x.ts\n- server/y.ts:\n- server/z.ts — fine");
+  const text = scoped("- server/x.ts\n- server/y.ts:\n- server/z.ts — fine\n- server/w.ts because reasons");
   assert.deepEqual(scopeChanges(text), [{ path: "server/z.ts", reason: "fine" }]);
-  assert.deepEqual(unreadableScopeNotes(text), ["server/x.ts", "server/y.ts"]);
+  assert.deepEqual(unreadableScopeNotes(text), ["server/x.ts", "server/y.ts", "server/w.ts"]);
 });
 
 test("a path named only inside another bullet's reason is not explained", () => {
@@ -121,9 +121,21 @@ test("a path named only inside another bullet's reason is not explained", () => 
   assert.deepEqual(scopeChanges(text), [{ path: "a/b.ts", reason: "moved the helper out of c/d.ts" }]);
 });
 
-test("paths compare whole, after normalising a leading ./", () => {
+test("scopeChanges normalises a leading ./ and keeps x/a.ts a different path from a.ts", () => {
   const paths = scopeChanges(scoped("- ./a.ts: one\n- x/a.ts: two")).map((note) => note.path);
   assert.deepEqual(paths, ["a.ts", "x/a.ts"]);
+});
+
+test("a backticked path takes a hyphen with no spaces as its separator", () => {
+  const text = scoped("- `a.ts` -reason one\n- `b.ts`- reason two");
+  assert.deepEqual(scopeChanges(text), [{ path: "a.ts", reason: "reason one" }, { path: "b.ts", reason: "reason two" }]);
+  assert.deepEqual(unreadableScopeNotes(text), []);
+});
+
+test("punctuation stuck to a bare path is not part of the path", () => {
+  const text = scoped("- server/x.ts— why\n- server/y.ts; because\n- server/z.ts.");
+  assert.deepEqual(scopeChanges(text), [{ path: "server/x.ts", reason: "why" }]);
+  assert.deepEqual(unreadableScopeNotes(text), ["server/y.ts", "server/z.ts"]);
 });
 
 test("a hyphen inside a bare path is not a separator", () => {
