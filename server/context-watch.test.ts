@@ -1,3 +1,4 @@
+// size-ceiling: 1171
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";

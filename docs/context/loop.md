@@ -165,11 +165,11 @@ _Avoid_: nits, must-fix, severity levels beyond these two.
 
 ## Size guard
 
-The check that stops a source file growing past 1,000 lines. Code: `test-support/size-guard.ts` (rules), `test-support/size-guard.test.ts` (tests, run by `npm test`), `test-support/size-allowlist.json` (ceilings).
+The check that stops a source file growing past 1,000 lines. Code: `test-support/size-guard.ts` (rules), `test-support/size-guard.test.ts` (tests, run by `npm test`). Ceilings live in the big files themselves.
 
 - **Limit**: 1,000 lines. It counts every `.ts`, `.tsx`, `.js`, `.mjs` and `.cjs` file that git tracks or that is untracked and not ignored, except under `node_modules/`, `web/vendor/` and `test-orchestrator/fixtures/`. CRLF counts as LF, so Windows and CI agree. A file of exactly 1,000 lines passes.
-- **Allowlist**: a flat `{ path: ceiling }` map of the files already over the limit. Ceilings only go down.
-- **It fails when**: an unlisted file is over the limit (split it); a listed file is over its ceiling; a listed file is at or under 1,000 lines or is gone (remove its entry); a listed file is 50 or more lines under its ceiling (lower the ceiling to its size). Each message names the file, its size and the fix.
+- **Marker**: a file over the limit carries its own ceiling as `// size-ceiling: N` in its first 5 lines (after a shebang). The marker line is not counted. A story that grows a file edits only that file, so two stories on different files never conflict. Ceilings only go down.
+- **It fails when**: a file with no marker is over the limit (split it); a marked file is over its ceiling; a marked file is at or under 1,000 lines (remove the marker); a marked file is 50 or more lines under its ceiling (lower the marker to its size); a marker is not a whole number. Each message names the file, its size and the fix.
 - **Raising a ceiling** needs a reason in the PR body. A raised ceiling with no reason is a blocking finding in Review.
 
 _Avoid_: exemption, baseline.

@@ -1,3 +1,4 @@
+// size-ceiling: 5005
 import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
