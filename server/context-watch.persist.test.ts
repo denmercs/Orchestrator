@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { ContextConfig } from "../shared/context";
 import type { TelemetryRow } from "./context-telemetry";
-import { createContextWatch, type TurnEnded, type WatchAgent, type WatchPort } from "./context-watch";
+import { createContextWatch, paseoPort, type LoopHandover, type TurnEnded, type WatchAgent, type WatchPort } from "./context-watch";
 import type { ContextWatchSnapshot, ContextWatchStore } from "./context-watch-store";
 
 const HALF: ContextConfig["default"] = { warn: 50, act: 75, mode: "fresh" };
@@ -209,4 +210,29 @@ test("while Paseo is not connected nothing is dropped, and it is asked again on 
   assert.deepEqual(Object.keys(saved().sessions), ["a1"]);
   await watch.sessions(["a1"]);
   assert.equal(asked, 2);
+});
+
+test("paseoPort.liveAgents: reads every page, so a session on a later page is not pruned", async () => {
+  // Arrange: two pages of live agents
+  const pages = [
+    { entries: [{ agent: { id: "a" } }], pageInfo: { hasMore: true, nextCursor: "c1" } },
+    { entries: [{ agent: { id: "b" } }], pageInfo: { hasMore: false, nextCursor: null } },
+  ];
+  const cursors: (string | undefined)[] = [];
+  const api = {
+    agents: {
+      list: async (options: { page?: { cursor?: string } }) => {
+        cursors.push(options.page?.cursor);
+        return pages[cursors.length - 1];
+      },
+    },
+  } as unknown as PluginHandlerContext["paseo"];
+  const port = paseoPort(() => api, async () => CONFIG, async () => false, {} as LoopHandover);
+
+  // Act
+  const live = await port.liveAgents?.();
+
+  // Assert
+  assert.deepEqual([...(live ?? [])].sort(), ["a", "b"]);
+  assert.deepEqual(cursors, [undefined, "c1"]);
 });

@@ -1157,28 +1157,3 @@ test("manager: sessions() shows the 300k red line and auto on, whatever the sett
   assert.equal(status?.red, 300_000);
   assert.equal(status?.auto, true);
 });
-
-test("paseoPort.liveAgents: reads every page, so a session on a later page is not pruned", async () => {
-  // Arrange: two pages of live agents
-  const pages = [
-    { entries: [{ agent: { id: "a" } }], pageInfo: { hasMore: true, nextCursor: "c1" } },
-    { entries: [{ agent: { id: "b" } }], pageInfo: { hasMore: false, nextCursor: null } },
-  ];
-  const cursors: (string | undefined)[] = [];
-  const api = {
-    agents: {
-      list: async (options: { page?: { cursor?: string } }) => {
-        cursors.push(options.page?.cursor);
-        return pages[cursors.length - 1];
-      },
-    },
-  } as unknown as PluginHandlerContext["paseo"];
-  const port = paseoPort(() => api, async () => ALL_HALF, async () => false, {} as LoopHandover);
-
-  // Act
-  const live = await port.liveAgents?.();
-
-  // Assert
-  assert.deepEqual([...(live ?? [])].sort(), ["a", "b"]);
-  assert.deepEqual(cursors, [undefined, "c1"]);
-});
