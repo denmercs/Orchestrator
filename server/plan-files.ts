@@ -30,22 +30,42 @@ function scopeBlock(state: string): string {
   return /^## Scope changes\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(state)?.[1] ?? "";
 }
 
-// The `- `path` — reason` bullets under `## Scope changes`; a bullet whose reason (after `—`, `-` or `:`) is empty is dropped.
-export function scopeChanges(state: string): ScopeExplained[] {
+// One path token: backticked, or bare and path-like (has a `/`, or ends in `.ext`), then an optional short `(note)`.
+const TOKEN = /^(?:`([^`]+)`|([^\s,:;—`]*(?:\/|\.\w+(?=$|[\s,:;—(]))[^\s,:;—`]*))(?:\s*\([^)]{1,40}\))?/;
+// A separator: `:` or `—`, or a `-` with spaces around it.
+const SEPARATOR = /^(?:\s*[:—]|\s+-(?=\s))\s*/;
+// After a backticked path the closing backtick already ends the path, so a bare `-` works too.
+const AFTER_BACKTICK = /^\s*[:—-]\s*/;
+
+// Each bullet under `## Scope changes` as its path head and the reason after the separator. The reason is never scanned for paths.
+function scopeNotes(state: string): { paths: string[]; reason: string }[] {
   return scopeBlock(state).split(/\r?\n/).flatMap((line) => {
-    const m = /^\s*[-*]\s+`([^`]+)`(?:\s*\([^)]{1,40}\))?\s*(?:—|-|:)\s*(.*)$/.exec(line);
-    const reason = m?.[2].trim();
-    return m && reason ? [{ path: normalise(m[1]), reason }] : [];
+    let rest = /^\s*[-*]\s+(.*)$/.exec(line)?.[1] ?? "";
+    const paths: string[] = [];
+    let ticked = false;
+    for (let token = TOKEN.exec(rest); token; token = TOKEN.exec(rest)) {
+      ticked = token[1] !== undefined;
+      paths.push(normalise((token[1] ?? token[2]).replace(/\.+$/, "")));
+      rest = rest.slice(token[0].length);
+      const comma = /^\s*,\s*/.exec(rest);
+      if (!comma) break;
+      rest = rest.slice(comma[0].length);
+    }
+    if (!paths.length) return [];
+    const separator = (ticked ? AFTER_BACKTICK : SEPARATOR).exec(rest);
+    return [{ paths, reason: separator ? rest.slice(separator[0].length).trim() : "" }];
   });
 }
 
-// The paths of `## Scope changes` bullets that name a backticked path but have no readable reason.
+// One `{ path, reason }` per path of each `## Scope changes` bullet that has a reason.
+export function scopeChanges(state: string): ScopeExplained[] {
+  return scopeNotes(state).flatMap(({ paths, reason }) => (reason ? paths.map((path) => ({ path, reason })) : []));
+}
+
+// The paths of `## Scope changes` bullets that name a path but have no readable reason, unless another bullet explains them.
 export function unreadableScopeNotes(state: string): string[] {
   const readable = new Set(scopeChanges(state).map((note) => note.path));
-  return scopeBlock(state).split(/\r?\n/).flatMap((line) => {
-    const path = /^\s*[-*]\s+`([^`]+)`/.exec(line)?.[1];
-    return path && !readable.has(normalise(path)) ? [normalise(path)] : [];
-  });
+  return scopeNotes(state).flatMap(({ paths, reason }) => (reason ? [] : paths.filter((path) => !readable.has(path))));
 }
 
 // `planFiles` for a worktree's `.harness/state.md`; [] when there is no file.
