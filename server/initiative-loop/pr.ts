@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { dirname } from "node:path";
 import { writeCoverageSnapshot } from "../coverage-snapshot";
 import { causeOf } from "../block-cause";
 import { ciAction, type CiState } from "../ci-watch";
 import { type LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost } from "../../shared/loop-host";
-import { MARKERS, commitSubject, conflictBlock, conflictFixerPrompt, conflictReason, baseBranch as conflictBase, readMarker, writeMarker } from "../../shared/story-method";
+import { MARKERS, commitSubject, conflictBlock, conflictReason, readMarker, writeMarker } from "../../shared/story-method";
 import { prPhaseId, fixPhase, treeOf } from "../story-tree";
 import { initiativeLoopState, readStoryFiles, refreshInitiativeIndex, writeFrontmatter } from "../harness-layout";
 import { failureReport, mergePr, prStatus, type PrStatus } from "../pr-checks";
@@ -14,14 +14,16 @@ import { secondReviewPaths } from "../second-review";
 import { markAcceptanceDue } from "../phase-acceptance";
 import { requestHarnessSync } from "../harness-autosync";
 import { repoAutoMerge, repoMaxFixes, repoSecondReview } from "../repo-pipeline";
-import { MARK } from "../story-steps";
 import { mergeAllowed } from "../../shared/verify";
 import { gateOf, ingestVerify, repoVerify, rerunVerify, requeueVerifyForScope, secondReviewStaleOf, startStoryVerify, verifyFixReport } from "../verify-gate";
 import { syncVerifyStatus } from "../verify-status";
 import { failureText, openStoryPr, pushStoryFix } from "../story-git";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, logLoop, block } from "./common";
 import { adopted, locateStory } from "./registry";
-import { startStep, stepAgentConfig } from "./steps";
+import { startStep } from "./steps";
+import { startConflictFixer } from "./conflict-fixer";
+import { clearCauses, formatTally, parseTally } from "../../shared/recovery";
+import { recover } from "../recovery";
 import type { LoopContext } from "./context";
 
 // Review passed: the plugin commits leftovers, pushes and opens the PR. No agent is needed for this.
@@ -132,7 +134,9 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
     return;
   }
   if (pr.conflicting) {
-    block(story, conflictReason(pr.number), causeOf({ pr }), "pr");
+    // A running loop merges the base in with a conflict fixer; a stopped one only blocks, as the button then offers.
+    if (initiativeLoopState(init.dir) === "on") await recover(ctx, story, causeOf({ pr }), { reason: conflictReason(pr.number), kind: "pr", loop: { init, phaseDir } });
+    else block(story, conflictReason(pr.number), causeOf({ pr }), "pr");
     writeFrontmatter(story.path, { ci: null });
     return;
   }
@@ -185,8 +189,24 @@ export async function recheckPrBlock(ctx: LoopContext, loopHost: LoopHost, confi
   const { meta } = story;
   const cwd = isCheckout(meta.worktree) ? meta.worktree : init.root;
   const pr = await prStatus(cwd, meta.pr || "");
-  if (!pr || pr.state === "closed" || (pr.state !== "merged" && pr.conflicting)) return;
-  writeFrontmatter(story.path, { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null, block_cause: null, conflict_fixer: null });
+  if (!pr || pr.state === "closed") return;
+  if (pr.state !== "merged" && pr.conflicting) {
+    // Still conflicting. A failed fixer is how the next attempt starts: with none running, no alert out yet and
+    // the loop on, recover counts it and starts another (or alerts at the cap). Never a second beside a live one.
+    if (meta.alert || initiativeLoopState(init.dir) !== "on" || !conflictBlock(meta.blocked_reason ?? "")) return;
+    if (meta.conflict_fixer) {
+      const status = (await loopHost.refreshSession(meta.conflict_fixer))?.status;
+      if (status === "running" || status === "initializing") return;
+    }
+    await recover(ctx, story, "pr-conflict", { reason: conflictReason(pr.number), kind: "pr", loop: { init, phaseDir } });
+    return;
+  }
+  // The conflict is gone (or the PR merged): the story starts over on its PR, the conflict's attempts and alert forgotten.
+  const tally = parseTally(meta.cause_tally);
+  writeFrontmatter(story.path, {
+    status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null, block_cause: null, conflict_fixer: null, alert: null,
+    ...(tally["pr-conflict"] ? { cause_tally: formatTally(clearCauses(tally, ["pr-conflict"])) } : {}),
+  });
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id);
   if (fresh) await watchPr(ctx, loopHost, config, init, phaseDir, fresh);
 }
@@ -326,32 +346,7 @@ export function prMethods(ctx: LoopContext) {
           return fail(`${story.id} isn't blocked on a PR conflict.`);
         }
         if (await adopted(ctx, init, story)) return fail(FACTORY_OWNS(story));
-        if (!meta.workspace || !meta.worktree || !meta.branch) return fail(`${story.id} has no workspace.`);
-        if (meta.conflict_fixer) {
-          const status = (await loopHost.refreshSession(meta.conflict_fixer))?.status;
-          if (status === "running" || status === "initializing") return fail("A conflict fixer is already running");
-        }
-        const agentConfig = await stepAgentConfig(ctx, loopHost, await ctx.readConfig(), "fix", meta.worktree, init.root, init.slug);
-        if (!agentConfig) return fail("Couldn't read the agent config.");
-        const base = conflictBase(meta.base);
-        try {
-          const agent = await loopHost.startStepAgent(meta.workspace, {
-            title: `${MARK} ${story.id} · Fix conflicts — ${meta.title || story.id}`.slice(0, 60),
-            config: agentConfig,
-            prompt: conflictFixerPrompt(meta.branch, base),
-            labels: {
-              kind: "conflict-fixer",
-              "loop-repo": init.root,
-              "loop-initiative": init.slug,
-              "loop-phase": basename(dirname(dirname(story.path))),
-              "loop-story": story.id,
-            },
-          });
-          writeFrontmatter(story.path, { conflict_fixer: agent.id });
-          return { agentId: agent.id, error: null };
-        } catch (error) {
-          return fail(error instanceof Error ? error.message : String(error));
-        }
+        return startConflictFixer(ctx, loopHost, init, story);
       });
     },
   };

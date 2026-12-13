@@ -133,7 +133,8 @@ export function block(story: StoryFile, reason: string, cause: BlockCause, kind?
   writeFrontmatter(story.path, {
     status: "blocked",
     blocked_reason: reason,
-    blocked_from: story.meta.status ?? "todo",
+    // A re-block of a blocked story keeps where it was blocked from, never "blocked".
+    blocked_from: story.meta.status === "blocked" ? story.meta.blocked_from || "todo" : story.meta.status ?? "todo",
     block_kind: kind ?? null,
     block_cause: cause,
     blocked_at: new Date().toISOString(),
