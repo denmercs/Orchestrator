@@ -7,6 +7,7 @@ import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, readStoryFile
 import { prStatus } from "../pr-checks";
 import { STEP_LABELS, readMarker, writeMarker, type LoopStep } from "../../shared/story-method";
 import { ackOf } from "../stuck-carry";
+import { testorchView } from "../testorch-view";
 import { causeOf } from "../block-cause";
 import { BLOCK_CAUSES, type BlockCause } from "../../shared/block-cause";
 import { clearStuckTally, recover } from "../recovery";
@@ -177,7 +178,7 @@ export async function midTurnWatch(
   const codeSinceLastRun = lastRunMs !== null && codeEditedAfter(files, lastRunMs);
   const stored = { fingerprint: carried ? meta.mid_fingerprint || null : null, changed: carried ? meta.mid_changed || null : null };
   const { mid, evidence, signal, progressed, interrupt } = midTurnCheck({
-    runs, codeSinceLastRun, fingerprint, now, mid: stored, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack: ackOf(meta),
+    runs, codeSinceLastRun, fingerprint, now, mid: stored, step, subagents, testRunning, lastRunMs, toolRunningSinceMs, ack: ackOf(meta), testorch: testorchView(meta.worktree),
   });
   if (mid.fingerprint !== stored.fingerprint || mid.changed !== stored.changed) {
     writeFrontmatter(story.path, { mid_fingerprint: mid.fingerprint, mid_changed: mid.changed });

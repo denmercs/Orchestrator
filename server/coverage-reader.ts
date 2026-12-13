@@ -233,6 +233,20 @@ export async function coverageView(opts: { checkout: string; base: string | null
   return view(freshness, null, files, map.blocks ? "block" : "function");
 }
 
+/** The runs in a history.jsonl text; a torn or bad line is skipped. */
+export function parseHistory(text: string): HistoryRun[] {
+  const history: HistoryRun[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      history.push(JSON.parse(line) as HistoryRun);
+    } catch {
+      // a torn or bad line is skipped
+    }
+  }
+  return history;
+}
+
 /** The test map (with the loader's reasons), history runs (bad lines skipped) and last failures from `<checkout>/.test-orchestrator/`. */
 export async function readCoverageData(checkout: string): Promise<CoverageData> {
   const read = (name: string) => readFile(join(checkout, dataDirName, name), "utf8").catch(() => null);
@@ -246,15 +260,7 @@ export async function readCoverageData(checkout: string): Promise<CoverageData> 
   }
   if (!data || data.version !== 1) return { reason: "test map has a wrong version" };
   if (!data.tests || !data.functions) return { reason: "test map corrupt (missing fields)" };
-  const history: HistoryRun[] = [];
-  for (const line of (await read("history.jsonl"))?.split(/\r?\n/) ?? []) {
-    if (!line.trim()) continue;
-    try {
-      history.push(JSON.parse(line) as HistoryRun);
-    } catch {
-      // a torn or bad line is skipped
-    }
-  }
+  const history = parseHistory((await read("history.jsonl")) ?? "");
   let failures: LastFailure[] = [];
   try {
     const parsed: unknown = JSON.parse((await read("last-failures.json")) ?? "[]");

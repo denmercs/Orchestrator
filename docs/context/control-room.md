@@ -53,6 +53,10 @@ How the initiative loop keeps a step moving with no agent watching it. Code: `su
 
 _Avoid_: watchdog, heartbeat (for supervision); hung, frozen (for stalled).
 
+## Testorch fold
+
+before the failing-test streak (`foldRuns` in `shared/stuck.ts`) counts a run, `applyTestorch` maps each failing name through a `TestorchView` that `testorchView(worktree)` in `server/testorch-view.ts` reads from `<worktree>/.test-orchestrator/` (flaky ids from `last-summary.json` and the history-wide `flakyTests`; root-cause groups of two or more failures from `readTestorch`). A flaky name is dropped, grouped names become the group's cause once, and a run that failed only on flaky tests neither extends nor resets the streak. No `.test-orchestrator/` folder means no view and today's behaviour; `carryStuck` and the mid-turn check both pass the view.
+
 ## Loaded revision
 
 The commit the running plugin was loaded from: `git rev-parse HEAD` in the plugin directory, read once when `contribute()` runs and never again. When the plugin is not a git checkout (or git is missing) there is no revision and a reason is kept instead. The checkout's HEAD can move later (an **Update plugin** pull); the loaded revision does not, so "HEAD ahead of loaded" is what the pill reports as "pulled, reload needed".

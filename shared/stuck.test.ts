@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MID_TURN_IDLE_MS, RUN_CAP_MS, briefTestFailures, codeEditedAfter, midTurnCheck, runEdits, stuckCheck, testRuns, testRunsWithEdits, toolRunningSince, type StuckCounters, type TestRun } from "./stuck";
+import { MID_TURN_IDLE_MS, RUN_CAP_MS, briefTestFailures, codeEditedAfter, midTurnCheck, runEdits, applyTestorch, stuckCheck, testRuns, testRunsWithEdits, toolRunningSince, type StuckCounters, type TestorchView, type TestRun } from "./stuck";
 import type { ToolItem } from "./exploration";
 
 const shell = (command: string, output: string): ToolItem => ({ type: "tool_call", status: "completed", detail: { type: "shell", command, output } });
@@ -515,4 +515,67 @@ test("runEdits gives each run the edits whose mtime falls after the previous run
     { failures: ["a"], code: true, test: false, testFile: false },
   ]);
   assert.deepEqual(runEdits([], files, 0), []);
+});
+
+test("applyTestorch drops flaky names, folds group names to the cause, matches bare names to file ids, and passes through with no view", () => {
+  // Arrange: testorch ids are `<file> > <full name>`; brief names are bare.
+  const view: TestorchView = {
+    flaky: ["a.test.ts > suite > flaky one"],
+    groups: [{ cause: "db is down", tests: ["b.test.ts > saves", "b.test.ts > loads"] }],
+  };
+  // Act + Assert
+  assert.deepEqual(applyTestorch(["flaky one", "plain"], view), ["plain"]);
+  assert.deepEqual(applyTestorch(["saves", "loads", "plain"], view), ["db is down", "plain"]);
+  assert.deepEqual(applyTestorch(["a.test.ts > suite > flaky one"], view), []);
+  assert.deepEqual(applyTestorch(["flaky one", "saves"], null), ["flaky one", "saves"]);
+});
+
+const counters0: StuckCounters = { idle_turns: 0, fail_tests: [], fail_runs: 0, ceremony_turns: 0, fail_edits: "none" };
+const runOpts = { step: "implement", subagents: true, stuckTurns: 99 };
+const flakyView: TestorchView = { flaky: ["a.test.ts > flaky one"], groups: [{ cause: "db is down", tests: ["b.test.ts > saves", "b.test.ts > loads"] }] };
+
+test("stuckCheck does not count three reds of a flaky test, and a flaky-only run leaves the streak as it was", () => {
+  // Arrange + Act: flaky only, three runs.
+  const flaky = stuckCheck(counters0, [fail("flaky one"), fail("flaky one"), fail("flaky one")], { ...runOpts, testorch: flakyView });
+  assert.equal(flaky.evidence, null);
+  assert.equal(flaky.counters.fail_runs, 0);
+  assert.deepEqual(flaky.counters.fail_tests, []);
+  // A flaky-only run between two reds of a real test is skipped: two reds stay two.
+  const mixed = stuckCheck(counters0, [fail("real"), fail("flaky one"), fail("real")], { ...runOpts, testorch: flakyView });
+  assert.equal(mixed.counters.fail_runs, 2);
+  // Without a view the same runs are three reds of "flaky one" and stuck.
+  assert.match(stuckCheck(counters0, [fail("flaky one"), fail("flaky one"), fail("flaky one")], runOpts).evidence ?? "", /flaky one failed 3/);
+});
+
+test("stuckCheck keeps a code edit made before a flaky-only run: real, edit + flaky-only, real restarts at 1", () => {
+  const items = [fail("real"), edit("src/a.ts"), fail("flaky one"), fail("real")];
+  const r = stuckCheck(counters0, items, { ...runOpts, testorch: flakyView });
+  assert.equal(r.counters.fail_runs, 1);
+});
+
+test("applyTestorch keeps a short name that only ends the words of another file's flaky test", () => {
+  const view: TestorchView = { flaky: ["parser.test.ts > parser returns null"], groups: [] };
+  assert.deepEqual(applyTestorch(["null"], view), ["null"]);
+  assert.deepEqual(applyTestorch(["works"], { flaky: ["x.test.ts > it works"], groups: [] }), ["works"]);
+  assert.deepEqual(applyTestorch(["parser returns null"], view), []);
+});
+
+test("stuckCheck names a shared root cause once over three reds", () => {
+  const items = [fail("saves", "loads"), fail("saves", "loads"), fail("loads", "saves")];
+  const { evidence } = stuckCheck(counters0, items, { ...runOpts, testorch: flakyView });
+  assert.match(evidence ?? "", /^db is down failed 3 test runs in a row/);
+  assert.doesNotMatch(evidence ?? "", /more\)/);
+});
+
+test("midTurnCheck: a flaky-only last run is not progress, and grouped names fold in the mid-fail evidence", () => {
+  const mid = { fingerprint: null, changed: null };
+  const base = { fingerprint: null, now: 0, mid, step: "implement", subagents: true, testRunning: false, lastRunMs: null, toolRunningSinceMs: null, testorch: flakyView };
+  // The flaky-only run between reds is skipped: three reds of `real`. Without the view the streak would restart.
+  const flaky = midTurnCheck({ ...base, runs: [["real"], ["real"], ["flaky one"], ["real"]] });
+  assert.equal(flaky.signal, "mid-fail");
+  assert.match(flaky.evidence ?? "", /^real failed 3 test runs/);
+  const grouped = midTurnCheck({ ...base, runs: [["saves", "loads"], ["loads"], ["saves"]] });
+  assert.equal(grouped.signal, "mid-fail");
+  assert.match(grouped.evidence ?? "", /^db is down failed 3 test runs/);
+  assert.doesNotMatch(grouped.evidence ?? "", /more\)/);
 });
