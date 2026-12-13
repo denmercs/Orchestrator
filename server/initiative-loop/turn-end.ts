@@ -19,6 +19,7 @@ import { causeOf } from "../block-cause";
 import { nudgePrompt, planMissing } from "../story-steps";
 import { prepareFeatureMap, featureMapFailure } from "../feature-map";
 import { prepareStepRuntime, runtimeFailure } from "../runtime-evidence";
+import { retryBadOutput, stepOutputProblems } from "../step-output";
 import { prepareTestingSkill } from "../testing-skill";
 import { commitStory } from "../story-git";
 import { limitNotice, usageLimitResumeAt } from "../usage-limit";
@@ -47,8 +48,9 @@ export async function roundNudge(ctx: LoopContext, init: Initiative, story: Stor
   await maybeRoundNudge(story.path, round, roundNudgeLine(story.id, story.meta.title, spend), (line) => onRoundNudge(agentId, line, roundNudgeDetail(spend)));
 }
 
-// Moves an in-flight story to its next step from the marker its current step wrote.
-export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, given: StoryFile, turnEnded: boolean) {
+// Moves an in-flight story to its next step from the marker its current step wrote. True when the step's output was
+// malformed and its agent was sent back to fix it (or the story was blocked); false when the nudge could not be sent.
+export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, given: StoryFile, turnEnded: boolean): Promise<boolean | void> {
   const story = resumeLateAnswer(ctx, phaseDir, given);
   const { meta } = story;
   if (!meta.worktree || !ACTIVE.has(meta.status ?? "") || meta.status === "pr-open") return;
@@ -65,6 +67,10 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
   if (!turnEnded && meta.agent) {
     const status = (await loopHost.refreshSession(meta.agent))?.status;
     if (status === "running" || status === "initializing") return;
+  }
+  const problems = stepOutputProblems(meta.worktree, step, state, meta);
+  if (problems.length) {
+    return retryBadOutput(ctx, story, step, state, problems, { init, phaseDir });
   }
   const { marker, detail } = readMarker(state);
   const [round, on] = [Number(meta.round) || 1, initiativeLoopState(init.dir) === "on"];
@@ -373,11 +379,12 @@ export function turnEndMethods(ctx: LoopContext) {
           }
           return;
         }
-        await reconcile(ctx, loopHost, await ctx.readConfig(), init, phaseDir, story, true);
+        const retried = await reconcile(ctx, loopHost, await ctx.readConfig(), init, phaseDir, story, true);
         // Still running its step after the turn: the session stopped without its marker.
         const after = readStoryFiles(phaseDir).find((item) => item.id === story.id);
         const state = after?.meta.worktree ? readText(stateFile(after.meta.worktree)) : "";
         if (
+          !retried &&
           after?.meta.agent === event.agentId &&
           after.meta.worktree &&
           SUPERVISED.has(after.meta.status ?? "") &&

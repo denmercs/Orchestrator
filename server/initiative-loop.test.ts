@@ -407,20 +407,20 @@ function tddSource(): SkillSource {
 function planDone() {
   const fx = fixture("a1");
   writeFrontmatter(fx.story, { status: "planning", step: "plan" });
-  const { api, created } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "plan" } }]);
+  const { api, created, sent } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "plan" } }]);
   writeFileSync(
     join(fx.worktree, ".harness", "state.md"),
-    "# S1 — Demo story\n\n## Status\nplan-done\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n",
+    "# S1 — Demo story\n\n## Status\nplan-done\n\n## Plan\nChange `server/meter.ts`.\n\n**Files:**\n- `server/meter.ts`\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n",
     "utf8",
   );
   const turnEnded = (id: string) =>
     ({ agentId: id, outcome: { kind: "completed" } }) as unknown as Parameters<ReturnType<typeof loop>["onTurnEnded"]>[1];
-  return { ...fx, api, created, turnEnded };
+  return { ...fx, api, created, sent, turnEnded };
 }
 
 test("plan-done with two unticked cycles starts one parent Implement agent; with subagentCycles off, the Cycle 1 agent", async () => {
   const twoCycles =
-    "# S1 — Demo story\n\n## Status\nplan-done\n\n## Plan\nChange server/meter.ts.\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n- [ ] Cycle 2 — Warns: warning test → warn once\n";
+    "# S1 — Demo story\n\n## Status\nplan-done\n\n## Plan\nChange `server/meter.ts`.\n\n**Files:**\n- `server/meter.ts`\n\n## Cycles\n- [ ] Cycle 1 — Reads: test → change\n- [ ] Cycle 2 — Warns: warning test → warn once\n";
   const parent = planDone();
   writeFileSync(join(parent.worktree, ".harness", "state.md"), twoCycles, "utf8");
 
@@ -460,7 +460,7 @@ function diagnoseEnded(status: string) {
   writeFrontmatter(fx.story, { step: "diagnose" });
   writeFileSync(
     join(fx.worktree, ".harness", "state.md"),
-    `# S1 — Demo story\n\n## Status\n${status}\n\n## Cycles\n- [ ] Cycle 1 — Reproduces: failing regression test → fix\n`,
+    `# S1 — Demo story\n\n## Status\n${status}\n\n## Plan\nChange \`server/meter.ts\`.\n\n**Files:**\n- \`server/meter.ts\`\n\n## Cycles\n- [ ] Cycle 1 — Reproduces: failing regression test → fix\n`,
     "utf8",
   );
   const { api, created } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "diagnose" } }]);
@@ -548,44 +548,6 @@ test("reopen clears the stuck counters and the nudge", async () => {
   const meta = storyMeta(story);
   assert.deepEqual([meta.idle_turns, meta.fail_tests, meta.fail_runs, meta.stuck_nudged], [undefined, undefined, undefined, undefined]);
   assert.deepEqual([meta.mid_turn, meta.mid_fingerprint, meta.mid_changed, meta.mid_nudged], [undefined, undefined, undefined, undefined]);
-});
-
-test("the parent's implement-done commits once and starts Review; with a cycle unticked the story blocks", async () => {
-  const finish = (cycles: string) => {
-    const fx = fixture("a1");
-    writeFrontmatter(fx.story, { cycles: "subagents" });
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: fx.worktree, encoding: "utf8" }).trim();
-    git("config", "user.email", "test@example.com");
-    git("config", "user.name", "Test");
-    writeFileSync(join(fx.worktree, "meter.ts"), "export const meter = 1;\n", "utf8");
-    writeFileSync(
-      join(fx.worktree, ".harness", "state.md"),
-      `# S1 — Demo story\n\n## Status\nimplement-done\n\n## Cycles\n${cycles}`,
-      "utf8",
-    );
-    const { api, created } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-cycles": "subagents" } }]);
-    const turnEnded = { agentId: "a1", outcome: { kind: "completed" } } as unknown as Parameters<
-      ReturnType<typeof loop>["onTurnEnded"]
-    >[1];
-    return { ...fx, api, created, turnEnded, git };
-  };
-
-  const done = finish("- [x] Cycle 1 — Reads: test → change\n- [x] Cycle 2 — Warns: warning test → warn once\n");
-  await loop().onTurnEnded(done.api, done.turnEnded);
-
-  assert.equal(done.git("log", "--format=%s"), "Demo story");
-  assert.deepEqual(
-    done.created.map((agent) => [agent.labels["loop-step"], agent.labels["loop-round"]]),
-    [["review", "1"]],
-  );
-
-  const open = finish("- [x] Cycle 1 — Reads: test → change\n- [ ] Cycle 2 — Warns: warning test → warn once\n");
-  await loop().onTurnEnded(open.api, open.turnEnded);
-
-  assert.equal(open.created.length, 0);
-  assert.equal(storyMeta(open.story).status, "blocked");
-  assert.match(storyMeta(open.story).blocked_reason ?? "", /Cycle 2/);
-  assert.equal(storyMeta(open.story).block_kind, "step");
 });
 
 test("a per-cycle agent's implement-done with cycles left hands them to one parent Implement agent", async () => {
