@@ -295,6 +295,7 @@ test("pauseStory turns a stuck block into a manager pause that keeps where it ca
   const meta = storyMeta(story);
   assert.equal(meta.status, "blocked");
   assert.equal(meta.block_kind, "manager-pause");
+  assert.equal(meta.block_cause, "paused");
   assert.equal(meta.blocked_from, "implementing");
 
   // Pausing again is refused: it is no longer a stuck block.
