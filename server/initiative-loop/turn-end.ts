@@ -13,6 +13,7 @@ import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } fro
 import { prForBranch } from "../pr-checks";
 import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
 import { finishAdvice } from "../advisor";
+import { finishAcceptance } from "../phase-acceptance";
 import { carryStuck, turnItems } from "../stuck-carry";
 import { clearStuckTally, recover } from "../recovery";
 import { causeOf } from "../block-cause";
@@ -307,6 +308,12 @@ export function turnEndMethods(ctx: LoopContext) {
           const stopInit = initiativeAt(labels["loop-repo"], labels["loop-initiative"]);
           const stopped = readStoryFiles(join(stopInit.dir, PHASES_DIR, labels["loop-phase"] ?? "")).find((item) => item.id === labels["loop-story"]);
           if (stopped?.meta.second_review_recheck === event.agentId) writeFrontmatter(stopped.path, { second_review_recheck: null });
+          return;
+        }
+        // The phase acceptance agent answers: its verdict goes to phase.md, not to a story.
+        if (labels["loop-step"] === "acceptance" && labels["loop-repo"] && labels["loop-initiative"] && labels["loop-phase"]) {
+          const accInit = initiativeAt(labels["loop-repo"], labels["loop-initiative"]);
+          finishAcceptance(accInit, join(accInit.dir, PHASES_DIR, labels["loop-phase"]), event);
           return;
         }
         // The advisor of a stuck story answers (or is stopped) before the step checks below, which it would never match.

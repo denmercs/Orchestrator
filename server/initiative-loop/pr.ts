@@ -11,6 +11,7 @@ import { prPhaseId, fixPhase, treeOf } from "../story-tree";
 import { initiativeLoopState, readStoryFiles, refreshInitiativeIndex, writeFrontmatter } from "../harness-layout";
 import { failureReport, mergePr, prStatus, type PrStatus } from "../pr-checks";
 import { secondReviewPaths } from "../second-review";
+import { markAcceptanceDue } from "../phase-acceptance";
 import { requestHarnessSync } from "../harness-autosync";
 import { repoAutoMerge, repoMaxFixes, repoSecondReview } from "../repo-pipeline";
 import { mergeAllowed } from "../../shared/verify";
@@ -94,6 +95,7 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
     agent: null,
   });
   if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
+  markAcceptanceDue(dirname(dirname(story.path)), story);
   refreshInitiativeIndex(init.dir);
   // Back the .harness up in the background; it never holds up or fails the merge.
   requestHarnessSync(init.root, init.dir);

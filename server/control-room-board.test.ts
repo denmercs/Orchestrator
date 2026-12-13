@@ -386,6 +386,29 @@ test("a phase with hold: true is held; a phase whose every todo story has blocke
   ]);
 });
 
+test("a fully merged phase is done only when acceptance is pass or absent", () => {
+  // Arrange: one phase per acceptance value, every story merged
+  const phasesDir = join(repo, ".harness", "initiatives", "init", "phases");
+  const values: Array<[string, string | null]> = [["1-pend", "pending"], ["2-run", "running"], ["3-gaps", "gaps"], ["4-fail", "failed"], ["5-pass", "pass"], ["6-legacy", null]];
+  for (const [phase, acceptance] of values) {
+    story(phase, `M-${phase}`, { status: "merged" });
+    writeFileSync(join(phasesDir, phase, "phase.md"), `---\nphase: 1\n${acceptance ? `acceptance: ${acceptance}\n` : ""}---\n`);
+  }
+
+  // Act
+  const phases = buildBoard(inputs()).phases;
+
+  // Assert: not done until a pass; a phase with no acceptance field finished before the check existed
+  assert.deepEqual(phases.map((p) => [p.dir, p.state === "done"]), [
+    ["1-pend", false],
+    ["2-run", false],
+    ["3-gaps", false],
+    ["4-fail", false],
+    ["5-pass", true],
+    ["6-legacy", true],
+  ]);
+});
+
 test("the loop view reports parallel (override wins over the setting), both sources, ready stories, paused, and autoConfirm.parallel", () => {
   // Arrange: loop off; one ready story and one blocked by a dependency; one in flight
   const initDir = join(repo, ".harness", "initiatives", "init");

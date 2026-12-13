@@ -4,6 +4,7 @@ import { storyKey } from "../factory-layout";
 import { phaseLabel } from "../../shared/orchestration";
 import { PHASES_DIR, dirsIn, initiativeLoopState, initiativesDir, readStoryFiles } from "../harness-layout";
 import { type StoryFile, type StoryRef, type Initiative, KIND, SLUG, ACTIVE, PERMISSION, phaseDirs, phaseMeta, isMerged, todoStories, readText } from "./common";
+import { phaseAccepted } from "../phase-acceptance";
 import type { LoopContext } from "./context";
 
 export function readRegistry(file: string): string[] {
@@ -40,7 +41,7 @@ export function activePhase(init: Initiative): { phaseDir: string | null; reason
     if (stories.length === 0) {
       return { phaseDir: null, reason: `${label} has no stories yet; plan its architecture first`, done: false };
     }
-    if (!stories.every(isMerged)) return { phaseDir, reason: "", done: false };
+    if (!phaseAccepted(phaseDir)) return { phaseDir, reason: "", done: false };
   }
   return { phaseDir: null, reason: "every phase is merged", done: true };
 }

@@ -20,7 +20,8 @@ import { clockTime, providerName } from "../../shared/plan-usage";
 import type { LoopHost } from "../../shared/loop-host";
 import { inHoldWindow, planLimitUntil } from "../usage-limit";
 import { beginStory, snapshotPhase } from "../story-tree";
-import { type StoryFile, type Initiative, KIND, ACTIVE, PERMISSION, profilesOf, phaseMeta, baseBranch, storyContext, stateFile, logLoop, block } from "./common";
+import { runAcceptance } from "../phase-acceptance";
+import { type StoryFile, type Initiative, KIND, isMerged, ACTIVE, PERMISSION, profilesOf, phaseMeta, baseBranch, storyContext, stateFile, logLoop, block } from "./common";
 import { activePhase, phaseHeld, readyStories, adoptedSet } from "./registry";
 import type { LoopContext } from "./context";
 
@@ -294,6 +295,10 @@ export async function advance(ctx: LoopContext, loopHost: LoopHost, config: Loop
     return { started: startedNow, reason: `${phaseLabel(phaseMeta(phaseDir).phase ?? "")} is held` };
   }
   const stories = readStoryFiles(phaseDir);
+  // Every story has merged but the phase isn't accepted yet: check it against its goal.
+  if (stories.length > 0 && stories.every(isMerged)) {
+    return { started: startedNow, reason: await runAcceptance(ctx, loopHost, config, init, phaseDir) };
+  }
   // A step stopped by the plan's usage limit in its reply says the next one would stop too. A pause
   // from live usage names its provider, and the gate below holds only stories on that provider.
   if (stories.some((story) => !story.meta.paused_for && Date.parse(story.meta.paused_until ?? "") > Date.now())) {
