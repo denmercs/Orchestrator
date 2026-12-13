@@ -1,0 +1,302 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { activePhase } from "./initiative-loop/registry";
+import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
+import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
+import { DEFAULT_PHASES } from "../shared/pipeline";
+import { fakeLoopHost } from "../test-support/fake-loop-host";
+import { createContext } from "./initiative-loop/context";
+import { acceptancePrompt, finishAcceptance, gatherAcceptanceInputs, markAcceptanceDue, parseAcceptance, phaseAccepted, runAcceptance } from "./phase-acceptance";
+import { KIND, phaseMeta } from "./initiative-loop/common";
+import { readStoryFiles, writeFrontmatter } from "./harness-layout";
+import { readSection } from "../shared/story-method";
+
+const roots: string[] = [];
+after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
+
+// One initiative with one phase; `acceptance` undefined leaves the field out.
+function setup(statuses: string[], acceptance?: string) {
+  const dir = mkdtempSync(join(tmpdir(), "phase-acceptance-"));
+  roots.push(dir);
+  const phaseDir = join(dir, "phases", "1-p");
+  mkdirSync(join(phaseDir, "stories"), { recursive: true });
+  writeFileSync(join(dir, "initiative.md"), "---\ntitle: T\n---\n");
+  writeFileSync(join(phaseDir, "phase.md"), `---\nphase: 1\n${acceptance ? `acceptance: ${acceptance}\n` : ""}---\n`);
+  statuses.forEach((status, i) => writeFileSync(join(phaseDir, "stories", `0${i + 1}-s.md`), `---\nid: S${i + 1}\nstatus: ${status}\n---\n`));
+  return { phaseDir, init: { root: dir, slug: "t", dir } };
+}
+
+for (const acceptance of ["pending", "running", "gaps", "failed"]) {
+  test(`a fully merged phase with acceptance ${acceptance} is not done`, () => {
+    const { phaseDir, init } = setup(["merged", "merged"], acceptance);
+    assert.equal(phaseAccepted(phaseDir), false);
+    assert.equal(activePhase(init).done, false);
+    assert.equal(activePhase(init).phaseDir, phaseDir);
+  });
+}
+
+for (const acceptance of ["pass", undefined]) {
+  test(`a fully merged phase with acceptance ${acceptance ?? "absent"} is done`, () => {
+    const { phaseDir, init } = setup(["merged", "merged"], acceptance);
+    assert.equal(phaseAccepted(phaseDir), true);
+    assert.deepEqual([activePhase(init).done, activePhase(init).phaseDir], [true, null]);
+  });
+}
+
+test("a phase with an unmerged story is not accepted even when acceptance is pass", () => {
+  const { phaseDir } = setup(["merged", "todo"], "pass");
+  assert.equal(phaseAccepted(phaseDir), false);
+});
+
+// Gives S2 a merge time, the way recordMerged does before it marks the phase due.
+function mergeLast(phaseDir: string, mergedAt = "2026-01-02T03:04:05Z") {
+  const story = readStoryFiles(phaseDir).find((item) => item.id === "S2")!;
+  writeFrontmatter(story.path, { merged_at: mergedAt });
+  return story;
+}
+
+test("the merge that completes a phase marks acceptance pending with that merge's key", () => {
+  const { phaseDir } = setup(["merged", "merged"]);
+  const story = mergeLast(phaseDir);
+  markAcceptanceDue(phaseDir, story);
+  const meta = phaseMeta(phaseDir);
+  assert.equal(meta.acceptance, "pending");
+  assert.equal(meta.acceptance_for, "S2@2026-01-02T03:04:05Z");
+  assert.equal(phaseAccepted(phaseDir), false);
+});
+
+test("a merge that leaves a story unmerged does not mark acceptance", () => {
+  const { phaseDir } = setup(["merged", "todo"]);
+  const story = readStoryFiles(phaseDir)[0];
+  writeFrontmatter(story.path, { merged_at: "2026-01-02T03:04:05Z" });
+  markAcceptanceDue(phaseDir, story);
+  assert.equal(phaseMeta(phaseDir).acceptance, undefined);
+  assert.equal(phaseMeta(phaseDir).acceptance_for, undefined);
+});
+
+test("the same merge key does not reset a check that already ran", () => {
+  const { phaseDir } = setup(["merged", "merged"]);
+  const story = mergeLast(phaseDir);
+  markAcceptanceDue(phaseDir, story);
+  writeFrontmatter(join(phaseDir, "phase.md"), { acceptance: "gaps" });
+  markAcceptanceDue(phaseDir, story);
+  assert.equal(phaseMeta(phaseDir).acceptance, "gaps");
+  // A later merge has a new key, so the phase is due again.
+  markAcceptanceDue(phaseDir, mergeLast(phaseDir, "2026-02-02T00:00:00Z"));
+  assert.equal(phaseMeta(phaseDir).acceptance, "pending");
+  assert.equal(phaseMeta(phaseDir).acceptance_for, "S2@2026-02-02T00:00:00Z");
+});
+
+test("the acceptance prompt carries the phase, architecture, outcomes and PR file lists, and states the reply format", async () => {
+  const { phaseDir, init } = setup(["merged", "merged"]);
+  writeFileSync(join(phaseDir, "phase.md"), "---\nphase: 1\n---\nGoal: ship the thing.\n\n## Gaps this phase closes\n- AGG-1\n\n## Acceptance\nOLD VERDICT TEXT\n");
+  writeFileSync(join(phaseDir, "architecture.md"), "Architecture: one module.\n");
+  const [first, second] = readStoryFiles(phaseDir);
+  writeFileSync(first.path, "---\nid: S1\ntitle: First story\nstatus: merged\npr: 11\n---\nBody\n\n## Outcome\nFirst outcome text.\n");
+  writeFileSync(second.path, "---\nid: S2\ntitle: Second story\nstatus: merged\npr: 12\n---\nBody\n\n## Outcome\nSecond outcome text.\n");
+  const calls: string[][] = [];
+  // A fake gh: PR 11 lists files, PR 12 fails.
+  const fakeGh = async (args: string[]) => {
+    calls.push(args);
+    if (args.includes("12")) throw new Error("boom");
+    return "server/a.ts\nserver/b.ts\n";
+  };
+  const prompt = acceptancePrompt(await gatherAcceptanceInputs(init, phaseDir, fakeGh));
+  assert.deepEqual(calls[0].slice(0, 4), ["pr", "diff", "11", "--name-only"]);
+  for (const text of ["Goal: ship the thing.", "AGG-1", "Architecture: one module.", "S1", "First story", "First outcome text.", "S2", "Second story", "Second outcome text.", "server/a.ts", "server/b.ts", "file list unavailable"]) {
+    assert.ok(prompt.includes(text), `missing ${text}`);
+  }
+  assert.ok(!prompt.includes("OLD VERDICT TEXT"));
+  for (const text of ["Result: pass", "Result: gaps", "- Gap: <title> — <what is missing>", "Gaps this phase closes"]) assert.ok(prompt.includes(text), `missing ${text}`);
+});
+
+// A loop context over a fake host, for the cycle that starts the acceptance agent.
+function started(statuses: string[], acceptance: string, extra = "", live: { id: string; labels: Record<string, string> }[] = []) {
+  const { phaseDir, init } = setup(statuses, acceptance);
+  if (extra) writeFrontmatter(join(phaseDir, "phase.md"), Object.fromEntries(extra.split(",").map((pair) => pair.split("=") as [string, string])));
+  const fake = fakeLoopHost(live);
+  const ctx = createContext({
+    readConfig: async () => DEFAULT_LOOP_CONFIG,
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readInitials: async () => null,
+    readAdopted: () => new Set(),
+    readFactoryRoot: async () => null,
+    registryFile: join(init.root, "registry.json"),
+  });
+  ctx.host = fake.host;
+  return { ...fake, ctx, phaseDir, init, run: () => runAcceptance(ctx, fake.host, DEFAULT_LOOP_CONFIG, init, phaseDir) };
+}
+
+test("pending acceptance starts one read-only review agent in the repo-root workspace and records it", async () => {
+  // Arrange
+  const { run, created, adopted, archived, phaseDir, init } = started(["merged", "merged"], "pending");
+
+  // Act
+  const reason = await run();
+
+  // Assert: one agent in a workspace registered for the repo root, never archived, labelled without a story
+  assert.match(reason, /checking Phase 1 against its goal/);
+  assert.equal(created.length, 1);
+  assert.deepEqual(adopted.map((item) => item.directory), [init.root]);
+  assert.equal(created[0].workspace, "ws1");
+  assert.deepEqual(archived, []);
+  assert.equal(created[0].labels.kind, KIND);
+  assert.equal(created[0].labels["loop-step"], "acceptance");
+  assert.equal(created[0].labels["loop-phase"], "1-p");
+  assert.equal("loop-story" in created[0].labels, false);
+  assert.ok(["plan", "ask"].includes(created[0].config?.modeId ?? ""));
+  assert.match(created[0].prompt ?? "", /Result: pass/);
+  const meta = phaseMeta(phaseDir);
+  assert.equal(meta.acceptance, "running");
+  assert.equal(meta.acceptance_agent, "n1");
+  assert.ok(!Number.isNaN(Date.parse(meta.acceptance_at)));
+});
+
+test("an existing workspace for the repo root is reused, not registered again", async () => {
+  // Arrange: the host already lists a workspace for the root
+  const { run, created, adopted, host, init } = started(["merged", "merged"], "pending");
+  await host.adoptStoryWorkspace({ title: "root", directory: init.root });
+
+  // Act
+  await run();
+
+  // Assert
+  assert.equal(adopted.length, 1);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].workspace, "ws1");
+});
+
+test("running acceptance whose session is confirmed gone is failed", async () => {
+  // Arrange: the recorded agent is not in the host's agent list
+  const { run, created, phaseDir } = started(["merged", "merged"], "running", "acceptance_agent=gone1");
+
+  // Act
+  const reason = await run();
+
+  // Assert
+  assert.equal(phaseMeta(phaseDir).acceptance, "failed");
+  assert.match(reason, /Phase 1 acceptance failed: /);
+  assert.equal(created.length, 0);
+});
+
+test("running acceptance with a live agent never starts a second one", async () => {
+  // Arrange
+  const { run, created, phaseDir } = started(["merged", "merged"], "running", "acceptance_agent=a1", [{ id: "a1", labels: {} }]);
+
+  // Act
+  await run();
+  await run();
+
+  // Assert: still running, and nothing new started
+  assert.equal(phaseMeta(phaseDir).acceptance, "running");
+  assert.equal(created.length, 0);
+});
+
+// parseAcceptance reads the agent's verdict; anything it can't trust is invalid.
+test("parseAcceptance reads a pass, tolerating markdown and surrounding text", () => {
+  assert.deepEqual(parseAcceptance("Checked the repo.\n\n**Result: pass**\nAll good."), { kind: "pass" });
+  assert.deepEqual(parseAcceptance("Result: PASS"), { kind: "pass" });
+});
+
+test("parseAcceptance reads gaps with a title and detail per line, for each separator", () => {
+  const text = [
+    "Result: gaps",
+    "- Gap: Missing export — the CSV export is not wired up",
+    "- Gap: No docs - the README is not updated",
+    "* **Gap:** Slow index: it rebuilds on every read",
+    "Thanks.",
+  ].join("\n");
+  assert.deepEqual(parseAcceptance(text), {
+    kind: "gaps",
+    gaps: [
+      { title: "Missing export", detail: "the CSV export is not wired up" },
+      { title: "No docs", detail: "the README is not updated" },
+      { title: "Slow index", detail: "it rebuilds on every read" },
+    ],
+  });
+});
+
+test("parseAcceptance uses the last Result line when there are several", () => {
+  assert.deepEqual(parseAcceptance("Result: gaps\n- Gap: A — b\n\nOn reflection:\nResult: pass"), { kind: "pass" });
+  assert.equal(parseAcceptance("Result: pass\n\nActually:\nResult: gaps\n- Gap: A — b").kind, "gaps");
+});
+
+test("parseAcceptance is invalid with no Result line, or gaps with no gap lines", () => {
+  assert.equal(parseAcceptance("Looks fine to me.").kind, "invalid");
+  assert.equal(parseAcceptance("").kind, "invalid");
+  assert.equal(parseAcceptance("Result: gaps\nnothing listed").kind, "invalid");
+  assert.equal(parseAcceptance("Result: maybe").kind, "invalid");
+});
+
+// finishAcceptance reads the agent's turn-end and files the verdict.
+const reply = (text: string, outcome: { kind: "completed" } | { kind: "failed"; message: string } | { kind: "canceled" } = { kind: "completed" }) => ({
+  agentId: "a1",
+  outcome,
+  timeline: [{ type: "user_message", text: "check" }, { type: "assistant_message", text }],
+});
+const indexOf = (init: { dir: string }) => readFileSync(join(init.dir, "initiative.md"), "utf8");
+const phaseText = (phaseDir: string) => readFileSync(join(phaseDir, "phase.md"), "utf8");
+
+test("a pass writes Passed <date> under Acceptance, sets pass, and the index shows the phase accepted", () => {
+  // Arrange: a running check with an old verdict already in phase.md
+  const { phaseDir, init } = setup(["merged", "merged"], "running");
+  writeFileSync(join(phaseDir, "phase.md"), "---\nphase: 1\nacceptance: running\n---\nGoal.\n\n## Acceptance\n\nold failure\n");
+
+  // Act
+  finishAcceptance(init, phaseDir, reply("Looked at it.\nResult: pass"));
+
+  // Assert: replaced, not duplicated
+  assert.equal(phaseMeta(phaseDir).acceptance, "pass");
+  const text = phaseText(phaseDir);
+  assert.match(readSection(text, "Acceptance"), /Passed \d{4}-\d{2}-\d{2}/);
+  assert.ok(!text.includes("old failure"));
+  assert.equal(text.match(/## Acceptance/g)?.length, 1);
+  assert.match(indexOf(init), /pass/);
+});
+
+test("gaps are listed under Acceptance and filed as todo stories with the next number and id, no hold, at most 5", () => {
+  // Arrange: two merged stories, 01 and 02
+  const { phaseDir, init } = setup(["merged", "merged"], "running");
+  const text = ["Result: gaps", ...[1, 2, 3, 4, 5, 6, 7].map((n) => `- Gap: Missing part ${n} — detail ${n}`)].join("\n");
+
+  // Act
+  finishAcceptance(init, phaseDir, reply(text));
+
+  // Assert
+  assert.equal(phaseMeta(phaseDir).acceptance, "gaps");
+  assert.match(readSection(phaseText(phaseDir), "Acceptance"), /Missing part 1/);
+  const filed = readStoryFiles(phaseDir).filter((s) => s.meta.discovered_from === "acceptance");
+  assert.equal(filed.length, 5);
+  assert.deepEqual(filed.map((s) => s.id), ["S3", "S4", "S5", "S6", "S7"]);
+  assert.ok(filed[0].path.endsWith(join("stories", "03-missing-part-1.md")));
+  assert.equal(filed[0].meta.status, "todo");
+  assert.equal(filed[0].meta.title, "Missing part 1");
+  assert.equal("hold" in filed[0].meta, false);
+  assert.match(readFileSync(filed[0].path, "utf8"), /detail 1/);
+  assert.equal(phaseAccepted(phaseDir), false);
+});
+
+for (const [name, event, why] of [
+  ["a failed turn", reply("Result: pass", { kind: "failed", message: "boom" }), /boom/],
+  ["a canceled turn", reply("Result: pass", { kind: "canceled" }), /stopped|canceled/i],
+  ["a reply with no Result line", reply("Looks fine."), /Result/],
+  ["gaps with no gap lines", reply("Result: gaps\nnothing listed"), /gap/i],
+] as const) {
+  test(`${name} writes acceptance failed with the reason and files no story`, () => {
+    // Arrange
+    const { phaseDir, init } = setup(["merged", "merged"], "running");
+
+    // Act
+    finishAcceptance(init, phaseDir, event);
+
+    // Assert
+    assert.equal(phaseMeta(phaseDir).acceptance, "failed");
+    assert.match(readSection(phaseText(phaseDir), "Acceptance"), why);
+    assert.equal(readStoryFiles(phaseDir).length, 2);
+    assert.match(indexOf(init), /failed/);
+  });
+}

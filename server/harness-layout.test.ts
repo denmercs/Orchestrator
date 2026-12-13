@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   createTicketInitiative,
   frontmatter,
+  refreshInitiativeIndex,
   readStories,
   readStoryFiles,
   setFrontmatter,
@@ -21,6 +22,31 @@ test("frontmatter reads LF and CRLF fences, with or without a newline after the 
   assert.deepEqual(frontmatter(lf), expected);
   assert.deepEqual(frontmatter(crlf), expected);
   assert.deepEqual(frontmatter(crlfNoTrail), { phase: "spec", run: "off" });
+});
+
+test("the initiative.md index shows an Accepted column: pass, gaps, checking, failed, or a dash when absent", () => {
+  // Arrange: one merged phase per acceptance value
+  const dir = mkdtempSync(join(tmpdir(), "harness-layout-"));
+  try {
+    writeFileSync(join(dir, "initiative.md"), "# Initiative: T\n");
+    const values: Array<[string, string | null]> = [["1-a", "pass"], ["2-b", "gaps"], ["3-c", "pending"], ["4-d", "running"], ["5-e", "failed"], ["6-f", null]];
+    for (const [name, acceptance] of values) {
+      const phase = join(dir, "phases", name);
+      mkdirSync(join(phase, "stories"), { recursive: true });
+      writeFileSync(join(phase, "phase.md"), `---\nphase: ${name[0]}\ntitle: P${name[0]}\n${acceptance ? `acceptance: ${acceptance}\n` : ""}---\n`);
+      writeFileSync(join(phase, "stories", "01-s.md"), "---\nid: S1\ntitle: A\nstatus: merged\n---\n");
+    }
+
+    // Act
+    refreshInitiativeIndex(dir);
+
+    // Assert
+    const rows = readFileSync(join(dir, "initiative.md"), "utf8").split("\n").filter((line) => /^\| Phase \d/.test(line));
+    assert.match(readFileSync(join(dir, "initiative.md"), "utf8"), /\| Phase \| Stories \| Merged \| Accepted \| Path \|/);
+    assert.deepEqual(rows.map((row) => row.split("|")[4].trim()), ["pass", "gaps", "checking", "checking", "failed", "—"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("readStoryFiles strips frontmatter from LF and CRLF story bodies", () => {

@@ -20,7 +20,8 @@ import { clockTime, providerName } from "../../shared/plan-usage";
 import type { LoopHost } from "../../shared/loop-host";
 import { inHoldWindow, planLimitUntil } from "../usage-limit";
 import { beginStory, snapshotPhase } from "../story-tree";
-import { type StoryFile, type Initiative, KIND, ACTIVE, PERMISSION, profilesOf, phaseMeta, baseBranch, storyContext, stateFile, logLoop, block } from "./common";
+import { runAcceptance } from "../phase-acceptance";
+import { type StoryFile, type Initiative, KIND, isMerged, ACTIVE, PERMISSION, profilesOf, phaseMeta, baseBranch, storyContext, stateFile, logLoop, block } from "./common";
 import { activePhase, phaseHeld, readyStories, adoptedSet } from "./registry";
 import type { LoopContext } from "./context";
 

@@ -45,6 +45,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Second review** · docs/context/loop.md · The repo pipeline file's `secondReview` block: high-risk path globs and the profile that reviews them twice.
 - **Alerts** · docs/context/loop.md · The pass that sends one ntfy and host alert per HITL-1 exception, keyed so none repeats.
 - **Advisor** · docs/context/loop.md · The read-only deep-profile agent asked once per step and round when the same test keeps failing; its verdict lands under `## Advisor` in state.md.
+- **Phase acceptance** · docs/context/loop.md · The one Review-profile agent that checks a phase against its goal once its last story merges; the phase is done only after a pass.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.
 - **Sulti panel** · docs/context/voice.md · The Sulti Explorer workspace panel and its session list.
 - **Tighten** · docs/context/context-and-usage.md · The user-facing name of the rephrase feature (code still says Rephrase).

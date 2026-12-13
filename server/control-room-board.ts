@@ -12,6 +12,7 @@ import { storyGate, verifyChip, verifyFailedSentence } from "./control-room-veri
 import { COULDNT_RUN } from "./verify-gate";
 import { mergeAllowed, type VerifyGate } from "../shared/verify";
 import { PLAIN_SIGNAL } from "../shared/stuck";
+import { phaseAccepted } from "./phase-acceptance";
 import { baseBranch, conflictBlock, readFindings, roundLimitBlock } from "../shared/story-method";
 
 // The Control Room's board view (see CONTEXT.md, "Control Room"): pure over story files plus injected readers.
@@ -252,7 +253,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             const held = inputs.holdWindow?.active === true;
             buttons = [{ ...button(ref, "resume-paused", held ? "Resume now…" : "Resume now", true), confirm: held ? "hold" : null }];
           } else if (kind === "new-story") {
-            sentence = `Review of ${meta.discovered_from} filed ${file.id}: ${meta.title || file.id}.`;
+            sentence = `${meta.discovered_from === "acceptance" ? "Phase acceptance" : `Review of ${meta.discovered_from}`} filed ${file.id}: ${meta.title || file.id}.`;
             buttons = [button(ref, "keep-story", "Keep", true), button(ref, "hold-story", "Hold story", false)];
           } else if (kind === "paused") {
             sentence = "Paused at your request.";
@@ -426,7 +427,7 @@ export function buildBoard(inputs: BoardInputs): BoardView {
           merged,
           total: stories.length,
           legacyHold: held && meta.hold?.trim().toLowerCase() !== "true",
-          state: stories.length > 0 && merged === stories.length ? "done" : held ? "held" : active ? "active" : "todo",
+          state: phaseAccepted(epicDir) ? "done" : held ? "held" : active ? "active" : "todo",
         });
       }
     }

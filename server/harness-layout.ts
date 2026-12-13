@@ -220,13 +220,13 @@ function initiativeIndex(dir: string) {
   const phases = dirsIn(join(dir, PHASES_DIR)).map((name) => {
     const epicDir = join(dir, PHASES_DIR, name);
     const meta = frontmatter(readText(join(epicDir, PHASE_FILE)));
-    return { name, label: `${phaseLabel(meta.phase || name)} — ${meta.title || name}`, stories: readStories(epicDir), epicDir };
+    return { name, label: `${phaseLabel(meta.phase || name)} — ${meta.title || name}`, stories: readStories(epicDir), epicDir, acceptance: meta.acceptance?.trim().toLowerCase() };
   });
-  const lines = [PHASES_START, "| Phase | Stories | Merged | Path |", "|-------|---------|--------|------|"];
+  const lines = [PHASES_START, "| Phase | Stories | Merged | Accepted | Path |", "|-------|---------|--------|----------|------|"];
   for (const phase of phases) {
     const file = `${PHASES_DIR}/${phase.name}/${PHASE_FILE}`;
     const merged = phase.stories.filter((story) => story.status === "merged").length;
-    lines.push(`| ${cell(phase.label)} | ${phase.stories.length} | ${merged} | [\`${file}\`](${file}) |`);
+    lines.push(`| ${cell(phase.label)} | ${phase.stories.length} | ${merged} | ${phase.acceptance === "pending" || phase.acceptance === "running" ? "checking" : phase.acceptance || "—"} | [\`${file}\`](${file}) |`);
   }
   for (const phase of phases) {
     lines.push("", `### ${phase.label}`, "");
