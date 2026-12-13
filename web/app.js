@@ -90,7 +90,7 @@ const Card = ({ card, focused, result, onAct, showFindings, merging, notLive }) 
   <article class=${focused ? "card focused" : "card"} tabindex="-1" data-key=${card.key}>
     <header>
       <strong>${card.kindLabel}${card.story ? html` · <a href=${storyHref(BASE, card.story.repo, card.story.initiative, card.story.storyId)}>${card.story.storyId}</a> ${card.story.title}` : ""}</strong>
-      <span class="meta">${card.story ? `${card.story.phase} · ` : ""}${age(card.since)}</span>
+      <span class="meta">${card.story ? `${card.story.phase} · ` : ""}${card.cause ? `${card.cause} · ` : ""}${age(card.since)}</span>
     </header>
     <p>${merging ? "Merging…" : card.sentence}</p>
     ${showFindings && card.kind === "not-live" ? html`<ul class="findings">${(notLive ?? []).map((id) => html`<li key=${id}>${id}</li>`)}</ul>` : ""}

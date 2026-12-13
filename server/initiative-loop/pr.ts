@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { writeCoverageSnapshot } from "../coverage-snapshot";
+import { causeOf } from "../../shared/block-cause";
 import { ciAction, type CiState } from "../ci-watch";
 import { type LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost } from "../../shared/loop-host";
@@ -57,7 +58,7 @@ export async function openPr(ctx: LoopContext, init: Initiative, phaseDir: strin
       console.warn(`Could not write the coverage snapshot for ${story.id}: ${failureText(error)}`);
     }
   } catch (error) {
-    block(story, `Could not open the PR: ${failureText(error)}`, "pr");
+    block(story, `Could not open the PR: ${failureText(error)}`, "ci", "pr");
   }
 }
 
@@ -72,7 +73,7 @@ export async function finishFix(ctx: LoopContext, story: StoryFile, init: Initia
     // Nothing to push: the Fix may only have explained scope, which Verify has to look at again.
     if (!committed) requeueVerifyForScope(story, init, repoVerify(init.root) ?? repoVerify(meta.worktree));
   } catch (error) {
-    block(story, `Could not push the CI fix: ${failureText(error)}`, "ci");
+    block(story, `Could not push the CI fix: ${failureText(error)}`, "ci", "ci");
   }
 }
 
@@ -125,11 +126,11 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
     return;
   }
   if (action.kind === "closed") {
-    block(story, `PR #${pr.number} was closed without merging.`, "pr");
+    block(story, `PR #${pr.number} was closed without merging.`, "paused", "pr");
     return;
   }
   if (pr.conflicting) {
-    block(story, conflictReason(pr.number), "pr");
+    block(story, conflictReason(pr.number), causeOf({ pr }), "pr");
     writeFrontmatter(story.path, { ci: null });
     return;
   }
@@ -140,7 +141,7 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
     return;
   }
   if (action.kind === "give-up") {
-    block(story, action.reason, "ci");
+    block(story, action.reason, "ci", "ci");
     return;
   }
   if (action.kind === "merge") {
@@ -156,7 +157,7 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
         return;
       }
       const why = error instanceof Error ? error.message : String(error);
-      block(story, `Auto-merge of PR #${pr.number} failed: ${why}`, "ci");
+      block(story, `Auto-merge of PR #${pr.number} failed: ${why}`, "ci", "ci");
     }
     return;
   }
@@ -183,7 +184,7 @@ export async function recheckPrBlock(ctx: LoopContext, loopHost: LoopHost, confi
   const cwd = isCheckout(meta.worktree) ? meta.worktree : init.root;
   const pr = await prStatus(cwd, meta.pr || "");
   if (!pr || pr.state === "closed" || (pr.state !== "merged" && pr.conflicting)) return;
-  writeFrontmatter(story.path, { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null, conflict_fixer: null });
+  writeFrontmatter(story.path, { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null, block_cause: null, conflict_fixer: null });
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id);
   if (fresh) await watchPr(ctx, loopHost, config, init, phaseDir, fresh);
 }

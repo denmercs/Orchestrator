@@ -3,13 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { PLAIN_CAUSE } from "../shared/block-cause";
 import { fakeLoopHost, type FakeAgent } from "../test-support/fake-loop-host";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { readStoryFiles } from "./harness-layout";
 import { createInitiativeLoop } from "./initiative-loop";
-import { HEARTBEAT_MS, LOOP_MANAGER_LABEL, createManagerPush, type PushTarget } from "./manager-push";
+import { HEARTBEAT_MS, LOOP_MANAGER_LABEL, createManagerPush, storyEvents, type PushTarget } from "./manager-push";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 const MANAGER: FakeAgent = { id: "m1", status: "idle", labels: { kind: "factory-manager" } };
@@ -364,4 +365,18 @@ test("a label or folder that differs from the repo root only in case or slash di
   const byCwd = fakeLoopHost([{ id: "m9", status: "idle", cwd: flip(folder.root), labels: { kind: "factory-manager" } }]);
   await createManagerPush(stateFile(), () => NOW).schedule(byCwd.host, folder.targets());
   assert.deepEqual(byCwd.sent.map((item) => item.id), ["m9"]);
+});
+
+test("a block with a recorded cause names it in plain words, and the key stays the same", async () => {
+  // Arrange
+  const { targets } = repo([{ ...capped, block_cause: "cost-ceiling" }]);
+  const bag = fakeLoopHost([MANAGER]);
+  const push = createManagerPush(stateFile(), () => NOW);
+
+  // Act
+  await push.schedule(bag.host, targets());
+
+  // Assert
+  assert.deepEqual(linesTo(bag.sent), [`[system] demo H10 (Cost meter) blocked (${PLAIN_CAUSE["cost-ceiling"]}): cost cap ($5.89 of $5) — raise the cap or leave it stopped.`]);
+  assert.equal(storyEvents("demo", { id: "H10", path: "", meta: { ...capped, block_cause: "cost-ceiling" } as Record<string, string> }, undefined, NOW)[0].key, "blocked:cost-cap:2026-12-10T11:00:00Z");
 });

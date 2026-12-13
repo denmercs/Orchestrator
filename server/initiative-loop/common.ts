@@ -8,6 +8,7 @@ import { phaseLabel } from "../../shared/orchestration";
 import { type TelemetryRow } from "../context-telemetry";
 import { type RunnerProfiles } from "../agent-runner";
 import { type StuckSignal } from "../../shared/stuck";
+import { type BlockCause } from "../../shared/block-cause";
 import { appendOutcome, type OutcomeEvent } from "../../shared/story-outcome";
 import { PHASES_DIR, PHASE_FILE, dirsIn, frontmatter, initiativeTitle, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { MARKERS, type StoryContext } from "../../shared/story-method";
@@ -45,7 +46,7 @@ export const STEP_DONE: Record<string, string[]> = {
   pr: [MARKERS.prDone],
 };
 // How a phase's handler says it ended: pass or fail follow the tree's edge, again restarts the phase on its next cycle.
-export type Outcome = { kind: "pass"; unfixed?: string[] } | { kind: "fail"; round: number } | { kind: "again" } | { kind: "stay" } | { kind: "block"; reason: string; at?: BlockKind };
+export type Outcome = { kind: "pass"; unfixed?: string[] } | { kind: "fail"; round: number } | { kind: "again" } | { kind: "stay" } | { kind: "block"; reason: string; cause: BlockCause; at?: BlockKind };
 export const PASS: Outcome = { kind: "pass" };
 export const STAY: Outcome = { kind: "stay" };
 export const PERMISSION = "permission";
@@ -134,14 +135,16 @@ export function logLoop(story: { path: string; id: string }, text: string, who: 
   const dir = dirname(dirname(dirname(dirname(story.path))));
   appendActivity(dir, { at: new Date().toISOString(), who, text, story: story.id, initiative: basename(dir) });
 }
+// `cause` names why (shared/block-cause.ts); `kind` still says what Retry redoes.
 // A permission wait is answered in the session, so it passes `record = false` and stays out of ## Outcome.
-export function block(story: StoryFile, reason: string, kind?: BlockKind, record = true, signal?: StuckSignal) {
+export function block(story: StoryFile, reason: string, cause: BlockCause, kind?: BlockKind, record = true, signal?: StuckSignal) {
   if (record) recordOutcome(story, { kind: "blocked", reason });
   writeFrontmatter(story.path, {
     status: "blocked",
     blocked_reason: reason,
     blocked_from: story.meta.status ?? "todo",
     block_kind: kind ?? null,
+    block_cause: cause,
     blocked_at: new Date().toISOString(),
     ...(signal ? { stuck_signal: signal } : {}),
   });

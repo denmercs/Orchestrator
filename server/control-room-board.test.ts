@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { PLAIN_CAUSE } from "../shared/block-cause";
 import { clockTime } from "../shared/plan-usage";
 import type { CardView, LiveView } from "../shared/control-room";
 import type { TelemetryRow } from "./context-telemetry";
@@ -810,4 +811,31 @@ test("a second Review that found issues says how many, with Read findings primar
 
   assert.equal(card.sentence, "Second Review found 2 issues at abc1234");
   assert.deepEqual(labels(card), ["read-findings*", "second-review", "open-pr"]);
+});
+
+test("a blocked card shows its cause in plain words, and none when the story has no cause", () => {
+  // Arrange
+  fixture();
+  story("1-first", "S6", blocked("stuck", "2026-12-01T09:30:00.000Z", { block_cause: "same-test-failing" }));
+  story("1-first", "S7", blocked("step", "2026-12-01T09:31:00.000Z"));
+
+  // Act
+  const cards = build();
+
+  // Assert
+  assert.equal(byStory(cards, "S6").cause, PLAIN_CAUSE["same-test-failing"]);
+  assert.equal(byStory(cards, "S7").cause, null);
+});
+
+test("a story that is no longer blocked shows no cause even if a stale block_cause is left on it", () => {
+  // Arrange
+  fixture();
+  story("1-first", "S8", { status: "awaiting-approval", block_cause: "permission" });
+
+  // Act
+  const cards = build();
+
+  // Assert
+  assert.equal(byStory(cards, "S8").kind, "plan");
+  assert.equal(byStory(cards, "S8").cause, null);
 });

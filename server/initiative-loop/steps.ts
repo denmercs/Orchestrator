@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { storyKey } from "../factory-layout";
 import type { AgentCreateConfig } from "../../shared/agent-runner";
 import { type LoopConfig } from "../../shared/initiative-loop";
+import { causeOf } from "../../shared/block-cause";
 import { branchName } from "../../shared/naming";
 import { phaseLabel } from "../../shared/orchestration";
 import { DEFAULT_PHASES, STEP_PHASES, stepSkills } from "../../shared/pipeline";
@@ -162,7 +163,7 @@ export async function startStep(
   // A second Review that comes back through a restart or a Retry still runs on its own profile.
   if (step === "review" && story.meta.second_review && !extra.second) {
     const secondBlock = repoSecondReview(worktree);
-    if (!secondBlock) return block(story, "The second Review can't restart: this repo no longer has a secondReview block.", "step"), null;
+    if (!secondBlock) return block(story, "The second Review can't restart: this repo no longer has a secondReview block.", "guardrail", "step"), null;
     extra = { ...extra, second: { profile: secondBlock.profile, paths: secondReviewPaths(worktree, story.meta.base || "origin/main") } };
   }
   const phase = snapshotPhase(worktree, extra.phase ?? step), labels: Record<string, string> = {
@@ -262,7 +263,7 @@ export async function startStory(ctx: LoopContext, loopHost: LoopHost, config: L
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
   if (!existsSync(stateFile(worktree))) writeFileSync(stateFile(worktree), seedState(storyContext(init, phaseDir, fresh)), "utf8");
   const { step, phase, blocked } = beginStory(worktree, ctx.readTree?.(init.root), fresh.meta.track === "diagnose" ? "bug" : "story"); // recheck the limit here: the gate in advance ran against the repo root
-  if (blocked) return block(fresh, blocked, "step"), null;
+  if (blocked) return block(fresh, blocked, "guardrail", "step"), null;
   const limit = await limitFor(ctx, loopHost, config, step, worktree, init.root, init.slug);
   if (limit) {
     writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider });
@@ -323,7 +324,7 @@ export async function advance(ctx: LoopContext, loopHost: LoopHost, config: Loop
         }
       }
     } catch (error) {
-      block(story, `Could not start: ${error instanceof Error ? error.message : String(error)}`, "start");
+      block(story, `Could not start: ${error instanceof Error ? error.message : String(error)}`, causeOf({ error }), "start");
     }
   }
   const running = inFlight + startedNow.length;

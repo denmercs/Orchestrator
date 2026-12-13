@@ -13,6 +13,7 @@ import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } fro
 import { prForBranch } from "../pr-checks";
 import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
 import { carryStuck, turnItems } from "../stuck-carry";
+import { causeOf } from "../../shared/block-cause";
 import { nudgePrompt, planMissing } from "../story-steps";
 import { prepareFeatureMap, featureMapFailure } from "../feature-map";
 import { prepareStepRuntime, runtimeFailure } from "../runtime-evidence";
@@ -74,12 +75,12 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
   };
   // Pause after this step was asked: stop at its boundary; Resume puts the status back and the next reconcile moves on.
   if (meta.pause_after_step === "true" && step !== "pr" && marker && STEP_DONE[step]?.includes(marker)) {
-    block(story, `Paused after ${STEP_LABELS[step]}, as you asked.`, "manager-pause", false);
+    block(story, `Paused after ${STEP_LABELS[step]}, as you asked.`, "paused", "manager-pause", false);
     writeFrontmatter(story.path, { pause_after_step: null });
     return;
   }
   // One handler per phase kind acts on the marker and says how the phase ended; the tree's edges say where next. fix-ci (the CI watcher's) and custom have none.
-  const blocked = (reason: string): Outcome => ({ kind: "block", reason });
+  const blocked = (reason: string): Outcome => ({ kind: "block", reason, cause: "bad-output" });
   const handlers: Partial<Record<PhaseKind, () => Promise<Outcome>>> = {
     plan: async () => {
       if (marker === MARKERS.planDone) return PASS;
@@ -122,7 +123,7 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
       if (marker !== MARKERS.prDone) return STAY;
       const pr = await prForBranch(meta.worktree as string, meta.branch ?? "");
       if (pr) writeFrontmatter(story.path, { status: "pr-open", pr: pr.number, ci: "pending" });
-      else if (turnEnded) return { kind: "block", reason: `Open PR finished but there is no open PR for ${meta.branch}.`, at: "pr" };
+      else if (turnEnded) return { kind: "block", reason: `Open PR finished but there is no open PR for ${meta.branch}.`, cause: "bad-output", at: "pr" };
       return STAY;
     },
     // No agent: the node starts, reads and passes or fails the repo's verify commands (verify-node.ts).
@@ -131,12 +132,12 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
   };
   // Acts on how phase `fromId` ended. Entering Verify runs it once and feeds its outcome back through here.
   const follow = async (outcome: Outcome, fromId: string): Promise<void> => {
-    if (outcome.kind === "block") block(story, outcome.reason, outcome.at ?? "step");
+    if (outcome.kind === "block") block(story, outcome.reason, outcome.cause, outcome.at ?? "step");
     else if (outcome.kind === "again" && phase) await nextImplement(phase, round);
     else if (outcome.kind === "pass" || outcome.kind === "fail") {
       const id = edge(tree, fromId, outcome.kind);
       const to = id ? phaseOf(tree, id) : null;
-      if (!to) block(story, `Phase ${phaseOf(tree, fromId)?.label} ended the run without opening a PR`, "step");
+      if (!to) block(story, `Phase ${phaseOf(tree, fromId)?.label} ended the run without opening a PR`, "guardrail", "step");
       else if (to.kind === "verify") {
         if (!on) return;
         const next = await enterVerify(ctx, init, phaseDir, story, to);
@@ -150,8 +151,8 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
         const unfixed = outcome.kind !== "pass" ? undefined : (outcome.unfixed ?? (phaseOf(tree, fromId)?.kind === "verify" ? open() : undefined));
         if (on) await openPr(ctx, init, phaseDir, story, unfixed);
       }
-      else if (to.kind === "custom") block(story, `Phase ${to.label} is a custom phase; custom phases run from S4`, "step");
-      else if (to.kind === "fix-ci") block(story, `Phase ${to.label} runs from the PR's CI, not from a step.`, "step");
+      else if (to.kind === "custom") block(story, `Phase ${to.label} is a custom phase; custom phases run from S4`, "guardrail", "step");
+      else if (to.kind === "fix-ci") block(story, `Phase ${to.label} runs from the PR's CI, not from a step.`, "guardrail", "step");
       else if (outcome.kind === "pass" && to.kind === "implement") await nextImplement(to, round);
       else await go(to, outcome.kind === "fail" ? outcome.round : round);
     }
@@ -184,6 +185,7 @@ export function resumeLateAnswer(ctx: LoopContext, phaseDir: string, story: Stor
     paused_until: null,
     paused_for: null,
     block_kind: null,
+    block_cause: null,
   });
   return readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
 }
@@ -325,7 +327,7 @@ export function turnEndMethods(ctx: LoopContext) {
           );
           const cap = storyCap(story.meta, await ctx.readCost.cap());
           if (spent !== null && cap > 0 && spent >= cap) {
-            block(story, `cost cap ($${spent.toFixed(2)} of ${budgetMoney(cap)})`, "cost-cap");
+            block(story, `cost cap ($${spent.toFixed(2)} of ${budgetMoney(cap)})`, "cost-ceiling", "cost-cap");
             ctx.onCostCap?.(event.agentId);
             return;
           }
@@ -388,7 +390,7 @@ export function turnEndMethods(ctx: LoopContext) {
             stuckTurns: (await ctx.readConfig()).stuckTurns,
           });
           if (evidence && after.meta.stuck_nudged) {
-            block(after, `stuck: ${evidence}`, "stuck", true, signal ?? undefined);
+            block(after, `stuck: ${evidence}`, signal ? causeOf({ signal }) : "idle", "stuck", true, signal ?? undefined);
           } else if (evidence) {
             const why = `You look stuck: ${evidence}.`;
             // Unsent, the session would sit idle with nothing for the tick to act on: stall it instead.
@@ -411,7 +413,7 @@ export function turnEndMethods(ctx: LoopContext) {
         const found = labelledStory(session?.labels ?? {});
         if (!found || found.story.meta.agent !== event.agentId || !SUPERVISED.has(found.story.meta.status ?? "")) return;
         if (await adopted(ctx, found.init, found.story)) return;
-        block(found.story, `Waiting on permission: ${event.request.title || event.request.name}. Answer it in the session.`, undefined, false);
+        block(found.story, `Waiting on permission: ${event.request.title || event.request.name}. Answer it in the session.`, "permission", undefined, false);
         writeFrontmatter(found.story.path, { waiting_on: PERMISSION });
       });
     },
@@ -430,6 +432,7 @@ export function turnEndMethods(ctx: LoopContext) {
           blocked_reason: null,
           blocked_from: null,
           blocked_at: null,
+          block_cause: null,
           waiting_on: null,
         });
       });

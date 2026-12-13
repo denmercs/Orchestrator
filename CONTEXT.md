@@ -32,6 +32,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Gate** · docs/context/loop.md · A point where an agent is paused waiting on you: plan, merge, stuck; Gate action (approve, changes, nudge, restart, retry, continue, leave).
 - **Step bar** · docs/context/loop.md · The five-segment bar showing where a story is. Names: Track, blockedFrom, Context bar, Initiative badge.
 - **Diagnose track** · docs/context/loop.md · How a bug story starts: a Diagnose step instead of Plan.
+- **Block cause** · docs/context/loop.md · Why a story is blocked: 16 named causes, one classifier (`causeOf`), shown on the card and in the push line. Names: block_cause, PLAIN_CAUSE.
 - **LoopHost** · docs/context/loop.md · The host port the initiative loop uses for agents and workspaces.
 - **Loop supervision** · docs/context/control-room.md · How the loop keeps a step moving unwatched. Names: Control Room, Repo picker, Activity log, Landed, Story page, Coverage view, Gutter circle, Control Room token, Phase hold, Manager pause, Parallel override, Control action, Connected, Resume agent, stuck_signal, stuck_ack, Resume now, Plan auto-approve, Stalled, Dead session, Worktree gone, Retry, Stuck, Permission wait.
 - **Manager push** · docs/context/loop.md · The loop telling a repo's factory manager what needs the human.

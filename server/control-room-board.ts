@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { PLAIN_CAUSE, type BlockCause } from "../shared/block-cause";
 import { clockTime } from "../shared/plan-usage";
 import { cardKey, type BoardView, type ButtonView, type CardKind, type CardView, type LiveView, type RunningView, type StepName, type StoryRef } from "../shared/control-room";
 import { storyCost, type TelemetryRow } from "./context-telemetry";
@@ -74,6 +75,9 @@ const mergeReady = (gate: VerifyGate | undefined) => !gate || !gate.configured |
 // The second Review holds the merge: high-risk files changed since it (or this head was not compared yet).
 const secondHeld = (gate: VerifyGate | undefined) => !!gate?.secondReview && (gate.secondReview.stale === null || gate.secondReview.stale.length > 0);
 
+// The plain words for a story's recorded block cause; null for none or one this build doesn't know.
+export const causeWords = (cause: string | undefined) => (cause && cause in PLAIN_CAUSE ? PLAIN_CAUSE[cause as BlockCause] : null);
+
 export function kindOf(meta: Record<string, string>, now: number, gate?: VerifyGate): CardKind | null {
   if (meta.status === "awaiting-approval") return "plan";
   if (meta.status === "pr-open" && meta.ci === "green" && mergeReady(gate)) return secondHeld(gate) ? "second-review-stale" : "ready-to-merge";
@@ -135,6 +139,7 @@ export function notLiveCard(live: LiveView | null | undefined): CardView | null 
     sentence: live.reloadNeeded
       ? `Pulled: reload the plugin in Paseo to run ${n} merged ${n === 1 ? "story" : "stories"}`
       : `${n} merged ${n === 1 ? "story is" : "stories are"} not running yet`,
+    cause: null,
     cap: null,
     round: null,
     ownedByFactory: false,
@@ -289,6 +294,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
               story: { ...ref, title: meta.title || file.id, phase },
               since: at || null,
               sentence,
+              cause: meta.status === "blocked" ? causeWords(meta.block_cause) : null,
               cap,
               round,
               buttons,

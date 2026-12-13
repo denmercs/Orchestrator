@@ -250,6 +250,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     blocked_at: null,
     limit_recovered: null,
     block_kind: null,
+    block_cause: null,
     stalled: null,
     paused_until: null,
     paused_for: null,

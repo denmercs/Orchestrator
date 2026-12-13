@@ -34,6 +34,7 @@ export async function raiseCapTo(ctx: LoopContext, input: StoryRef, capUsd: numb
     blocked_from: null,
     blocked_at: null,
     block_kind: null,
+    block_cause: null,
     waiting_on: null,
     stalled: null,
     paused_until: null,
@@ -249,7 +250,7 @@ export function controlMethods(ctx: LoopContext) {
           return { error: `${story.id} is ${status === "blocked" ? `blocked on ${kind || "something else"}` : (status ?? "unknown")}, not stuck.`, status: status ?? null };
         }
         // Keep the stuck signal: Resume acknowledges it, as Resume agent does, so the story isn't blocked again for the same signal.
-        writeFrontmatter(story.path, { ...STUCK_CLEAR, block_kind: "manager-pause", stuck_signal: story.meta.stuck_signal || null });
+        writeFrontmatter(story.path, { ...STUCK_CLEAR, block_kind: "manager-pause", block_cause: "paused", stuck_signal: story.meta.stuck_signal || null });
         return { error: null, status: "blocked" };
       });
     },

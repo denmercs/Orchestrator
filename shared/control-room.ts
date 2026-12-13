@@ -75,6 +75,8 @@ export type CardView = {
   // blocked_at, for the age.
   since: string | null;
   sentence: string;
+  // Why it is blocked, in plain words, from the story's `block_cause`; null when none was recorded.
+  cause: string | null;
   // Only for kind "cap"; no other card shows money.
   cap: CapInfo | null;
   // Only for kind "round-limit": the open blocking findings, for the inline Read findings.

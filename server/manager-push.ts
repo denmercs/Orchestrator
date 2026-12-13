@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { LoopHost, LoopSession } from "../shared/loop-host";
 import type { CardKind } from "../shared/control-room";
-import { kindOf, pauseOver } from "./control-room-board";
+import { causeWords, kindOf, pauseOver } from "./control-room-board";
 import { factoryDir, readFactory } from "./factory-layout";
 import { replaceSession, SYSTEM_TAG } from "./factory-manager";
 
@@ -71,7 +71,7 @@ export function storyEvents(slug: string, story: PushStory, agent: LoopSession |
     if (next) {
       events.push({
         key: `blocked:${meta.block_kind ?? ""}:${meta.blocked_at ?? ""}`,
-        line: `${who} blocked (${meta.block_kind || "step"}): ${trimEnd(meta.blocked_reason || "no reason given")} — ${next}`,
+        line: `${who} blocked (${causeWords(meta.block_cause) ?? (meta.block_kind || "step")}): ${trimEnd(meta.blocked_reason || "no reason given")} — ${next}`,
       });
     }
   } else if (meta.status === "pr-open" && Number(meta.pr) > 0) {
