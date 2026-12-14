@@ -69,9 +69,25 @@ import {
 } from "./factory-seat-state";
 import { confirmDead, launcher, sliceSpendKey } from "./factory-seat-launch";
 
-export * from "./factory-seat-state";
-export * from "./factory-seat-launch";
-
+export {
+  TEST_DONE,
+  TEST_FAILED,
+  deltaReviewLines,
+  listedSeatAgent,
+  noteSeatStart,
+  planSteeredForAgent,
+  planSteerKey,
+  retireAgent,
+  sliceBuildMarkerState,
+} from "./factory-seat-state";
+export {
+  DIAGNOSIS_LINE,
+  REFOCUS,
+  UNDO_GUARD,
+  confirmDead,
+  sliceSpendKey,
+  startSeat,
+} from "./factory-seat-launch";
 
 export const BUILD_DONE = "build-done";
 export const STALL_MINUTES = 10;
