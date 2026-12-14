@@ -26,6 +26,14 @@ const coverageHref = (base, repo, initiative, story, path) => `${base}coverage?$
 
 const Linked = ({ base, repo, initiative, link }) => html`<a href=${storyHref(base, repo, initiative, link.id)}>${link.id}</a> ${link.title}`;
 
+// What needs a look on this story: one line each, with a link to the page that shows it. Links arrive without the page's token prefix.
+export const AttentionSection = ({ attention, base }) => html`
+  <div aria-label="Attention">
+    <h3>Attention</h3>
+    ${attention.length === 0 ? html`<p class="empty">Nothing to look at.</p>` : html`<ul class="attention">${attention.map((a, i) => html`
+      <li key=${i}><a href=${`${base}${a.link.replace(/^\//, "")}`}>${a.reason}</a> ${a.at ? html`<span class="meta">${when(a.at)}</span>` : ""}</li>`)}</ul>`}
+  </div>`;
+
 // The story's decision lines, oldest first as the server sends them, and where its record folder is (null before a merge or give-up).
 export const DecisionsSection = ({ decisions, recordPath }) => html`
   <div aria-label="Decisions">
@@ -60,6 +68,7 @@ export const Story = ({ view, repo, initiative, base, card, onCopyTrace }) => {
           ${open === n.key && n.detail ? html`<pre class="detail">${n.detail}</pre>` : ""}
         </li>`)}</ol>
       <${VerifySection} runs=${view.verify ?? []} />
+      <${AttentionSection} attention=${view.attention ?? []} base=${base} />
       <${DecisionsSection} decisions=${view.decisions ?? []} recordPath=${view.recordPath ?? null} />
       <h3>Files</h3>
       ${files.length === 0 ? html`<p class="empty">No files yet.</p>` : html`

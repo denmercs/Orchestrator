@@ -1,6 +1,7 @@
 // The Sulti morning briefing, paced like the movie: one short beat at a time, then it waits for you.
 // Greeting, weather and the verse come together; then the Jira stories (titles only), the priority initiative,
 // and a joke to sign off. Pure: the data is gathered elsewhere (server/today/morning-brief.ts) and handed in.
+import type { AttentionItem } from "../attention";
 import { gatesOf } from "../gates";
 import type { EpicBoard } from "../orchestration";
 import { initiativeStatus } from "../story-steps";
@@ -23,6 +24,8 @@ export type BriefData = {
   /** Titles of your Jira stories that are not done, most pressing first. */
   stories: string[];
   initiative: BriefInitiative | null;
+  /** What needs a look, most urgent first. */
+  attention: AttentionItem[];
 };
 
 export type BriefState = { data: BriefData; shown: number };
@@ -166,10 +169,30 @@ const initiativeBeat = (data: BriefData): string | null => {
   return `Your priority initiative is ${i.title}: ${i.detail}.${i.running ? " The loop is already running." : ""}`;
 };
 
-/** Where the briefing goes after the stories: the initiative line if there is one, then the sign-off. It offers nothing. */
+const ATTENTION_SPOKEN = 3;
+
+/** "blocked: X" reads "is blocked, X"; "alert: X" reads "sent an alert, X"; the other reasons already read after the id. */
+const attentionPhrase = (item: AttentionItem): string => {
+  if (item.kind === "untested") return `${item.story.id} has ${item.reason.replace(/ (has|have) no test$/, " with no test")}`;
+  const reason = item.reason.replace(/^blocked: /, "is blocked, ").replace(/^alert: /, "sent an alert, ");
+  return `${item.story.id} ${reason}`;
+};
+
+const attentionBeat = (data: BriefData): string | null => {
+  const items = data.attention;
+  if (items.length === 0) return null;
+  const parts = items.slice(0, ATTENTION_SPOKEN).map(attentionPhrase);
+  const more = items.length - parts.length;
+  if (more > 0) parts.push(`${count(more)} more`);
+  const spoken = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join("; ")}; and ${parts.at(-1)}`;
+  return `${capital(count(items.length))} ${items.length === 1 ? "thing" : "things"} to look at: ${spoken}.`;
+};
+
+/** Where the briefing goes after the stories: the initiative line if there is one, the attention line, then the sign-off. It offers nothing. */
 function toInitiative(data: BriefData, lines: string[]): BriefReply {
   const beat = initiativeBeat(data);
-  return reply({ lines: [...lines, ...(beat ? [beat] : []), ...signOff(data)] });
+  const attention = attentionBeat(data);
+  return reply({ lines: [...lines, ...(beat ? [beat] : []), ...(attention ? [attention] : []), ...signOff(data)] });
 }
 
 const signOff = (data: BriefData): string[] => [jokeFor(data.at), "Will that be all?"];

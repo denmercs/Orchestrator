@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import type { AttentionItem } from "./attention";
 
 // The Control Room contract: the shapes the page, the Paseo badge and the action registry share. No Node imports.
 
@@ -439,6 +440,8 @@ export type StoryViewData = {
   verify: StoryVerifyRun[];
   /** The story's decision lines, newest last. */
   decisions: { at: string; kind: DecisionKind; by: string; text: string; why: string }[];
+  /** What needs a look on this story, all time, most urgent first. */
+  attention: AttentionItem[];
   /** The story record folder (~/.orchestrator/stories/...) when one was written; null before a merge or give-up. */
   recordPath: string | null;
   // Plain text for Copy trace.

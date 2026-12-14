@@ -6,6 +6,8 @@ import { readOutcome } from "../shared/story-outcome";
 import type { ActivityEntry, AgentLogView, CardView, CoverageSnapshot, StoryLink, StoryRef, StoryVerifyRun, StoryView, TrailNode } from "../shared/control-room";
 import type { TelemetryRow } from "./context-telemetry";
 import type { VerifyRun } from "../shared/verify";
+import { attentionFor } from "../shared/attention";
+import { attentionStory } from "./attention-sources";
 import { decisionRow } from "./decision-log";
 import { plainName, readCoverageSnapshot } from "./coverage-snapshot";
 import { PHASES_DIR, dirsIn, initiativesDir, readStoryFiles } from "./harness-layout";
@@ -143,7 +145,8 @@ export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
     outOfScope: typeof r.scope === "object" ? [...r.scope.outOfScope] : [],
     flaky: r.testorch?.flaky ?? [], groups: (r.testorch?.groups ?? []).map((g) => ({ cause: g.cause, tests: [...g.tests] })), coverage: r.coverage ?? null,
   }));
-  const trail = storyTrail(found, { activity: deps.activity(), live: await deps.live(deps.repo, commit), verifyRuns: runs, steps: await (deps.telemetry?.(deps.initiative, deps.id) ?? Promise.resolve([])).catch(() => []) });
+  const activity = deps.activity();
+  const trail = storyTrail(found, { activity, live: await deps.live(deps.repo, commit), verifyRuns: runs, steps: await (deps.telemetry?.(deps.initiative, deps.id) ?? Promise.resolve([])).catch(() => []) });
   const outcome = readOutcome(found.body);
   const trace = [
     `${header.id}: ${header.title}`,
@@ -163,11 +166,11 @@ export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
     outcome: { reviewRounds: outcome.reviewRounds, fixAttempts: outcome.fixAttempts, failedChecks: outcome.failedChecks, entries: outcome.entries.map((e) => ({ title: e.title, lines: [...e.lines] })) },
     card: deps.card({ repo: deps.repo, initiative: deps.initiative, storyId: deps.id }),
     verify,
-    decisions: deps
-      .activity()
+    decisions: activity
       .filter((e) => e.story === deps.id)
       .sort((a, b) => a.at.localeCompare(b.at))
       .map(decisionRow),
+    attention: attentionFor([attentionStory(deps.repo, deps.initiative, deps.id, meta, activity.filter((e) => e.story === deps.id), runs[0], snapshot)], 0),
     recordPath: (deps.recordPath ?? defaultRecordPath)(deps.repo, deps.initiative, deps.id),
     trace,
   };

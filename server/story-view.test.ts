@@ -430,6 +430,23 @@ test("the story's decisions come newest last with kind, by and why, and recordPa
   assert.equal(without.recordPath, null);
 });
 
+test("the view's attention holds only that story's items: a blocked story with an advisor line gets exactly its two, blocked first", async () => {
+  // Arrange: S2 is blocked and used the advisor; another story has an alert.
+  fixture("S2", { status: "blocked", block_cause: "same-test-failing", blocked_at: "2026-12-05T00:00:00.000Z" });
+  const activity = [
+    { at: "2026-12-04T00:00:00.000Z", who: "loop", text: "Asked the advisor", story: "S2", kind: "advisor", by: "loop", why: "stuck" },
+    { at: "2026-12-04T01:00:00.000Z", who: "loop", text: "Paged you", story: "S3", kind: "alert", by: "loop", why: "stuck" },
+  ] as ReturnType<StoryViewDeps["activity"]>;
+
+  // Act
+  const view = await buildStoryView(deps({ activity: () => activity }));
+
+  // Assert
+  assert.ok(!("notFound" in view));
+  if ("notFound" in view) return;
+  assert.deepEqual(view.attention.map((i) => [i.story.id, i.kind]), [["S2", "blocked"], ["S2", "advisor"]]);
+});
+
 const stepEnd = (step: string, durationMs?: number): TelemetryRow => ({
   at: "2026-12-09T10:00:00.000Z", agentId: "a1", provider: "claude", step, used: null, max: null, event: "step.end",
   story: "V1", initiative: "init", outcome: "done", ...(durationMs === undefined ? {} : { durationMs }),
@@ -477,4 +494,16 @@ test("the story view reads durations through the telemetry reader", async () => 
   assert.deepEqual(asked, { initiative: "init", story: "V1" });
   assert.ok(!("notFound" in view));
   if (!("notFound" in view)) assert.equal(view.trail[0].durationMs, 90_000);
+});
+
+test("the view reads the activity log once, however many sections use it", async () => {
+  // Arrange
+  fixture("S2", { status: "blocked", block_cause: "idle", blocked_at: "2026-12-05T00:00:00.000Z" });
+  let reads = 0;
+
+  // Act
+  await buildStoryView(deps({ activity: () => { reads += 1; return []; } }));
+
+  // Assert
+  assert.equal(reads, 1);
 });

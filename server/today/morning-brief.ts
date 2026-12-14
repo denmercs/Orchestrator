@@ -4,6 +4,7 @@
 import type { BriefData } from "../../shared/today/morning-brief";
 import { describeWeather, priorityInitiative, type RawWeather } from "../../shared/today/morning-brief";
 import type { EpicBoard } from "../../shared/orchestration";
+import type { AttentionItem } from "../../shared/attention";
 
 // Portage, Wisconsin.
 export const BRIEF_PLACE = { name: "Portage", latitude: 43.5391, longitude: -89.4632, timezone: "America/Chicago" };
@@ -18,6 +19,8 @@ export type BriefPorts = {
   stories(): Promise<{ items: { summary: string; statusCategory: string }[]; error: string | null }>;
   boards(): Promise<EpicBoard[]>;
   weather(): Promise<RawWeather>;
+  /** What needs you: the Attention list, `since` is epoch ms, 24 hours before now. */
+  attention(since: number): Promise<AttentionItem[]>;
   now?(): number;
 };
 
@@ -47,7 +50,13 @@ export async function fetchWeather(fetchImpl: Fetch = fetch): Promise<RawWeather
 export function createMorningBrief(ports: BriefPorts) {
   const now = ports.now ?? Date.now;
   async function gather(): Promise<BriefData> {
-    const [weather, verse, stories, boards] = await Promise.allSettled([ports.weather(), ports.verse(), ports.stories(), ports.boards()]);
+    const [weather, verse, stories, boards, attention] = await Promise.allSettled([
+      ports.weather(),
+      ports.verse(),
+      ports.stories(),
+      ports.boards(),
+      ports.attention(now() - 24 * 60 * 60 * 1000),
+    ]);
     const initiative = boards.status === "fulfilled" ? priorityInitiative(boards.value) : null;
     return {
       name: BRIEF_NAME,
@@ -59,6 +68,7 @@ export function createMorningBrief(ports: BriefPorts) {
           ? stories.value.items.filter((item) => item.statusCategory.toLowerCase() !== "done").map((item) => item.summary)
           : [],
       initiative,
+      attention: attention.status === "fulfilled" ? attention.value : [],
     };
   }
 

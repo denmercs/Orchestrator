@@ -31,6 +31,8 @@ import { createSultiStrip } from "./sulti-strip";
 import { createRephrase, REPHRASE_TIMEOUT_MS } from "./sulti-rephrase";
 import { createSultiRouter, MAC_ROUTER, voiceSessionCreator } from "./sulti-router";
 import { createMorningBrief, fetchWeather } from "../today/morning-brief";
+import { attentionStories } from "../attention-sources";
+import { attentionFor } from "../../shared/attention";
 import { splitSessions, type VoiceEvent } from "../../shared/voice/voice-loop";
 import { speakRepliesSet, speakRepliesState } from "../../shared/voice/speak-replies";
 import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "../../shared/voice/sulti-strip";
@@ -192,6 +194,10 @@ export function registerVoice(server: PluginServerContext, deps: RpcDeps) {
       weather: () => fetchWeather(),
       verse: () => loadDailyVerse(),
       stories: () => listMyWorkStories(),
+      attention: async (since) => {
+        const { repo } = await readHarness();
+        return repo ? attentionFor(attentionStories(repo), since) : [];
+      },
       boards: async () => {
         const { repo } = await readHarness();
         return repo ? (await loadHarnessBoards([repo], await readHarness())).boards : [];

@@ -23,6 +23,7 @@ function ports(patch: Partial<BriefPorts> = {}): BriefPorts {
     }),
     boards: async () => [board([{ status: "awaiting-approval" }])],
     weather: async () => ({ temperature: 41, code: 0, high: 55, rainChance: 10 }),
+    attention: async () => [],
     now: () => 1_000,
     ...patch,
   };
@@ -43,6 +44,23 @@ test("a dead source leaves its part out and keeps the rest", async () => {
   assert.deepEqual(data.stories, []);
   assert.equal(data.initiative, null);
   assert.equal(data.verse?.reference, "Psalm 118:24");
+});
+
+test("the attention port's items arrive, and a throwing port gives none while the rest stays", async () => {
+  const item = {
+    story: { repo: "/r", initiative: "redesign", id: "s1", title: "Stuck" },
+    kind: "blocked",
+    reason: "blocked: needs a human",
+    link: "/s1",
+    at: "2026-01-01T00:00:00Z",
+  } as const;
+  assert.deepEqual((await createMorningBrief(ports({ attention: async (since) => (since === 1_000 - 86_400_000 ? [item] : []) })).gather()).attention, [item]);
+  const data = await createMorningBrief(ports({ attention: async () => Promise.reject(new Error("down")) })).gather();
+  assert.deepEqual(data.attention, []);
+  assert.equal(data.weather, "It's 41 degrees and clear in Portage, with a high of 55.");
+  assert.equal(data.verse?.reference, "Psalm 118:24");
+  assert.deepEqual(data.stories, ["Fix playback resume", "Add retry"]);
+  assert.equal(data.initiative?.title, "Redesign");
 });
 
 test("weather reads Open-Meteo's current reading and today's high and rain chance", async () => {
