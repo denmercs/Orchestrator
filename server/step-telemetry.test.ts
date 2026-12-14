@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { readTelemetry } from "./context-telemetry";
+import { readStoryFiles } from "./harness-layout";
+import { endStep, stepEndRow } from "./step-telemetry";
+
+let root: string;
+let epic: string;
+let file: string;
+
+before(async () => {
+  root = await mkdtemp(join(tmpdir(), "orchestrator-step-telemetry-"));
+  epic = join(root, ".harness", "initiatives", "init-a", "phases", "p1");
+  await mkdir(join(epic, "stories"), { recursive: true });
+  file = join(root, "telemetry.jsonl");
+});
+
+after(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+async function storyWith(id: string, frontmatter: string) {
+  await writeFile(join(epic, "stories", `${id}.md`), `---\nid: ${id}\n${frontmatter}\n---\n\nBody\n`, "utf8");
+  return readStoryFiles(epic).find((story) => story.id === id)!;
+}
+
+const STARTED = "2026-10-01T10:00:00.000Z";
+const NOW = new Date("2026-10-01T10:05:30.000Z");
+
+test("stepEndRow builds the row from the story's frontmatter and the clock", async () => {
+  // Arrange: a story with a running implement step.
+  const story = await storyWith("s1", `step: implement\nstep_started_at: ${STARTED}`);
+
+  // Act
+  const row = stepEndRow(story, "blocked", ["no network"], NOW);
+
+  // Assert: every field of the row.
+  assert.ok(row);
+  assert.equal(row.event, "step.end");
+  assert.equal(row.step, "implement");
+  assert.equal(row.story, "s1");
+  assert.equal(row.initiative, "init-a");
+  assert.equal(row.startedAt, STARTED);
+  assert.equal(row.durationMs, 330_000);
+  assert.equal(row.outcome, "blocked");
+  assert.deepEqual(row.errors, ["no network"]);
+  assert.equal(row.at, NOW.toISOString());
+});
+
+test("a story with no step_started_at has no row", async () => {
+  const story = await storyWith("s2", "step: implement");
+  assert.equal(stepEndRow(story, "done", [], NOW), null);
+
+  // endStep writes nothing for it either (the file stays absent).
+  await endStep(story, "done", [], { now: NOW, file });
+  assert.deepEqual(await readTelemetry(file), []);
+});
+
+test("endStep writes one row per step start, and a second call for the same start writes none", async () => {
+  const story = await storyWith("s3", `step: plan\nstep_started_at: ${STARTED}`);
+
+  await endStep(story, "done", [], { now: NOW, file });
+  // The second call reads the story fresh from disk, as a later turn end would.
+  const again = readStoryFiles(epic).find((s) => s.id === "s3")!;
+  await endStep(again, "canceled", ["stopped"], { now: new Date("2026-10-01T11:00:00.000Z"), file });
+
+  const rows = (await readTelemetry(file)).filter((row) => row.story === "s3");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].outcome, "done");
+  assert.equal(rows[0].durationMs, 330_000);
+  assert.match(await readFile(join(epic, "stories", "s3.md"), "utf8"), new RegExp(`step_ended: ${STARTED}`));
+
+  // A later step start on the same story is a new step and writes its own row.
+  const next = await storyWith("s3", `step: implement\nstep_started_at: 2026-10-01T12:00:00.000Z\nstep_ended: ${STARTED}`);
+  await endStep(next, "done", [], { now: new Date("2026-10-01T12:01:00.000Z"), file });
+  assert.equal((await readTelemetry(file)).filter((row) => row.story === "s3").length, 2);
+});

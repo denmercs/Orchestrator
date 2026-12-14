@@ -6,6 +6,7 @@ import { recordDecision } from "../decision-log";
 import { LOOP_AGENT_KIND } from "../../shared/initiative-loop";
 import { phaseLabel } from "../../shared/orchestration";
 import { type TelemetryRow } from "../context-telemetry";
+import { endStep } from "../step-telemetry";
 import { type RunnerProfiles } from "../agent-runner";
 import { type StuckSignal } from "../../shared/stuck";
 import { type BlockCause } from "../../shared/block-cause";
@@ -125,6 +126,8 @@ export function storyCap(meta: Record<string, string>, base: number) {
 // A permission wait is answered in the session, so it passes `record = false` and stays out of ## Outcome.
 export function block(story: StoryFile, reason: string, cause: BlockCause, kind?: BlockKind, record = true, signal?: StuckSignal, alert?: BlockCause) {
   const blockedAt = new Date().toISOString();
+  // A step that was running ends here; a story that was already blocked, in a PR or merged has no running step.
+  if (story.meta.step_started_at && !["blocked", "pr-open", "merged"].includes(story.meta.status ?? "")) void endStep(story, "blocked", [reason]);
   if (record) recordOutcome(story, { kind: "blocked", reason });
   writeFrontmatter(story.path, {
     status: "blocked",

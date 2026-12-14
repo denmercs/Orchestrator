@@ -13,6 +13,7 @@ import { startConflictFixer } from "./initiative-loop/conflict-fixer";
 import type { LoopContext } from "./initiative-loop/context";
 import { startStep } from "./initiative-loop/steps";
 import { nudgePrompt } from "./story-steps";
+import { endStep } from "./step-telemetry";
 import { stepOf } from "./story-tree";
 
 // What the caller saw: why in words, the block kind and stuck signal to use if it gives up, and where
@@ -121,6 +122,8 @@ async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEv
   // A subagent-cycles parent comes back as a parent, with the cycles still open.
   const cycles = meta.cycles === "subagents" ? readCycles(state).filter((item) => !item.done) : undefined;
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
+  // The dead attempt ends here, before the new one's start time replaces its own.
+  await endStep(fresh, "failed", [evidence.reason]);
   await startStep(ctx, ctx.host, await ctx.readConfig(), init, phaseDir, fresh, step, Number(meta.round) || 1, {
     cycle, cycles, attempt, phase: meta.step, resumeLine,
   });

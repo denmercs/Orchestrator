@@ -13,7 +13,7 @@ import {
 } from "../shared/context-meter";
 import { meterPolicy, type ContextAction, type ContextConfig, type ContextStatus } from "../shared/context";
 import { toolOutputChars, type SplitInput, type TimelineItem } from "../shared/context-panel";
-import { exploration, toolSteps, type Explore, type ToolItem, type ToolStep } from "../shared/exploration";
+import { exploration, toolCounts, toolSteps, type Explore, type ToolItem, type ToolStep } from "../shared/exploration";
 import { freshCompactor, keepList, nativeCompactor, readStepState, type FreshPort } from "./compactor";
 import { excludeHarness } from "./harness-layout";
 import { recordTelemetry, type FactoryAgentRole, type TelemetryEvent, type TelemetryRow } from "./context-telemetry";
@@ -378,7 +378,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     state: SessionState,
     agent: WatchAgent,
     event: TelemetryEvent,
-    extra: Pick<TelemetryRow, "level" | "preTokens" | "explore" | "trigger" | "fallback" | "turnId" | "turnCostUsd"> = {},
+    extra: Pick<TelemetryRow, "level" | "preTokens" | "explore" | "trigger" | "fallback" | "turnId" | "turnCostUsd" | "toolCalls" | "toolErrors"> = {},
   ): Promise<void> {
     const { labels } = agent;
     const rawCycle = labels["loop-cycle"];
@@ -495,7 +495,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     // A canceled or failed turn is `turn.stopped`, so `turn` counts completed turns only while an agent whose
     // last turn fails still has its cost (and its explore count) on a row.
     const turnEvent = event.outcome.kind === "completed" ? "turn" : "turn.stopped";
-    await record(agentId, state, agent, turnEvent, { ...counted, turnId: event.turnId, turnCostUsd });
+    await record(agentId, state, agent, turnEvent, { ...counted, turnId: event.turnId, turnCostUsd, ...toolCounts(unseen) });
     const warning = nextWarning(state.memory, reading);
     if (warning) {
       state.memory.warned.push(warning.level);

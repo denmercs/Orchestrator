@@ -17,6 +17,7 @@ import { finishAcceptance } from "../phase-acceptance";
 import { carryStuck, turnItems } from "../stuck-carry";
 import { clearStuckTally, recover } from "../recovery";
 import { causeOf } from "../block-cause";
+import { endStep } from "../step-telemetry";
 import { nudgePrompt, planMissing } from "../story-steps";
 import { prepareFeatureMap, featureMapFailure } from "../feature-map";
 import { prepareStepRuntime, runtimeFailure } from "../runtime-evidence";
@@ -56,6 +57,7 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
   const story = resumeLateAnswer(ctx, phaseDir, given);
   const { meta } = story;
   if (!meta.worktree || !ACTIVE.has(meta.status ?? "") || meta.status === "pr-open") return;
+  const ended = { ...meta };
   const state = readText(stateFile(meta.worktree));
   if (!state) return;
   const tree = treeOf(meta.worktree), phase = phaseOf(tree, meta.step ?? "");
@@ -188,7 +190,11 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
     const current = readStoryFiles(phaseDir).find((item) => item.id === story.id);
     // The pr step moves the story only once it found the PR; until then its Blocked note still stands.
     const moved = step === "pr" ? current?.meta.status === "pr-open" : current?.meta.status !== "blocked";
-    if (current && moved) recordOutcome(current, { kind: "resolved", step: STEP_LABELS[step] });
+    if (current && moved) {
+      recordOutcome(current, { kind: "resolved", step: STEP_LABELS[step] });
+      // `ended` holds the step's own start: launchStep has already written the next step's step_started_at.
+      await endStep({ path: story.path, id: story.id, meta: ended }, "done");
+    }
   }
 }
 
@@ -329,7 +335,16 @@ export function turnEndMethods(ctx: LoopContext) {
           return;
         }
         // You stopped it: the loop leaves it to you.
-        if (outcome.kind === "canceled") return;
+        if (outcome.kind === "canceled") {
+          // It counts as the step's end only for the story's current agent and step, while the marker is still `-running`.
+          const stopped = labelledStory(labels)?.story;
+          const stoppedStep = labels["loop-step"];
+          if (stopped?.meta.worktree && stoppedStep && stopped.meta.agent === event.agentId && stoppedStep === stopped.meta.step
+            && readMarker(readText(stateFile(stopped.meta.worktree))).marker === `${stoppedStep}-running`) {
+            await endStep(stopped, "canceled", ["You stopped it."]);
+          }
+          return;
+        }
         // A factory slice's seat is the factory's: index.server.ts hands its turn to factorySeatTurnEnded first.
         if (labels.kind === "factory-seat") return;
         if (labels.kind !== KIND || !labels["loop-repo"] || !labels["loop-initiative"]) return;

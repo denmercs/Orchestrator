@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exploration, toolSteps, type ToolStep } from "./exploration";
+import { exploration, toolCounts, toolSteps, type ToolStep } from "./exploration";
 
 const read = (path: string, chars = 0): ToolStep => ({ kind: "read", paths: [path], chars, text: null });
 const search = (paths: string[], chars = 0): ToolStep => ({ kind: "search", paths, chars, text: null });
@@ -147,4 +147,17 @@ test("a shell .harness/state.md heredoc that fills ## Plan ends the Plan count",
   ]);
   assert.deepEqual(exploration(steps, { step: "plan" }), { reads: 1, searches: 0, files: 1, chars: 4, edited: true });
   assert.equal(exploration(steps, { step: "implement" }).edited, false);
+});
+
+test("toolCounts counts tool_call items and the failed ones, and ignores other items", () => {
+  const items = [
+    { type: "user_message" },
+    { type: "assistant_message" },
+    { type: "tool_call", status: "completed", detail: { type: "read", filePath: "a.ts" } },
+    { type: "tool_call", status: "failed", detail: { type: "shell", command: "false" } },
+    { type: "tool_call", status: "running" },
+    { type: "reasoning" },
+  ];
+  assert.deepEqual(toolCounts(items), { toolCalls: 3, toolErrors: 1 });
+  assert.deepEqual(toolCounts([{ type: "user_message" }]), { toolCalls: 0, toolErrors: 0 });
 });

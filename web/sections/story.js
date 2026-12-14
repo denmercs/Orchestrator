@@ -8,6 +8,14 @@ const MARK = { done: "✓", current: "▶", failed: "✗", todo: "" };
 // A missing count is a dash, never 0.
 const num = (n) => (n === null || n === undefined ? DASH : String(n));
 const when = (at) => new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+// Step time as text: "45s", "14m", "1h 05m". Null or missing is unknown and shows nothing.
+export const duration = (ms) => {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+};
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // Where a story's page lives: under the page's own token, with its repo and initiative.
@@ -46,7 +54,7 @@ export const Story = ({ view, repo, initiative, base, card, onCopyTrace }) => {
       <h3>Trail</h3>
       <ol class="trail" aria-label="Trail">${trail.map((n) => html`
         <li key=${n.key} class=${`trail-${n.state}`}>
-          ${n.detail ? html`<button class="chip" aria-expanded=${open === n.key} onClick=${() => setOpen(open === n.key ? null : n.key)}>${MARK[n.state]} ${n.label}</button>` : html`<span>${MARK[n.state]} ${n.label}</span>`}
+          ${n.detail ? html`<button class="chip" aria-expanded=${open === n.key} onClick=${() => setOpen(open === n.key ? null : n.key)}>${MARK[n.state]} ${n.label}${duration(n.durationMs) ? ` · ${duration(n.durationMs)}` : ""}</button>` : html`<span>${MARK[n.state]} ${n.label}${duration(n.durationMs) ? ` · ${duration(n.durationMs)}` : ""}</span>`}
           ${n.round ? html` <span class="meta">round ${n.round}</span>` : ""}
           ${n.at ? html` <span class="meta">${when(n.at)}</span>` : ""}
           ${open === n.key && n.detail ? html`<pre class="detail">${n.detail}</pre>` : ""}

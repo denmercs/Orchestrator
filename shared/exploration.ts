@@ -82,6 +82,19 @@ export type ToolItem = {
   error?: unknown;
 };
 
+// How many tool calls these items hold, and how many of them failed. Every `tool_call` counts,
+// whatever its detail; other items do not.
+export function toolCounts(items: readonly ToolItem[]): { toolCalls: number; toolErrors: number } {
+  let toolCalls = 0;
+  let toolErrors = 0;
+  for (const item of items) {
+    if (item.type !== "tool_call") continue;
+    toolCalls += 1;
+    if (item.status === "failed") toolErrors += 1;
+  }
+  return { toolCalls, toolErrors };
+}
+
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 // The steps `exploration` takes, from Paseo `tool_call` items, read by `detail.type` alone. A shell

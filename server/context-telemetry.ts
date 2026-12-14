@@ -35,7 +35,9 @@ export type TelemetryEvent =
   | "compact.inferred"
   | "ignore"
   | "remind"
-  | "skip-auto";
+  | "skip-auto"
+  // A loop step ended (done, blocked, failed or canceled), from A4 on.
+  | "step.end";
 
 export type TelemetryRow = {
   at: string;
@@ -83,6 +85,15 @@ export type TelemetryRow = {
   // The session's cumulative token counts as the provider reports them, so a provider that reports no cost (Cursor)
   // can still be priced later. null when the provider reports none.
   tokens?: { input: number | null; cached: number | null; output: number | null } | null;
+  // On `step.end` rows: when the step started (the story's `step_started_at`), how long it ran, how it ended, and the
+  // reasons it ended badly (empty on done). Absent on older rows; readers treat a missing field as unknown, never zero.
+  startedAt?: string;
+  durationMs?: number;
+  outcome?: "done" | "blocked" | "failed" | "canceled";
+  errors?: string[];
+  // On `turn` and `turn.stopped` rows: the turn's tool calls and how many of them failed.
+  toolCalls?: number;
+  toolErrors?: number;
 };
 
 // The factory's own agents that carry no seat labels (its managers), by agent id. The factory tick writes it; the

@@ -1,4 +1,4 @@
-// size-ceiling: 1171
+// size-ceiling: 1187
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -131,6 +131,8 @@ test("onTurnEnded: one turn end writes one turn row with provider and step", asy
       explore: { reads: 0, searches: 0, files: 0, chars: 0, edited: false },
       turnId: null,
       turnCostUsd: 0.42,
+      toolCalls: 0,
+      toolErrors: 0,
     },
   ]);
 });
@@ -308,6 +310,20 @@ test("onTurnEnded: turnCostUsd is null when the cost is null or the session was 
   assert.deepEqual(
     rows.map((r) => [r.agentId, r.costUsd, r.turnCostUsd]),
     [["none", null, null], ["mid", 3, null], ["mid", 3.5, 0.5]],
+  );
+});
+
+test("onTurnEnded: a turn row counts its tool calls and failures, only over items not seen in earlier turns", async () => {
+  const done: Item = { type: "tool_call", status: "completed", detail: { type: "read", filePath: "a.ts" } };
+  const failed: Item = { type: "tool_call", status: "failed", detail: { type: "shell", command: "false" } };
+  const { port, rows } = fakePort({ a1: agent(40_000) });
+  const watch = createContextWatch(port);
+  await watch.onTurnEnded(turn("a1", [user, done, failed, done]));
+  await watch.onTurnEnded(turn("a1", [user, done, failed, done, user, done], { outcome: { kind: "canceled", reason: "x" } }));
+
+  assert.deepEqual(
+    rows.map((r) => [r.event, r.toolCalls, r.toolErrors]),
+    [["turn", 3, 1], ["turn.stopped", 1, 0]],
   );
 });
 
