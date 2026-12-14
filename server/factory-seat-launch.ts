@@ -1,0 +1,223 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { FactorySlice } from "../shared/factory";
+import type { LoopStep, readCycles } from "../shared/story-method";
+import { profilesFromConfigGet, type AgentProfile } from "../shared/agent-runner";
+import type { TickPaseo, TickResult } from "./factory-tick";
+import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { launchStep } from "./story-steps";
+import { quickpressSeatLines } from "./quickpress-rea-factory";
+import { guardMissionSeat, missionModelsApply, missionStepModel, type MissionModel } from "./mission-models";
+import { setupGate } from "./factory-preflight";
+import { e2eBusyFor, missionE2e } from "./factory-e2e";
+import { noteRespawn, shipProvenLines } from "./factory-stuck-cap";
+import { type ListedAgent, deltaReviewLines, listedSeatAgent, noteSeatStart, readText, retireAgent } from "./factory-seat-state";
+
+// The question that points a fresh agent back at what the slice is for.
+export const REFOCUS = "Does this step still serve the spec, the mission outcome and the project intent? If not, stop and say so in `proof.md`, and do not widen the change.";
+
+// The builder's guard for proving a test: undoing a fix by hand must not take uncommitted work with it.
+export const UNDO_GUARD =
+  "When you re-verify a test by undoing a fix, undo only that change by hand. Never run a whole-file `git checkout`, `git restore` or `git stash` on a file with uncommitted work.";
+
+// The builder's rule after a failed check: find the cause in the evidence before changing code, instead of guessing a fix.
+// The same check failing again with no new `Diagnosis:` line counts as no progress (see `noteFailedRound`).
+export const DIAGNOSIS_LINE =
+  "Before you change code for a failing check, write one `Diagnosis: <cause> (<logs/file>)` line in this slice's `proof.md` that names the saved error context, trace, DOM snapshot or log showing the cause. If the evidence can't show the cause, add a probe or logging that captures it this round instead of guessing a fix. The same check failing again with no new Diagnosis line stops the slice as no progress.";
+
+export const refocusLines =(mission: string, project: string) => [`Mission outcome: ${mission}`, `Project intent: ${project}`, REFOCUS];
+
+export type Session = { status?: string; archivedAt?: string | null } | undefined | null;
+
+export const isDead = (session: Session) =>
+  !session || Boolean(session.archivedAt) || session.status === "closed" || session.status === "error";
+
+export const LIVE = new Set(["running", "initializing", "idle"]);
+
+// Whether a session the first read called dead really is. One empty or stale daemon answer would start a second agent in the
+// same worktree, so a dead read is read once more and the agent list is checked; a read or list that throws isn't a
+// confirmation, the next tick decides. No agent id has nothing to confirm.
+export async function confirmDead(agents: TickPaseo["agents"], id: string | null | undefined, first: Session): Promise<boolean> {
+  if (!isDead(first)) return false;
+  if (!id) return true;
+  try {
+    if (!isDead((await agents.ref(id).refresh())?.agent)) return false;
+    const listed = await agents.list?.({ filter: { includeArchived: false }, page: { limit: 200 } });
+    const entry = listed?.entries.find((item) => item.agent.id === id)?.agent;
+    return !entry || Boolean(entry.archivedAt) || !LIVE.has(entry.status ?? "");
+  } catch {
+    return false;
+  }
+}
+
+// What telemetry attributes a slice's spend to. A story that lives in an initiative keeps that initiative's slug and its own id,
+// so spend from before the factory adopted it adds up; any other story is the mission and the slice.
+export function sliceSpendKey(slice: FactorySlice): { initiative: string; story: string } {
+  const file = slice.state.story;
+  const slug = file ? /[\\/]\.harness[\\/]initiatives[\\/]([^\\/]+)[\\/]/.exec(file)?.[1] : undefined;
+  const id = slug && existsSync(file!) ? frontmatter(readText(file!)).id : undefined;
+  return slug && id ? { initiative: slug, story: id } : { initiative: slice.mission, story: slice.id };
+}
+
+// Starts a seat's agent: through the host in the slice's workspace when it has one, else by `agents.create` in its worktree.
+export async function startSeat(
+  slice: FactorySlice,
+  ports: TickPaseo,
+  spec: { config: Parameters<TickPaseo["agents"]["create"]>[0]["config"]; prompt: string; title: string; labels: Record<string, string> },
+): Promise<{ id: string }> {
+  const { workspace, worktree } = slice.state;
+  // A mission that pins its models (quickpress-rea) never starts a seat on anything else: refuse and log instead.
+  guardMissionSeat(slice.mission, spec.config, `${spec.labels.seat ?? "seat"} on slice ${slice.id}`);
+  if (workspace && ports.host) {
+    try {
+      return await ports.host.startStepAgent(workspace, spec);
+    } catch (error) {
+      if (!worktree) throw error;
+      // The host may have made the agent before it failed: a running agent with this seat's labels is that one, not a reason
+      // to start a second in the same worktree.
+      const made = await ports.agents
+        .list?.({ filter: { includeArchived: false }, page: { limit: 200 } })
+        .then(({ entries }) =>
+          (entries as { agent: ListedAgent }[]).find(
+            ({ agent }) =>
+              !agent.archivedAt &&
+              (agent.status === "running" || agent.status === "initializing") &&
+              Object.entries(spec.labels).every(([key, value]) => agent.labels?.[key] === value),
+          ),
+        )
+        .catch(() => undefined);
+      if (made) return { id: made.agent.id };
+      return ports.agents.create({ cwd: worktree, env: {}, ...spec });
+    }
+  }
+  return ports.agents.create({ cwd: worktree, env: {}, ...spec });
+}
+
+// The first of `ids` whose agent is running or starting, or undefined. A failed read counts as not live, so a broken lookup
+// never stalls a slice.
+export async function liveStepAgent(ports: TickPaseo, ids: (string | undefined)[]): Promise<string | undefined> {
+  for (const agentId of new Set(ids.filter((value): value is string => Boolean(value)))) {
+    const session = await Promise.resolve()
+      .then(() => ports.agents.ref(agentId).refresh())
+      .then((read) => read?.agent)
+      .catch(() => undefined);
+    if (session?.status === "running" || session?.status === "initializing") return agentId;
+  }
+  return undefined;
+}
+
+// The daemon's agent profiles for a mission model (the tick's profile port, else the steps' config); none on a failed read.
+export async function missionProfiles(ports: TickPaseo): Promise<AgentProfile[]> {
+  try {
+    if (ports.profiles) return (await ports.profiles()).list;
+    if (ports.steps) return profilesFromConfigGet(await ports.steps.api.config.get());
+  } catch {
+    // The mission file still names the model; the profile only adds its mode and features.
+  }
+  return [];
+}
+
+// A loop step's model on a mission that pins its models; null for every other mission.
+export async function missionLaunchModel(
+  root: string,
+  mission: string,
+  step: LoopStep,
+  ports: TickPaseo,
+): Promise<MissionModel | null> {
+  if (!missionModelsApply(mission)) return null;
+  return missionStepModel(root, mission, step, await missionProfiles(ports));
+}
+
+// Starts one loop step in the slice's worktree, as the slice's builder (the reviewer for Review), and records the agent. `attempt` marks a restart
+// of a step whose session died: its prompt gets the refocus lines. `failing` is the checks a QA seat saw fail.
+export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Parameters<typeof launchStep>[0]["ctx"]) {
+  const { id, mission, state } = slice;
+  const steps = ports.steps!;
+  const factory = readFactory(root);
+  const outcome = factory.missions.find((item) => item.id === mission)?.outcome ?? "";
+  const spend = sliceSpendKey(slice);
+  return async (step: LoopStep, round: number, extra: { cycle?: ReturnType<typeof readCycles>[number]; cycles?: ReturnType<typeof readCycles>; attempt?: number; failing?: string } = {}) => {
+    const seat = step === "review" ? "reviewer" : "builder";
+    // One step agent per slice: while the slice's seat or the story's agent is still working, nothing new starts. A manager
+    // that rewrites the story's step mid-review would otherwise get a second reviewer one tick later, reloading every skill.
+    const live = await liveStepAgent(ports, [state.agent, state.story && existsSync(state.story) ? frontmatter(readText(state.story)).agent : undefined]);
+    if (live) return { kind: "alive", slice: id, agent: live } as TickResult;
+    // A seat agent the daemon still runs for this slice that the state doesn't name (a second tick's start, or one whose id
+    // was lost) also holds the slice: two agents must never work one worktree.
+    const orphan = await listedSeatAgent(root, slice, ports, { exclude: state.agent ? [state.agent] : [] });
+    if (orphan) return { kind: "waiting", slice: id, why: `seat agent ${orphan} is still running on this slice` } as TickResult;
+    // A mission that pins its models (quickpress-rea) takes the step's model from its own pipeline.json, whatever the
+    // product, Orchestrator or Hearthplay defaults would pick. A model it can't resolve, or one outside its allowed set,
+    // starts nothing.
+    const pinned = await missionLaunchModel(root, mission, step, ports);
+    if (pinned && "refused" in pinned) {
+      console.warn(`orchestrator: refused to start ${mission} ${step} on slice ${id}: ${pinned.refused}`);
+      return { kind: "waiting", slice: id, why: `model refused: ${pinned.refused}` } as TickResult;
+    }
+    // A broken preview site or browser port is the setup's problem: nothing starts and no restart is counted. The story keeps
+    // the step, round and failing checks, so the launch resumes as it was once the setup answers.
+    if (step !== "review") {
+      const busy = e2eBusyFor(root, slice, ports.e2e);
+      const setup = (await setupGate(root, slice, ports)) ?? (busy ? ({ kind: "waiting", slice: id, why: busy } as TickResult) : null);
+      if (setup) {
+        if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { step, round, ...(extra.failing ? { failing: JSON.stringify(extra.failing) } : {}) });
+        return setup;
+      }
+    }
+    // A restart of the same step in the same round counts against the mission's restart cap.
+    if (extra.attempt) {
+      const stuck = await noteRespawn(root, slice, ports);
+      if (stuck) return stuck;
+    }
+    // The head this step starts on, so a verdict written after the branch moved on is not taken for the current head.
+    await noteSeatStart(root, slice, seat);
+    const agent = await launchStep({
+      api: steps.api,
+      storyFile: state.story,
+      worktree: state.worktree,
+      ctx,
+      step,
+      round,
+      labels: {
+        kind: "factory-seat",
+        seat,
+        "factory-slice": id,
+        "factory-mission": mission,
+        "loop-initiative": spend.initiative,
+        "loop-story": spend.story,
+        "loop-step": step,
+        "loop-round": String(round),
+        ...(extra.cycles ? { "loop-cycles": "subagents" } : {}),
+      },
+      readPipeline: steps.readPipeline,
+      readAgentConfig: () => steps.readAgentConfig(step, mission),
+      create: (spec) =>
+        startSeat(slice, ports, {
+          config: pinned?.config ?? spec.config,
+          prompt: [
+            spec.prompt,
+            ...(seat === "builder"
+              ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
+              : []),
+            ...(extra.attempt ? refocusLines(outcome, factory.project) : []),
+            ...(seat === "builder" && extra.failing ? [DIAGNOSIS_LINE] : []),
+            ...(seat === "reviewer" ? deltaReviewLines(sliceDir(root, mission, id)) : []),
+            ...quickpressSeatLines(slice, seat, Boolean(missionE2e(root, mission))),
+            ...shipProvenLines(readText(join(sliceDir(root, mission, id), "state.md")), seat, Boolean(missionE2e(root, mission))),
+          ].join("\n"),
+          title: spec.title,
+          labels: spec.labels,
+        }),
+      cycle: extra.cycle,
+      cycles: extra.cycles,
+      failing: extra.failing,
+      attempt: extra.attempt,
+    });
+    // The agent this one replaces is done with the slice; the spawn guard must not take it back.
+    if (state.agent && state.agent !== agent) retireAgent(root, slice, state.agent);
+    writeSliceState(root, mission, id, { seat, agent, attempt: state.attempt + (extra.attempt ? 1 : 0) });
+    return { kind: "restarted", slice: id, agent } as TickResult;
+  };
+}
+
