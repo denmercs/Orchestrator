@@ -25,7 +25,7 @@ export function phaseAccepted(phaseDir: string) {
 }
 
 // The frontmatter that forgets bad-output: its count and the block it caused. Other counts stay.
-const withoutBadOutput = (phaseDir: string) => ({ cause_tally: formatTally(clearCauses(parseTally(phaseMeta(phaseDir).cause_tally), ["bad-output"])), block_cause: null });
+const withoutBadOutput = (phaseDir: string) => ({ cause_tally: formatTally(clearCauses(parseTally(phaseMeta(phaseDir).cause_tally), ["bad-output"])), block_cause: null, blocked_at: null });
 
 // The merge of `story` may have finished the phase: mark acceptance pending, once per merge.
 // The key is the story id and its merge time, so a later merge (such as a gap story) asks again.

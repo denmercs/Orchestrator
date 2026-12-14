@@ -60,16 +60,20 @@ test("the Phase 3 reply, with its verdict in a plan block, files the gaps and tw
 });
 
 test("readVerdict reads the verdict from a plan block, an assistant message, or the newest of several", () => {
+  // Arrange, Act, Assert: the Phase 3 shape, a verdict only in the plan block
   assert.equal(readVerdict(turn(plan("Result: pass")))?.trim(), "Result: pass");
+  // The ordinary shape must keep working: a verdict in the assistant message
   assert.equal(readVerdict(turn(message("Result: pass")))?.trim(), "Result: pass");
-  // A plan block then a message with no verdict: the plan block still holds the verdict
+  // A closing remark after the plan block must not hide the verdict
   assert.equal(readVerdict(turn(plan("Result: pass"), message("Done.")))?.trim(), "Result: pass");
-  // Two verdicts: the newest wins
+  // A changed mind: two verdicts, the newest wins
   assert.equal(readVerdict(turn(message("Result: gaps\n- Gap: A — b"), plan("Result: pass")))?.trim(), "Result: pass");
 });
 
 test("readVerdict falls back to the newest text, and is null when the turn said nothing", () => {
+  // No verdict anywhere: the newest text is returned so the reason can quote it
   assert.equal(readVerdict(turn(message("first"), plan("second")))?.trim(), "second");
+  // A turn of tool calls only has nothing to read, and must not throw
   assert.equal(readVerdict(turn({ type: "tool_call", detail: { type: "read", filePath: "x" } })), null);
   assert.equal(readVerdict(turn()), null);
 });
@@ -109,10 +113,12 @@ test("the acceptance agent starts with no plan tool and is told not to call Exit
 });
 
 test("acceptanceConfig runs Claude in default mode, with no plan tool", () => {
+  // Plan mode is what offers ExitPlanMode, so a plan-mode config must come out as default
   assert.equal(acceptanceConfig({ ...FALLBACK_AGENT_CONFIG, modeId: "plan" }).modeId, "default");
 });
 
 test("acceptanceConfig runs Cursor in ask mode and leaves other providers alone", () => {
+  // Cursor has no default mode, so it asks; any other provider's config must pass through untouched
   assert.equal(acceptanceConfig({ ...FALLBACK_AGENT_CONFIG, provider: "cursor" }).modeId, "ask");
   const other = { ...FALLBACK_AGENT_CONFIG, provider: "codex", modeId: "full-access" };
   assert.deepEqual(acceptanceConfig(other), other);
@@ -121,6 +127,7 @@ test("acceptanceConfig runs Cursor in ask mode and leaves other providers alone"
 // --- Retry once, then block ----------------------------------------------------------------------------------
 
 const CAP = DEFAULT_LOOP_CONFIG.maxRetries;
+const noGapLines = () => turn(message("Result: gaps\nnothing listed"));
 const unreadable = (agentId = "a1") => ({ ...turn(message("Looks fine to me.")), agentId }) as LoopTurnEnded;
 
 test("a reply with no verdict retries once with a fresh agent, then blocks the phase with bad-output", async () => {
@@ -155,6 +162,18 @@ test("a reply with no verdict retries once with a fresh agent, then blocks the p
   assert.match(reason.reason, /acceptance blocked: .*Result/);
 });
 
+test("Result: gaps with no gap lines is unreadable too, and takes the retry path", () => {
+  // Arrange
+  const { phaseDir, init } = setup();
+
+  // Act
+  finishAcceptance(init, phaseDir, noGapLines(), CAP);
+
+  // Assert: a gaps verdict that lists nothing can file no story, so it is retried, not failed
+  assert.deepEqual([phaseMeta(phaseDir).acceptance, phaseMeta(phaseDir).cause_tally], ["pending", "bad-output:1"]);
+  assert.equal(readStoryFiles(phaseDir).filter((story) => story.meta.status === "todo").length, 0);
+});
+
 test("runAcceptance on a blocked phase starts no agent and returns the reason", async () => {
   // Arrange
   const { run, created, phaseDir } = started("blocked");
@@ -168,17 +187,16 @@ test("runAcceptance on a blocked phase starts no agent and returns the reason", 
   assert.match(reason, /acceptance blocked: The reply was unreadable/);
 });
 
-for (const [name, event, why] of [
-  ["a failed turn", turn(message("Result: pass")), /boom/],
-  ["a canceled turn", turn(message("Result: pass")), /stopped/],
+for (const [name, outcome, why] of [
+  ["a failed turn", { kind: "failed", message: "boom" }, /boom/],
+  ["a canceled turn", { kind: "canceled" }, /stopped/],
 ] as const) {
   test(`${name} still fails the check, with no retry`, () => {
     // Arrange
     const { phaseDir, init } = setup();
-    const outcome = name === "a failed turn" ? { kind: "failed", message: "boom" } : { kind: "canceled" };
 
-    // Act
-    finishAcceptance(init, phaseDir, { ...event, outcome } as LoopTurnEnded, CAP);
+    // Act: even a turn that says "Result: pass" fails when it did not finish
+    finishAcceptance(init, phaseDir, { ...turn(message("Result: pass")), outcome } as LoopTurnEnded, CAP);
 
     // Assert
     assert.equal(phaseMeta(phaseDir).acceptance, "failed");
@@ -280,7 +298,7 @@ test("a merged phase at pass is left byte for byte as it is, with no agent, even
 
 // --- Reset the count -------------------------------------------------------------------------------------------
 
-const STALE = { cause_tally: "idle:1,bad-output:1", block_cause: "bad-output" };
+const STALE = { cause_tally: "idle:1,bad-output:1", block_cause: "bad-output", blocked_at: "2026-01-01T00:00:00Z" };
 
 for (const [name, text] of [["a pass", "Result: pass"], ["gaps", "Result: gaps\n- Gap: A — b"]] as const) {
   test(`${name} clears the bad-output count and block cause, and keeps other counts`, () => {
@@ -294,6 +312,7 @@ for (const [name, text] of [["a pass", "Result: pass"], ["gaps", "Result: gaps\n
     // Assert
     assert.equal(phaseMeta(phaseDir).cause_tally, "idle:1");
     assert.equal(phaseMeta(phaseDir).block_cause, undefined);
+    assert.equal(phaseMeta(phaseDir).blocked_at, undefined);
   });
 }
 
@@ -309,5 +328,5 @@ test("a new merge key clears the bad-output count and block cause, so the next c
 
   // Assert
   const meta = phaseMeta(phaseDir);
-  assert.deepEqual([meta.acceptance, meta.cause_tally, meta.block_cause], ["pending", "idle:1", undefined]);
+  assert.deepEqual([meta.acceptance, meta.cause_tally, meta.block_cause, meta.blocked_at], ["pending", "idle:1", undefined, undefined]);
 });
