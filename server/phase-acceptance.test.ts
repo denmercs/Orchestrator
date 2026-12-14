@@ -152,7 +152,7 @@ test("pending acceptance starts one read-only review agent in the repo-root work
   assert.equal(created[0].labels["loop-step"], "acceptance");
   assert.equal(created[0].labels["loop-phase"], "1-p");
   assert.equal("loop-story" in created[0].labels, false);
-  assert.ok(["plan", "ask"].includes(created[0].config?.modeId ?? ""));
+  assert.ok(["default", "ask"].includes(created[0].config?.modeId ?? ""));
   assert.match(created[0].prompt ?? "", /Result: pass/);
   const meta = phaseMeta(phaseDir);
   assert.equal(meta.acceptance, "running");
@@ -287,8 +287,6 @@ test("gaps are listed under Acceptance and filed as todo stories with the next n
 for (const [name, event, why] of [
   ["a failed turn", reply("Result: pass", { kind: "failed", message: "boom" }), /boom/],
   ["a canceled turn", reply("Result: pass", { kind: "canceled" }), /stopped|canceled/i],
-  ["a reply with no Result line", reply("Looks fine."), /Result/],
-  ["gaps with no gap lines", reply("Result: gaps\nnothing listed"), /gap/i],
 ] as const) {
   test(`${name} writes acceptance failed with the reason and files no story`, () => {
     // Arrange
