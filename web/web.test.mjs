@@ -175,3 +175,33 @@ test("the Decisions section lists each decision with who and why, and shows the 
   assert.match(none, /No decisions recorded yet/);
   assert.doesNotMatch(none, /Record:/);
 });
+
+test("the Story trail's duration text rounds to seconds, minutes, then hours, and shows nothing for an unknown time", async () => {
+  const { duration } = await import(new URL("sections/story.js", dir));
+
+  // Examples, including the rounding edges at 60 s and 60 min.
+  assert.equal(duration(0), "0s");
+  assert.equal(duration(45_000), "45s");
+  assert.equal(duration(59_400), "59s");
+  assert.equal(duration(59_600), "1m");
+  assert.equal(duration(14 * 60_000), "14m");
+  assert.equal(duration(59.6 * 60_000), "1h 00m");
+  assert.equal(duration(65 * 60_000), "1h 05m");
+  assert.equal(duration(25 * 3_600_000), "25h 00m");
+  // Unknown is blank, never 0s.
+  for (const unknown of [null, undefined, NaN, Infinity, -1, "5"]) assert.equal(duration(unknown), "");
+
+  // Property: any non-negative time gives s, m or h-m text, and a longer time never reads as a shorter one.
+  const seconds = (text) => {
+    const [, h, m] = /^(?:(\d+)h )?(\d+)[ms]?$/.exec(text.replace(/s$/, "")) ?? [];
+    return text.endsWith("s") ? Number(m) : text.endsWith("m") && !text.includes("h") ? Number(m) * 60 : Number(h) * 3600 + Number(m) * 60;
+  };
+  let last = -1;
+  for (let ms = 0; ms < 4 * 3_600_000; ms += 7_919) {
+    const text = duration(ms);
+    assert.match(text, /^(\d+s|\d+m|\d+h \d\dm)$/);
+    const value = seconds(text);
+    assert.ok(value >= last, `${ms}ms gave ${text}`);
+    last = value;
+  }
+});

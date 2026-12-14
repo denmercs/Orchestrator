@@ -1,6 +1,6 @@
-import { sep } from "node:path";
+import { readFileSync } from "node:fs";
 import { TELEMETRY_FILE, recordTelemetry, type TelemetryRow } from "./context-telemetry";
-import { writeFrontmatter } from "./harness-layout";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
 
 // One `step.end` telemetry row per loop step start (see CONTEXT.md, "Telemetry row"). The frontmatter field
 // `step_ended: <step_started_at>` makes it once-only, and it survives a daemon restart.
@@ -20,6 +20,8 @@ export function stepEndRow(story: StepStory, outcome: StepOutcome, errors: strin
   const startedAt = story.meta.step_started_at;
   if (!startedAt) return null;
   const started = Date.parse(startedAt);
+  // An unparsable start leaves the duration out: unknown, never zero.
+  const duration = Number.isNaN(started) ? {} : { durationMs: Math.max(0, now.getTime() - started) };
   return {
     at: now.toISOString(),
     agentId: story.meta.agent ?? "",
@@ -30,9 +32,9 @@ export function stepEndRow(story: StepStory, outcome: StepOutcome, errors: strin
     event: "step.end",
     story: story.id,
     initiative: initiativeOf(story.path),
-    cycle: story.meta.cycle ? Number(story.meta.cycle) : null,
+    cycle: /^\d+$/.test(story.meta.cycle ?? "") ? Number(story.meta.cycle) : null,
     startedAt,
-    durationMs: Number.isNaN(started) ? 0 : Math.max(0, now.getTime() - started),
+    ...duration,
     outcome,
     errors,
   };
@@ -46,8 +48,11 @@ export async function endStep(
   options: { now?: Date; file?: string } = {},
 ): Promise<void> {
   const row = stepEndRow(story, outcome, errors, options.now ?? new Date());
-  if (!row || story.meta.step_ended === row.startedAt) return;
+  if (!row) return;
   try {
+    // The guard is read from disk: the caller's story may have been read before the loop ended this step.
+    const ended = frontmatter(readFileSync(story.path, "utf8")).step_ended ?? story.meta.step_ended;
+    if (ended === row.startedAt) return;
     writeFrontmatter(story.path, { step_ended: row.startedAt ?? null });
     story.meta.step_ended = row.startedAt ?? "";
     await recordTelemetry(row, options.file ?? TELEMETRY_FILE);

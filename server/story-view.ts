@@ -94,9 +94,9 @@ export type StoryViewDeps = {
   verifyRuns?: (initiativeDir: string, id: string) => VerifyRun[];
   /** The story record folder when one exists; defaults to the folder under the home `.orchestrator/stories`. */
   recordPath?: (repo: string, initiative: string, id: string) => string | null;
-  /** Coverage read from the story's live worktree, used when no snapshot was written yet (an open story). */
   /** The story's step.end telemetry rows for an initiative and story; omitted means no durations. */
   telemetry?: (initiative: string, id: string) => Promise<TelemetryRow[]>;
+  /** Coverage read from the story's live worktree, used when no snapshot was written yet (an open story). */
   liveCoverage?: (worktree: string, base: string) => Promise<CoverageSnapshot["files"] | null>;
 };
 

@@ -73,10 +73,14 @@ function storyAt(opts: { step: "plan" | "implement"; status: string; state: stri
   return { end, cancel, ctx, where, created: fake.created, file, story, meta: () => frontmatter(readFileSync(story, "utf8")) };
 }
 
-// The `step.end` rows for S1 written so far. The write is not awaited by the loop, so give it a moment.
-async function stepRows() {
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  return (await readTelemetry()).filter((row) => row.event === "step.end");
+// The `step.end` rows written so far. The loop does not await the write, so poll until at least `min` rows exist (3 s cap).
+async function stepRows(min = 0) {
+  const deadline = Date.now() + 3000;
+  for (;;) {
+    const rows = (await readTelemetry()).filter((row) => row.event === "step.end");
+    if (rows.length >= min || Date.now() > deadline) return rows;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 test("a plan step that wrote plan-done writes one done row that starts at the plan's step_started_at", async () => {
@@ -89,7 +93,7 @@ test("a plan step that wrote plan-done writes one done row that starts at the pl
   // Assert: one done row for the plan step, dated from the plan's own start, not the implement step's.
   assert.equal(fx.meta().step, "implement");
   assert.notEqual(fx.meta().step_started_at, STARTED);
-  const rows = (await stepRows()).filter((row) => row.story === "S1");
+  const rows = (await stepRows(1)).filter((row) => row.story === "S1");
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.outcome, "done");
   assert.equal(rows[0]!.step, "plan");
@@ -106,7 +110,7 @@ test("blocking an implementing story writes one blocked row with the reason", as
   block(fx.file(), "Needs a decision from you.", "bad-output", "step");
 
   // Assert: one new row, blocked, with the reason, from the step's start.
-  const rows = (await stepRows()).slice(before);
+  const rows = (await stepRows(before + 1)).slice(before);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.outcome, "blocked");
   assert.equal(rows[0]!.step, "implement");
@@ -125,7 +129,7 @@ test("blocking a story whose PR is open writes no row", async () => {
   block(running.file(), "Stuck.", "bad-output", "step");
 
   // Assert: only the running story's block wrote a row.
-  const rows = (await stepRows()).slice(before);
+  const rows = (await stepRows(before + 1)).slice(before);
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0]!.errors, ["Stuck."]);
 });
@@ -141,7 +145,7 @@ test("a recovery relaunch of a dead session writes one failed row from the old s
   // Assert: the new attempt started (a newer step_started_at), and the old one has one failed row dated from its own start.
   assert.equal(fx.created.length, 1);
   assert.notEqual(fx.meta().step_started_at, STARTED);
-  const rows = (await stepRows()).slice(before);
+  const rows = (await stepRows(before + 1)).slice(before);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.outcome, "failed");
   assert.equal(rows[0]!.step, "implement");
@@ -158,7 +162,7 @@ test("a canceled turn of the step's own agent, still running, writes one cancele
   await fx.cancel();
 
   // Assert
-  const rows = (await stepRows()).slice(before);
+  const rows = (await stepRows(before + 1)).slice(before);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.outcome, "canceled");
   assert.equal(rows[0]!.step, "implement");
@@ -179,7 +183,7 @@ test("a canceled turn of an older agent, or of a step that is no longer running,
   await running.cancel();
 
   // Assert: only the running control wrote a row.
-  const rows = (await stepRows()).slice(before);
+  const rows = (await stepRows(before + 1)).slice(before);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.outcome, "canceled");
 });

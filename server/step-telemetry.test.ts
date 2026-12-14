@@ -78,3 +78,37 @@ test("endStep writes one row per step start, and a second call for the same star
   await endStep(next, "done", [], { now: new Date("2026-10-01T12:01:00.000Z"), file });
   assert.equal((await readTelemetry(file)).filter((row) => row.story === "s3").length, 2);
 });
+
+test("a stale story handed in after the step already ended writes no second row", async () => {
+  // Arrange: the step ended done and was recorded; a caller still holds the story as it was read before that.
+  const stale = await storyWith("s4", `step: implement\nstep_started_at: ${STARTED}`);
+  const staleMeta = { ...stale.meta };
+  await endStep(stale, "done", [], { now: NOW, file });
+
+  // Act: a block() holding the old read tries to end the same step.
+  await endStep({ ...stale, meta: staleMeta }, "blocked", ["late"], { now: new Date("2026-10-01T10:09:00.000Z"), file });
+
+  // Assert: still the one done row.
+  const rows = (await readTelemetry(file)).filter((row) => row.story === "s4");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].outcome, "done");
+});
+
+test("an unparsable start time leaves durationMs out, and a cycle that is not all digits is null", async () => {
+  const story = await storyWith("s5", "step: implement\nstep_started_at: not-a-date\ncycle: 2a");
+
+  const row = stepEndRow(story, "done", [], NOW);
+
+  assert.ok(row);
+  assert.equal("durationMs" in row, false);
+  assert.equal(row.cycle, null);
+  assert.equal(stepEndRow({ ...story, meta: { ...story.meta, cycle: "3" } }, "done", [], NOW)?.cycle, 3);
+});
+
+test("a failed telemetry write does not throw", async () => {
+  // Arrange: the telemetry file is a directory, so appending to it fails.
+  const story = await storyWith("s6", `step: plan\nstep_started_at: ${STARTED}`);
+
+  // Act + Assert: endStep still resolves.
+  await assert.doesNotReject(endStep(story, "done", [], { now: NOW, file: root }));
+});
