@@ -9,6 +9,7 @@ import { readSection } from "../shared/story-method";
 import type { AlertStory } from "./alerts";
 import { readStoryFiles, refreshInitiativeIndex, slugOf, writeFrontmatter } from "./harness-layout";
 import type { LoopContext } from "./initiative-loop/context";
+import { recordDecisionIn } from "./decision-log";
 import { stepAgentConfig } from "./initiative-loop/steps";
 import { KIND, confirmGone, isMerged, phaseDirs, phaseMeta, readText, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { gh as defaultGh } from "./pr-checks";
@@ -185,16 +186,17 @@ export function readVerdict(event: LoopTurnEnded): string | null {
 // A reply with no verdict is cause bad-output, counted with the recovery policy. The first run is attempt 1, so with
 // cap 2 the first unreadable reply sends the check back for a fresh agent and the second blocks the phase.
 export const UNREADABLE = "The acceptance agent's reply had no `Result: pass` or `Result: gaps` line with gap lines.";
-function unreadable(phaseDir: string, cap: number) {
+function unreadable(phaseDir: string, cap: number): "retry" | "blocked" {
   const file = join(phaseDir, "phase.md");
   const tally = bump(parseTally(phaseMeta(phaseDir).cause_tally), "bad-output");
   const cause_tally = formatTally(tally);
   if (nextRecovery("bad-output", tally, { cap }).action === "retry") {
     writeFrontmatter(file, { acceptance: "pending", acceptance_agent: null, cause_tally });
-    return;
+    return "retry";
   }
   setVerdict(file, "blocked", UNREADABLE);
   writeFrontmatter(file, { block_cause: "bad-output", blocked_at: new Date().toISOString(), cause_tally });
+  return "blocked";
 }
 
 // A blocked phase as an alert target: the story alert path needs a status, an alert cause and a block time.
@@ -215,7 +217,13 @@ export function finishAcceptance(init: Initiative, phaseDir: string, event: Loop
   const file = join(phaseDir, "phase.md");
   // A late turn end from an agent that phase.md no longer records must not overwrite the current check.
   if (phaseMeta(phaseDir).acceptance_agent !== event.agentId) return;
-  const failed = (why: string) => setVerdict(file, "failed", why);
+  const label = phaseLabel(phaseMeta(phaseDir).phase ?? "");
+  // The verdict has no story, so its line goes to the initiative with story null.
+  const note = (text: string, why: string) => recordDecisionIn(init.dir, null, { kind: "acceptance", text, by: "acceptance", why });
+  const failed = (why: string) => {
+    setVerdict(file, "failed", why);
+    note(`Acceptance failed for ${label}`, why);
+  };
   const reply = readVerdict(event);
   const verdict = reply ? parseAcceptance(reply) : { kind: "invalid" as const };
   if (event.outcome.kind === "canceled") failed("The acceptance agent was stopped before it answered.");
@@ -223,10 +231,15 @@ export function finishAcceptance(init: Initiative, phaseDir: string, event: Loop
   else if (verdict.kind === "pass") {
     setVerdict(file, "pass", `Passed ${new Date().toISOString().slice(0, 10)}`);
     writeFrontmatter(file, withoutBadOutput(phaseDir));
+    note(`Acceptance passed ${label}`, "the acceptance agent found the phase meets its goal");
   } else if (verdict.kind === "gaps") {
     fileGapStories(init, phaseDir, verdict.gaps);
     setVerdict(file, "gaps", verdict.gaps.map((gap) => `- ${gap.title}${gap.detail ? ` — ${gap.detail}` : ""}`).join("\n"));
     writeFrontmatter(file, withoutBadOutput(phaseDir));
-  } else unreadable(phaseDir, cap);
+    note(`Acceptance found ${verdict.gaps.length} gap${verdict.gaps.length === 1 ? "" : "s"} in ${label}`, verdict.gaps.map((gap) => gap.title).join("; "));
+  } else {
+    const next = unreadable(phaseDir, cap);
+    note(`Acceptance reply for ${label} was unreadable, ${next === "retry" ? "so the check is asked again" : "so the phase is blocked"}`, UNREADABLE);
+  }
   refreshInitiativeIndex(init.dir);
 }

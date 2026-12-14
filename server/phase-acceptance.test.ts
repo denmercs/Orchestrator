@@ -8,6 +8,7 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
+import { activityFile, readActivity } from "./activity-log";
 import { createContext } from "./initiative-loop/context";
 import { acceptancePrompt, finishAcceptance, gatherAcceptanceInputs, markAcceptanceDue, parseAcceptance, phaseAccepted, runAcceptance } from "./phase-acceptance";
 import { KIND, phaseMeta } from "./initiative-loop/common";
@@ -389,4 +390,75 @@ test("parseAcceptance round-trips generated gap titles and details", () => {
     const text = ["Some intro.", "Result: gaps", ...gaps.map((g) => `- Gap: ${g.title} — ${g.detail}`)].join("\n");
     assert.deepEqual(parseAcceptance(text), { kind: "gaps", gaps }, text);
   }
+});
+
+// The verdict is an initiative-level decision: no story, so the line carries story null.
+const acceptanceLines = (init: { dir: string }) => readActivity([activityFile(init.dir)]).filter((entry) => entry.kind === "acceptance").reverse();
+
+test("a pass writes an acceptance line with no story, by acceptance, saying the phase passed", () => {
+  // Arrange
+  const { phaseDir, init } = setup(["merged", "merged"], "running");
+
+  // Act
+  finishAcceptance(init, phaseDir, reply("Looked at it.\nResult: pass"));
+
+  // Assert
+  const [line, ...rest] = acceptanceLines(init);
+  assert.equal(rest.length, 0);
+  assert.equal(line!.story, null);
+  assert.equal(line!.by, "acceptance");
+  assert.equal(line!.who, "loop");
+  assert.match(line!.text, /^Acceptance passed Phase 1/);
+  assert.ok(line!.why);
+});
+
+test("gaps write an acceptance line whose why names the gap stories filed", () => {
+  // Arrange
+  const { phaseDir, init } = setup(["merged", "merged"], "running");
+
+  // Act
+  finishAcceptance(init, phaseDir, reply("Result: gaps\n- Gap: Missing part 1 — detail 1\n- Gap: Missing part 2 — detail 2"));
+
+  // Assert
+  const [line, ...rest] = acceptanceLines(init);
+  assert.equal(rest.length, 0);
+  assert.match(line!.text, /^Acceptance found 2 gaps in Phase 1/);
+  assert.match(line!.why!, /Missing part 1/);
+  assert.match(line!.why!, /Missing part 2/);
+});
+
+test("a failed acceptance turn writes an acceptance line with the reason", () => {
+  const { phaseDir, init } = setup(["merged", "merged"], "running");
+
+  finishAcceptance(init, phaseDir, reply("Result: pass", { kind: "failed", message: "boom" }));
+
+  const [line, ...rest] = acceptanceLines(init);
+  assert.equal(rest.length, 0);
+  assert.match(line!.text, /^Acceptance failed for Phase 1/);
+  assert.match(line!.why!, /boom/);
+});
+
+test("an unreadable reply writes an acceptance line that says it will be asked again, then that it blocked", () => {
+  // Arrange: two unreadable replies in a row, as the retry cap allows one retry
+  const { phaseDir, init } = setup(["merged", "merged"], "running");
+
+  // Act
+  finishAcceptance(init, phaseDir, reply("no verdict here"));
+  writeFrontmatter(join(phaseDir, "phase.md"), { acceptance: "running", acceptance_agent: "a1" });
+  finishAcceptance(init, phaseDir, reply("still none"));
+
+  // Assert
+  const [first, second, ...rest] = acceptanceLines(init);
+  assert.equal(rest.length, 0);
+  assert.match(first!.text, /unreadable.*asked again/i);
+  assert.match(second!.text, /unreadable.*blocked/i);
+});
+
+test("a late turn end from an old acceptance agent writes no acceptance line", () => {
+  const { phaseDir, init } = setup(["merged", "merged"], "running");
+  writeFrontmatter(join(phaseDir, "phase.md"), { acceptance_agent: "a2" });
+
+  finishAcceptance(init, phaseDir, reply("Result: pass"));
+
+  assert.deepEqual(acceptanceLines(init), []);
 });

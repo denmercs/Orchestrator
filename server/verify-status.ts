@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import type { RepoVerify } from "../shared/repo-pipeline";
 import { VERIFY_STATUS_CONTEXT, verifyStatusOf } from "../shared/verify";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { logLoop, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { recordDecision } from "./decision-log";
+import { type Initiative, type StoryFile } from "./initiative-loop/common";
 import { postCommitStatus } from "./pr-checks";
 import { readVerifyRuns } from "./verify-store";
 
@@ -23,7 +24,7 @@ export async function postVerifyStatus(story: StoryFile, cwd: string, sha: strin
   try {
     await postCommitStatus(cwd, sha, status.state, VERIFY_STATUS_CONTEXT, status.description);
   } catch (error) {
-    logLoop(story, `Couldn't post ${VERIFY_STATUS_CONTEXT} on GitHub: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+    recordDecision(story, { kind: "note", text: `Couldn't post ${VERIFY_STATUS_CONTEXT} on GitHub: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`, by: "plugin", why: "the GitHub status post failed" });
   }
 }
 

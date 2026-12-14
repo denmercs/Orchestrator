@@ -59,3 +59,15 @@ test("entries stamped the same millisecond come back last-written first", () => 
 test("a missing file reads as no entries", () => {
   assert.deepEqual(readActivity([join(dir, "nope.jsonl")]), []);
 });
+
+test("readActivity keeps kind, by and why on a decision line", () => {
+  // Arrange: one decision line as the decision log writes it.
+  const initiative = join(dir, "init");
+  appendActivity(initiative, { at: "2026-01-02T10:00:00.000Z", who: "loop", text: "Loop passed Review", story: "V1", kind: "review", by: "reviewer", why: "no findings" });
+
+  const [entry] = readActivity([activityFile(initiative)]);
+
+  assert.equal(entry.kind, "review");
+  assert.equal(entry.by, "reviewer");
+  assert.equal(entry.why, "no findings");
+});

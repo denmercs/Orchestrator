@@ -8,7 +8,8 @@ import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
 import { STUCK_CLEAR } from "../story-steps";
 import { behaviourStep, edge, phaseOf, stepOf, treeOf } from "../story-tree";
-import { type StoryFile, type StoryRef, type Initiative, type BlockKind, type PhaseControlResult, type PhaseRef, type StoryControlResult, ACTIVE, SUPERVISED_STEPS, FACTORY_OWNS, readText, phaseDirs, phaseMeta, todoStories, stateFile, storyCap, logLoop } from "./common";
+import { recordDecision } from "../decision-log";
+import { type StoryFile, type StoryRef, type Initiative, type BlockKind, type PhaseControlResult, type PhaseRef, type StoryControlResult, ACTIVE, SUPERVISED_STEPS, FACTORY_OWNS, readText, phaseDirs, phaseMeta, todoStories, stateFile, storyCap } from "./common";
 import { initiativeAt, activePhase, phaseHeld, LEGACY_HOLD, adopted, locateStory, findStory, loopOnInitiatives, startable } from "./registry";
 import { startStep, advance } from "./steps";
 import { reopenFound, tick } from "./supervision";
@@ -287,7 +288,7 @@ export function controlMethods(ctx: LoopContext) {
         if (Number.isNaN(until)) return { error: `${story.id} isn't paused.` };
         if (Date.now() < until) return { error: `${story.id}'s usage pause hasn't reset yet.` };
         writeFrontmatter(story.path, { paused_until: null, paused_for: null });
-        logLoop(story, `Loop resumed ${story.id}`);
+        recordDecision(story, { kind: "note", text: `Loop resumed ${story.id}`, by: "plugin", why: "the usage pause had reset, so the story was cleared to run" });
         return { error: null };
       });
     },
@@ -410,8 +411,8 @@ export function controlMethods(ctx: LoopContext) {
           const raised = options.capUsd ?? storyCap(story.meta, base) + base;
           writeFrontmatter(story.path, { cost_cap_usd: raised });
           // The default raise is the loop's own; a cap a person typed is theirs.
-          if (options.capUsd === undefined) logLoop(story, `Loop raised ${story.id}'s cap to ${budgetMoney(raised)} before retrying`);
-          else logLoop(story, `You raised ${story.id}'s cap to ${budgetMoney(raised)} before retrying`, "you");
+          if (options.capUsd === undefined) recordDecision(story, { kind: "cost", text: `Loop raised ${story.id}'s cap to ${budgetMoney(raised)} before retrying`, by: "policy", why: "the cost cap was reached; the loop raised it by the base cap" });
+          else recordDecision(story, { kind: "cost", text: `You raised ${story.id}'s cap to ${budgetMoney(raised)} before retrying`, by: "you", why: "you typed a new cap above its spend" });
         }
         try {
           const state = meta.worktree ? readText(stateFile(meta.worktree)) : "";

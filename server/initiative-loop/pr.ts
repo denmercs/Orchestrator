@@ -18,7 +18,8 @@ import { mergeAllowed } from "../../shared/verify";
 import { gateOf, ingestVerify, repoVerify, rerunVerify, requeueVerifyForScope, secondReviewStaleOf, startStoryVerify, verifyFixReport } from "../verify-gate";
 import { syncVerifyStatus } from "../verify-status";
 import { failureText, openStoryPr, pushStoryFix } from "../story-git";
-import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, logLoop, block } from "./common";
+import { recordDecision } from "../decision-log";
+import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, block } from "./common";
 import { adopted, locateStory } from "./registry";
 import { startStep } from "./steps";
 import { startConflictFixer } from "./conflict-fixer";
@@ -51,7 +52,7 @@ export async function openPr(ctx: LoopContext, init: Initiative, phaseDir: strin
     }
     writeFileSync(stateFile(meta.worktree), writeMarker(readText(stateFile(meta.worktree)), `${MARKERS.prDone}\n${pr.url}`), "utf8");
     writeFrontmatter(story.path, { status: "pr-open", step: prPhaseId(treeOf(meta.worktree)), round: 1, cycle: null, agent: null, pr: pr.number, ci: "pending" });
-    logLoop(story, `Loop opened PR #${pr.number} for ${story.id}`);
+    recordDecision(story, { kind: "merge", text: `Loop opened PR #${pr.number} for ${story.id}`, by: "policy", why: "the story's branch was pushed and a PR opened" });
     // The coverage snapshot is a record for Landed and the Story page; failing to write it never blocks the PR.
     // A repo with verify commands gets its snapshot from the Verify run instead, so this is only the fallback.
     if ((repoVerify(init.root) ?? repoVerify(meta.worktree))?.commands.length) return;
@@ -84,7 +85,7 @@ export async function finishFix(ctx: LoopContext, story: StoryFile, init: Initia
 export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: Initiative, story: StoryFile, pr: PrStatus) {
   const verifyAsked = Boolean(repoVerify(init.root) ?? repoVerify(isCheckout(story.meta.worktree) ? story.meta.worktree : init.root));
   recordOutcome(story, { kind: "merged" });
-  logLoop(story, `${story.id} merged (PR #${pr.number})`);
+  recordDecision(story, { kind: "merge", text: `${story.id} merged (PR #${pr.number})`, by: "policy", why: "the PR merged and the story is recorded as done" });
   writeFrontmatter(story.path, {
     status: "merged",
     merged_at: pr.mergedAt || new Date().toISOString(),
@@ -154,7 +155,7 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
     // The next tick sees the merge and records it, as it does for a merge you make.
     try {
       await mergePr(cwd, pr.number, (gate.configured && gate.verifiedSha) || action.headSha);
-      logLoop(story, `Loop auto-merged PR #${pr.number}`);
+      recordDecision(story, { kind: "merge", text: `Loop auto-merged PR #${pr.number}`, by: "policy", why: "the merge gate passed" });
     } catch (error) {
       // The PR may have merged meanwhile (a button, GitHub's own auto-merge): that is a merge, not a CI block.
       const again = await prStatus(cwd, pr.number);

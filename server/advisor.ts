@@ -6,7 +6,8 @@ import type { LoopHost, LoopTurnEnded } from "../shared/loop-host";
 import { clearCauses, formatTally, parseTally } from "../shared/recovery";
 import { readCycles } from "../shared/story-method";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
-import { KIND, block, confirmGone, git, isDeadSession, logLoop, readText, stateFile, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { recordDecision } from "./decision-log";
+import { KIND, block, confirmGone, git, isDeadSession, readText, stateFile, type Initiative, type StoryFile } from "./initiative-loop/common";
 import type { LoopContext } from "./initiative-loop/context";
 import { startStep, stepAgentConfig } from "./initiative-loop/steps";
 import { clearStuckTally, type RecoveryEvidence } from "./recovery";
@@ -179,7 +180,7 @@ export async function finishAdvice(ctx: LoopContext, host: LoopHost, init: Initi
   clearStuckTally(story);
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
   const cycle = readCycles(readText(stateFile(worktree))).find((item) => String(item.number) === meta.cycle);
-  logLoop(fresh, `Advisor answered ${story.id}`);
+  recordDecision(fresh, { kind: "advisor", text: `Advisor answered ${story.id}`, by: "advisor", why: reply.trim() });
   await startStep(ctx, host, await ctx.readConfig(), init, phaseDir, fresh, ((meta.step || "implement") as LoopStep), Number(meta.round) || 1, { cycle, advised: true });
 }
 

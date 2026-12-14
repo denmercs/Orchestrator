@@ -17,7 +17,8 @@ import { inHoldWindow } from "../usage-limit";
 import type { PushTarget } from "../manager-push";
 import { stepOf } from "../story-tree";
 import { phaseAlertStory } from "../phase-acceptance";
-import { SUBAGENT_WAIT_MS, SUPERVISED, SUPERVISED_STEPS, LIMIT_GRACE_MS, type StoryFile, type Initiative, readText, phaseDirs, isCheckout, stateFile, logLoop, block, hasOpenPr, gaveUp, isDeadSession, confirmGone } from "./common";
+import { recordDecision } from "../decision-log";
+import { SUBAGENT_WAIT_MS, SUPERVISED, SUPERVISED_STEPS, LIMIT_GRACE_MS, type StoryFile, type Initiative, readText, phaseDirs, isCheckout, stateFile, block, hasOpenPr, gaveUp, isDeadSession, confirmGone } from "./common";
 export { isDeadSession, confirmGone };
 import { initiativeAt, readRegistry, adoptedSet, adopted, locateStory } from "./registry";
 import { limitFor, startStep, advance, refreshLimits } from "./steps";
@@ -115,7 +116,7 @@ export async function supervise(ctx: LoopContext, loopHost: LoopHost, config: Lo
       (resuming ? "The usage limit has reset." : `It waited on a subagent for over ${SUBAGENT_WAIT_MS / 60_000} minutes.`);
   if (resuming && !dead) {
     writeFrontmatter(story.path, { paused_until: null, paused_for: null, stalled: null, stalled_cause: null });
-    logLoop(story, `Loop resumed ${story.id}`);
+    recordDecision(story, { kind: "note", text: `Loop resumed ${story.id}`, by: "policy", why: "the usage pause reset" });
     await loopHost.sendToStep(meta.agent, nudgePrompt(why));
     return;
   }
@@ -264,7 +265,7 @@ export async function recoverLimitBlock(ctx: LoopContext, loopHost: LoopHost, co
     paused_until: limit.until.toISOString(),
     paused_for: limit.provider,
   });
-  logLoop(story, `Loop paused ${story.id} (usage limit)`);
+  recordDecision(story, { kind: "note", text: `Loop paused ${story.id} (usage limit)`, by: "policy", why: "the agent hit its usage limit" });
   return true;
 }
 

@@ -10,6 +10,7 @@ import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { RESUME_LINE } from "./initiative-loop/common";
+import { storyDecisions } from "./decision-log";
 import { createContext } from "./initiative-loop/context";
 import { recover } from "./recovery";
 import { RESTART_LINE } from "./story-steps";
@@ -386,4 +387,82 @@ test("the same step and round never starts a second advisor, and a new round may
   assert.equal(same.created.length, 0);
   assert.equal(same.sent.length, 1);
   assert.equal(later.created.length, 1);
+});
+
+// The recover decision lines, as the Activity view and Story trail read them.
+const recoverLines = (rig: ReturnType<typeof fixture>) => storyDecisions(rig.loop.init.dir, "S1").filter((e) => e.kind === "recover");
+
+test("a counted retry writes a recover line that names the cause and the attempt out of the cap", async () => {
+  // Arrange: one idle detection already counted, so this is attempt two
+  const rig = fixture();
+  writeFrontmatter(rig.story().path, { cause_tally: "idle:1" });
+
+  // Act
+  await recover(rig.ctx, rig.story(), "idle", { reason: "It ended its turn without writing the step's marker." });
+
+  // Assert: one line by the policy, with the cause and "attempt 2 of 2" in its text and the evidence as why
+  const lines = recoverLines(rig);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].by, "policy");
+  assert.equal(lines[0].who, "loop");
+  assert.match(lines[0].text, /idle, attempt 2 of 2/);
+  assert.match(lines[0].why ?? "", /without writing the step's marker/);
+});
+
+test("starting the advisor writes a recover line saying the retries ran out", async () => {
+  // Arrange: a failing test at the cap that has not been advised
+  const rig = fixture();
+  writeFrontmatter(rig.story().path, { cause_tally: "same-test-failing:2" });
+
+  // Act
+  await recover(rig.ctx, rig.story(), "same-test-failing", { reason: "stuck: same test failing", kind: "stuck", loop: rig.loop });
+
+  // Assert
+  const lines = recoverLines(rig);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /advisor/i);
+  assert.match(lines[0].why ?? "", /same-test-failing/);
+});
+
+test("pausing for a usage limit writes a recover line with the reset time", async () => {
+  // Arrange
+  const rig = fixture();
+  const until = new Date(Date.now() + 3_600_000);
+
+  // Act
+  await recover(rig.ctx, rig.story(), "usage-limit", { reason: "Plan limit.", limit: { until, provider: "claude" } });
+
+  // Assert: the line keeps the pause wording and says why it waits
+  const lines = recoverLines(rig);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, "Loop paused S1 (usage limit)");
+  assert.match(lines[0].why ?? "", /claude/);
+  assert.match(lines[0].why ?? "", new RegExp(until.toISOString()));
+});
+
+test("giving up is one block line whose why names the cause and the reason", async () => {
+  // Arrange: a cause at the cap
+  const rig = fixture();
+  writeFrontmatter(rig.story().path, { cause_tally: "idle:2" });
+
+  // Act
+  await recover(rig.ctx, rig.story(), "idle", { reason: "stuck: no edits", kind: "stuck" });
+
+  // Assert: the block line is the give-up record; no separate recover line.
+  const lines = storyDecisions(rig.loop.init.dir, "S1");
+  assert.equal(recoverLines(rig).length, 0);
+  assert.deepEqual(lines.filter((l) => l.kind === "block").map((l) => l.why), ["idle: stuck: no edits"]);
+});
+
+test("a merge conflict under the cap writes one retry line for the fixer, not a give-up line", async () => {
+  // Arrange
+  const rig = fixture();
+
+  // Act
+  await recover(rig.ctx, rig.story(), "pr-conflict", { reason: "PR #45 conflicts with its base.", kind: "pr", loop: rig.loop });
+
+  // Assert
+  const lines = recoverLines(rig);
+  assert.equal(lines.filter((l) => /giving up/i.test(l.text)).length, 0);
+  assert.equal(lines.filter((l) => /pr-conflict, attempt 1 of 2/.test(l.text)).length, 1);
 });
