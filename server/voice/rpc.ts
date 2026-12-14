@@ -196,7 +196,7 @@ export function registerVoice(server: PluginServerContext, deps: RpcDeps) {
       stories: () => listMyWorkStories(),
       attention: async (since) => {
         const { repo } = await readHarness();
-        return repo ? attentionFor(await attentionStories(repo), since) : [];
+        return repo ? attentionFor(attentionStories(repo), since) : [];
       },
       boards: async () => {
         const { repo } = await readHarness();

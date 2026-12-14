@@ -170,7 +170,7 @@ test("five attention items speak three, then say how many more", () => {
     item("A6", "advisor", "used the advisor"),
   ];
   assert.deepEqual(lookAt(five), [
-    "Five things to look at: A1 sent an alert, the budget ran low; A2 changed files outside its scope: a.ts; A3 3 changed lines have no test; and two more.",
+    "Five things to look at: A1 sent an alert, the budget ran low; A2 changed files outside its scope: a.ts; A3 has 3 changed lines with no test; and two more.",
   ]);
 });
 

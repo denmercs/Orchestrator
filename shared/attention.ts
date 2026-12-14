@@ -45,12 +45,15 @@ const newest = (lines: ActivityEntry[]) => lines.reduce((a, b) => (Date.parse(b.
 function blockedItem(s: AttentionStory, since: number): { reason: string; at: string } | null {
   if (s.status === "blocked") {
     const cause = s.blockCause ? PLAIN_CAUSE[s.blockCause] : "no cause was recorded";
-    return { reason: `blocked: ${cause}`, at: s.blockedAt ?? "" };
+    const blockLines = s.activity.filter((e) => e.kind === "block");
+    return { reason: `blocked: ${cause}`, at: s.blockedAt ?? (blockLines.length ? newest(blockLines).at : "") };
   }
   const lines = s.activity.filter((e) => e.kind === "block" && atOrAfter(e.at, since));
   if (!lines.length) return null;
   const line = newest(lines);
-  return { reason: `blocked: ${(line.why ?? "").split(":")[0].trim() || "no cause was recorded"}`, at: line.at };
+  const code = (line.why ?? "").split(":")[0].trim();
+  const plain = code in PLAIN_CAUSE ? PLAIN_CAUSE[code as BlockCause] : code;
+  return { reason: `blocked: ${plain || "no cause was recorded"}`, at: line.at };
 }
 
 export function attentionFor(stories: AttentionStory[], since: number): AttentionItem[] {

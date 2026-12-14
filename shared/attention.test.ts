@@ -32,7 +32,7 @@ test("a block decision line at or after since lists a story that was unblocked s
   const after = attentionFor([story({ activity: [line("2026-01-02T00:00:00Z")] })], SINCE);
   assert.equal(after.length, 1);
   assert.equal(after[0].kind, "blocked");
-  assert.equal(after[0].reason, "blocked: usage-limit");
+  assert.equal(after[0].reason, "blocked: the plan's usage limit was hit");
   assert.equal(after[0].at, "2026-01-02T00:00:00Z");
   assert.deepEqual(attentionFor([story({ activity: [line("2026-01-01T23:59:59Z")] })], SINCE), []);
 });
@@ -123,4 +123,17 @@ test("items come ordered blocked > alert > over-cap > scope > untested > advisor
   assert.deepEqual(ORDER, ["blocked", "alert", "over-cap", "scope", "untested", "advisor"]);
   assert.deepEqual(second, first);
   assert.deepEqual(input, before);
+});
+
+test("a story blocked now with no blocked_at takes the time of its newest block line, so it sorts by that time", () => {
+  // Arrange: two blocked stories; the one with no blocked_at has a newer block line.
+  const line = (id: string, at: string) => ({ at, who: "loop" as const, text: "blocked", story: id, kind: "block" as const, why: "idle: x" });
+  const noStamp = story({ id: "A1", status: "blocked", blockCause: "idle", activity: [line("A1", "2026-01-05T00:00:00Z")] });
+  const stamped = story({ id: "A2", status: "blocked", blockCause: "idle", blockedAt: "2026-01-04T00:00:00Z" });
+
+  // Act
+  const items = attentionFor([stamped, noStamp], SINCE);
+
+  // Assert
+  assert.deepEqual(items.map((i) => [i.story.id, i.at]), [["A1", "2026-01-05T00:00:00Z"], ["A2", "2026-01-04T00:00:00Z"]]);
 });

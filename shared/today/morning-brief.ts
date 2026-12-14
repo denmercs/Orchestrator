@@ -173,6 +173,7 @@ const ATTENTION_SPOKEN = 3;
 
 /** "blocked: X" reads "is blocked, X"; "alert: X" reads "sent an alert, X"; the other reasons already read after the id. */
 const attentionPhrase = (item: AttentionItem): string => {
+  if (item.kind === "untested") return `${item.story.id} has ${item.reason.replace(/ (has|have) no test$/, " with no test")}`;
   const reason = item.reason.replace(/^blocked: /, "is blocked, ").replace(/^alert: /, "sent an alert, ");
   return `${item.story.id} ${reason}`;
 };

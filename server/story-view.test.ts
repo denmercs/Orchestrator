@@ -495,3 +495,15 @@ test("the story view reads durations through the telemetry reader", async () => 
   assert.ok(!("notFound" in view));
   if (!("notFound" in view)) assert.equal(view.trail[0].durationMs, 90_000);
 });
+
+test("the view reads the activity log once, however many sections use it", async () => {
+  // Arrange
+  fixture("S2", { status: "blocked", block_cause: "idle", blocked_at: "2026-12-05T00:00:00.000Z" });
+  let reads = 0;
+
+  // Act
+  await buildStoryView(deps({ activity: () => { reads += 1; return []; } }));
+
+  // Assert
+  assert.equal(reads, 1);
+});

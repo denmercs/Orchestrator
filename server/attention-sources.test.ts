@@ -77,3 +77,13 @@ test("an unreadable story is skipped and the rest still list; an unknown block c
 test("a repo with no harness folder has no stories", () => {
   assert.deepEqual(attentionStories(repo), []);
 });
+
+test("a Verify run whose files outside the plan were all explained has no out-of-scope files and gives no scope item", () => {
+  addStory("alpha", "A1", { status: "implementing" });
+  put("alpha", "verify/A1.json", { version: 1, runs: [{ storyId: "A1", at: "2026-05-02T09:00:00.000Z", scope: { outOfScope: [], explained: ["x.ts"] } }] });
+
+  const stories = attentionStories(repo);
+
+  assert.deepEqual(stories[0].verify, { at: "2026-05-02T09:00:00.000Z", outOfScope: [] });
+  assert.deepEqual(attentionFor(stories, 0), []);
+});
