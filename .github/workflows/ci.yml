@@ -31,4 +31,5 @@ jobs:
       - run: npm ci
       - run: npx playwright-core install --with-deps chromium-headless-shell
       - run: npm run typecheck
-      - run: npm test
+      # The runner has 4 vCPUs; the npm script pins 2 for the local Windows machine. Measured in docs/measurements/ci-time.md.
+      - run: npm test -- --test-concurrency=4

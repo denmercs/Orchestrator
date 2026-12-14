@@ -1,0 +1,397 @@
+{
+  "baselineCommit": "0c986eb",
+  "headCommit": "8b815f1",
+  "measuredOn": "win32",
+  "trend": {
+    "days": [
+      {
+        "day": "2026-11-21",
+        "count": 3,
+        "medianSeconds": 72,
+        "meanSeconds": 84
+      },
+      {
+        "day": "2026-11-23",
+        "count": 2,
+        "medianSeconds": 60,
+        "meanSeconds": 60
+      },
+      {
+        "day": "2026-11-30",
+        "count": 2,
+        "medianSeconds": 65.5,
+        "meanSeconds": 65.5
+      },
+      {
+        "day": "2026-12-02",
+        "count": 8,
+        "medianSeconds": 64.5,
+        "meanSeconds": 64
+      },
+      {
+        "day": "2026-12-03",
+        "count": 3,
+        "medianSeconds": 61,
+        "meanSeconds": 57.333333333333336
+      },
+      {
+        "day": "2026-12-04",
+        "count": 53,
+        "medianSeconds": 63,
+        "meanSeconds": 64.49056603773585
+      },
+      {
+        "day": "2026-12-05",
+        "count": 8,
+        "medianSeconds": 65.5,
+        "meanSeconds": 67.5
+      },
+      {
+        "day": "2026-12-06",
+        "count": 8,
+        "medianSeconds": 73,
+        "meanSeconds": 72.25
+      },
+      {
+        "day": "2026-12-07",
+        "count": 50,
+        "medianSeconds": 75.5,
+        "meanSeconds": 76.16
+      },
+      {
+        "day": "2026-12-08",
+        "count": 56,
+        "medianSeconds": 90.5,
+        "meanSeconds": 94.5
+      },
+      {
+        "day": "2026-12-09",
+        "count": 31,
+        "medianSeconds": 129,
+        "meanSeconds": 130.09677419354838
+      },
+      {
+        "day": "2026-12-10",
+        "count": 16,
+        "medianSeconds": 153.5,
+        "meanSeconds": 165.5625
+      },
+      {
+        "day": "2026-12-11",
+        "count": 51,
+        "medianSeconds": 163,
+        "meanSeconds": 173.72549019607843
+      },
+      {
+        "day": "2026-12-12",
+        "count": 38,
+        "medianSeconds": 173,
+        "meanSeconds": 178.89473684210526
+      },
+      {
+        "day": "2026-12-13",
+        "count": 31,
+        "medianSeconds": 173,
+        "meanSeconds": 184.90322580645162
+      }
+    ],
+    "leftOut": {
+      "failure": 17,
+      "cancelled": 2
+    }
+  },
+  "stepSplit": {
+    "old": {
+      "runId": 48191554339,
+      "day": "2026-12-08",
+      "queueSeconds": 3,
+      "steps": {
+        "Set up job": 1,
+        "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": 1,
+        "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 1,
+        "Run git config --global user.name \"ci\"": 0,
+        "Run npm ci": 8,
+        "Run npx playwright-core install --with-deps chromium-headless-shell": 26,
+        "Run npm run typecheck": 13,
+        "Run npm test": 88,
+        "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 0,
+        "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": 0,
+        "Complete job": 0
+      }
+    },
+    "new": {
+      "runId": 49181011513,
+      "day": "2026-12-13",
+      "queueSeconds": 2,
+      "steps": {
+        "Set up job": 0,
+        "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": 1,
+        "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 1,
+        "Run git config --global user.name \"ci\"": 1,
+        "Run npm ci": 5,
+        "Run npx playwright-core install --with-deps chromium-headless-shell": 11,
+        "Run npm run typecheck": 9,
+        "Run npm test": 109,
+        "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 1,
+        "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": 0,
+        "Complete job": 0
+      }
+    }
+  },
+  "tests": {
+    "base": 3440,
+    "head": 4778
+  },
+  "slowest": [
+    {
+      "file": "server/initiative-loop.test.ts",
+      "seconds": 83.186
+    },
+    {
+      "file": "server/factory-tick.test.ts",
+      "seconds": 83.02
+    },
+    {
+      "file": "scripts/harness-sync.test.mjs",
+      "seconds": 45.592
+    },
+    {
+      "file": "server/plugin-live.test.ts",
+      "seconds": 43.217
+    },
+    {
+      "file": "server/initiative-loop.second-review.test.ts",
+      "seconds": 34.459
+    },
+    {
+      "file": "web/page.e2e.test.mjs",
+      "seconds": 21.888
+    },
+    {
+      "file": "test-orchestrator/package.test.ts",
+      "seconds": 21.526
+    },
+    {
+      "file": "server/initiative-loop.tree.test.ts",
+      "seconds": 20.471
+    },
+    {
+      "file": "server/initiative-loop/verify-node.test.ts",
+      "seconds": 18.318
+    },
+    {
+      "file": "test-orchestrator/core.test.ts",
+      "seconds": 17.4
+    },
+    {
+      "file": "skills/implement/run-the-app/scripts/run-the-app.test.mjs",
+      "seconds": 17.244
+    },
+    {
+      "file": "server/story-git.test.ts",
+      "seconds": 13.315
+    },
+    {
+      "file": "index.server.test.ts",
+      "seconds": 12.559
+    },
+    {
+      "file": "server/repo-facts.test.ts",
+      "seconds": 11.989
+    },
+    {
+      "file": "server/pipeline-advance.test.ts",
+      "seconds": 11.492
+    }
+  ],
+  "growth": [
+    {
+      "file": "server/plugin-live.test.ts",
+      "baseSeconds": 0,
+      "headSeconds": 43.217,
+      "addedSeconds": 43.217
+    },
+    {
+      "file": "server/initiative-loop.second-review.test.ts",
+      "baseSeconds": 0,
+      "headSeconds": 34.459,
+      "addedSeconds": 34.459
+    },
+    {
+      "file": "scripts/harness-sync.test.mjs",
+      "baseSeconds": 11.24,
+      "headSeconds": 45.592,
+      "addedSeconds": 34.352
+    },
+    {
+      "file": "web/page.e2e.test.mjs",
+      "baseSeconds": 0,
+      "headSeconds": 21.888,
+      "addedSeconds": 21.888
+    },
+    {
+      "file": "server/initiative-loop.tree.test.ts",
+      "baseSeconds": 0,
+      "headSeconds": 20.471,
+      "addedSeconds": 20.471
+    },
+    {
+      "file": "server/initiative-loop/verify-node.test.ts",
+      "baseSeconds": 0,
+      "headSeconds": 18.318,
+      "addedSeconds": 18.318
+    },
+    {
+      "file": "server/initiative-loop.test.ts",
+      "baseSeconds": 66.197,
+      "headSeconds": 83.186,
+      "addedSeconds": 16.989000000000004
+    },
+    {
+      "file": "server/repo-facts.test.ts",
+      "baseSeconds": 0.019,
+      "headSeconds": 11.989,
+      "addedSeconds": 11.97
+    },
+    {
+      "file": "server/factory-tick.test.ts",
+      "baseSeconds": 71.222,
+      "headSeconds": 83.02,
+      "addedSeconds": 11.798000000000002
+    },
+    {
+      "file": "server/verify-run.git.test.ts",
+      "baseSeconds": 0,
+      "headSeconds": 10.281,
+      "addedSeconds": 10.281
+    },
+    {
+      "file": "server/second-review-gate.test.ts",
+      "baseSeconds": 0,
+      "headSeconds": 9.616,
+      "addedSeconds": 9.616
+    },
+    {
+      "file": "server/coverage-snapshot.test.ts",
+      "baseSeconds": 0,
+      "headSeconds": 8.849,
+      "addedSeconds": 8.849
+    },
+    {
+      "file": "server/verify-gate.test.ts",
+      "baseSeconds": 0,
+      "headSeconds": 5.963,
+      "addedSeconds": 5.963
+    },
+    {
+      "file": "server/coverage-parity.test.ts",
+      "baseSeconds": 0,
+      "headSeconds": 4.789,
+      "addedSeconds": 4.789
+    },
+    {
+      "file": "index.server.test.ts",
+      "baseSeconds": 8.537,
+      "headSeconds": 12.559,
+      "addedSeconds": 4.0219999999999985
+    }
+  ],
+  "areas": [
+    {
+      "area": "server/",
+      "files": 182,
+      "baseSeconds": 229.69299999999978,
+      "headSeconds": 459.67999999999984,
+      "addedSeconds": 229.98700000000022
+    },
+    {
+      "area": "scripts/",
+      "files": 8,
+      "baseSeconds": 17.843,
+      "headSeconds": 53.428000000000004,
+      "addedSeconds": 35.585
+    },
+    {
+      "area": "web/",
+      "files": 3,
+      "baseSeconds": 0,
+      "headSeconds": 23.834000000000003,
+      "addedSeconds": 23.834000000000003
+    },
+    {
+      "area": "(root)",
+      "files": 2,
+      "baseSeconds": 8.537,
+      "headSeconds": 12.609,
+      "addedSeconds": 4.071999999999998
+    },
+    {
+      "area": "test-support/",
+      "files": 1,
+      "baseSeconds": 0,
+      "headSeconds": 2.211,
+      "addedSeconds": 2.211
+    },
+    {
+      "area": "shared/",
+      "files": 56,
+      "baseSeconds": 0.4060000000000001,
+      "headSeconds": 0.5100000000000002,
+      "addedSeconds": 0.10400000000000004
+    },
+    {
+      "area": "docs/",
+      "files": 12,
+      "baseSeconds": 0.326,
+      "headSeconds": 0.343,
+      "addedSeconds": 0.017
+    },
+    {
+      "area": "skills/",
+      "files": 7,
+      "baseSeconds": 23.160999999999998,
+      "headSeconds": 23.154,
+      "addedSeconds": -0.006999999999998896
+    },
+    {
+      "area": "client/",
+      "files": 56,
+      "baseSeconds": 1.859,
+      "headSeconds": 1.7679999999999985,
+      "addedSeconds": -0.09099999999999997
+    },
+    {
+      "area": "test-orchestrator/",
+      "files": 40,
+      "baseSeconds": 70.937,
+      "headSeconds": 59.08600000000001,
+      "addedSeconds": -11.851000000000003
+    }
+  ],
+  "candidates": [
+    {
+      "name": "Test concurrency 4 in CI only (local stays 2)",
+      "saving": "up to ~30s of the ~109s test step; the runner has 4 vCPUs and uses 2",
+      "risk": "tests that share ports or temp dirs could flake; local run at 4 must pass 3 times first",
+      "decision": "do: 3 local runs at concurrency 4 all clean (4754 passed, 0 failed each); kept only if the CI runs show a median drop of at least 20s with the same test count"
+    },
+    {
+      "name": "Cache the Playwright browser",
+      "saving": "at most ~11s: the install step now takes 11s in total, and the system deps still install every run",
+      "risk": "stale or partial cache",
+      "decision": "do not: below the 20s bar"
+    },
+    {
+      "name": "Fix slow test files",
+      "saving": "unknown: the slowest files are the loop and factory simulations, whose time is the work they cover",
+      "risk": "changing sims can hide real regressions",
+      "decision": "do not: no sleep or timeout found to remove without reading each file; a follow-up if wanted"
+    },
+    {
+      "name": "Shard CI into a matrix",
+      "saving": "cuts wall time but every shard repeats setup, npm ci and Playwright",
+      "risk": "billed minutes about double",
+      "decision": "do not: revisit only if the test step stays above ~120s after concurrency 4"
+    }
+  ]
+}
