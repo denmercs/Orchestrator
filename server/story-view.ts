@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { readSection } from "../shared/story-method";
 import { readOutcome } from "../shared/story-outcome";
 import type { ActivityEntry, AgentLogView, CardView, CoverageSnapshot, StoryLink, StoryRef, StoryVerifyRun, StoryView, TrailNode } from "../shared/control-room";
+import type { TelemetryRow } from "./context-telemetry";
 import type { VerifyRun } from "../shared/verify";
 import { decisionRow } from "./decision-log";
 import { plainName, readCoverageSnapshot } from "./coverage-snapshot";
@@ -14,7 +15,10 @@ import { readVerifyRuns } from "./verify-store";
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
 type TrailStory = { id: string; meta: Record<string, string>; body: string };
-type TrailInput = { activity: ActivityEntry[]; live: "live" | "not-live" | "unknown"; /** The story's recorded Verify runs, for the Verified node's re-verified count. */ verifyRuns?: { sha: string; ok: boolean }[] };
+type TrailInput = { activity: ActivityEntry[]; live: "live" | "not-live" | "unknown"; /** The story's recorded Verify runs, for the Verified node's re-verified count. */ verifyRuns?: { sha: string; ok: boolean }[]; /** The story's `step.end` telemetry rows, for the durations on Planned, Implemented and Reviewed. */ steps?: TelemetryRow[] };
+
+// Which trail node a step's time counts toward; other steps (verify and so on) have no node.
+const STEP_NODE: Record<string, TrailNode["key"]> = { plan: "planned", implement: "implemented", fix: "implemented", review: "reviewed" };
 
 // How far a story status has got: the index of its current trail node (7 = past the end).
 const AT: Record<string, number> = { todo: 0, planning: 0, "awaiting-approval": 0, implementing: 1, reviewing: 2, "pr-open": 5, merged: 7 };
@@ -39,6 +43,11 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
   ].filter(Boolean);
   const ciFailed = blocked && meta.block_kind === "ci";
 
+  // Summed over the node's step.end rows; null when none carries a durationMs (missing is unknown, never zero).
+  const durationOf = (key: TrailNode["key"]) => {
+    const times = (input.steps ?? []).filter((r) => r.step && STEP_NODE[r.step] === key && typeof r.durationMs === "number").map((r) => r.durationMs as number);
+    return times.length > 0 ? times.reduce((a, b) => a + b, 0) : null;
+  };
   const node = (index: number, key: TrailNode["key"], label: string, time: string | null, detail: string | null, withRound = false): TrailNode => ({
     key,
     label: withRound ? `${label} (round ${round})` : label,
@@ -46,6 +55,7 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
     round: withRound ? round : null,
     at: index <= at || merged || (index === 5 && ciFailed) ? time : null,
     detail,
+    durationMs: durationOf(key),
   });
 
   const passedRuns = (input.verifyRuns ?? []).filter((r) => r.ok).length;
@@ -84,6 +94,8 @@ export type StoryViewDeps = {
   verifyRuns?: (initiativeDir: string, id: string) => VerifyRun[];
   /** The story record folder when one exists; defaults to the folder under the home `.orchestrator/stories`. */
   recordPath?: (repo: string, initiative: string, id: string) => string | null;
+  /** The story's step.end telemetry rows for an initiative and story; omitted means no durations. */
+  telemetry?: (initiative: string, id: string) => Promise<TelemetryRow[]>;
   /** Coverage read from the story's live worktree, used when no snapshot was written yet (an open story). */
   liveCoverage?: (worktree: string, base: string) => Promise<CoverageSnapshot["files"] | null>;
 };
@@ -131,7 +143,7 @@ export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
     outOfScope: typeof r.scope === "object" ? [...r.scope.outOfScope] : [],
     flaky: r.testorch?.flaky ?? [], groups: (r.testorch?.groups ?? []).map((g) => ({ cause: g.cause, tests: [...g.tests] })), coverage: r.coverage ?? null,
   }));
-  const trail = storyTrail(found, { activity: deps.activity(), live: await deps.live(deps.repo, commit), verifyRuns: runs });
+  const trail = storyTrail(found, { activity: deps.activity(), live: await deps.live(deps.repo, commit), verifyRuns: runs, steps: await (deps.telemetry?.(deps.initiative, deps.id) ?? Promise.resolve([])).catch(() => []) });
   const outcome = readOutcome(found.body);
   const trace = [
     `${header.id}: ${header.title}`,

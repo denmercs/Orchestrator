@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import type { TelemetryRow } from "./context-telemetry";
 import type { ActivityEntry, CardView, CoverageSnapshot, TrailNode } from "../shared/control-room";
 import type { VerifyRun } from "../shared/verify";
 import { agentLogText, buildStoryView, resolveAgentLog, storyTrail, type StoryViewDeps } from "./story-view";
@@ -427,4 +428,53 @@ test("the story's decisions come newest last with kind, by and why, and recordPa
   ]);
   assert.equal(withRecord.recordPath, "/home/me/.orchestrator/stories/repo/alpha/S2");
   assert.equal(without.recordPath, null);
+});
+
+const stepEnd = (step: string, durationMs?: number): TelemetryRow => ({
+  at: "2026-12-09T10:00:00.000Z", agentId: "a1", provider: "claude", step, used: null, max: null, event: "step.end",
+  story: "V1", initiative: "init", outcome: "done", ...(durationMs === undefined ? {} : { durationMs }),
+});
+const durations = (trail: TrailNode[]) => trail.slice(0, 3).map((node) => node.durationMs);
+
+test("the trail sums each step's durationMs onto Planned, Implemented and Reviewed", () => {
+  // Arrange: implement ran in two rounds and a cycle; fix counts as implementing; two reviews.
+  const steps = [stepEnd("plan", 60_000), stepEnd("implement", 100_000), stepEnd("implement", 200_000), stepEnd("fix", 5_000), stepEnd("review", 30_000), stepEnd("review", 12_000), stepEnd("verify", 99_000)];
+
+  // Act
+  const trail = storyTrail(story({ status: "reviewing", step: "review", round: "2" }), { activity: [], live: "unknown", steps });
+
+  // Assert: verify has no trail node of its own, so it is not summed anywhere.
+  assert.deepEqual(durations(trail), [60_000, 305_000, 42_000]);
+  assert.equal(trail[3].durationMs, null);
+});
+
+test("a step with no durationMs, or no rows at all, leaves the duration unknown (null, never zero)", () => {
+  // Arrange / Act
+  const oldRows = storyTrail(story({ status: "reviewing", step: "review" }), { activity: [], live: "unknown", steps: [stepEnd("plan"), stepEnd("implement", 7_000)] });
+  const none = storyTrail(story({ status: "reviewing", step: "review" }), { activity: [], live: "unknown" });
+
+  // Assert: only the node with a recorded duration has one.
+  assert.deepEqual(durations(oldRows), [null, 7_000, null]);
+  assert.deepEqual(durations(none), [null, null, null]);
+});
+
+test("the story view reads durations through the telemetry reader", async () => {
+  // Arrange: a one-story initiative on disk.
+  const repo = join(dir, "repo");
+  const phaseDir = join(repo, ".harness", "initiatives", "init", "phases", "p1", "stories");
+  mkdirSync(phaseDir, { recursive: true });
+  writeFileSync(join(phaseDir, "V1.md"), "---\nid: V1\ntitle: Add a thing\nstatus: reviewing\nstep: review\n---\n");
+  let asked: { initiative: string; story: string } | null = null;
+
+  // Act
+  const view = await buildStoryView({
+    repo, initiative: "init", id: "V1", numstat: async () => null, worktreeNumstat: async () => null, live: async () => "unknown",
+    activity: () => [], card: () => null, snapshot: () => null, verifyRuns: () => [], recordPath: () => null,
+    telemetry: async (initiative, id) => { asked = { initiative, story: id }; return [stepEnd("plan", 90_000)]; },
+  });
+
+  // Assert
+  assert.deepEqual(asked, { initiative: "init", story: "V1" });
+  assert.ok(!("notFound" in view));
+  if (!("notFound" in view)) assert.equal(view.trail[0].durationMs, 90_000);
 });

@@ -255,6 +255,7 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
           // The story's own lines from its initiative's activity file; resolveStory only reads this once repo, initiative and id are plain and listed.
           activity: () => readActivity([activityFile(join(initiativesDir(params.repo), params.initiative))], {}).filter((e) => e.story === id),
           card: (ref) => needsYou.find((c) => c.story?.repo === ref.repo && c.story.initiative === ref.initiative && c.story.storyId === ref.storyId) ?? null,
+          telemetry: async (initiative, story) => (await readTelemetry()).filter((r) => r.event === "step.end" && r.initiative === initiative && r.story === story),
         });
       },
       agentLog: async (params) => {
