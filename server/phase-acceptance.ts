@@ -11,20 +11,12 @@ import { readStoryFiles, refreshInitiativeIndex, slugOf, writeFrontmatter } from
 import type { LoopContext } from "./initiative-loop/context";
 import { recordDecisionIn } from "./decision-log";
 import { stepAgentConfig } from "./initiative-loop/steps";
-import { KIND, confirmGone, isMerged, phaseDirs, phaseMeta, readText, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { KIND, confirmGone, isMerged, phaseAccepted, phaseDirs, phaseMeta, readText, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { gh as defaultGh } from "./pr-checks";
 import { turnItems } from "./stuck-carry";
 import { summarizeAfterPass, type WriteDeps } from "./phase-summary";
 import type { LoopTurnEnded } from "../shared/loop-host";
-
-// A phase is done when every story is merged and its acceptance check passed.
-// An absent `acceptance` means the phase finished before the check existed, so it stays done.
-export function phaseAccepted(phaseDir: string) {
-  const stories = readStoryFiles(phaseDir);
-  if (stories.length === 0 || !stories.every(isMerged)) return false;
-  const acceptance = phaseMeta(phaseDir).acceptance?.trim().toLowerCase();
-  return !acceptance || acceptance === "pass";
-}
+export { phaseAccepted };
 
 // The frontmatter that forgets bad-output: its count and the block it caused. Other counts stay.
 const withoutBadOutput = (phaseDir: string) => ({ cause_tally: formatTally(clearCauses(parseTally(phaseMeta(phaseDir).cause_tally), ["bad-output"])), block_cause: null, blocked_at: null });

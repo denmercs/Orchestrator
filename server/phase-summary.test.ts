@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after } from "node:test";
 import { appendActivity } from "./activity-log";
 import { storyRecordDir } from "./story-record";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { gapRowsChanged, gatherPhaseSummary, renderPhaseSummary, summarizeAfterPass, writePhaseSummary, type PhaseSummaryInput } from "./phase-summary";
 import { readActivity, activityFile } from "./activity-log";
 
@@ -43,7 +43,7 @@ test("renders the four parts in order, with PR links, gap rows, spend and attent
   assert.match(md, /- A2 — Keep a record: PR #441\n/);
   assert.match(md, /- A3 — Old story: no PR recorded/);
   assert.match(md, /- AGG-3 Composed result: ✅ \(A6, PR #447\)/);
-  assert.match(md, /\$62\.40 of \$90\.00 across 6 stories' caps\. No cost recorded for A2\. No cap set for A5\./);
+  assert.match(md, /\$62\.40 of \$90\.00 across 5 stories' caps\. No cost recorded for A2\. No cap set for A5\./);
   assert.match(md, /- A3 — blocked: the same tests keep failing/);
 });
 
@@ -51,7 +51,7 @@ test("uses the empty forms when no gap rows changed and nothing needs a look", (
   const md = renderPhaseSummary({ ...base, gapRows: [], attention: [], spend: { spent: 0, cap: 15, stories: 1, noCost: [], noCap: [] } });
   assert.match(md, /No gap register rows changed\./);
   assert.match(md, /Nothing needs a look\./);
-  assert.match(md, /\$0\.00 of \$15\.00 across 1 stories' caps\.\n/);
+  assert.match(md, /\$0\.00 of \$15\.00 across 1 story's cap\.\n/);
 });
 
 test("says the gap register is unavailable when gh could not be read", () => {
@@ -230,4 +230,46 @@ test("summarizeAfterPass writes the initiative Summary only when every phase is 
   assert.match(text, /### Phase 2 — Second/);
   assert.match(text, /\*\*Shipped\*\*/);
   assert.ok(text.includes(index));
+});
+
+test("gatherPhaseSummary asks for every merged story's PR diff at once, not one after another", async () => {
+  // Arrange: two merged stories with PRs; gh never answers until both calls have started
+  const { init, phaseDir, home, telemetryFile } = fixture();
+  writeFileSync(join(phaseDir, "stories", "03-c.md"), story("A3", { status: "merged", pr: "13" }));
+  let started = 0;
+  let release!: () => void;
+  const both = new Promise<void>((resolve) => (release = resolve));
+  const gh = async () => {
+    if (++started >= 2) release();
+    await both;
+    return "";
+  };
+
+  // Act
+  const done = gatherPhaseSummary(init, phaseDir, { home, telemetryFile, gh });
+  const result = await Promise.race([done.then(() => "done"), new Promise((r) => setTimeout(() => r("serial"), 500))]);
+
+  // Assert
+  assert.equal(result, "done");
+});
+
+test("summarizeAfterPass gathers the phase it just wrote only once when it writes the initiative Summary", async () => {
+  // Arrange: a single accepted phase
+  const { init, phaseDir, home, telemetryFile } = fixture();
+  for (const f of readdirSync(join(init.dir, "phases"))) if (f !== "1-first") rmSync(join(init.dir, "phases", f), { recursive: true, force: true });
+  writeFileSync(join(phaseDir, "phase.md"), "---\ntitle: First\nacceptance: pass\n---\n");
+  for (const f of readdirSync(join(phaseDir, "stories"))) writeFileSync(join(phaseDir, "stories", f), readFileSync(join(phaseDir, "stories", f), "utf8").replace(/status: \w+/, "status: merged"));
+  writeFileSync(join(init.dir, "initiative.md"), "# Demo\n");
+  let gathers = 0;
+  const gather: typeof gatherPhaseSummary = (i, d, deps) => {
+    gathers++;
+    return gatherPhaseSummary(i, d, deps);
+  };
+
+  // Act
+  await summarizeAfterPass(init, phaseDir, { home, telemetryFile, gh: async () => "", gather });
+
+  // Assert
+  assert.match(readFileSync(join(init.dir, "initiative.md"), "utf8"), /^## Summary$/m);
+  assert.equal(gathers, 1);
 });

@@ -246,13 +246,13 @@ const reply = (text: string, outcome: { kind: "completed" } | { kind: "failed"; 
 const indexOf = (init: { dir: string }) => readFileSync(join(init.dir, "initiative.md"), "utf8");
 const phaseText = (phaseDir: string) => readFileSync(join(phaseDir, "phase.md"), "utf8");
 
-test("a pass writes Passed <date> under Acceptance, sets pass, and the index shows the phase accepted", () => {
+test("a pass writes Passed <date> under Acceptance, sets pass, and the index shows the phase accepted", async () => {
   // Arrange: a running check with an old verdict already in phase.md
   const { phaseDir, init } = setup(["merged", "merged"], "running");
   writeFileSync(join(phaseDir, "phase.md"), "---\nphase: 1\nacceptance: running\nacceptance_agent: a1\n---\nGoal.\n\n## Acceptance\n\nold failure\n");
 
   // Act
-  finishAcceptance(init, phaseDir, reply("Looked at it.\nResult: pass"));
+  await finishAcceptance(init, phaseDir, reply("Looked at it.\nResult: pass"), undefined, summaryDeps());
 
   // Assert: replaced, not duplicated
   assert.equal(phaseMeta(phaseDir).acceptance, "pass");
@@ -395,12 +395,12 @@ test("parseAcceptance round-trips generated gap titles and details", () => {
 // The verdict is an initiative-level decision: no story, so the line carries story null.
 const acceptanceLines = (init: { dir: string }) => readActivity([activityFile(init.dir)]).filter((entry) => entry.kind === "acceptance").reverse();
 
-test("a pass writes an acceptance line with no story, by acceptance, saying the phase passed", () => {
+test("a pass writes an acceptance line with no story, by acceptance, saying the phase passed", async () => {
   // Arrange
   const { phaseDir, init } = setup(["merged", "merged"], "running");
 
   // Act
-  finishAcceptance(init, phaseDir, reply("Looked at it.\nResult: pass"));
+  await finishAcceptance(init, phaseDir, reply("Looked at it.\nResult: pass"), undefined, summaryDeps());
 
   // Assert
   const [line, ...rest] = acceptanceLines(init);
@@ -471,7 +471,7 @@ test("the acceptance line names the profile the check started on", async () => {
   assert.ok(model, "the start records which profile judged");
 
   // Act
-  finishAcceptance(init, phaseDir, { ...reply("Result: pass"), agentId: "n1" });
+  await finishAcceptance(init, phaseDir, { ...reply("Result: pass"), agentId: "n1" }, undefined, summaryDeps());
 
   // Assert: the line is by that profile, not the generic step name.
   const [line] = acceptanceLines(init);
@@ -507,13 +507,15 @@ test("a pass writes one Summary in phase.md, a second pass replaces it", async (
 for (const [name, text] of [
   ["gaps", "Result: gaps\n- Gap: Missing part — detail"],
   ["an unreadable reply", "I am not sure."],
+  ["a failed turn", "Result: pass"],
 ] as const) {
   test(`${name} write no Summary`, async () => {
     // Arrange
     const { phaseDir, init } = setup(["merged", "merged"], "running");
 
     // Act
-    await finishAcceptance(init, phaseDir, reply(text), undefined, summaryDeps());
+    const event = name === "a failed turn" ? reply(text, { kind: "failed", message: "boom" }) : reply(text);
+    await finishAcceptance(init, phaseDir, event, undefined, summaryDeps());
 
     // Assert: the verdict is filed (so the hook ran) but there is no Summary
     assert.notEqual(phaseMeta(phaseDir).acceptance, "running");

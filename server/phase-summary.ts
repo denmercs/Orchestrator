@@ -7,8 +7,7 @@ import { attentionStory } from "./attention-sources";
 import { TELEMETRY_FILE, readTelemetry, storyCost } from "./context-telemetry";
 import { readCoverageSnapshot } from "./coverage-snapshot";
 import { readStoryFiles } from "./harness-layout";
-import { isMerged, phaseDirs, phaseMeta, type Initiative } from "./initiative-loop/common";
-import { phaseAccepted } from "./phase-acceptance";
+import { isMerged, phaseAccepted, phaseDirs, phaseMeta, type Initiative } from "./initiative-loop/common";
 import { phaseLabel } from "../shared/orchestration";
 import { gh as defaultGh } from "./pr-checks";
 import { storyRecordDir } from "./story-record";
@@ -50,7 +49,8 @@ export function summaryGaps(input: Pick<PhaseSummaryInput, "gapRows" | "gapsUnav
 }
 
 export function summarySpend(spend: SpendSummary): string {
-  const parts = [`${money(spend.spent)} of ${money(spend.cap)} across ${spend.stories} stories' caps.`];
+  const capped = spend.stories - spend.noCap.length;
+  const parts = [`${money(spend.spent)} of ${money(spend.cap)} across ${capped} ${capped === 1 ? "story's cap" : "stories' caps"}.`];
   if (spend.noCost.length > 0) parts.push(`No cost recorded for ${list(spend.noCost)}.`);
   if (spend.noCap.length > 0) parts.push(`No cap set for ${list(spend.noCap)}.`);
   return parts.join(" ");
@@ -128,15 +128,19 @@ export async function gatherPhaseSummary(init: Initiative, phaseDir: string, dep
 
   let gapsUnavailable = false;
   const gapRows: StoryGapRows[] = [];
-  for (const story of stories) {
-    if (!story.pr) continue;
-    try {
-      const rows = gapRowsChanged(await gh(["pr", "diff", String(story.pr.number)], init.root));
-      if (rows.length > 0) gapRows.push({ story: story.id, pr: story.pr.number, rows });
-    } catch {
-      gapsUnavailable = true;
-    }
-  }
+  // The diffs are independent, so they run together; the order of `stories` is kept.
+  const diffs = await Promise.all(
+    stories.map(async (story) => {
+      if (!story.pr) return null;
+      try {
+        return { story: story.id, pr: story.pr.number, rows: gapRowsChanged(await gh(["pr", "diff", String(story.pr.number)], init.root)) };
+      } catch {
+        gapsUnavailable = true;
+        return null;
+      }
+    }),
+  );
+  for (const d of diffs) if (d && d.rows.length > 0) gapRows.push(d);
 
   const telemetry = await readTelemetry(deps.telemetryFile ?? TELEMETRY_FILE).catch(() => []);
   const spend: SpendSummary = { spent: 0, cap: 0, stories: merged.length, noCost: [], noCap: [] };
@@ -169,13 +173,13 @@ export function replaceSummary(text: string, section: string): string {
 
 export type WriteDeps = SummaryDeps & { gather?: typeof gatherPhaseSummary };
 
-/** Writes the phase's `## Summary` into phase.md. Never throws: a failure is one `acceptance` decision line and the verdict stands. */
-export async function writePhaseSummary(init: Initiative, phaseDir: string, deps: WriteDeps = {}): Promise<boolean> {
+/** Writes the phase's `## Summary` into phase.md and returns what it said, or null on failure. */
+async function writeSummary(init: Initiative, phaseDir: string, deps: WriteDeps): Promise<PhaseSummaryInput | null> {
   try {
     const input = await (deps.gather ?? gatherPhaseSummary)(init, phaseDir, deps);
     const file = join(phaseDir, "phase.md");
     writeFileSync(file, replaceSummary(readFileSync(file, "utf8"), renderPhaseSummary(input)), "utf8");
-    return true;
+    return input;
   } catch (error) {
     recordDecisionIn(init.dir, null, {
       kind: "acceptance",
@@ -183,8 +187,13 @@ export async function writePhaseSummary(init: Initiative, phaseDir: string, deps
       by: "loop",
       why: error instanceof Error ? error.message : String(error),
     });
-    return false;
+    return null;
   }
+}
+
+/** Writes the phase's `## Summary` into phase.md. Never throws: a failure is one `acceptance` decision line and the verdict stands. */
+export async function writePhaseSummary(init: Initiative, phaseDir: string, deps: WriteDeps = {}): Promise<boolean> {
+  return (await writeSummary(init, phaseDir, deps)) !== null;
 }
 
 /** The initiative's `## Summary`: a totals line, then each phase's four parts under a level-3 heading with bold labels. */
@@ -201,7 +210,7 @@ export function renderInitiativeSummary(phases: { label: string; title: string; 
 
 /** After a pass: the phase's Summary, and the initiative's too when every phase is accepted. Never throws. */
 export async function summarizeAfterPass(init: Initiative, phaseDir: string, deps: WriteDeps = {}): Promise<void> {
-  await writePhaseSummary(init, phaseDir, deps);
+  const own = await writeSummary(init, phaseDir, deps);
   try {
     const dirs = phaseDirs(init);
     if (dirs.length === 0 || !dirs.every((d) => phaseAccepted(d))) return;
@@ -209,7 +218,7 @@ export async function summarizeAfterPass(init: Initiative, phaseDir: string, dep
     const phases = [];
     for (const dir of dirs) {
       const meta = phaseMeta(dir);
-      phases.push({ label: phaseLabel(meta.phase ?? basename(dir).split("-")[0]), title: meta.title ?? "", input: await gather(init, dir, deps) });
+      phases.push({ label: phaseLabel(meta.phase ?? basename(dir).split("-")[0]), title: meta.title ?? "", input: dir === phaseDir && own ? own : await gather(init, dir, deps) });
     }
     const file = join(init.dir, "initiative.md");
     const written = (deps.now ?? new Date()).toISOString().slice(0, 10);
