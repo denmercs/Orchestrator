@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { promisify } from "node:util";
 import { TELEMETRY_FILE, readTelemetry } from "./context-telemetry";
 import { readCoverageSnapshot } from "./coverage-snapshot";
-import { decisionsTsv, storyDecisions } from "./decision-log";
+import { decisionRow, decisionsTsv, storyDecisions } from "./decision-log";
 import type { Initiative, StoryFile } from "./initiative-loop/common";
 import { prCheckUrls } from "./pr-checks";
 import { readVerifyRuns } from "./verify-store";
@@ -58,6 +58,10 @@ const asText = (value: unknown) => (typeof value === "string" ? value : "");
 
 export async function writeStoryRecord(init: Initiative, story: StoryFile, outcome: StoryOutcome, deps: StoryRecordDeps = {}): Promise<WriteResult> {
   const dir = storyRecordDir(init.root, init.slug, story.id, deps.home);
+  const storiesRoot = join(deps.home ?? homedir(), ".orchestrator", "stories");
+  if (!inside(dir, storiesRoot) || fold(resolve(dir)) === fold(resolve(storiesRoot))) {
+    return { written: false, reason: `the record folder ${dir} is not inside ${storiesRoot}; an initiative or story name must be a plain name` };
+  }
   const guarded = [init.root, init.dir, story.meta.worktree].filter((path): path is string => Boolean(path));
   const hit = guarded.find((path) => inside(dir, path));
   if (hit) return { written: false, reason: `the record folder ${dir} is inside ${hit}; nothing is written inside a repo or worktree` };
@@ -118,7 +122,7 @@ export async function writeStoryRecord(init: Initiative, story: StoryFile, outco
     coverage: link(coverage),
   };
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "decisions.tsv"), decisionsTsv(storyDecisions(init.dir, story.id)), "utf8");
+  await writeFile(join(dir, "decisions.tsv"), decisionsTsv(storyDecisions(init.dir, story.id).map(decisionRow)), "utf8");
   await writeFile(join(dir, "record.json"), `${JSON.stringify(record, null, 2)}\n`, "utf8");
   return { written: true, dir };
 }
@@ -156,7 +160,7 @@ export async function pruneStoryRecords(now: Date, home = homedir()): Promise<st
           // One folder that won't go must not stop the rest.
         }
       }
-      if ((await dirs(initiative)).length === 0 && (await readdir(initiative).catch(() => ["x"])).length === 0) await rm(initiative, { recursive: true, force: true }).catch(() => undefined);
+      if ((await readdir(initiative).catch(() => ["x"])).length === 0) await rm(initiative, { recursive: true, force: true }).catch(() => undefined);
     }
     if ((await readdir(repo).catch(() => ["x"])).length === 0) await rm(repo, { recursive: true, force: true }).catch(() => undefined);
   }

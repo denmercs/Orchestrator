@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
@@ -15,9 +15,16 @@ import { tick } from "./initiative-loop/supervision";
 import { recover } from "./recovery";
 import { createStoryRecords, type StoryOutcome, type StoryRecords } from "./story-record";
 
+// Temp folders the test made; removed after each test.
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
 // A story in a repo of its own, and a loop context carrying whatever `storyRecord` the test gives it.
 function fixture(storyRecord: StoryRecords) {
   const root = mkdtempSync(join(tmpdir(), "loop-story-record-"));
+  made.push(root);
   const dir = join(root, ".harness", "initiatives", "demo");
   const phase = join(dir, "phases", "1-meter");
   mkdirSync(join(phase, "stories"), { recursive: true });
@@ -39,8 +46,8 @@ function fixture(storyRecord: StoryRecords) {
 }
 
 const spy = (write: StoryRecords["write"] = async () => ({ written: true, dir: "x" })) => {
-  const calls: { story: string; outcome: StoryOutcome }[] = [];
-  const records: StoryRecords = { write: (init, story, outcome) => (calls.push({ story: story.id, outcome }), write(init, story, outcome)), prune: async () => [] };
+  const calls: { story: string; outcome: StoryOutcome; init: Initiative }[] = [];
+  const records: StoryRecords = { write: (init, story, outcome) => (calls.push({ story: story.id, outcome, init }), write(init, story, outcome)), prune: async () => [] };
   return { calls, records };
 };
 const pr = { state: "merged", number: 7, url: "u", headSha: "abc", failing: [] } as never;
@@ -54,7 +61,7 @@ test("a merge writes the story record once, with outcome merged", async () => {
   await recordMerged(ctx, host, init, story(), pr);
 
   // Assert
-  assert.deepEqual(calls, [{ story: "S1", outcome: "merged" }]);
+  assert.deepEqual(calls, [{ story: "S1", outcome: "merged", init }]);
 });
 
 test("a throwing record writer leaves the story merged", async () => {
@@ -81,19 +88,34 @@ test("a throwing record writer leaves the story merged", async () => {
 test("the loop giving up on a story writes the record with outcome gave-up", async () => {
   // Arrange: a cause that always escalates, with no loop evidence (the story's place is read from its path).
   const { calls, records } = spy();
-  const { ctx, story } = fixture(records);
+  const { ctx, init, story } = fixture(records);
 
   // Act
   await recover(ctx, story(), "guardrail", { reason: "Touched a protected file.", kind: "step" });
 
-  // Assert
+  // Assert: the initiative was found from the story path.
   assert.equal(story().meta.status, "blocked");
-  assert.deepEqual(calls, [{ story: "S1", outcome: "gave-up" }]);
+  assert.deepEqual(calls, [{ story: "S1", outcome: "gave-up", init: { root: init.root, slug: "demo", dir: init.dir } }]);
+});
+
+test("a conflict retry (merge-main) writes no give-up record while it retries", async () => {
+  // Arrange
+  const { calls, records } = spy();
+  const { ctx, story } = fixture(records);
+
+  // Act
+  await recover(ctx, story(), "pr-conflict", { reason: "PR #7 conflicts with its base.", kind: "pr" });
+
+  // Assert: the retry was counted, and the story is blocked on its PR but not given up.
+  assert.equal(story().meta.cause_tally, "pr-conflict:1");
+  assert.equal(story().meta.status, "blocked");
+  assert.deepEqual(calls, []);
 });
 
 test("two ticks within a day prune once; the stale record is gone after the first", async () => {
   // Arrange: a real record dependency over a temp home with one stale record.
   const home = mkdtempSync(join(tmpdir(), "loop-story-record-home-"));
+  made.push(home);
   const stale = (id: string) => {
     const dir = join(home, ".orchestrator", "stories", "repo", "init", id);
     mkdirSync(dir, { recursive: true });

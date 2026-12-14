@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -46,6 +46,38 @@ test("a home inside the repo or the worktree writes nothing and says why", async
   assert.equal(inWorktree.written, false);
   assert.equal(existsSync(join(init.root, "home")), false);
   assert.equal(existsSync(join(worktree, "home")), false);
+});
+
+test("a story id or initiative that climbs out of the stories folder writes nothing", async () => {
+  // Arrange: an id of `../../..` would resolve to the home's own folder, and `..` in the slug to another initiative's.
+  const { init, story, home } = setup();
+  const noop = { telemetryFile: join(base, "none.jsonl"), home };
+
+  // Act
+  const byId = await writeStoryRecord(init, { ...story, id: "../../../../escape" }, "merged", noop);
+  const bySlug = await writeStoryRecord({ ...init, slug: "../../.." }, story, "merged", noop);
+
+  // Assert
+  assert.equal(byId.written, false);
+  assert.match(byId.written ? "" : byId.reason, /not inside/);
+  assert.equal(bySlug.written, false);
+  assert.equal(existsSync(join(home, ".orchestrator", "escape")), false);
+  assert.equal(existsSync(join(home, "escape")), false);
+});
+
+test("an old activity line with no `by` reads the same in decisions.tsv as on the Story page", async () => {
+  // Arrange: a line written before decisions had a `by`.
+  const { init, story, home } = setup();
+  mkdirSync(init.dir, { recursive: true });
+  writeFileSync(join(init.dir, "activity.jsonl"), `${JSON.stringify({ at: "2026-01-01T00:00:00Z", who: "loop", text: "Old line", story: "S1", initiative: "init" })}\n`);
+
+  // Act
+  const result = await writeStoryRecord(init, story, "merged", { home, telemetryFile: join(base, "none.jsonl") });
+
+  // Assert
+  assert.ok(result.written);
+  const rows = readFileSync(join(result.written ? result.dir : "", "decisions.tsv"), "utf8").split("\n");
+  assert.equal(rows[1], "2026-01-01T00:00:00Z\tnote\tloop\tOld line\t");
 });
 
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
@@ -160,8 +192,7 @@ test("pruneStoryRecords removes records older than 90 days, keeps newer ones, fa
   const fresh = plant(home, "S2", new Date(NOW.getTime() - 89 * DAY));
   const brokenOld = plant(home, "S3", null);
   const brokenFresh = plant(home, "S4", null);
-  const { utimesSync } = await import("node:fs");
-  utimesSync(join(brokenOld), new Date(NOW.getTime() - 120 * DAY), new Date(NOW.getTime() - 120 * DAY));
+  utimesSync(brokenOld, new Date(NOW.getTime() - 120 * DAY), new Date(NOW.getTime() - 120 * DAY));
   utimesSync(brokenFresh, new Date(NOW.getTime() - 1 * DAY), new Date(NOW.getTime() - 1 * DAY));
 
   // Act

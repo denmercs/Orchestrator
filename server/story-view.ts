@@ -5,6 +5,7 @@ import { readSection } from "../shared/story-method";
 import { readOutcome } from "../shared/story-outcome";
 import type { ActivityEntry, AgentLogView, CardView, CoverageSnapshot, StoryLink, StoryRef, StoryVerifyRun, StoryView, TrailNode } from "../shared/control-room";
 import type { VerifyRun } from "../shared/verify";
+import { decisionRow } from "./decision-log";
 import { plainName, readCoverageSnapshot } from "./coverage-snapshot";
 import { PHASES_DIR, dirsIn, initiativesDir, readStoryFiles } from "./harness-layout";
 import type { NumstatFile } from "./landed";
@@ -154,7 +155,7 @@ export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
       .activity()
       .filter((e) => e.story === deps.id)
       .sort((a, b) => a.at.localeCompare(b.at))
-      .map((e) => ({ at: e.at, kind: e.kind ?? "note", by: e.by ?? e.who, text: e.text, why: e.why ?? "" })),
+      .map(decisionRow),
     recordPath: (deps.recordPath ?? defaultRecordPath)(deps.repo, deps.initiative, deps.id),
     trace,
   };
