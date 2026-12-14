@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
+import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
+import { DEFAULT_PHASES } from "../shared/pipeline";
+import { fakeLoopHost } from "../test-support/fake-loop-host";
+import { readStoryFiles } from "./harness-layout";
+import type { Initiative } from "./initiative-loop/common";
+import { createContext } from "./initiative-loop/context";
+import { recordMerged } from "./initiative-loop/pr";
+import { tick } from "./initiative-loop/supervision";
+import { recover } from "./recovery";
+import { createStoryRecords, type StoryOutcome, type StoryRecords } from "./story-record";
+
+// A story in a repo of its own, and a loop context carrying whatever `storyRecord` the test gives it.
+function fixture(storyRecord: StoryRecords) {
+  const root = mkdtempSync(join(tmpdir(), "loop-story-record-"));
+  const dir = join(root, ".harness", "initiatives", "demo");
+  const phase = join(dir, "phases", "1-meter");
+  mkdirSync(join(phase, "stories"), { recursive: true });
+  writeFileSync(join(phase, "stories", "01-story.md"), "---\nid: S1\ntitle: Demo\nstatus: pr-open\nstep: pr\nround: 1\npr: 7\n---\n\n## Goal\n\nShip it.\n", "utf8");
+  const fake = fakeLoopHost([]);
+  const ctx = createContext({
+    readConfig: async () => DEFAULT_LOOP_CONFIG,
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readInitials: async () => null,
+    readAdopted: () => new Set(),
+    readFactoryRoot: async () => null,
+    registryFile: join(root, "registry.json"),
+    storyRecord,
+  });
+  ctx.host = fake.host;
+  const init: Initiative = { root, slug: "demo", dir };
+  return { ctx, init, host: fake.host, story: () => readStoryFiles(phase)[0] };
+}
+
+const spy = (write: StoryRecords["write"] = async () => ({ written: true, dir: "x" })) => {
+  const calls: { story: string; outcome: StoryOutcome }[] = [];
+  const records: StoryRecords = { write: (init, story, outcome) => (calls.push({ story: story.id, outcome }), write(init, story, outcome)), prune: async () => [] };
+  return { calls, records };
+};
+const pr = { state: "merged", number: 7, url: "u", headSha: "abc", failing: [] } as never;
+
+test("a merge writes the story record once, with outcome merged", async () => {
+  // Arrange
+  const { calls, records } = spy();
+  const { ctx, init, host, story } = fixture(records);
+
+  // Act
+  await recordMerged(ctx, host, init, story(), pr);
+
+  // Assert
+  assert.deepEqual(calls, [{ story: "S1", outcome: "merged" }]);
+});
+
+test("a throwing record writer leaves the story merged", async () => {
+  // Arrange: a writer that throws synchronously, and one that rejects.
+  for (const write of [
+    (() => {
+      throw new Error("disk full");
+    }) as StoryRecords["write"],
+    async () => Promise.reject(new Error("disk full")),
+  ]) {
+    const { calls, records } = spy(write);
+    const { ctx, init, host, story } = fixture(records);
+
+    // Act
+    await recordMerged(ctx, host, init, story(), pr);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // Assert: the writer was called, and the merge still went through.
+    assert.equal(calls.length, 1);
+    assert.equal(story().meta.status, "merged");
+  }
+});
+
+test("the loop giving up on a story writes the record with outcome gave-up", async () => {
+  // Arrange: a cause that always escalates, with no loop evidence (the story's place is read from its path).
+  const { calls, records } = spy();
+  const { ctx, story } = fixture(records);
+
+  // Act
+  await recover(ctx, story(), "guardrail", { reason: "Touched a protected file.", kind: "step" });
+
+  // Assert
+  assert.equal(story().meta.status, "blocked");
+  assert.deepEqual(calls, [{ story: "S1", outcome: "gave-up" }]);
+});
+
+test("two ticks within a day prune once; the stale record is gone after the first", async () => {
+  // Arrange: a real record dependency over a temp home with one stale record.
+  const home = mkdtempSync(join(tmpdir(), "loop-story-record-home-"));
+  const stale = (id: string) => {
+    const dir = join(home, ".orchestrator", "stories", "repo", "init", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "record.json"), JSON.stringify({ writtenAt: "2000-01-01T00:00:00Z" }));
+    return dir;
+  };
+  const { ctx } = fixture(createStoryRecords({ home }));
+  const first = stale("S1");
+
+  // Act
+  await tick(ctx);
+  const second = stale("S2");
+  await tick(ctx);
+
+  // Assert
+  assert.equal(existsSync(first), false);
+  assert.equal(existsSync(second), true);
+});

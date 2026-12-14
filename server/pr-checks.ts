@@ -123,6 +123,16 @@ export async function prStatus(cwd: string, pr: number | string): Promise<PrStat
   }
 }
 
+// A PR's URL and each check's name, URL and outcome (the newest of a repeated check), for the story record. Throws when gh fails.
+export async function prCheckUrls(cwd: string, pr: number | string) {
+  const out = await gh(["pr", "view", String(pr), "--json", "url,statusCheckRollup"], cwd);
+  const row = JSON.parse(out) as { url?: string; statusCheckRollup?: unknown[] };
+  return {
+    url: row.url ?? "",
+    checks: latest(row.statusCheckRollup ?? []).map((check) => ({ name: check.name, url: check.url, outcome: check.outcome })),
+  };
+}
+
 // Merges a story PR with a merge commit, only if its head is still the commit whose checks passed.
 export async function mergePr(cwd: string, pr: number, headSha: string) {
   await gh(["pr", "merge", String(pr), "--merge", "--match-head-commit", headSha], cwd, 60_000);

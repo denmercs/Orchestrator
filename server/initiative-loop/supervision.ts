@@ -26,6 +26,7 @@ import { watchPr, recheckPrBlock } from "./pr";
 import { reconcile } from "./turn-end";
 import { checkAdvisor } from "../advisor";
 import type { LoopContext } from "./context";
+import { pruneStoryRecordsFrom } from "../story-record";
 
 // Keeps an in-flight step moving when its session can't. A session that is gone, closed or errored
 // gets a fresh one; a stalled one (a failed turn, or a turn that ended without the step's marker)
@@ -303,6 +304,7 @@ export function tick(ctx: LoopContext) {
   return ctx.serial(async () => {
     const config = await ctx.readConfig();
     await refreshLimits(ctx, loopHost);
+    await pruneStoryRecordsFrom(ctx.storyRecord, new Date());
     const swept: Initiative[] = [];
     for (const root of readRegistry(ctx.registryFile)) {
       for (const slug of dirsIn(initiativesDir(root))) {

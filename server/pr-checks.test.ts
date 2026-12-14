@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeStub } from "../test-support/platform.mjs";
-import { briefCiLog, gh, ghCommands, postCommitStatus, prStatus } from "./pr-checks";
+import { briefCiLog, gh, ghCommands, postCommitStatus, prCheckUrls, prStatus } from "./pr-checks";
 
 // `gh run view --log-failed` prefixes every line with `<job>\t<step>\t<timestamp> `.
 const prefix = (line: string) => `test\tRun npm test\t2026-10-08T12:00:00.1234567Z ${line}`;
@@ -171,5 +171,33 @@ test("prStatus ignores its own orchestrator/verify status, pending or failing", 
       else process.env.GH_BIN = before;
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test("prCheckUrls lists each check's name, URL and outcome, keeping the newest of a repeated check", async () => {
+  // Arrange: a gh stub with a rollup holding a workflow check run twice (push and pull_request) and a commit status.
+  const dir = mkdtempSync(join(tmpdir(), "gh-stub-"));
+  const before = process.env.GH_BIN;
+  const rollup = [
+    { __typename: "CheckRun", workflowName: "CI", name: "test", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://example.test/runs/1", completedAt: "2026-01-01T00:00:00Z" },
+    { __typename: "CheckRun", workflowName: "CI", name: "test", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://example.test/runs/2", completedAt: "2026-01-02T00:00:00Z" },
+    { __typename: "StatusContext", context: "GitGuardian", state: "SUCCESS", targetUrl: "https://example.test/gg", startedAt: "2026-01-01T00:00:00Z" },
+  ];
+  process.env.GH_BIN = nodeStub(dir, "gh.mjs", `process.stdout.write(JSON.stringify({ url: "https://example.test/pr/7", statusCheckRollup: ${JSON.stringify(rollup)} }));`);
+  try {
+    // Act
+    const result = await prCheckUrls(dir, 7);
+    // Assert
+    assert.deepEqual(result, {
+      url: "https://example.test/pr/7",
+      checks: [
+        { name: "CI / test", url: "https://example.test/runs/2", outcome: "SUCCESS" },
+        { name: "GitGuardian", url: "https://example.test/gg", outcome: "SUCCESS" },
+      ],
+    });
+  } finally {
+    if (before === undefined) delete process.env.GH_BIN;
+    else process.env.GH_BIN = before;
+    rmSync(dir, { recursive: true, force: true });
   }
 });

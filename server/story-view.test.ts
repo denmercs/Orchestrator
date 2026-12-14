@@ -402,3 +402,29 @@ test("the story page lists Verify runs newest first with commands, failing tail,
   ]);
   assert.ok(!/cost|usd/i.test(JSON.stringify(view.verify)));
 });
+
+test("the story's decisions come newest last with kind, by and why, and recordPath is the record folder when it exists", async () => {
+  // Arrange: S2 has three lines out of order, another story has one, and an old line has no kind.
+  fixtures();
+  const activity = [
+    { at: "2026-12-03T00:00:00.000Z", who: "loop", text: "S2 merged", story: "S2", kind: "merge", by: "policy", why: "the PR merged" },
+    { at: "2026-12-01T00:00:00.000Z", who: "you", text: "You approved the plan", story: "S2", kind: "plan", by: "you", why: "looks right" },
+    { at: "2026-12-02T00:00:00.000Z", who: "loop", text: "Old line", story: "S2" },
+    { at: "2026-12-02T12:00:00.000Z", who: "loop", text: "Other story", story: "S3", kind: "plan", by: "policy", why: "x" },
+  ] as StoryViewDeps["activity"] extends () => infer R ? R : never;
+
+  // Act
+  const withRecord = await buildStoryView(deps({ activity: () => activity, recordPath: () => "/home/me/.orchestrator/stories/repo/alpha/S2" }));
+  const without = await buildStoryView(deps({ activity: () => activity, recordPath: () => null }));
+
+  // Assert
+  assert.ok(!("notFound" in withRecord) && !("notFound" in without));
+  if ("notFound" in withRecord || "notFound" in without) return;
+  assert.deepEqual(withRecord.decisions.map((d) => [d.kind, d.by, d.text, d.why]), [
+    ["plan", "you", "You approved the plan", "looks right"],
+    ["note", "loop", "Old line", ""],
+    ["merge", "policy", "S2 merged", "the PR merged"],
+  ]);
+  assert.equal(withRecord.recordPath, "/home/me/.orchestrator/stories/repo/alpha/S2");
+  assert.equal(without.recordPath, null);
+});

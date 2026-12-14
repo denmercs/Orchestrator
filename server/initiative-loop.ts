@@ -97,8 +97,10 @@ export function createInitiativeLoop(
   verify?: VerifyDriver, // The Verify runner; absent, the real one (tests inject a fake).
   // Alerts (server/alerts.ts): after each tick, a story marked `alert` is sent to the person once. Absent, nothing is sent.
   alerts?: LoopContext["alerts"],
+  // Story records (server/story-record.ts): written when a story merges or the loop gives up, pruned daily. Absent, nothing is written.
+  storyRecord?: LoopContext["storyRecord"],
 ) {
-  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify });
+  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord });
 
   return {
     rememberHost(next: LoopHost) {

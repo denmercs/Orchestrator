@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { activityFile } from "./activity-log";
-import { recordDecision, recordDecisionIn, storyDecisions } from "./decision-log";
+import { decisionsTsv, recordDecision, recordDecisionIn, storyDecisions } from "./decision-log";
 import { readStoryFiles } from "./harness-layout";
 import { block } from "./initiative-loop/common";
 
@@ -92,4 +92,22 @@ test("block without an alert writes only the block line", () => {
   block(story, "Session died", "session-died", "step");
 
   assert.deepEqual(storyDecisions(dir, "S1").map((d) => d.kind), ["block"]);
+});
+
+test("decisionsTsv gives a header and one row per decision, with tab, newline, CR and backslash escaped", () => {
+  // Arrange: a decision whose text and why hold every character that would break a TSV row.
+  const rows = [
+    { at: "2026-01-01T00:00:00Z", kind: "plan", by: "you", text: "a\tb", why: "line1\nline2\r\\end" },
+    { at: "2026-01-02T00:00:00Z", kind: "merge", by: "policy", text: "merged", why: "" },
+  ];
+
+  // Act
+  const tsv = decisionsTsv(rows);
+
+  // Assert: the header, then each decision on exactly one line, escapes spelled out.
+  assert.equal(
+    tsv,
+    ["at\tkind\tby\ttext\twhy", "2026-01-01T00:00:00Z\tplan\tyou\ta\\tb\tline1\\nline2\\r\\\\end", "2026-01-02T00:00:00Z\tmerge\tpolicy\tmerged\t", ""].join("\n"),
+  );
+  assert.equal(tsv.split("\n").length, 4);
 });

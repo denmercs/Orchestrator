@@ -26,6 +26,7 @@ import { createControlRoomConnection } from "./server/control-room-connection";
 import { controlRoomFile as defaultControlRoomFile, loadControlRoomState, withParallelOverride } from "./server/control-room-state";
 import { breachEvents, createRepoTargets, fileSource, targetsLink } from "./server/repo-targets";
 import { readTelemetry } from "./server/context-telemetry";
+import { createStoryRecords } from "./server/story-record";
 import { kiroUsageSource } from "./server/kiro-usage";
 import { createMemoryReplay } from "./server/memory-replay";
 import { type LocalPorts } from "./server/voice/voice-local";
@@ -219,6 +220,8 @@ export default function contribute(
         return breachEvents(repo, await repoTargets(repo), targetsLink(`http://127.0.0.1:${port}/${token}/`, repo));
       },
     },
+    // Story records: a merged or given-up story's decisions and links, under ~/.orchestrator/stories, pruned after 90 days.
+    createStoryRecords(),
   );
   // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
   const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });

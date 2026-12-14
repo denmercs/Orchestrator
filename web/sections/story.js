@@ -18,6 +18,15 @@ const coverageHref = (base, repo, initiative, story, path) => `${base}coverage?$
 
 const Linked = ({ base, repo, initiative, link }) => html`<a href=${storyHref(base, repo, initiative, link.id)}>${link.id}</a> ${link.title}`;
 
+// The story's decision lines, oldest first as the server sends them, and where its record folder is (null before a merge or give-up).
+export const DecisionsSection = ({ decisions, recordPath }) => html`
+  <div aria-label="Decisions">
+    <h3>Decisions</h3>
+    ${decisions.length === 0 ? html`<p class="empty">No decisions recorded yet.</p>` : html`<ol class="decisions">${decisions.map((d, i) => html`
+      <li key=${i}><span class="meta">${when(d.at)}</span> <strong>${d.kind}</strong> · ${d.by}: ${d.text}${d.why ? html` <span class="meta">— ${d.why}</span>` : ""}</li>`)}</ol>`}
+    ${recordPath ? html`<p>Record: <code>${recordPath}</code></p>` : ""}
+  </div>`;
+
 // `card` is the story's Needs-you card, drawn by the page (it owns the buttons); `view` is null while loading.
 export const Story = ({ view, repo, initiative, base, card, onCopyTrace }) => {
   const [open, setOpen] = useState(null);
@@ -43,6 +52,7 @@ export const Story = ({ view, repo, initiative, base, card, onCopyTrace }) => {
           ${open === n.key && n.detail ? html`<pre class="detail">${n.detail}</pre>` : ""}
         </li>`)}</ol>
       <${VerifySection} runs=${view.verify ?? []} />
+      <${DecisionsSection} decisions=${view.decisions ?? []} recordPath=${view.recordPath ?? null} />
       <h3>Files</h3>
       ${files.length === 0 ? html`<p class="empty">No files yet.</p>` : html`
         <table class="landed" aria-label="Files">

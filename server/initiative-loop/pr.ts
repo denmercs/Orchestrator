@@ -19,6 +19,7 @@ import { gateOf, ingestVerify, repoVerify, rerunVerify, requeueVerifyForScope, s
 import { syncVerifyStatus } from "../verify-status";
 import { failureText, openStoryPr, pushStoryFix } from "../story-git";
 import { recordDecision } from "../decision-log";
+import { recordStory } from "../story-record";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, block } from "./common";
 import { adopted, locateStory } from "./registry";
 import { startStep } from "./steps";
@@ -100,6 +101,8 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   refreshInitiativeIndex(init.dir);
   // Back the .harness up in the background; it never holds up or fails the merge.
   requestHarnessSync(init.root, init.dir);
+  // The story record is written in the background too, and a failed write never undoes the merge.
+  recordStory(ctx.storyRecord, init, story, "merged");
 }
 
 // An open story PR: record merges and CI, and start a Fix CI agent for a new failure.

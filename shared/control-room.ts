@@ -435,6 +435,10 @@ export type StoryViewData = {
   card: CardView | null;
   /** The story's Verify runs, newest first. */
   verify: StoryVerifyRun[];
+  /** The story's decision lines, newest last. */
+  decisions: { at: string; kind: DecisionKind; by: string; text: string; why: string }[];
+  /** The story record folder (~/.orchestrator/stories/...) when one was written; null before a merge or give-up. */
+  recordPath: string | null;
   // Plain text for Copy trace.
   trace: string;
 };
