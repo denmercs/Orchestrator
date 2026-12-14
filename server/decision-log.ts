@@ -38,6 +38,19 @@ export function storyDecisions(initiativeDir: string, storyId: string): (Activit
     .map((e) => ({ ...e, kind: e.kind ?? "note" }));
 }
 
+// One activity line as a decision row, the same for the Story page and decisions.tsv: a line written before kinds existed
+// reads as `note`, and one with no `by` was made by whoever `who` names.
+export const decisionRow = (e: ActivityEntry) => ({ at: e.at, kind: e.kind ?? "note", by: e.by ?? e.who, text: e.text, why: e.why ?? "" });
+
+const tsvCell =(value: string | undefined) =>
+  (value ?? "").replace(/\\/g, "\\\\").replace(/\t/g, "\\t").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
+
+// The decisions as a TSV (`at kind by text why`, one row each, in the order given): backslash, tab, CR and LF are escaped so a row is one line.
+export function decisionsTsv(decisions: { at: string; kind: string; by?: string; text: string; why?: string }[]): string {
+  const rows = decisions.map((d) => [d.at, d.kind, d.by, d.text, d.why].map(tsvCell).join("\t"));
+  return `${["at\tkind\tby\ttext\twhy", ...rows].join("\n")}\n`;
+}
+
 // The wording of a recover line: what the policy did about a cause, and the attempt when it retried.
 export const recoverText = {
   retry: (cause: string, attempt: number, cap: number) => `Retrying: ${cause}, attempt ${attempt} of ${cap}`,

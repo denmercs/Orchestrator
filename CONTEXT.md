@@ -47,6 +47,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Repo targets** · docs/context/loop.md · Per-repo targets from the last 20 merged stories (none under 5) and the breach alert after 3 stories in a row past 1.5×.
 - **Advisor** · docs/context/loop.md · The read-only deep-profile agent asked once per step and round when the same test keeps failing; its verdict lands under `## Advisor` in state.md.
 - **Phase acceptance** · docs/context/loop.md · The one Review-profile agent that checks a phase against its goal once its last story merges; the phase is done only after a pass.
+- **Story record** · docs/context/loop.md · The per-story folder under `~/.orchestrator/stories` (`decisions.tsv` and `record.json` links) written when a story merges or the loop gives up, pruned after 90 days. Names: Record link, Prune.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.
 - **Sulti panel** · docs/context/voice.md · The Sulti Explorer workspace panel and its session list.
 - **Tighten** · docs/context/context-and-usage.md · The user-facing name of the rephrase feature (code still says Rephrase).

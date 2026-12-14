@@ -5,9 +5,11 @@ import { readSection } from "../shared/story-method";
 import { readOutcome } from "../shared/story-outcome";
 import type { ActivityEntry, AgentLogView, CardView, CoverageSnapshot, StoryLink, StoryRef, StoryVerifyRun, StoryView, TrailNode } from "../shared/control-room";
 import type { VerifyRun } from "../shared/verify";
+import { decisionRow } from "./decision-log";
 import { plainName, readCoverageSnapshot } from "./coverage-snapshot";
 import { PHASES_DIR, dirsIn, initiativesDir, readStoryFiles } from "./harness-layout";
 import type { NumstatFile } from "./landed";
+import { storyRecordDir } from "./story-record";
 import { readVerifyRuns } from "./verify-store";
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
@@ -80,8 +82,15 @@ export type StoryViewDeps = {
   snapshot?: (initiativeDir: string, id: string) => CoverageSnapshot | null;
   /** The story's recorded Verify runs, newest first; defaults to the run store. */
   verifyRuns?: (initiativeDir: string, id: string) => VerifyRun[];
+  /** The story record folder when one exists; defaults to the folder under the home `.orchestrator/stories`. */
+  recordPath?: (repo: string, initiative: string, id: string) => string | null;
   /** Coverage read from the story's live worktree, used when no snapshot was written yet (an open story). */
   liveCoverage?: (worktree: string, base: string) => Promise<CoverageSnapshot["files"] | null>;
+};
+
+const defaultRecordPath = (repo: string, initiative: string, id: string) => {
+  const dir = storyRecordDir(repo, initiative, id);
+  return existsSync(dir) ? dir : null;
 };
 
 const listOf = (value: string | undefined) => (value ?? "").split(",").map((v) => v.trim()).filter(Boolean);
@@ -142,6 +151,12 @@ export async function buildStoryView(deps: StoryViewDeps): Promise<StoryView> {
     outcome: { reviewRounds: outcome.reviewRounds, fixAttempts: outcome.fixAttempts, failedChecks: outcome.failedChecks, entries: outcome.entries.map((e) => ({ title: e.title, lines: [...e.lines] })) },
     card: deps.card({ repo: deps.repo, initiative: deps.initiative, storyId: deps.id }),
     verify,
+    decisions: deps
+      .activity()
+      .filter((e) => e.story === deps.id)
+      .sort((a, b) => a.at.localeCompare(b.at))
+      .map(decisionRow),
+    recordPath: (deps.recordPath ?? defaultRecordPath)(deps.repo, deps.initiative, deps.id),
     trace,
   };
 }

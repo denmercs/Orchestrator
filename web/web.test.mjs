@@ -154,3 +154,24 @@ test("Landed labels the latest completion per story, not as a rate", async () =>
 
   assert.match(text, /Completion rate\s+80%\s+needed you/);
 });
+
+test("the Decisions section lists each decision with who and why, and shows the record path only when there is one", async () => {
+  const { DecisionsSection } = await import(new URL("sections/story.js", dir));
+  const decisions = [
+    { at: "2026-12-01T10:00:00.000Z", kind: "plan", by: "you", text: "You approved the plan", why: "looks right" },
+    { at: "2026-12-03T10:00:00.000Z", kind: "merge", by: "policy", text: "S1 merged (PR #7)", why: "" },
+  ];
+
+  const withRecord = words(DecisionsSection({ decisions, recordPath: "/home/me/.orchestrator/stories/repo/init/S1" })).join(" ");
+  const none = words(DecisionsSection({ decisions: [], recordPath: null })).join(" ");
+
+  // In order, each with its kind, who, text and why; the path is shown.
+  assert.ok(withRecord.indexOf("You approved the plan") < withRecord.indexOf("S1 merged"), "oldest first");
+  assert.match(withRecord, /plan/);
+  assert.match(withRecord, /policy/);
+  assert.match(withRecord, /looks right/);
+  assert.match(withRecord, /\.orchestrator\/stories\/repo\/init\/S1/);
+  // No decisions and no record: it says so, and shows no path.
+  assert.match(none, /No decisions recorded yet/);
+  assert.doesNotMatch(none, /Record:/);
+});

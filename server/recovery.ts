@@ -7,6 +7,7 @@ import type { LoopStep } from "../shared/story-method";
 import { adviseOnce } from "./advisor";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { recordDecision, recoverText } from "./decision-log";
+import { initiativeOfStory, recordStory } from "./story-record";
 import { RESUME_LINE, block, readText, stateFile, type BlockKind, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { startConflictFixer } from "./initiative-loop/conflict-fixer";
 import type { LoopContext } from "./initiative-loop/context";
@@ -60,7 +61,7 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
   const next = nextRecovery(cause, tally, { cap, until: evidence.limit?.until.toISOString(), advised });
   if (next.action === "wait") {
     // A limit with no reset time can't be waited out. A pause is never counted.
-    if (!evidence.limit) return escalate(story, cause, evidence);
+    if (!evidence.limit) return escalate(ctx, story, cause, evidence);
     writeFrontmatter(story.path, { paused_until: evidence.limit.until.toISOString(), paused_for: evidence.limit.provider, stalled: null });
     recordDecision(story, { kind: "recover", text: `Loop paused ${story.id} (usage limit)`, by: "policy", why: `${evidence.limit.provider} hit its usage limit; waiting until ${evidence.limit.until.toISOString()}` });
     return true;
@@ -70,7 +71,7 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
     recordDecision(story, { kind: "recover", text: recoverText.advise(story.id), by: "policy", why: `${cause} kept failing after ${cap} retries` });
     return adviseOnce(ctx, story, evidence);
   }
-  if (next.action !== "retry") return escalate(story, cause, evidence, next.atCap, Boolean(story.meta.advised_for));
+  if (next.action !== "retry") return escalate(ctx, story, cause, evidence, next.atCap, Boolean(story.meta.advised_for));
   if (next.how === "merge-main") return mergeMain(ctx, story, cause, tally, evidence, cap);
   // The attempt counts even if the send fails, so a dead send can't be retried forever.
   const attempt = (tally[cause] ?? 0) + 1;
@@ -92,7 +93,7 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
 async function mergeMain(ctx: LoopContext, story: StoryFile, cause: BlockCause, tally: Tally, evidence: RecoveryEvidence, cap: number): Promise<boolean> {
   writeFrontmatter(story.path, { cause_tally: formatTally(bump(tally, cause)) });
   recordDecision(story, { kind: "recover", text: recoverText.retry(cause, (tally[cause] ?? 0) + 1, cap), by: "policy", why: evidence.reason });
-  escalate(story, cause, { ...evidence, kind: evidence.kind ?? "pr" }, undefined, false);
+  escalate(ctx, story, cause, { ...evidence, kind: evidence.kind ?? "pr" }, undefined, false, false);
   if (!ctx.host || !evidence.loop) return true;
   const { init, phaseDir } = evidence.loop;
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
@@ -128,8 +129,10 @@ async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEv
 
 const ADVISED_NOTE = "Retries and the advisor couldn't fix it; read ## Advisor in .harness/state.md.";
 
-function escalate(story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence, atCap?: true, advised = false): boolean {
+// `record` is false for a block that is a retry in progress (a conflict the fixer is about to work on), which is not a give-up.
+function escalate(ctx: LoopContext, story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence, atCap?: true, advised = false, record = true): boolean {
   const reason = evidence.blockReason ?? evidence.reason;
   block(story, advised && cause === "same-test-failing" ? `${reason} ${ADVISED_NOTE}` : reason, cause, evidence.kind, true, evidence.signal, atCap ? cause : undefined);
+  if (record) recordStory(ctx.storyRecord, evidence.loop?.init ?? initiativeOfStory(story), story, "gave-up");
   return true;
 }

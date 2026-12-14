@@ -5,6 +5,7 @@ import type { LoopTree } from "../../shared/loop-tree";
 import type { Phase, SkillSource } from "../../shared/pipeline";
 import type { AlertEvent, Alerts } from "../alerts";
 import type { ManagerPush } from "../manager-push";
+import type { StoryRecords } from "../story-record";
 import type { LoopStep } from "../../shared/story-method";
 import { realVerifyDriver, type VerifyDriver } from "../verify-gate";
 import type { Initiative, ReadCost } from "./common";
@@ -23,6 +24,8 @@ export type LoopContext = {
   onRoundNudge?: (agentId: string, line: string, spend?: string) => boolean | Promise<boolean>;
   registryFile: string;
   managerPush?: ManagerPush;
+  // Writes a story's record when it merges or the loop gives up, and prunes old ones; absent, nothing is written.
+  storyRecord?: StoryRecords;
   // The alerts pass and the full Control Room link to one story (repo root, initiative slug, story id); absent, nothing is sent.
   alerts?: { alerts: Alerts; link: (root: string, slug: string, storyId: string) => string; targets?: (repo: string) => Promise<AlertEvent[]> };
   readTree?: (repo: string) => LoopTree | null | undefined;
