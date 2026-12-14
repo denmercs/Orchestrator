@@ -33,5 +33,10 @@ test("reporter: sums top-level durations per file and counts every test, failure
 });
 
 test("reporter: events with no file are ignored and an empty run writes nothing", async () => {
-  assert.deepEqual(await lines([ev("test:pass", undefined, 0, 5)]), []);
+  // Arrange: one pass event that carries no file name
+  const list = [ev("test:pass", undefined, 0, 5)];
+  // Act
+  const rows = await lines(list);
+  // Assert
+  assert.deepEqual(rows, []);
 });

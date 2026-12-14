@@ -1,7 +1,7 @@
 // Collector pure parts: CI run trend per day, step split with queue time, growth per file and per area.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runTrend, stepSplit } from "./collect.mjs";
+import { runTrend, stepSplit, medianSplit, growth, byArea } from "./collect.mjs";
 
 const run = (conclusion, startedAt, seconds) => ({
   conclusion,
@@ -31,9 +31,27 @@ test("runTrend: groups successful runs by UTC day with count, median and mean, a
 });
 
 test("runTrend: an even number of runs takes the middle pair's average; no runs gives no days", () => {
-  const even = runTrend([run("success", "2026-12-08T10:00:00Z", 100), run("success", "2026-12-08T11:00:00Z", 120)]);
+  // Arrange: two runs on one day, 100s and 120s
+  const runs = [run("success", "2026-12-08T10:00:00Z", 100), run("success", "2026-12-08T11:00:00Z", 120)];
+  // Act
+  const even = runTrend(runs);
+  const none = runTrend([]);
+  // Assert
   assert.equal(even.days[0].medianSeconds, 110);
-  assert.deepEqual(runTrend([]), { days: [], leftOut: {} });
+  assert.deepEqual(none, { days: [], leftOut: {} });
+});
+
+test("medianSplit: takes each step's median over several runs, so one outlier run does not decide the table", () => {
+  // Arrange: three runs of the same job; the middle one is the outlier on npm test, one run lacks the Playwright step
+  const splits = [
+    { queueSeconds: 2, steps: { "npm test": 80, "playwright": 20 } },
+    { queueSeconds: 30, steps: { "npm test": 200 } },
+    { queueSeconds: 4, steps: { "npm test": 90, "playwright": 26 } },
+  ];
+  // Act
+  const median = medianSplit(splits);
+  // Assert: npm test 90 not 200; playwright is the median of the two runs that have it; queue 4 not 30
+  assert.deepEqual(median, { runs: 3, queueSeconds: 4, steps: { "npm test": 90, playwright: 23 } });
 });
 
 test("stepSplit: seconds per named step, plus queue time from run creation to job start", () => {
@@ -46,18 +64,20 @@ test("stepSplit: seconds per named step, plus queue time from run creation to jo
       { name: "Post checkout", startedAt: null, completedAt: null },
     ],
   }];
-  // Act + Assert
-  assert.deepEqual(stepSplit(jobs, "2026-12-08T10:00:00Z"), { queueSeconds: 12, steps: { "npm ci": 7, "npm test": 88 } });
+  // Act
+  const split = stepSplit(jobs, "2026-12-08T10:00:00Z");
+  // Assert
+  assert.deepEqual(split, { queueSeconds: 12, steps: { "npm ci": 7, "npm test": 88 } });
 });
-
-import { growth, byArea } from "./collect.mjs";
 
 test("growth: lists seconds added per file, biggest first, with new files from 0 and removed files negative", () => {
   // Arrange: one file grew, one is new, one was removed, one is unchanged
   const base = { "server/a.test.ts": 10, "server/gone.test.ts": 4, "skills/same.test.mjs": 2 };
   const head = { "server/a.test.ts": 25, "client/new.test.ts": 6, "skills/same.test.mjs": 2 };
-  // Act + Assert
-  assert.deepEqual(growth(base, head), [
+  // Act
+  const rows = growth(base, head);
+  // Assert
+  assert.deepEqual(rows, [
     { file: "server/a.test.ts", baseSeconds: 10, headSeconds: 25, addedSeconds: 15 },
     { file: "client/new.test.ts", baseSeconds: 0, headSeconds: 6, addedSeconds: 6 },
     { file: "skills/same.test.mjs", baseSeconds: 2, headSeconds: 2, addedSeconds: 0 },
@@ -66,13 +86,17 @@ test("growth: lists seconds added per file, biggest first, with new files from 0
 });
 
 test("byArea: rolls files up by top-level folder and puts root files under (root)", () => {
+  // Arrange: two server files (one nested), one client file, one root file
   const rows = [
     { file: "server/a.test.ts", baseSeconds: 10, headSeconds: 25, addedSeconds: 15 },
     { file: "server/b/c.test.ts", baseSeconds: 1, headSeconds: 2, addedSeconds: 1 },
     { file: "client/new.test.ts", baseSeconds: 0, headSeconds: 6, addedSeconds: 6 },
     { file: "x.test.mjs", baseSeconds: 1, headSeconds: 1, addedSeconds: 0 },
   ];
-  assert.deepEqual(byArea(rows), [
+  // Act
+  const areas = byArea(rows);
+  // Assert: server/b/c rolls up under server/, biggest growth first
+  assert.deepEqual(areas, [
     { area: "server/", files: 2, baseSeconds: 11, headSeconds: 27, addedSeconds: 16 },
     { area: "client/", files: 1, baseSeconds: 0, headSeconds: 6, addedSeconds: 6 },
     { area: "(root)", files: 1, baseSeconds: 1, headSeconds: 1, addedSeconds: 0 },

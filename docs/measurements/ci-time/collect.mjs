@@ -1,4 +1,10 @@
 // Collector for the CI-time report: pure helpers plus a CLI that writes snapshot.json (numbers only).
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
 const seconds = (from, to) => (Date.parse(to) - Date.parse(from)) / 1000;
 
 function median(values) {
@@ -34,6 +40,14 @@ export function stepSplit(jobs, runCreatedAt) {
   return { queueSeconds: seconds(runCreatedAt, job.startedAt), steps };
 }
 
+// Median of several step splits: queue and every step by name, over the splits that have that step.
+export function medianSplit(splits) {
+  const names = [...new Set(splits.flatMap((s) => Object.keys(s.steps)))];
+  const steps = {};
+  for (const n of names) steps[n] = median(splits.filter((s) => n in s.steps).map((s) => s.steps[n]));
+  return { runs: splits.length, queueSeconds: median(splits.map((s) => s.queueSeconds)), steps };
+}
+
 // Per-file seconds at the baseline and at HEAD ({ file: seconds }); biggest growth first.
 export function growth(baseTimes, headTimes) {
   const files = new Set([...Object.keys(baseTimes), ...Object.keys(headTimes)]);
@@ -62,14 +76,9 @@ export function byArea(rows) {
 }
 
 // ---- CLI: gh runs, then the reporter at HEAD and at the baseline in a temporary worktree ----
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-const BASELINE = "0c986eb"; // last origin/main commit on 2026-12-08
+const BASELINE = "0c986eb"; // last origin/main commit on 2026-12-08 (CST); 2026-12-09 05:52 UTC
 const BASELINE_DAY = "2026-12-08";
+const STEP_RUNS_PER_DAY = 9; // latest successful main runs of a day whose steps are fetched and medianed
 const here = dirname(fileURLToPath(import.meta.url));
 const REPORTER = join(here, "file-times-reporter.mjs");
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, shell: process.platform === "win32" && cmd === "npm" });
@@ -97,9 +106,21 @@ async function main() {
   const gh = (args) => JSON.parse(run("gh", args, repo));
   const runs = gh(["run", "list", "--workflow", "CI", "--limit", "1000", "--json", "databaseId,createdAt,startedAt,updatedAt,conclusion,event,headBranch"]);
   const mainRuns = runs.filter((r) => r.conclusion === "success" && r.headBranch === "main" && r.startedAt).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
-  const oldRun = mainRuns.findLast((r) => r.startedAt.slice(0, 10) === BASELINE_DAY);
-  const newRun = mainRuns.at(-1);
   const split = (r) => stepSplit(gh(["run", "view", String(r.databaseId), "--json", "jobs"]).jobs, r.createdAt);
+  const daySplit = (day) => {
+    const picked = mainRuns.filter((r) => r.startedAt.slice(0, 10) === day).slice(-STEP_RUNS_PER_DAY);
+    if (!picked.length) throw new Error(`no successful main CI run on ${day}; cannot build the step split`);
+    return { day, ...medianSplit(picked.map(split)) };
+  };
+  const steps = { old: daySplit(BASELINE_DAY), new: daySplit(mainRuns.at(-1).startedAt.slice(0, 10)) };
+  const file = join(here, "snapshot.json");
+  const kept = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const write = (snap) => writeFileSync(file, `${JSON.stringify(snap, null, 2)}\n`);
+  if (process.argv.includes("--steps-only")) {
+    // refresh the run trend and step split from gh; keep file times and test counts from the last full measure
+    write({ ...kept, trend: runTrend(runs), stepSplit: steps });
+    return;
+  }
 
   const head = fileTimes(repo);
   const tmp = mkdtempSync(join(tmpdir(), "ci-time-base-"));
@@ -119,16 +140,14 @@ async function main() {
     headCommit: run("git", ["rev-parse", "--short", "HEAD"], repo).trim(),
     measuredOn: process.platform,
     trend: runTrend(runs),
-    stepSplit: { old: { runId: oldRun.databaseId, day: oldRun.startedAt.slice(0, 10), ...split(oldRun) }, new: { runId: newRun.databaseId, day: newRun.startedAt.slice(0, 10), ...split(newRun) } },
+    stepSplit: steps,
     tests: { base: baseResult.tests, head: head.tests },
     slowest: Object.entries(head.times).map(([file, seconds]) => ({ file, seconds })).sort((a, b) => b.seconds - a.seconds).slice(0, 15),
     growth: rows.slice(0, 15),
     areas: byArea(rows),
   };
-  const file = join(here, "snapshot.json");
-  const kept = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-  // candidates and after are written by hand once the CI runs exist; a re-measure must not drop them
-  writeFileSync(file, `${JSON.stringify({ ...snapshot, candidates: kept.candidates, after: kept.after }, null, 2)}\n`);
+  // candidates, justification and after are written by hand; a re-measure must not drop them
+  write({ ...snapshot, justification: kept.justification, candidates: kept.candidates, after: kept.after });
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();

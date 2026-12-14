@@ -1,6 +1,6 @@
 # CI time: where it went
 
-Per-file times are measured on `win32` at test concurrency 2: the ranking carries over to the CI runner, the absolute seconds do not. Baseline `0c986eb` (last main commit on 2026-12-08), head `8b815f1`. Suite size: 3440 tests at `0c986eb`, 4778 at `8b815f1`.
+Per-file times are measured on `win32` at test concurrency 2: the ranking carries over to the CI runner, the absolute seconds do not. Baseline `0c986eb` (last main commit on 2026-12-08 CST, which is 2026-12-09 05:52 UTC, so the UTC-day trend table below already counts about six hours of the Dec 9 growth), head `8b815f1`. Suite size: 3440 tests at `0c986eb`, 4778 at `8b815f1` (skipped and todo tests are counted as tests, so this is a little above the passing count). A file's time is the sum of its top-level tests: module import and setup before the first test are not in it.
 
 ## Run time per day
 Successful CI runs only, start to last update, by UTC day. 17 failed and 2 cancelled runs are left out.
@@ -24,22 +24,22 @@ Successful CI runs only, start to last update, by UTC day. 17 failed and 2 cance
 | 2026-12-13 | 31 | 173s | 184.9s |
 
 ## Step split
-One successful main run on 2026-12-08 (run 48191554339) against the latest one on 2026-12-13 (run 49181011513).
+Median of each step over the latest 9 successful main runs on 2026-12-08 against the latest 9 on 2026-12-13, so one slow or fast run does not decide the table. The step split uses main runs only while the trend above counts every successful run (pull-request branches too), so the two differences do not add up exactly.
 
 | Step | 2026-12-08 | 2026-12-13 | Change |
 |---|---|---|---|
-| Queue before the job starts | 3s | 2s | -1s |
-| Set up job | 1s | 0s | -1s |
-| actions/checkout | 1s | 1s | +0s |
-| actions/setup-node | 1s | 1s | +0s |
-| git config --global user.name "ci" | 0s | 1s | +1s |
-| npm ci | 8s | 5s | -3s |
-| npx playwright-core install --with-deps chromium-headless-shell | 26s | 11s | -15s |
-| npm run typecheck | 13s | 9s | -4s |
-| npm test | 88s | 109s | +21s |
-| Post Run actions/setup-node | 0s | 1s | +1s |
+| Queue before the job starts | 3s | 3s | +0s |
+| Set up job | 1s | 2s | +1s |
+| actions/checkout | 1s | 3s | +2s |
+| actions/setup-node | 3s | 6s | +3s |
+| git config --global user.name "ci" | 0s | 0s | +0s |
+| npm ci | 8s | 7s | -1s |
+| npm run typecheck | 10s | 10s | +0s |
+| npm test | 63s | 107s | +44s |
+| Post Run actions/setup-node | 0s | 0s | +0s |
 | Post Run actions/checkout | 0s | 0s | +0s |
 | Complete job | 0s | 0s | +0s |
+| npx playwright-core install --with-deps chromium-headless-shell | 27s | 25s | -2s |
 
 ## 15 slowest test files
 
@@ -96,11 +96,14 @@ One successful main run on 2026-12-08 (run 48191554339) against the latest one o
 | client/ | 56 | 1.9s | 1.8s | -0.1s |
 | test-orchestrator/ | 40 | 70.9s | 59.1s | -11.9s |
 
+## Is the growth justified?
+Yes, mostly. The `npm test` step grew from a median 63s to 107s (+44s) while the suite grew from 3440 to 4778 tests, about 39%, and the measured file times grew by about 280s in total, and nearly all of that is new test files for new features: plugin-live, the second-review loop and gate, the page end-to-end test, the initiative tree, verify-node, repo-facts and the verify/coverage gates. That is new coverage, not waste. Two existing files also grew with their features (scripts/harness-sync.test.mjs +34s, server/initiative-loop.test.ts +17s). Nothing in the top growth list is slow for a reason other than the work it covers (see the slow-file check below). The one fixed cost that did not shrink is the Playwright install, a median 25s every run, which cannot be removed without a cache that still leaves the system packages to install.
+
 ## Candidates
 
 | Candidate | Expected saving | Risk | Decision |
 |---|---|---|---|
 | Test concurrency 4 in CI only (local stays 2) | up to ~30s of the ~109s test step; the runner has 4 vCPUs and uses 2 | tests that share ports or temp dirs could flake; local run at 4 must pass 3 times first | do: 3 local runs at concurrency 4 all clean (4754 passed, 0 failed each); kept only if the CI runs show a median drop of at least 20s with the same test count |
-| Cache the Playwright browser | at most ~11s: the install step now takes 11s in total, and the system deps still install every run | stale or partial cache | do not: below the 20s bar |
-| Fix slow test files | unknown: the slowest files are the loop and factory simulations, whose time is the work they cover | changing sims can hide real regressions | do not: no sleep or timeout found to remove without reading each file; a follow-up if wanted |
+| Cache the Playwright browser | at most 25s, the whole install step median; in practice less, because `--with-deps` still installs the system packages every run | stale or partial cache | do not: the 25s is the ceiling and the system-package part stays, so a 20s median saving is not realistic; revisit only if the install grows |
+| Fix slow test files | none found | changing sims can hide real regressions | do not: searched the five slowest files (initiative-loop, factory-tick, harness-sync, plugin-live, second-review) for sleeps, real timers and repeated `git init`. The only sleeps are two 30ms waits in plugin-live. They create real git repos and bare remotes per test (initiative-loop.test.ts has 15 `git init` calls), which is the behaviour under test, and the fixtures are per test, not repeated needlessly. Nothing to remove without losing coverage |
 | Shard CI into a matrix | cuts wall time but every shard repeats setup, npm ci and Playwright | billed minutes about double | do not: revisit only if the test step stays above ~120s after concurrency 4 |

@@ -102,37 +102,37 @@
   },
   "stepSplit": {
     "old": {
-      "runId": 48191554339,
       "day": "2026-12-08",
+      "runs": 9,
       "queueSeconds": 3,
       "steps": {
         "Set up job": 1,
         "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": 1,
-        "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 1,
+        "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 3,
         "Run git config --global user.name \"ci\"": 0,
         "Run npm ci": 8,
-        "Run npx playwright-core install --with-deps chromium-headless-shell": 26,
-        "Run npm run typecheck": 13,
-        "Run npm test": 88,
+        "Run npm run typecheck": 10,
+        "Run npm test": 63,
         "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 0,
         "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": 0,
-        "Complete job": 0
+        "Complete job": 0,
+        "Run npx playwright-core install --with-deps chromium-headless-shell": 27
       }
     },
     "new": {
-      "runId": 49181011513,
       "day": "2026-12-13",
-      "queueSeconds": 2,
+      "runs": 9,
+      "queueSeconds": 3,
       "steps": {
-        "Set up job": 0,
-        "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": 1,
-        "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 1,
-        "Run git config --global user.name \"ci\"": 1,
-        "Run npm ci": 5,
-        "Run npx playwright-core install --with-deps chromium-headless-shell": 11,
-        "Run npm run typecheck": 9,
-        "Run npm test": 109,
-        "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 1,
+        "Set up job": 2,
+        "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": 3,
+        "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 6,
+        "Run git config --global user.name \"ci\"": 0,
+        "Run npm ci": 7,
+        "Run npx playwright-core install --with-deps chromium-headless-shell": 25,
+        "Run npm run typecheck": 10,
+        "Run npm test": 107,
+        "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": 0,
         "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": 0,
         "Complete job": 0
       }
@@ -377,15 +377,15 @@
     },
     {
       "name": "Cache the Playwright browser",
-      "saving": "at most ~11s: the install step now takes 11s in total, and the system deps still install every run",
+      "saving": "at most 25s, the whole install step median; in practice less, because `--with-deps` still installs the system packages every run",
       "risk": "stale or partial cache",
-      "decision": "do not: below the 20s bar"
+      "decision": "do not: the 25s is the ceiling and the system-package part stays, so a 20s median saving is not realistic; revisit only if the install grows"
     },
     {
       "name": "Fix slow test files",
-      "saving": "unknown: the slowest files are the loop and factory simulations, whose time is the work they cover",
+      "saving": "none found",
       "risk": "changing sims can hide real regressions",
-      "decision": "do not: no sleep or timeout found to remove without reading each file; a follow-up if wanted"
+      "decision": "do not: searched the five slowest files (initiative-loop, factory-tick, harness-sync, plugin-live, second-review) for sleeps, real timers and repeated `git init`. The only sleeps are two 30ms waits in plugin-live. They create real git repos and bare remotes per test (initiative-loop.test.ts has 15 `git init` calls), which is the behaviour under test, and the fixtures are per test, not repeated needlessly. Nothing to remove without losing coverage"
     },
     {
       "name": "Shard CI into a matrix",
@@ -393,5 +393,6 @@
       "risk": "billed minutes about double",
       "decision": "do not: revisit only if the test step stays above ~120s after concurrency 4"
     }
-  ]
+  ],
+  "justification": "Yes, mostly. The `npm test` step grew from a median 63s to 107s (+44s) while the suite grew from 3440 to 4778 tests, about 39%, and the measured file times grew by about 280s in total, and nearly all of that is new test files for new features: plugin-live, the second-review loop and gate, the page end-to-end test, the initiative tree, verify-node, repo-facts and the verify/coverage gates. That is new coverage, not waste. Two existing files also grew with their features (scripts/harness-sync.test.mjs +34s, server/initiative-loop.test.ts +17s). Nothing in the top growth list is slow for a reason other than the work it covers (see the slow-file check below). The one fixed cost that did not shrink is the Playwright install, a median 25s every run, which cannot be removed without a cache that still leaves the system packages to install."
 }
