@@ -477,3 +477,46 @@ test("the acceptance line names the profile the check started on", async () => {
   const [line] = acceptanceLines(init);
   assert.equal(line!.by, model);
 });
+
+// A pass files a Summary in phase.md (A6); the injected deps keep it off the real home, telemetry file and `gh`.
+const summaryDeps = () => {
+  const home = mkdtempSync(join(tmpdir(), "phase-acceptance-home-"));
+  roots.push(home);
+  const gh = async () => "diff --git a/docs/agent-loop-gaps.md b/docs/agent-loop-gaps.md\n+++ b/docs/agent-loop-gaps.md\n+| AGG-3 | Hierarchical agents | Composed result | ✅ | x |\n";
+  return { home, telemetryFile: join(home, "none.jsonl"), now: new Date("2026-12-14T10:00:00Z"), gh };
+};
+
+test("a pass writes one Summary in phase.md, a second pass replaces it", async () => {
+  // Arrange: a running check on a merged phase
+  const { phaseDir, init } = setup(["merged", "merged"], "running");
+  readStoryFiles(phaseDir).forEach((story, i) => writeFrontmatter(story.path, { pr: String(11 + i) }));
+  const deps = summaryDeps();
+
+  // Act: the verdict arrives twice
+  await finishAcceptance(init, phaseDir, reply("Result: pass"), undefined, deps);
+  await finishAcceptance(init, phaseDir, reply("Result: pass"), undefined, deps);
+
+  // Assert: one Summary naming the gap row, one Acceptance
+  const text = phaseText(phaseDir);
+  assert.equal(text.match(/^## Summary$/gm)?.length, 1);
+  assert.equal(text.match(/^## Acceptance$/gm)?.length, 1);
+  assert.match(readSection(text, "Summary"), /AGG-3 Composed result: ✅/);
+  assert.match(readSection(text, "Summary"), /### Shipped/);
+});
+
+for (const [name, text] of [
+  ["gaps", "Result: gaps\n- Gap: Missing part — detail"],
+  ["an unreadable reply", "I am not sure."],
+] as const) {
+  test(`${name} write no Summary`, async () => {
+    // Arrange
+    const { phaseDir, init } = setup(["merged", "merged"], "running");
+
+    // Act
+    await finishAcceptance(init, phaseDir, reply(text), undefined, summaryDeps());
+
+    // Assert: the verdict is filed (so the hook ran) but there is no Summary
+    assert.notEqual(phaseMeta(phaseDir).acceptance, "running");
+    assert.equal(phaseText(phaseDir).includes("## Summary"), false);
+  });
+}

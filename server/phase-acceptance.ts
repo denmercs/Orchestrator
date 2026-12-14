@@ -14,6 +14,7 @@ import { stepAgentConfig } from "./initiative-loop/steps";
 import { KIND, confirmGone, isMerged, phaseDirs, phaseMeta, readText, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { gh as defaultGh } from "./pr-checks";
 import { turnItems } from "./stuck-carry";
+import { summarizeAfterPass, type WriteDeps } from "./phase-summary";
 import type { LoopTurnEnded } from "../shared/loop-host";
 
 // A phase is done when every story is merged and its acceptance check passed.
@@ -213,10 +214,11 @@ export function phaseAlertStory(phaseDir: string): AlertStory | null {
 }
 
 // The acceptance agent's turn ended: file its verdict in phase.md, file gap stories, and refresh the index.
-export function finishAcceptance(init: Initiative, phaseDir: string, event: LoopTurnEnded, cap = DEFAULT_LOOP_CONFIG.maxRetries) {
+export function finishAcceptance(init: Initiative, phaseDir: string, event: LoopTurnEnded, cap = DEFAULT_LOOP_CONFIG.maxRetries, summary: WriteDeps = {}): Promise<void> {
   const file = join(phaseDir, "phase.md");
   // A late turn end from an agent that phase.md no longer records must not overwrite the current check.
-  if (phaseMeta(phaseDir).acceptance_agent !== event.agentId) return;
+  if (phaseMeta(phaseDir).acceptance_agent !== event.agentId) return Promise.resolve();
+  let summarized: Promise<void> = Promise.resolve();
   const label = phaseLabel(phaseMeta(phaseDir).phase ?? "");
   // The verdict has no story, so its line goes to the initiative with story null.
   const note = (text: string, why: string) => recordDecisionIn(init.dir, null, { kind: "acceptance", text, by: phaseMeta(phaseDir).acceptance_model || "acceptance", why });
@@ -232,6 +234,8 @@ export function finishAcceptance(init: Initiative, phaseDir: string, event: Loop
     setVerdict(file, "pass", `Passed ${new Date().toISOString().slice(0, 10)}`);
     writeFrontmatter(file, withoutBadOutput(phaseDir));
     note(`Acceptance passed ${label}`, "the acceptance agent found the phase meets its goal");
+    // Built from files on disk after the verdict is filed; it never throws, so the verdict stands.
+    summarized = summarizeAfterPass(init, phaseDir, summary);
   } else if (verdict.kind === "gaps") {
     fileGapStories(init, phaseDir, verdict.gaps);
     setVerdict(file, "gaps", verdict.gaps.map((gap) => `- ${gap.title}${gap.detail ? ` — ${gap.detail}` : ""}`).join("\n"));
@@ -242,4 +246,5 @@ export function finishAcceptance(init: Initiative, phaseDir: string, event: Loop
     note(`Acceptance reply for ${label} was unreadable, ${next === "retry" ? "so the check is asked again" : "so the phase is blocked"}`, UNREADABLE);
   }
   refreshInitiativeIndex(init.dir);
+  return summarized;
 }
