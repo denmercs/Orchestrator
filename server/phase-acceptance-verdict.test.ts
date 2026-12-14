@@ -301,18 +301,21 @@ test("a merged phase at pass is left byte for byte as it is, with no agent, even
 const STALE = { cause_tally: "idle:1,bad-output:1", block_cause: "bad-output", blocked_at: "2026-01-01T00:00:00Z" };
 
 for (const [name, text] of [["a pass", "Result: pass"], ["gaps", "Result: gaps\n- Gap: A — b"]] as const) {
-  test(`${name} clears the bad-output count and block cause, and keeps other counts`, () => {
-    // Arrange
+  test(`${name} clears the bad-output count and block cause, and keeps other counts`, async () => {
+    // Arrange: a pass also files a Summary, so it reads a temp home, no telemetry and no `gh`
     const { phaseDir, init } = setup();
     writeFrontmatter(join(phaseDir, "phase.md"), STALE);
+    const home = mkdtempSync(join(tmpdir(), "phase-verdict-home-"));
+    roots.push(home);
 
     // Act
-    finishAcceptance(init, phaseDir, turn(message(text)), CAP);
+    await finishAcceptance(init, phaseDir, turn(message(text)), CAP, { home, telemetryFile: join(home, "none.jsonl"), gh: async () => "" });
 
     // Assert
     assert.equal(phaseMeta(phaseDir).cause_tally, "idle:1");
     assert.equal(phaseMeta(phaseDir).block_cause, undefined);
     assert.equal(phaseMeta(phaseDir).blocked_at, undefined);
+    assert.equal(phaseText(phaseDir).includes("## Summary"), name === "a pass");
   });
 }
 

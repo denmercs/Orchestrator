@@ -49,6 +49,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Phase acceptance** · docs/context/loop.md · The one Review-profile agent that checks a phase against its goal once its last story merges; the phase is done only after a pass.
 - **Story record** · docs/context/loop.md · The per-story folder under `~/.orchestrator/stories` (`decisions.tsv` and `record.json` links) written when a story merges or the loop gives up, pruned after 90 days. Names: Record link, Prune.
 - **Attention list** · docs/context/loop.md · What a person should look at, as items (blocked, alert, over-cap, scope, untested, advisor) built from decision lines, the latest Verify run, the coverage snapshot and frontmatter. Names: attentionFor, attentionStories, AttentionItem.
+- **Phase summary** · docs/context/loop.md · The `## Summary` written into `phase.md` (and `initiative.md` once every phase passed) when acceptance passes: shipped stories and PRs, gap rows changed, spend vs caps, Attention.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.
 - **Sulti panel** · docs/context/voice.md · The Sulti Explorer workspace panel and its session list.
 - **Tighten** · docs/context/context-and-usage.md · The user-facing name of the rephrase feature (code still says Rephrase).

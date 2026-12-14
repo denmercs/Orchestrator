@@ -57,6 +57,15 @@ export const isCheckout = (worktree: string | undefined): worktree is string => 
 
 export const isMerged = (story: StoryFile) => story.meta.status === "merged";
 
+// A phase is done when every story is merged and its acceptance check passed.
+// An absent `acceptance` means the phase finished before the check existed, so it stays done.
+export function phaseAccepted(phaseDir: string) {
+  const stories = readStoryFiles(phaseDir);
+  if (stories.length === 0 || !stories.every(isMerged)) return false;
+  const acceptance = phaseMeta(phaseDir).acceptance?.trim().toLowerCase();
+  return !acceptance || acceptance === "pass";
+}
+
 export const todoStories = (phaseDir: string) => readStoryFiles(phaseDir).filter((story) => (story.meta.status || "todo") === "todo");
 
 export async function git(cwd: string, args: string[]) {
