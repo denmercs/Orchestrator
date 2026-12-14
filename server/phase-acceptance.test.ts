@@ -462,3 +462,18 @@ test("a late turn end from an old acceptance agent writes no acceptance line", (
 
   assert.deepEqual(acceptanceLines(init), []);
 });
+
+test("the acceptance line names the profile the check started on", async () => {
+  // Arrange: start a check, then finish it with a pass.
+  const { run, phaseDir, init } = started(["merged", "merged"], "pending");
+  await run();
+  const model = phaseMeta(phaseDir).acceptance_model;
+  assert.ok(model, "the start records which profile judged");
+
+  // Act
+  finishAcceptance(init, phaseDir, { ...reply("Result: pass"), agentId: "n1" });
+
+  // Assert: the line is by that profile, not the generic step name.
+  const [line] = acceptanceLines(init);
+  assert.equal(line!.by, model);
+});

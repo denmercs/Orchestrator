@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
-import { boardKey } from "../shared/gates";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { nodeStub } from "../test-support/platform.mjs";
@@ -116,10 +115,15 @@ test("plan auto-approve writes a plan line by policy with a reason", async () =>
 });
 
 test("without approve: auto the plan gate writes no plan line", async () => {
+  // Arrange: a Plan turn asking for approval where the initiative does not auto-approve.
   const fx = storyAt({ step: "plan", status: "planning", approve: "manual" });
 
+
+  // Act
   await fx.end();
 
+
+  // Assert: it waits for a person and no plan decision is recorded.
   assert.equal(fx.meta().status, "awaiting-approval");
   assert.deepEqual(ofKind(fx.lines(), "plan"), []);
 });
@@ -141,7 +145,6 @@ test("you approving a plan from the Control Room writes a plan line by you", asy
 
   // Assert
   assert.equal(result.ok, true);
-  assert.equal(boardKey({ repo: root, initiative: "demo" }).length > 0, true);
   const [line, ...rest] = ofKind(storyDecisions(init, "S1"), "plan");
   assert.equal(rest.length, 0);
   assert.equal(line!.by, "you");
@@ -151,24 +154,34 @@ test("you approving a plan from the Control Room writes a plan line by you", asy
 });
 
 test("a refused approve writes no plan line", async () => {
+  // Arrange: a story that is implementing, not at the plan gate, so approve is refused.
   const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-decisions-refused-")));
   const init = join(root, ".harness", "initiatives", "demo");
   mkdirSync(init, { recursive: true });
   const port = { story: async () => ({ status: "implementing", agent: "a1", waitingOn: null }), session: async () => "open", send: async () => {} } as unknown as GatePort;
   const ctx = { port, loop: {} as LoopControlPort, connected: async () => true, activityFile: join(root, "global.jsonl"), listedRepos: async () => [root] };
 
+
+  // Act
   const result = await dispatch({ action: "approve", repo: root, initiative: "demo", storyId: "S1" }, ctx);
 
+
+  // Assert: the refusal is not a decision.
   assert.equal(result.ok, false);
   assert.deepEqual(ofKind(storyDecisions(init, "S1"), "plan"), []);
 });
 
 test("a clear Review writes a review line that says it passed", async () => {
+  // Arrange: a Review that ended clear on a story with an open PR.
   openPr();
   const fx = storyAt();
 
+
+  // Act
   await fx.end();
 
+
+  // Assert: one line, by the Review model, saying it passed.
   const [line, ...rest] = ofKind(fx.lines(), "review");
   assert.equal(rest.length, 0);
   assert.equal(line!.by, "cursor/grok-4.7");
@@ -177,10 +190,15 @@ test("a clear Review writes a review line that says it passed", async () => {
 });
 
 test("a Review with an open finding writes a review line whose why is the top finding", async () => {
+  // Arrange: a failed Review with a blocking finding and a non-blocking one below it.
   const fx = storyAt({ state: checklist(`${OPEN}\n- [ ] non-blocking: b.ts:2 — naming — rename`) });
 
+
+  // Act
   await fx.end();
 
+
+  // Assert: the first open finding is the reason, not the later one.
   const [line, ...rest] = ofKind(fx.lines(), "review");
   assert.equal(rest.length, 0);
   assert.match(line!.text, /^Review sent S1 back to Implement/);
@@ -189,10 +207,15 @@ test("a Review with an open finding writes a review line whose why is the top fi
 });
 
 test("a second Review with findings writes a second-review line naming the finding", async () => {
+  // Arrange: a second Review that failed with an open finding.
   const fx = storyAt({ meta: { second_review: "Business - Opus" }, labels: { "loop-second": "1" }, state: checklist(OPEN) });
 
+
+  // Act
   await fx.end();
 
+
+  // Assert
   const found = ofKind(fx.lines(), "second-review").filter((line) => /^Second Review sent/.test(line.text));
   assert.equal(found.length, 1);
   assert.equal(found[0]!.by, "Business - Opus");
@@ -202,11 +225,16 @@ test("a second Review with findings writes a second-review line naming the findi
 });
 
 test("a clear second Review writes a second-review pass line", async () => {
+  // Arrange: a second Review that ended clear.
   openPr();
   const fx = storyAt({ meta: { second_review: "Business - Opus" }, labels: { "loop-second": "1" } });
 
+
+  // Act
   await fx.end();
 
+
+  // Assert
   const passed = ofKind(fx.lines(), "second-review").filter((line) => /^Second Review passed S1/.test(line.text));
   assert.equal(passed.length, 1);
   assert.equal(passed[0]!.by, "Business - Opus");
@@ -214,6 +242,7 @@ test("a clear second Review writes a second-review pass line", async () => {
 });
 
 test("a second Review skipped on the same model writes a second-review line by policy", async () => {
+  // Arrange: a first Review on the same model the second would use, with a second-review path rule.
   openPr();
   const fx = storyAt({ meta: { review_model: "cursor/claude-opus-5-5" } });
   mkdirSync(join(fx.worktree, ".orchestrator"), { recursive: true });
@@ -221,8 +250,12 @@ test("a second Review skipped on the same model writes a second-review line by p
   execFileSync("git", ["add", "-A"], { cwd: fx.worktree });
   execFileSync("git", ["commit", "-q", "-m", "pipeline"], { cwd: fx.worktree });
 
+
+  // Act
   await fx.end();
 
+
+  // Assert: the skip is the policy's decision.
   const [line] = ofKind(fx.lines(), "second-review");
   assert.equal(line!.by, "policy");
   assert.match(line!.text, /^Second Review skipped for S1/);
@@ -230,11 +263,16 @@ test("a second Review skipped on the same model writes a second-review line by p
 });
 
 test("passing the cost cap writes one cost line by policy", async () => {
+  // Arrange: an implementing story whose spend crossed its cap.
   const fx = storyAt({ step: "implement", status: "implementing", cost: { spent: 5.12, cap: 5 } });
   (fx.fake.live[0] as { lastUsage?: unknown }).lastUsage = { totalCostUsd: 4.12 };
 
+
+  // Act
   await fx.end();
 
+
+  // Assert: exactly one cost line, by policy.
   const [line, ...rest] = ofKind(fx.lines(), "cost");
   assert.equal(rest.length, 0);
   assert.equal(line!.by, "policy");
@@ -243,11 +281,16 @@ test("passing the cost cap writes one cost line by policy", async () => {
 });
 
 test("3x the cost cap writes a block line whose why names the cost ceiling", async () => {
+  // Arrange: a story whose spend reaches 3x its cap.
   const fx = storyAt({ step: "implement", status: "implementing", cost: { spent: 0, cap: 5 } });
   (fx.fake.live[0] as { lastUsage?: unknown }).lastUsage = { totalCostUsd: 14 };
 
+
+  // Act
   await fx.end();
 
+
+  // Assert: the story is blocked and the block line says why.
   assert.equal(fx.meta().status, "blocked");
   const [line] = ofKind(fx.lines(), "block");
   assert.match(line!.why!, /^cost-ceiling: /);

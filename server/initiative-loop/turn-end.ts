@@ -28,7 +28,7 @@ import { maybeRoundNudge } from "../round-nudge";
 import { behaviourStep, edge, labelStep, phaseOf, stepOf, treeOf } from "../story-tree";
 import type { PhaseKind, TreePhase } from "../../shared/loop-tree";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeLine, roundNudgeDue } from "../../shared/round-nudge";
-import { recordDecision } from "../decision-log";
+import { recordDecision, reviewDecision } from "../decision-log";
 import { KIND, ACTIVE, SUPERVISED, SUPERVISED_STEPS, STEP_ANSWERS, STEP_DONE, PASS, STAY, PERMISSION, RESUME_LINE, type StoryFile, type Initiative, type Outcome, readText, autoApprovesPlans, storyContext, stateFile, recordOutcome, storyCap, block, gaveUp } from "./common";
 import { initiativeAt, labelledStory, adopted } from "./registry";
 import { resumeSkills, startStep, advance } from "./steps";
@@ -123,14 +123,7 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
       const after = afterReview(state, marker, round, reviewLimit(phase?.retries ?? config.reviewRounds, meta.extra_rounds));
       // One line per verdict; a round-limit block is the block line. The top open finding is why a fix round starts.
       if (after.kind === "pr" || after.kind === "fix") {
-        const second = Boolean(meta.second_review);
-        const top = readFindings(state).find((finding) => !finding.done)?.text;
-        recordDecision(story, {
-          kind: second ? "second-review" : "review",
-          text: `${second ? "Second Review" : "Review"} ${after.kind === "pr" ? "passed" : "sent"} ${story.id}${after.kind === "pr" ? "" : " back to Implement"}`,
-          by: (second ? meta.second_review : meta.review_model) || (second ? "second-review" : "review"),
-          why: after.kind === "fix" ? (top ?? "the Review failed without a checklist") : after.unfixed.length ? `${after.unfixed.length} non-blocking findings left unfixed; the first is: ${after.unfixed[0]}` : "no open findings",
-        });
+        recordDecision(story, reviewDecision(story.id, after, meta, readFindings(state).find((finding) => !finding.done)?.text));
       }
       if (after.kind !== "pr" && meta.second_review) writeFrontmatter(story.path, { second_review: null });
       if (after.kind !== "pr") recordOutcome(story, { kind: "review-failed", round, findings: readSection(state, "Review findings").split("\n") });

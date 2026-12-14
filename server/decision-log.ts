@@ -43,3 +43,25 @@ export const recoverText = {
   retry: (cause: string, attempt: number, cap: number) => `Retrying: ${cause}, attempt ${attempt} of ${cap}`,
   advise: (id: string) => `Starting the advisor for ${id}`,
 };
+
+// The Review verdict line: first or second Review, who judged, and why (the top open finding when it sent the story back).
+export function reviewDecision(
+  storyId: string,
+  after: { kind: "pr" | "fix"; unfixed?: string[] },
+  meta: { second_review?: string; review_model?: string },
+  topFinding: string | undefined,
+): Decision {
+  const second = Boolean(meta.second_review);
+  const passed = after.kind === "pr";
+  const unfixed = after.unfixed ?? [];
+  return {
+    kind: second ? "second-review" : "review",
+    text: `${second ? "Second Review" : "Review"} ${passed ? "passed" : "sent"} ${storyId}${passed ? "" : " back to Implement"}`,
+    by: (second ? meta.second_review : meta.review_model) || (second ? "second-review" : "review"),
+    why: !passed
+      ? (topFinding ?? "the Review failed without a checklist")
+      : unfixed.length
+        ? `${unfixed.length} non-blocking findings left unfixed; the first is: ${unfixed[0]}`
+        : "no open findings",
+  };
+}

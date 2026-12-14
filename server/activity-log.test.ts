@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -70,4 +70,19 @@ test("readActivity keeps kind, by and why on a decision line", () => {
   assert.equal(entry.kind, "review");
   assert.equal(entry.by, "reviewer");
   assert.equal(entry.why, "no findings");
+});
+
+test("readActivity drops a kind it does not know, so the line reads as a note", () => {
+  // Arrange: a hand-edited line with a kind no reader handles.
+  const initiative = join(dir, "init");
+  mkdirSync(initiative, { recursive: true });
+  writeFileSync(activityFile(initiative), `${JSON.stringify({ at: "2026-01-02T10:00:00.000Z", who: "loop", text: "Odd", story: "V1", kind: "bogus", by: "x", why: "y" })}\n`);
+
+  // Act
+  const [entry] = readActivity([activityFile(initiative)]);
+
+  // Assert: the line is still read, but its kind is unset.
+  assert.equal(entry.text, "Odd");
+  assert.equal(entry.kind, undefined);
+  assert.equal(entry.why, "y");
 });

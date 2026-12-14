@@ -127,7 +127,7 @@ export async function runAcceptance(ctx: LoopContext, host: LoopHost, config: Lo
       prompt,
       labels: { kind: KIND, "loop-repo": init.root, "loop-initiative": init.slug, "loop-phase": basename(phaseDir), "loop-step": "acceptance" },
     });
-    writeFrontmatter(file, { acceptance_agent: agent.id });
+    writeFrontmatter(file, { acceptance_agent: agent.id, acceptance_model: agentConfig.provider });
     return `checking ${label} against its goal`;
   } catch (error) {
     return fail(`could not start: ${error instanceof Error ? error.message : String(error)}`);
@@ -219,7 +219,7 @@ export function finishAcceptance(init: Initiative, phaseDir: string, event: Loop
   if (phaseMeta(phaseDir).acceptance_agent !== event.agentId) return;
   const label = phaseLabel(phaseMeta(phaseDir).phase ?? "");
   // The verdict has no story, so its line goes to the initiative with story null.
-  const note = (text: string, why: string) => recordDecisionIn(init.dir, null, { kind: "acceptance", text, by: "acceptance", why });
+  const note = (text: string, why: string) => recordDecisionIn(init.dir, null, { kind: "acceptance", text, by: phaseMeta(phaseDir).acceptance_model || "acceptance", why });
   const failed = (why: string) => {
     setVerdict(file, "failed", why);
     note(`Acceptance failed for ${label}`, why);

@@ -267,5 +267,25 @@ test("the first delivery of a story's alert writes one alert line with its key t
 
   // Assert
   const lines = storyDecisions(join(root, "init"), "S1");
-  assert.deepEqual(lines.map((l) => [l.kind, l.why]), [["alert", alertKey(path, "guardrail", "t1")]]);
+  assert.deepEqual(lines.map((l) => [l.kind, l.why]), [["alert", "the story is blocked and needs a person"]]);
+});
+
+test("the alert line keeps the whole key in its text even when the story path is very long", async () => {
+  // Arrange: a story nested deep enough that the key is longer than a decision's why can be.
+  const root = join(mkdtempSync(join(tmpdir(), "alert-long-")), "d".repeat(120), "e".repeat(120));
+  const stories = join(root, "init", "phases", "p1", "stories");
+  mkdirSync(stories, { recursive: true });
+  const path = join(stories, "S1.md");
+  writeFileSync(path, "---\nid: S1\n---\n");
+  const [event] = alertEvents("init", { id: "S1", path, meta: { status: "blocked", alert: "guardrail", blocked_at: "t1-end", title: "Demo" } }, "http://link");
+  const { alerts } = rig();
+
+  // Act
+  await alerts.send(event);
+
+  // Assert: the line's text still ends with the cause and block time of the key alertEvents sent.
+  const [line] = storyDecisions(join(root, "init"), "S1");
+  assert.ok(alertKey(path, "guardrail", "t1-end").length > 200);
+  assert.ok(line!.text.endsWith(alertKey(path, "guardrail", "t1-end")));
+  assert.equal(line!.by, "policy");
 });

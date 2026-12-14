@@ -138,7 +138,7 @@ export function createAlerts(deps: AlertsDeps) {
     if (!done.size) return;
     // The first delivery of a story's alert is a decision: one line with the key, so the record says it was sent.
     if (alert.storyId && !(alert.key in story) && STORY_FILE.test(alert.story)) {
-      recordDecision({ path: alert.story, id: alert.storyId }, { kind: "alert", text: `Alert sent for ${alert.storyId}`, by: "plugin", why: alert.key });
+      recordDecision({ path: alert.story, id: alert.storyId }, { kind: "alert", text: `Alert sent for ${alert.storyId}: ${alert.key}`, by: "policy", why: "the story is blocked and needs a person" });
     }
     delete story[alert.key];
     story[alert.key] = [...done];
