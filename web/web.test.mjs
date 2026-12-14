@@ -176,6 +176,26 @@ test("the Decisions section lists each decision with who and why, and shows the 
   assert.doesNotMatch(none, /Record:/);
 });
 
+test("the Attention section lists each item's reason with a link under the page's token, and says so when there is nothing", async () => {
+  const { AttentionSection } = await import(new URL("sections/story.js", dir));
+  const story = { repo: "/r", initiative: "init", id: "S1", title: "Thing" };
+  const attention = [
+    { story, kind: "blocked", reason: "blocked: the same tests keep failing", link: "/story/S1?repo=%2Fr&initiative=init", at: "2026-12-05T00:00:00.000Z" },
+    { story, kind: "untested", reason: "3 changed lines have no test", link: "/coverage?repo=%2Fr&initiative=init&story=S1", at: "2026-12-04T00:00:00.000Z" },
+  ];
+  // The hrefs of every link in the rendered tree.
+  const hrefs = (node) => (node === null || node === undefined || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(hrefs) : typeof node.type === "function" ? hrefs(node.type(node.props)) : [...(node.props.href ? [node.props.href] : []), ...hrefs(node.props.children)]);
+
+  const listed = AttentionSection({ attention, base: "/t/abc/" });
+  const none = words(AttentionSection({ attention: [], base: "/t/abc/" })).join(" ");
+
+  // In order, each with its reason; links carry the token prefix.
+  const text = words(listed).join(" ");
+  assert.ok(text.indexOf("the same tests keep failing") < text.indexOf("3 changed lines have no test"), "in the order given");
+  assert.deepEqual(hrefs(listed), ["/t/abc/story/S1?repo=%2Fr&initiative=init", "/t/abc/coverage?repo=%2Fr&initiative=init&story=S1"]);
+  assert.match(none, /Nothing to look at\./);
+});
+
 test("the Story trail's duration text rounds to seconds, minutes, then hours, and shows nothing for an unknown time", async () => {
   const { duration } = await import(new URL("sections/story.js", dir));
 

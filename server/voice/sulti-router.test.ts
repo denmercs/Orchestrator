@@ -314,6 +314,7 @@ const briefData: BriefData = {
   verse: { reference: "Psalm 118:24", text: "This is the day." },
   stories: ["Fix playback resume"],
   initiative: { title: "Orchestration Redesign", detail: "one story needs you", running: false },
+  attention: [],
 };
 
 function briefSetup(opts: { gather?: () => Promise<BriefData> } = {}) {

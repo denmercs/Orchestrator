@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AttentionItem } from "../attention";
 import { describeWeather, isBriefGreeting, JOKES, priorityInitiative, replyBrief, startBrief, type BriefData } from "./morning-brief";
 
 // Tuesday, October 13th 2026, 7:42 AM local.
@@ -11,6 +12,7 @@ const data = (patch: Partial<BriefData> = {}): BriefData => ({
   verse: { reference: "Psalm 118:24", text: "This is the day the Lord has made; let us rejoice and be glad in it." },
   stories: ["Fix playback resume", "Add retry to sync", "Trim the cache", "Audit the export"],
   initiative: { title: "Orchestration Redesign", detail: "one story needs you", running: false },
+  attention: [],
   ...patch,
 });
 
@@ -130,4 +132,48 @@ test("the priority initiative is the one that needs you, with the loop target to
   assert.equal(picked?.detail, "one story needs you");
   assert.deepEqual(picked?.target, { repo: "/r", initiative: "urgent" });
   assert.equal(priorityInitiative([board("finished", "Finished One", [story("merged")])]), null);
+});
+
+const item = (id: string, kind: AttentionItem["kind"], reason: string): AttentionItem => ({
+  story: { repo: "/r", initiative: "i", id, title: id },
+  kind,
+  reason,
+  link: "/story/" + id,
+  at: "2026-10-13T06:00:00Z",
+});
+const lookAt = (attention: AttentionItem[]) => startBrief(data({ stories: [], attention })).lines.filter((l) => /to look at/.test(l));
+
+test("the attention beat follows the initiative and comes before the joke", () => {
+  const lines = startBrief(data({ stories: [], attention: [item("A5", "blocked", "blocked: the same tests keep failing")] })).lines;
+  const at = lines.findIndex((l) => /to look at/.test(l));
+  assert.match(lines[at - 1], /^Your priority initiative/);
+  assert.equal(lines[at + 1], JOKES[Math.floor(AT / 86_400_000) % JOKES.length]);
+});
+
+test("one attention item is one thing to look at", () => {
+  assert.deepEqual(lookAt([item("A5", "blocked", "blocked: the same tests keep failing")]), ["One thing to look at: A5 is blocked, the same tests keep failing."]);
+});
+
+test("three attention items are spoken in full, joined with semicolons and an and", () => {
+  assert.deepEqual(
+    lookAt([item("A5", "blocked", "blocked: the same tests keep failing"), item("A2", "over-cap", "merged past its cost cap"), item("A3", "advisor", "used the advisor")]),
+    ["Three things to look at: A5 is blocked, the same tests keep failing; A2 merged past its cost cap; and A3 used the advisor."],
+  );
+});
+
+test("five attention items speak three, then say how many more", () => {
+  const five = [
+    item("A1", "alert", "alert: the budget ran low"),
+    item("A2", "scope", "changed files outside its scope: a.ts"),
+    item("A3", "untested", "3 changed lines have no test"),
+    item("A4", "advisor", "used the advisor"),
+    item("A6", "advisor", "used the advisor"),
+  ];
+  assert.deepEqual(lookAt(five), [
+    "Five things to look at: A1 sent an alert, the budget ran low; A2 changed files outside its scope: a.ts; A3 3 changed lines have no test; and two more.",
+  ]);
+});
+
+test("no attention items, no beat", () => {
+  assert.deepEqual(lookAt([]), []);
 });
