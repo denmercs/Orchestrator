@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
-import { appendActivity } from "../activity-log";
+import { recordDecision } from "../decision-log";
 import { LOOP_AGENT_KIND } from "../../shared/initiative-loop";
 import { phaseLabel } from "../../shared/orchestration";
 import { type TelemetryRow } from "../context-telemetry";
@@ -121,14 +121,10 @@ export function storyCap(meta: Record<string, string>, base: number) {
   const own = Number(meta.cost_cap_usd);
   return own > 0 ? own : base;
 }
-// One loop line in the story's initiative activity log (the initiative dir is four levels above the story file).
-export function logLoop(story: { path: string; id: string }, text: string, who: "loop" | "you" = "loop") {
-  const dir = dirname(dirname(dirname(dirname(story.path))));
-  appendActivity(dir, { at: new Date().toISOString(), who, text, story: story.id, initiative: basename(dir) });
-}
 // `cause` names why (shared/block-cause.ts); `kind` still says what Retry redoes.
 // A permission wait is answered in the session, so it passes `record = false` and stays out of ## Outcome.
 export function block(story: StoryFile, reason: string, cause: BlockCause, kind?: BlockKind, record = true, signal?: StuckSignal, alert?: BlockCause) {
+  const blockedAt = new Date().toISOString();
   if (record) recordOutcome(story, { kind: "blocked", reason });
   writeFrontmatter(story.path, {
     status: "blocked",
@@ -137,12 +133,12 @@ export function block(story: StoryFile, reason: string, cause: BlockCause, kind?
     blocked_from: story.meta.status === "blocked" ? story.meta.blocked_from || "todo" : story.meta.status ?? "todo",
     block_kind: kind ?? null,
     block_cause: cause,
-    blocked_at: new Date().toISOString(),
+    blocked_at: blockedAt,
     ...(signal ? { stuck_signal: signal } : {}),
     // Always written: a block that isn't one of the four exceptions must not inherit an earlier block's `alert`.
     alert: alert ?? null,
   });
-  logLoop(story, `Loop blocked ${story.id}${kind ? ` (${kind})` : ""}`);
+  recordDecision(story, { kind: "block", text: `Loop blocked ${story.id}${kind ? ` (${kind})` : ""}`, by: "plugin", why: `${cause}: ${reason}` });
 }
 
 // The hook Phase 5's org-rule check calls when a rule is violated: a guardrail block that alerts the person.

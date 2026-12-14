@@ -11,6 +11,7 @@ import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { nodeStub } from "../test-support/platform.mjs";
 import type { RepoVerify } from "../shared/repo-pipeline";
 import { mergeAllowed, type VerifyGate, type VerifyJob, type VerifyResult, type VerifyRun, type VerifyState } from "../shared/verify";
+import { storyDecisions } from "./decision-log";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import type { PrStatus } from "./pr-checks";
 import { gateOf, ingestVerify, repoVerify, rerunVerify, startStoryVerify, verifyFailureReport, type VerifyDriver } from "./verify-gate";
@@ -963,4 +964,30 @@ test("watchPr posts the stored verdict for the PR head when githubStatus is on, 
   rmSync(ghCalls, { force: true });
   await tickOf(fake().driver, fakeLoopHost([]))();
   assert.deepEqual(statusPosts(), []);
+});
+
+// --- decision lines: Verify verdict and scope ---
+const decisionsOf = (kind: string) => storyDecisions(init.dir, "s1").filter((line) => line.kind === kind);
+const ingest = (result: VerifyResult) => ingestVerify(fake({ state: { state: "done", result } }).driver, init, writeStory(runningMeta), runConfig);
+
+test("a Verify verdict writes a verify line whose why names the sha, and a failure names its first failing command", async () => {
+  await ingest(okResult);
+  const failed: VerifyResult = { ...okResult, ok: false, commands: [{ cmd: "npm test", exit: 1, ms: 10, tail: "boom" }], reason: "npm test failed" };
+  await ingest(failed);
+  const [pass] = decisionsOf("verify").filter((l) => /^Verify passed/.test(l.text));
+  const [fail] = decisionsOf("verify").filter((l) => /^Verify failed/.test(l.text));
+  assert.ok(pass!.why!.includes("aaaa111") && fail!.why!.includes("aaaa111"), `${pass!.why} | ${fail!.why}`);
+  assert.match(fail!.why!, /npm test/);
+});
+
+test("files outside the plan write one scope line that says whether they are explained; no scope check writes none", async () => {
+  await ingest({ ...okResult, ok: false, reason: "outside", scope: { outOfScope: ["a.ts", "b.ts"], explained: [] } });
+  const [line, ...rest] = decisionsOf("scope");
+  assert.equal(rest.length, 0);
+  assert.match(line!.text, /2 files outside the plan/);
+  assert.match(line!.why!, /a\.ts, b\.ts.*not explained/);
+  await ingest({ ...okResult, scope: { outOfScope: [], explained: ["docs/extra.md"] } });
+  assert.match(decisionsOf("scope")[1]!.why!, /docs\/extra\.md.*explained/);
+  await ingest(okResult);
+  assert.equal(decisionsOf("scope").length, 2);
 });

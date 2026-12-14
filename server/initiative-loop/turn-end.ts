@@ -28,7 +28,8 @@ import { maybeRoundNudge } from "../round-nudge";
 import { behaviourStep, edge, labelStep, phaseOf, stepOf, treeOf } from "../story-tree";
 import type { PhaseKind, TreePhase } from "../../shared/loop-tree";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeLine, roundNudgeDue } from "../../shared/round-nudge";
-import { KIND, ACTIVE, SUPERVISED, SUPERVISED_STEPS, STEP_ANSWERS, STEP_DONE, PASS, STAY, PERMISSION, RESUME_LINE, type StoryFile, type Initiative, type Outcome, readText, autoApprovesPlans, storyContext, stateFile, recordOutcome, storyCap, logLoop, block, gaveUp } from "./common";
+import { recordDecision, reviewDecision } from "../decision-log";
+import { KIND, ACTIVE, SUPERVISED, SUPERVISED_STEPS, STEP_ANSWERS, STEP_DONE, PASS, STAY, PERMISSION, RESUME_LINE, type StoryFile, type Initiative, type Outcome, readText, autoApprovesPlans, storyContext, stateFile, recordOutcome, storyCap, block, gaveUp } from "./common";
 import { initiativeAt, labelledStory, adopted } from "./registry";
 import { resumeSkills, startStep, advance } from "./steps";
 import { openPr, finishFix } from "./pr";
@@ -98,6 +99,7 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
       if (on && meta.agent && !meta.auto_approved && autoApprovesPlans(init) && asked) {
         await loopHost.sendToStep(meta.agent, APPROVE_MESSAGE);
         writeFrontmatter(story.path, { status: "planning", auto_approved: "plan" });
+        recordDecision(story, { kind: "plan", text: `Loop approved the plan for ${story.id}`, by: "policy", why: "the initiative sets approve: auto, so the loop approved the plan once" });
       } else if (turnEnded && meta.status === "planning") writeFrontmatter(story.path, { status: "awaiting-approval" });
       return STAY;
     },
@@ -119,6 +121,10 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
       if (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed) return STAY;
       // The checklist under ## Review findings decides (afterReview); the phase's `retries` replaces the repo's rounds.
       const after = afterReview(state, marker, round, reviewLimit(phase?.retries ?? config.reviewRounds, meta.extra_rounds));
+      // One line per verdict; a round-limit block is the block line. The top open finding is why a fix round starts.
+      if (after.kind === "pr" || after.kind === "fix") {
+        recordDecision(story, reviewDecision(story.id, after, meta, readFindings(state).find((finding) => !finding.done)?.text));
+      }
       if (after.kind !== "pr" && meta.second_review) writeFrontmatter(story.path, { second_review: null });
       if (after.kind !== "pr") recordOutcome(story, { kind: "review-failed", round, findings: readSection(state, "Review findings").split("\n") });
       if (after.kind === "blocked") return blocked(after.reason);
@@ -368,7 +374,7 @@ export function turnEndMethods(ctx: LoopContext) {
           // At 1x the story keeps going: the first turn end past it logs one line and records the spend.
           if (spent !== null && cap > 0 && spent >= cap && !story.meta.cap_passed) {
             writeFrontmatter(story.path, { cap_passed: spent.toFixed(2) });
-            logLoop(story, `${story.id} passed its cost cap ($${spent.toFixed(2)} of ${budgetMoney(cap)}); it keeps going until 3x the cap`);
+            recordDecision(story, { kind: "cost", text: `${story.id} passed its cost cap ($${spent.toFixed(2)} of ${budgetMoney(cap)}); it keeps going until 3x the cap`, by: "policy", why: "spend passed the cap; the story keeps going until 3x the cap" });
           }
         }
         // A failed turn is retried by the tick, which gives a rate limit or outage time to clear. One
@@ -382,7 +388,7 @@ export function turnEndMethods(ctx: LoopContext) {
                 ? { paused_until: resumeAt.toISOString(), stalled: null, stalled_cause: null }
                 : { stalled: `Its last turn failed: ${outcome.message}`, stalled_cause: causeOf({ error: outcome.message }) },
             );
-            if (resumeAt) logLoop(story, `Loop paused ${story.id} (usage limit)`);
+            if (resumeAt) recordDecision(story, { kind: "note", text: `Loop paused ${story.id} (usage limit)`, by: "policy", why: "the turn failed on a usage limit" });
           }
           return;
         }
@@ -421,7 +427,7 @@ export function turnEndMethods(ctx: LoopContext) {
           const resumeAt = reply ? limitNotice(reply, new Date()) : null;
           if (resumeAt) {
             writeFrontmatter(after.path, { paused_until: resumeAt.toISOString(), paused_for: "claude", stalled: null, stalled_cause: null });
-            logLoop(after, `Loop paused ${after.id} (usage limit)`);
+            recordDecision(after, { kind: "note", text: `Loop paused ${after.id} (usage limit)`, by: "policy", why: "the agent reported a usage limit" });
             return;
           }
           const { evidence, signal } = carryStuck(after.path, after.meta, turn, {

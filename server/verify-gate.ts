@@ -7,7 +7,8 @@ import { baseBranch as conflictBase } from "../shared/story-method";
 import { REPO_PIPELINE_FILE, parseRepoPipeline, verifyOf, type RepoSecondReview, type RepoVerify } from "../shared/repo-pipeline";
 import type { VerifyGate, VerifyJob, VerifyResult, VerifyRun, VerifyState } from "../shared/verify";
 import { writeFrontmatter } from "./harness-layout";
-import { block, isCheckout, logLoop, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { recordDecision } from "./decision-log";
+import { block, isCheckout, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { scopeInputOf } from "./plan-files";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
 import { postVerifyStatus } from "./verify-status";
@@ -92,7 +93,7 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
   const lost: Record<string, null> = meta.verify_sha === sha ? {} : { verify_lost: null };
   if ("jobId" in started) {
     writeFrontmatter(story.path, { verify: "running", verify_sha: sha, verify_job: started.jobId, verify_trigger: carried, ...lost });
-    logLoop(story, `Verify started on ${shortSha(sha)}`);
+    recordDecision(story, { kind: "verify", text: `Verify started on ${shortSha(sha)}`, by: "plugin", why: "the verify job was started on the PR head" });
     if (config.githubStatus && meta.pr) await postVerifyStatus(story, job.repo, sha, { state: "pending", description: `Verify running on ${shortSha(sha)}` });
   } else {
     writeFrontmatter(story.path, { verify: "queued", verify_sha: sha, verify_job: null, verify_trigger: carried, ...lost });
@@ -145,8 +146,25 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
       ? { verify: "passed", verified_sha: meta.verify_sha ?? result.sha, verified_at: at, verify_job: null, verify_lost: null }
       : { verify: "failed", verify_job: null, verify_lost: null },
   );
-  logLoop(story, `Verify ${result.ok ? "passed" : "failed"} on ${shortSha(result.sha)}`);
+  const short = shortSha(result.sha);
+  const failedCommand = result.commands.find((command) => command.exit !== 0);
+  const failedWhy = failedCommand ? `\`${failedCommand.cmd}\` failed at ${short}` : `${result.reason ?? "it did not pass"} at ${short}`;
+  recordDecision(story, { kind: "verify", text: `Verify ${result.ok ? "passed" : "failed"} on ${short}`, by: "plugin", why: result.ok ? `every command passed at ${short}` : failedWhy });
+  recordScope(story, result);
   await driver.finish(jobId);
+}
+
+// Files outside the plan are a decision of their own: what was found, and whether the story explained it. Nothing is written when no scope check found anything.
+function recordScope(story: StoryFile, result: VerifyResult) {
+  const scope = result.scope;
+  if (typeof scope !== "object") return;
+  const files = [...scope.outOfScope, ...scope.explained];
+  if (files.length === 0) return;
+  const out = scope.outOfScope.length;
+  const noun = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+  const text = out > 0 ? `Verify found ${noun(out)} outside the plan at ${shortSha(result.sha)}` : `Verify found ${noun(scope.explained.length)} outside the plan at ${shortSha(result.sha)}, all explained`;
+  const why = out > 0 ? `${scope.outOfScope.join(", ")}: not explained under Scope changes${scope.explained.length ? `; explained: ${scope.explained.join(", ")}` : ""}` : `${scope.explained.join(", ")}: explained under Scope changes`;
+  recordDecision(story, { kind: "scope", text, by: "plugin", why });
 }
 
 // Run Verify again: forgets the recorded verdict and job so the next tick starts a fresh run at the current head. A story
@@ -163,7 +181,7 @@ export function rerunVerify(story: StoryFile, config: RepoVerify | null): { erro
   if (!blocked && meta.status !== "pr-open") return { error: `${story.id} has no open PR.` };
   const unblock: Record<string, string | null> = blocked ? { status: "pr-open", blocked_reason: null, blocked_from: null, blocked_at: null, block_kind: null, block_cause: null } : {};
   writeFrontmatter(story.path, { verify: null, verify_job: null, verify_lost: null, ...unblock });
-  logLoop(story, "Verify cleared: it runs again on the next check");
+  recordDecision(story, { kind: "verify", text: "Verify cleared: it runs again on the next check", by: "plugin", why: "the earlier verify result was dropped" });
   return { error: null };
 }
 
@@ -180,7 +198,7 @@ export function requeueVerifyForScope(story: StoryFile, init: Initiative, config
   if (typeof newest.scope !== "object" || newest.scope.outOfScope.length === 0) return false;
   if (runs.some((run) => run.trigger === "scope-explained")) return false;
   writeFrontmatter(story.path, { verify: "queued", verify_sha: meta.verify_sha, verify_job: null, verify_trigger: "scope-explained" });
-  logLoop(story, `Verify queued again on ${shortSha(meta.verify_sha)}: Fix CI explained the scope`);
+  recordDecision(story, { kind: "verify", text: `Verify queued again on ${shortSha(meta.verify_sha)}: Fix CI explained the scope`, by: "plugin", why: "Fix CI explained the scope, so Verify reruns" });
   return true;
 }
 
@@ -265,6 +283,6 @@ export function secondReviewStaleOf(story: StoryFile, cwd: string, block: RepoSe
     const key = `${headSha}|${why}`;
     if (meta.second_review_stale_error === key) return;
     writeFrontmatter(story.path, { second_review_stale_error: key });
-    logLoop(story, `Second Review check couldn't compare ${shortSha(headSha)}: ${why}`);
+    recordDecision(story, { kind: "second-review", text: `Second Review check couldn't compare ${shortSha(headSha)}: ${why}`, by: "plugin", why: "the second Review staleness check could not read the diff" });
   }
 }

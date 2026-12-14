@@ -6,7 +6,8 @@ import { readCycles } from "../shared/story-method";
 import type { LoopStep } from "../shared/story-method";
 import { adviseOnce } from "./advisor";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
-import { RESUME_LINE, block, logLoop, readText, stateFile, type BlockKind, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { recordDecision, recoverText } from "./decision-log";
+import { RESUME_LINE, block, readText, stateFile, type BlockKind, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { startConflictFixer } from "./initiative-loop/conflict-fixer";
 import type { LoopContext } from "./initiative-loop/context";
 import { startStep } from "./initiative-loop/steps";
@@ -61,15 +62,19 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
     // A limit with no reset time can't be waited out. A pause is never counted.
     if (!evidence.limit) return escalate(story, cause, evidence);
     writeFrontmatter(story.path, { paused_until: evidence.limit.until.toISOString(), paused_for: evidence.limit.provider, stalled: null });
-    logLoop(story, `Loop paused ${story.id} (usage limit)`);
+    recordDecision(story, { kind: "recover", text: `Loop paused ${story.id} (usage limit)`, by: "policy", why: `${evidence.limit.provider} hit its usage limit; waiting until ${evidence.limit.until.toISOString()}` });
     return true;
   }
   // `advise` starts the one read-only advisor (it blocks on its own failures); only a tally at the cap alerts the person.
-  if (next.action === "advise") return adviseOnce(ctx, story, evidence);
+  if (next.action === "advise") {
+    recordDecision(story, { kind: "recover", text: recoverText.advise(story.id), by: "policy", why: `${cause} kept failing after ${cap} retries` });
+    return adviseOnce(ctx, story, evidence);
+  }
   if (next.action !== "retry") return escalate(story, cause, evidence, next.atCap, Boolean(story.meta.advised_for));
-  if (next.how === "merge-main") return mergeMain(ctx, story, cause, tally, evidence);
+  if (next.how === "merge-main") return mergeMain(ctx, story, cause, tally, evidence, cap);
   // The attempt counts even if the send fails, so a dead send can't be retried forever.
   const attempt = (tally[cause] ?? 0) + 1;
+  recordDecision(story, { kind: "recover", text: recoverText.retry(cause, attempt, cap), by: "policy", why: evidence.reason });
   writeFrontmatter(story.path, {
     cause_tally: formatTally(bump(tally, cause)),
     ...(next.how === "restart-after-backoff" ? { backoff_until: new Date(Date.now() + (next.delaySec ?? 0) * 1000).toISOString() } : {}),
@@ -84,14 +89,15 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
 // A conflicting PR: the attempt is counted, the story blocks on its PR (the board card and the Fix conflicts button
 // read that block), and one conflict fixer starts to merge the base in. Without a host or a place for the story
 // to live there is no fixer to start, so it stays blocked.
-async function mergeMain(ctx: LoopContext, story: StoryFile, cause: BlockCause, tally: Tally, evidence: RecoveryEvidence): Promise<boolean> {
+async function mergeMain(ctx: LoopContext, story: StoryFile, cause: BlockCause, tally: Tally, evidence: RecoveryEvidence, cap: number): Promise<boolean> {
   writeFrontmatter(story.path, { cause_tally: formatTally(bump(tally, cause)) });
-  escalate(story, cause, { ...evidence, kind: evidence.kind ?? "pr" });
+  recordDecision(story, { kind: "recover", text: recoverText.retry(cause, (tally[cause] ?? 0) + 1, cap), by: "policy", why: evidence.reason });
+  escalate(story, cause, { ...evidence, kind: evidence.kind ?? "pr" }, undefined, false);
   if (!ctx.host || !evidence.loop) return true;
   const { init, phaseDir } = evidence.loop;
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
   const { error } = await startConflictFixer(ctx, ctx.host, init, fresh);
-  if (error) logLoop(story, `Conflict fixer for ${story.id} did not start: ${error}`);
+  if (error) recordDecision(story, { kind: "recover", text: `Conflict fixer for ${story.id} did not start: ${error}`, by: "policy", why: "the merge-main retry has no fixer, so the story stays blocked on its PR" });
   return true;
 }
 

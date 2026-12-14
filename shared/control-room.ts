@@ -370,12 +370,19 @@ export type CoverageSnapshot = {
 export type CoverageSnapshotSummary = Pick<CoverageSnapshot, "tests" | "untestedChanged" | "reason" | "writtenAt" | "headSha">;
 
 // Activity log (H7). One line per thing you or the loop did, in plain words. `story` is the story id or null.
+// A decision line (A2) also has a `kind`, who decided (`by`: you, plugin, policy or a profile name) and a one-line `why`.
+export const DECISION_KINDS = ["plan", "review", "second-review", "verify", "scope", "merge", "recover", "advisor", "alert", "cost", "block", "action", "acceptance", "note"] as const;
+export type DecisionKind = (typeof DECISION_KINDS)[number];
+
 export type ActivityEntry = {
   at: string;
   who: "you" | "loop";
   text: string;
   story: string | null;
   initiative?: string | null;
+  kind?: DecisionKind;
+  by?: string;
+  why?: string;
 };
 
 // Landed (H7). One merged story. `commit`, `files`, `tests`, `untestedChangedLines` are null when unknown, never 0.

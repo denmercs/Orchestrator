@@ -565,3 +565,19 @@ test("second-review passes the loop's refusal through, and refuses a story that 
   assert.equal(gone.error, "V1 isn't on that board.");
   assert.deepEqual(missing.calls, []);
 });
+
+test("a person's story action on a listed repo is a decision line: kind action, by you, with a why", async () => {
+  // Arrange
+  const repo = join(dir, "repo");
+  const initiativeDir = join(repo, ".harness", "initiatives", "init");
+  mkdirSync(initiativeDir, { recursive: true });
+  const { ctx } = setup({ status: "blocked", agent: null, waitingOn: null, blockKind: "step" });
+
+  // Act
+  await dispatch({ action: "leave", repo, initiative: "init", storyId: "V1" }, { ...ctx, listedRepos: async () => [repo] });
+
+  // Assert
+  const [entry] = readLines(join(initiativeDir, "activity.jsonl"));
+  assert.deepEqual([entry.who, entry.kind, entry.by], ["you", "action", "you"]);
+  assert.ok(entry.why.length > 0);
+});

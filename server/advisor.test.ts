@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { ADVISOR_TIMEOUT_MS, ADVISOR_VERDICT_CHARS, adviseOnce, checkAdvisor, advisorPrompt, finishAdvice, readOnlyConfig, writeAdvisorSection } from "./advisor";
+import { storyDecisions } from "./decision-log";
 import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { KIND } from "./initiative-loop/common";
 import { createContext } from "./initiative-loop/context";
@@ -340,4 +341,29 @@ test("advice given in another step restarts that step, not Implement", async () 
   // Assert
   assert.ok(created.find((agent) => agent.labels["loop-step"] === "review"));
   assert.equal(created.find((agent) => agent.labels["loop-step"] === "implement"), undefined);
+});
+
+test("a good reply writes an advisor line whose why is the verdict's cause, by the advisor", async () => {
+  // Arrange
+  const { finish, story } = await advised();
+
+  // Act
+  await finish({ outcome: { kind: "completed" }, reply: "Cause: the header row is read before it is split.\nChange: split first.\nFile: parse.ts" });
+
+  // Assert: the line records who answered and the cause it gave, not a canned sentence
+  const dir = dirname(dirname(dirname(dirname(story().path))));
+  const [line, ...rest] = storyDecisions(dir, story().id).filter((entry) => entry.kind === "advisor");
+  assert.equal(rest.length, 0);
+  assert.equal(line!.by, "advisor");
+  assert.equal(line!.why, "Cause: the header row is read before it is split.");
+});
+
+test("an advisor that gave no answer writes no advisor line", async () => {
+  const { finish, story } = await advised();
+
+  await finish({ outcome: { kind: "completed" } });
+
+  const dir = dirname(dirname(dirname(dirname(story().path))));
+  assert.deepEqual(storyDecisions(dir, story().id).filter((entry) => entry.kind === "advisor"), []);
+  assert.equal(storyDecisions(dir, story().id).some((entry) => entry.kind === "block"), true);
 });

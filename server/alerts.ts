@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { recordDecision } from "./decision-log";
 import { PLAIN_CAUSE, type BlockCause } from "../shared/block-cause";
 
 // Alerts (see S4): a story that needs the person is sent to them once, through each adapter that is on. Built like the
@@ -15,7 +16,7 @@ const KEEP_KEYS = 20;
 
 export const alertsFile = (home = homedir()) => join(home, ".orchestrator", "alerts.json");
 
-export type Alert = { key: string; title: string; body: string; story: string };
+export type Alert = { key: string; title: string; body: string; story: string; storyId?: string };
 export type AlertEvent = Alert & { ntfyBody: string };
 export type AlertStory = { id: string; path: string; meta: Record<string, string> };
 
@@ -28,9 +29,14 @@ const ACTION: Partial<Record<BlockCause, string>> = {
   guardrail: "Fix the rule violation named above, then Retry",
 };
 const EVIDENCE_MAX = 200;
+// Only a story file under an initiative has an activity log to write to; a repo-breach alert has none.
+const STORY_FILE = /[\\/]phases[\\/][^\\/]+[\\/]stories[\\/][^\\/]+\.md$/;
 // A Windows (C:\x\y) or POSIX (/x/y) absolute path; ntfy gets only its last segment.
 const ABSOLUTE_PATH = /(?<![\w.])(?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|]+/g;
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+
+// The key an alert is remembered by: one per block of a story, so a re-block alerts again.
+export const alertKey = (path: string, cause: string, blockedAt: string) => `${path}:${cause}:${blockedAt}`;
 
 // The alerts a story calls for: only a blocked story with `alert` set (the block sites write it; other blocks never do).
 // The host body carries the full link; the ntfy body names the story instead, so no token or path leaves the machine.
@@ -43,9 +49,10 @@ export function alertEvents(slug: string, story: AlertStory, link: string): Aler
   const head = [`${slug} ${story.id} — ${meta.title || story.id}`, evidence ? `${plain}: ${evidence}` : plain, ACTION[cause] ?? RETRY_ACTION];
   return [
     {
-      key: `${story.path}:${cause}:${meta.blocked_at ?? ""}`,
+      key: alertKey(story.path, cause, meta.blocked_at ?? ""),
       title: `Orchestrator: ${story.id} needs you`,
       story: story.path,
+      storyId: story.id,
       body: [...head, link].join("\n"),
       ntfyBody: [head[0], evidence ? `${plain}: ${evidence.replace(ABSOLUTE_PATH, basename)}` : plain, head[2], `Control Room: ${slug} / ${story.id}`].join("\n"),
     },
@@ -129,6 +136,10 @@ export function createAlerts(deps: AlertsDeps) {
       }
     }
     if (!done.size) return;
+    // The first delivery of a story's alert is a decision: one line with the key, so the record says it was sent.
+    if (alert.storyId && !(alert.key in story) && STORY_FILE.test(alert.story)) {
+      recordDecision({ path: alert.story, id: alert.storyId }, { kind: "alert", text: `Alert sent for ${alert.storyId}: ${alert.key}`, by: "policy", why: "the story is blocked and needs a person" });
+    }
     delete story[alert.key];
     story[alert.key] = [...done];
     for (const key of Object.keys(story).slice(0, -KEEP_KEYS)) delete story[key];

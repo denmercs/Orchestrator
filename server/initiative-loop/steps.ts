@@ -21,7 +21,8 @@ import type { LoopHost } from "../../shared/loop-host";
 import { inHoldWindow, planLimitUntil } from "../usage-limit";
 import { beginStory, snapshotPhase } from "../story-tree";
 import { runAcceptance } from "../phase-acceptance";
-import { type StoryFile, type Initiative, KIND, isMerged, ACTIVE, PERMISSION, profilesOf, phaseMeta, baseBranch, storyContext, stateFile, logLoop, block } from "./common";
+import { recordDecision } from "../decision-log";
+import { type StoryFile, type Initiative, KIND, isMerged, ACTIVE, PERMISSION, profilesOf, phaseMeta, baseBranch, storyContext, stateFile, block } from "./common";
 import { activePhase, phaseHeld, readyStories, adoptedSet } from "./registry";
 import type { LoopContext } from "./context";
 
@@ -223,9 +224,9 @@ export async function startStep(
     });
     if (extra.second) {
       const named = readStoryFiles(phaseDir).find((item) => item.id === story.id)?.meta.second_review;
-      logLoop(story, `Second review · ${named || extra.second.profile} started ${story.id}`);
+      recordDecision(story, { kind: "note", text: `Second review · ${named || extra.second.profile} started ${story.id}`, by: "second-review", why: "the second Review runs under its own profile" });
     } else {
-      logLoop(story, `${STEP_LABELS[step]} started ${story.id}`);
+      recordDecision(story, { kind: "note", text: `${STEP_LABELS[step]} started ${story.id}`, by: "policy", why: "the step began" });
     }
     return agentId;
   } catch (error) {
@@ -271,10 +272,10 @@ export async function startStory(ctx: LoopContext, loopHost: LoopHost, config: L
   const limit = await limitFor(ctx, loopHost, config, step, worktree, init.root, init.slug);
   if (limit) {
     writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider });
-    logLoop(story, `Loop paused ${story.id} (usage limit)`);
+    recordDecision(story, { kind: "note", text: `Loop paused ${story.id} (usage limit)`, by: "policy", why: "the usage limit stopped the step before it started" });
     return null;
   }
-  logLoop(story, `Loop started ${story.id}`);
+  recordDecision(story, { kind: "note", text: `Loop started ${story.id}`, by: "policy", why: "the story's first step began" });
   return startStep(ctx, loopHost, config, init, phaseDir, fresh, step, 1, { phase: phase?.id });
 }
 

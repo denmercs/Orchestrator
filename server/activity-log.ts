@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ActivityEntry } from "../shared/control-room";
+import { DECISION_KINDS, type ActivityEntry, type DecisionKind } from "../shared/control-room";
 
 export const activityFile = (initiativeDir: string) => join(initiativeDir, "activity.jsonl");
 
@@ -38,6 +38,9 @@ function parse(raw: string): ActivityEntry | null {
   if (typeof line.at !== "string" || text === null) return null;
   const entry: ActivityEntry = { at: line.at, who: line.who === "loop" ? "loop" : "you", text, story: typeof line.story === "string" ? line.story : null };
   if (typeof line.initiative === "string") entry.initiative = line.initiative;
+  if (typeof line.kind === "string" && (DECISION_KINDS as readonly string[]).includes(line.kind)) entry.kind = line.kind as DecisionKind;
+  if (typeof line.by === "string") entry.by = line.by;
+  if (typeof line.why === "string") entry.why = line.why;
   return entry;
 }
 

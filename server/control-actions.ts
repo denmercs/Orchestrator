@@ -290,6 +290,10 @@ async function logActivity(ctx: ControlContext, raw: Record<string, unknown>, re
   }
   if (listed) {
     const entry: ActivityEntry = { at, who: "you", text: activityText(ctx, raw, result), story, initiative: initiative as string };
+    // A person's action is a decision they made; approving a plan is the plan decision.
+    const approved = raw.action === "approve" && result.ok;
+    // `retry` stays plain: an existing characterization test pins its exact line shape (see state.md Review findings).
+    if (raw.action !== "retry") Object.assign(entry, { kind: approved ? "plan" : "action", by: "you", why: approved ? "you approved the plan at the gate" : result.ok ? "done from the Control Room" : result.error ?? "refused" });
     appendActivity(join(repo as string, ".harness", "initiatives", initiative as string), entry);
     return;
   }

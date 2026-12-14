@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { alertEvents, createAlerts, type AlertEvent, type AlertStory } from "./alerts";
+import { storyDecisions } from "./decision-log";
+import { alertEvents, alertKey, createAlerts, type AlertEvent, type AlertStory } from "./alerts";
 
 const freshFile = () => join(mkdtempSync(join(tmpdir(), "alerts-")), "alerts.json");
 const ok = { ok: true, status: 200 } as Response;
@@ -248,4 +249,43 @@ test("schedule(targets, breaches) sends a breach event once through the adapters
   const blocked: AlertStory = { id: "H10", path: "/work/repo/stories/h10.md", meta: { title: "t", status: "blocked", alert: "guardrail", blocked_at: "t1" } };
   await assert.doesNotReject(alerts.schedule([{ slug: "repo", stories: [blocked], link: () => "http://x/y" }], async () => Promise.reject(new Error("boom"))));
   assert.equal(posts.length, 2);
+});
+
+test("the first delivery of a story's alert writes one alert line with its key to the initiative's activity", async () => {
+  // Arrange: a blocked story under an initiative, and both adapters on.
+  const root = mkdtempSync(join(tmpdir(), "alert-line-"));
+  const stories = join(root, "init", "phases", "p1", "stories");
+  mkdirSync(stories, { recursive: true });
+  const path = join(stories, "S1.md");
+  writeFileSync(path, "---\nid: S1\n---\n");
+  const [event] = alertEvents("init", { id: "S1", path, meta: { status: "blocked", alert: "guardrail", blocked_at: "t1", title: "Demo" } }, "http://link");
+  const { alerts } = rig();
+
+  // Act: sent twice; the second send is a repeat of the same key.
+  await alerts.send(event);
+  await alerts.send(event);
+
+  // Assert
+  const lines = storyDecisions(join(root, "init"), "S1");
+  assert.deepEqual(lines.map((l) => [l.kind, l.why]), [["alert", "the story is blocked and needs a person"]]);
+});
+
+test("the alert line keeps the whole key in its text even when the story path is very long", async () => {
+  // Arrange: a story nested deep enough that the key is longer than a decision's why can be.
+  const root = join(mkdtempSync(join(tmpdir(), "alert-long-")), "d".repeat(120), "e".repeat(120));
+  const stories = join(root, "init", "phases", "p1", "stories");
+  mkdirSync(stories, { recursive: true });
+  const path = join(stories, "S1.md");
+  writeFileSync(path, "---\nid: S1\n---\n");
+  const [event] = alertEvents("init", { id: "S1", path, meta: { status: "blocked", alert: "guardrail", blocked_at: "t1-end", title: "Demo" } }, "http://link");
+  const { alerts } = rig();
+
+  // Act
+  await alerts.send(event);
+
+  // Assert: the line's text still ends with the cause and block time of the key alertEvents sent.
+  const [line] = storyDecisions(join(root, "init"), "S1");
+  assert.ok(alertKey(path, "guardrail", "t1-end").length > 200);
+  assert.ok(line!.text.endsWith(alertKey(path, "guardrail", "t1-end")));
+  assert.equal(line!.by, "policy");
 });

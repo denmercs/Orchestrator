@@ -6,7 +6,8 @@ import type { RepoSecondReview } from "../shared/repo-pipeline";
 import { globMatch } from "../shared/runtime-evidence";
 import { MARKERS, readFindings, readMarker } from "../shared/story-method";
 import { writeFrontmatter } from "./harness-layout";
-import { STAY, logLoop, profilesOf, type Initiative, type Outcome, type StoryFile } from "./initiative-loop/common";
+import { recordDecision } from "./decision-log";
+import { STAY, profilesOf, type Initiative, type Outcome, type StoryFile } from "./initiative-loop/common";
 import type { LoopContext } from "./initiative-loop/context";
 import { startStep } from "./initiative-loop/steps";
 import { repoSecondReview } from "./repo-pipeline";
@@ -74,7 +75,7 @@ export function finishSecondRecheck(story: StoryFile, sha: string, state: string
   const { marker } = readMarker(state);
   if (!completed || (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed)) {
     writeFrontmatter(story.path, done);
-    logLoop(story, `Second review for ${story.id} ended without a verdict on ${sha.slice(0, 7)}`);
+    recordDecision(story, { kind: "second-review", text: `Second review for ${story.id} ended without a verdict on ${sha.slice(0, 7)}`, by: "second-review", why: "the recheck finished without a review marker" });
     return;
   }
   const findings = readFindings(state);
@@ -82,7 +83,7 @@ export function finishSecondRecheck(story: StoryFile, sha: string, state: string
   const failed = open > 0 || (marker === MARKERS.reviewFailed && findings.length === 0);
   if (failed) {
     writeFrontmatter(story.path, { ...done, second_review_findings: Math.max(open, 1), second_review_recheck_sha: sha });
-    logLoop(story, `Second review found ${Math.max(open, 1)} issues in ${story.id} at ${sha.slice(0, 7)}`);
+    recordDecision(story, { kind: "second-review", text: `Second review found ${Math.max(open, 1)} issues in ${story.id} at ${sha.slice(0, 7)}`, by: "second-review", why: "the recheck left open findings" });
     return;
   }
   const block = repoSecondReview(meta.worktree as string);
@@ -95,7 +96,7 @@ export function finishSecondRecheck(story: StoryFile, sha: string, state: string
     second_review_findings: null,
     second_review_recheck_sha: null,
   });
-  logLoop(story, `Second review passed ${story.id} at ${sha.slice(0, 7)}`);
+  recordDecision(story, { kind: "second-review", text: `Second review passed ${story.id} at ${sha.slice(0, 7)}`, by: "second-review", why: "the recheck found no open findings" });
 }
 
 // What the review handler does once a Review's checklist is clear: null lets the story go on to its PR, an
@@ -142,7 +143,7 @@ export async function afterClearReview(
     case "skipped":
       if (meta.second_review_skipped_sha !== head) {
         writeFrontmatter(story.path, { second_review_skipped: decision.text, second_review_skipped_sha: head });
-        logLoop(story, `Second Review skipped for ${story.id}: ${decision.text}`);
+        recordDecision(story, { kind: "second-review", text: `Second Review skipped for ${story.id}: ${decision.text}`, by: "policy", why: "the second Review check decided to skip" });
       }
       return null;
     case "start": {
@@ -151,7 +152,7 @@ export async function afterClearReview(
         phase: at.phase,
         second: { profile: block!.profile, paths: decision.matched },
       });
-      if (started && decision.warn) logLoop(story, `Second Review for ${story.id} runs on the same model family as the first Review`);
+      if (started && decision.warn) recordDecision(story, { kind: "second-review", text: `Second Review for ${story.id} runs on the same model family as the first Review`, by: "policy", why: "the second Review profile shares a model family with the first Review" });
       return STAY;
     }
   }
