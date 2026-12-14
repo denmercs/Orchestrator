@@ -235,6 +235,36 @@ test("a tick hands the alerts pass every story, with the story's Control Room li
   assert.equal(demo.link, `link:${root}|demo|S1`);
 });
 
+test("a tick hands the alerts pass a phase whose acceptance is blocked, and none for a phase that is not", async () => {
+  // Arrange: one phase blocked by an unreadable acceptance reply, a second phase not blocked
+  const { story } = fixture();
+  const phases = dirname(dirname(dirname(story)));
+  writeFrontmatter(join(phases, "1-meter", "phase.md"), { acceptance: "blocked", block_cause: "bad-output", blocked_at: "t1" });
+  mkdirSync(join(phases, "2-other", "stories"), { recursive: true });
+  writeFileSync(join(phases, "2-other", "phase.md"), "---\nphase: 2\nacceptance: pass\n---\n", "utf8");
+  const seen: { id: string; path: string; alert?: string }[] = [];
+  const alerts = {
+    schedule: (targets: { slug: string; stories: { id: string; path: string; meta: Record<string, string> }[] }[]) => {
+      for (const target of targets) if (target.slug === "demo") for (const s of target.stories) if (s.path.endsWith("phase.md")) seen.push({ id: s.id, path: s.path, alert: s.meta.alert });
+      return Promise.resolve();
+    },
+  };
+  const initiative = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    undefined, undefined, undefined, undefined, undefined, undefined, registry, undefined, undefined, undefined,
+    { alerts: alerts as never, link: () => "" },
+  );
+  initiative.rememberHost(fakeLoopHost([]).host);
+
+  // Act
+  await initiative.tick();
+
+  // Assert: the blocked phase is a target (without it the person is never told); the passed phase is not
+  assert.deepEqual(seen, [{ id: "Phase 1", path: join(phases, "1-meter", "phase.md"), alert: "bad-output" }]);
+});
+
 test("a tick hands the alerts pass the swept repos' breach producer, which asks alerts.targets for each repo", async () => {
   // Arrange: a loop whose alerts dep records the producer and whose targets read yields one event per repo
   const { root } = fixture();

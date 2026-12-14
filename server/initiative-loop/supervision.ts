@@ -16,6 +16,7 @@ import { STUCK_CLEAR, nudgePrompt } from "../story-steps";
 import { inHoldWindow } from "../usage-limit";
 import type { PushTarget } from "../manager-push";
 import { stepOf } from "../story-tree";
+import { phaseAlertStory } from "../phase-acceptance";
 import { SUBAGENT_WAIT_MS, SUPERVISED, SUPERVISED_STEPS, LIMIT_GRACE_MS, type StoryFile, type Initiative, readText, phaseDirs, isCheckout, stateFile, logLoop, block, hasOpenPr, gaveUp, isDeadSession, confirmGone } from "./common";
 export { isDeadSession, confirmGone };
 import { initiativeAt, readRegistry, adoptedSet, adopted, locateStory } from "./registry";
@@ -346,7 +347,10 @@ function scheduleAlerts(ctx: LoopContext, swept: Initiative[]) {
     const { alerts, link, targets: repoTargets } = ctx.alerts;
     const targets = swept.map((init) => ({
       slug: init.slug,
-      stories: phaseDirs(init).flatMap((dir) => readStoryFiles(dir)),
+      stories: phaseDirs(init).flatMap((dir) => {
+        const blocked = phaseAlertStory(dir);
+        return blocked ? [...readStoryFiles(dir), blocked] : readStoryFiles(dir);
+      }),
       link: (story: { id: string }) => link(init.root, init.slug, story.id),
     }));
     // The swept repos' breach events (each repo once); absent, the pass sends story alerts only.
