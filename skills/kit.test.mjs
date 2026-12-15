@@ -23,15 +23,8 @@ function canSymlink() {
 const SKIP_NO_SYMLINKS = canSymlink() ? false : "this OS refuses symlinks (Windows without Developer Mode)";
 const SKIP_PATH_STUBS = process.platform === "win32" && "Windows cannot run a shell-script stub found on PATH";
 
-// Forbidden strings are built from pieces so this file never contains them.
-export const NEEDLES = [
-  { text: ["skill", "sync"].join(""), ignoreCase: true },
-  { text: ["/ss", "-"].join(""), ignoreCase: false },
-  { text: ["Lifeway", "IT"].join(""), ignoreCase: true },
-  { text: ["DCD", "-"].join(""), ignoreCase: false },
-  { text: ["Den", "Mercs"].join(""), ignoreCase: true },
-  { text: ["/Us", "ers/"].join(""), ignoreCase: false },
-];
+import { NEEDLES } from "./kit-needles.mjs";
+export { NEEDLES };
 
 export const ALLOWLIST = [];
 

@@ -6,7 +6,7 @@ Part of the vocabulary; index in CONTEXT.md.
 
 The skills and rules this repo ships. `skills/` is grouped by Story pipeline phase (`plan`, `implement`, `review`, `done`), one `skills/<phase>/<name>/SKILL.md` per skill, with any scripts inside that skill's own `scripts/` folder. `rules/` holds the engineering rules; `rules/index.md` lists them.
 
-Skills reach agents the usual way: connect this repo as a pinned git Skill source, then Worktree copy and Skill attachment work as for any other source. The plugin never links or writes to `~/.claude/skills`. Only the hand-run `scripts/link-kit.mjs` does: it links the kit's skills and rules into the global agent folders. The guard test `skills/kit.test.mjs` keeps kit content public-safe.
+Skills reach agents the usual way: connect this repo as a pinned git Skill source, then Worktree copy and Skill attachment work as for any other source. The plugin never links or writes to `~/.claude/skills`. Only the hand-run `scripts/link-kit.mjs` does: it links the kit's skills and rules into the global agent folders. The guard test `skills/kit.test.mjs` keeps kit content public-safe. The kit also ships as a Claude Code and Cursor plugin through four manifests: `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json`; `skills/plugin-manifests.test.mjs` checks them. Claude Code's plugin carries no rules (no rules field), so those still come from `link-kit` or the loop's per-repo rules.
 
 ## Skill source
 

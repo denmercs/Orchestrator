@@ -72,6 +72,8 @@ scripts/link-kit.mjs             links the kit into your global agent folders
 scripts/harness-sync.mjs         syncs .harness with a private repo, to back it up and continue work on another device
 ```
 
+`scripts/link-kit.mjs` stays the non-plugin path. The plugin manifests (`.claude-plugin/` and `.cursor-plugin/`) are the other way in, see **Install**. For Claude Code the plugin does not carry the rules (its manifest has no rules field): they come from `link-kit` or from the loop's per-repo rules.
+
 Linking is a manual step. Run `node scripts/link-kit.mjs` (add `--dry-run` to preview). It links skills into `~/.claude/skills`, `~/.kiro/skills` and `~/.agents/skills` (the shared folder Codex, OpenCode and other agents read), and rules into `~/.claude/rules` and `~/.kiro/steering`. It skips real files and links it doesn't own, and removes its own stale links.
 
 `.harness` is never committed to this repo. To continue work on another device, run `npm run harness:push` on the first one and `npm run harness:pull` on the second. They copy `initiatives/`, `factory/` and `memory/` (not `replay/`) to the private repo `denmercs/orchestrator-state` (override with `HARNESS_STATE_REMOTE`). Push refuses if the remote moved on, pull refuses if local changes were never pushed, and `--force` overrides either. A guard test fails if any `.harness` file is ever tracked here.
@@ -145,6 +147,21 @@ npm install && npm run typecheck && paseo plugin install /path/to/Orchestrator
 ```
 
 Open it from ⌘K → **Open orchestration dashboard**.
+
+The kit (skills, and the test orchestrator's MCP server) also installs as a plugin in other editors.
+
+Claude Code:
+
+```bash
+claude plugin marketplace add denmercs/Orchestrator
+claude plugin install orchestrator@orchestrator-kit
+```
+
+Cursor (from the Cursor plugin docs; the exact flow is unconfirmed here, so check it against your Cursor version):
+
+- Local: copy or symlink this repo to `~/.cursor/plugins/local/orchestrator`, then reload Cursor.
+- Team marketplace: import this repo's URL (`https://github.com/denmercs/Orchestrator`) as a team marketplace.
+- Unconfirmed: whether a skills entry may point at a skill folder itself rather than a parent folder such as `./skills/`.
 
 The test orchestrator also installs on its own, without the plugin: see [test-orchestrator/README.md](test-orchestrator/README.md).
 
