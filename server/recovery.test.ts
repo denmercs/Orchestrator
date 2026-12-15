@@ -440,7 +440,7 @@ test("pausing for a usage limit writes a recover line with the reset time", asyn
   assert.match(lines[0].why ?? "", new RegExp(until.toISOString()));
 });
 
-test("giving up is one block line whose why names the cause and the reason", async () => {
+test("giving up is one recover line, then one block line whose why names the cause and the reason", async () => {
   // Arrange: a cause at the cap
   const rig = fixture();
   writeFrontmatter(rig.story().path, { cause_tally: "idle:2" });
@@ -448,9 +448,9 @@ test("giving up is one block line whose why names the cause and the reason", asy
   // Act
   await recover(rig.ctx, rig.story(), "idle", { reason: "stuck: no edits", kind: "stuck" });
 
-  // Assert: the block line is the give-up record; no separate recover line.
+  // Assert: one giving-up recover line comes first, and the block line keeps the cause and reason.
   const lines = storyDecisions(rig.loop.init.dir, "S1");
-  assert.equal(recoverLines(rig).length, 0);
+  assert.deepEqual(recoverLines(rig).map((l) => l.text), ["Loop is giving up on S1 (idle)"]);
   assert.deepEqual(lines.filter((l) => l.kind === "block").map((l) => l.why), ["idle: stuck: no edits"]);
 });
 

@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { writeCoverageSnapshot } from "../coverage-snapshot";
 import { causeOf } from "../block-cause";
-import { ciAction, type CiState } from "../ci-watch";
+import { ciAction, secondReviewHold, type CiState } from "../ci-watch";
 import { type LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost } from "../../shared/loop-host";
 import { MARKERS, commitSubject, conflictBlock, conflictReason, readMarker, writeMarker } from "../../shared/story-method";
@@ -136,6 +136,15 @@ export async function watchPr(ctx: LoopContext, loopHost: LoopHost, config: Loop
   if (action.kind === "closed") {
     block(story, `PR #${pr.number} was closed without merging.`, "paused", "pr");
     return;
+  }
+  // A green head held only by the second Review: say so once per head and reason, not on every tick.
+  const held = pr.state === "green" ? secondReviewHold(gate, pr) : null;
+  if (held !== null) {
+    const key = `${pr.headSha}|${held}`;
+    if (freshStory().meta.merge_held !== key) {
+      writeFrontmatter(story.path, { merge_held: key });
+      recordDecision(story, { kind: "merge", text: `Loop is holding PR #${pr.number} for ${story.id}`, by: "policy", why: held });
+    }
   }
   if (pr.conflicting) {
     // A running loop merges the base in with a conflict fixer; a stopped one only blocks, as the button then offers.

@@ -4879,7 +4879,7 @@ test("blocking a story as stuck writes one Loop blocked line with the kind", asy
 
   // Assert
   assert.equal(storyMeta(story).status, "blocked");
-  assert.deepEqual(loopLines(story), ["Loop blocked S1 (stuck)"]);
+  assert.deepEqual(loopLines(story), ["Loop is giving up on S1 (idle)", "Loop blocked S1 (stuck)"]);
 });
 
 test("a usage pause and its resume each write one line", async () => {
