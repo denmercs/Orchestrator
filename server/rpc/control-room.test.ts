@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { BoardView } from "../../shared/control-room";
+import { compatFile } from "../compat-score";
 import { registerControlRoom } from "./control-room";
 import { createHandles, createVoiceOut, type RpcDeps } from "./deps";
 
@@ -57,6 +58,8 @@ function deps(state: string, paseo: unknown): RpcDeps {
       activityFile: join(state, "activity.jsonl"),
       port: 0,
       initiativeLoopsFile: join(state, "initiative-loops.json"),
+      // Never score a real repo into the real home: a temp store and a run that fails.
+      compat: { dir: join(state, "compat"), run: async () => { throw new Error("no real scoring in tests"); } },
     },
     readLoopStepAgentConfig: async () => ({ provider: "claude/plan", modeId: "auto" }) as never,
     initiativeLoop: {} as never,
@@ -146,6 +149,49 @@ test("api/targets answers a listed repo through the deps' targets read and refus
     assert.deepEqual(await ok.json(), view);
     assert.equal(refused.status, 404);
     assert.deepEqual(asked, [listed]);
+  } finally {
+    stop();
+  }
+});
+
+test("the board carries a listed repo's stored compat score, and recheck-compat refuses a repo the Control Room does not list", async () => {
+  // Arrange: one listed repo with a stored score file in the temp compat dir; a stranger that is not listed.
+  const listed = repo("cr-compat-");
+  const stranger = scratch("cr-compat-stranger-");
+  const state = scratch("cr-compat-state-");
+  const compatDir = join(state, "compat");
+  mkdirSync(compatDir, { recursive: true });
+  const check = { id: "tests", label: "Has tests", weight: 5, fix: "Add a test command", pass: false };
+  writeFileSync(compatFile(compatDir, listed), JSON.stringify({ root: listed, scoredAt: "2026-01-01T00:00:00Z", commit: "abcdef1234567", score: 42, checks: [check] }));
+  const ran: string[] = [];
+  const base = deps(state, { projects: { list: async () => ({ projects: [] }) }, agents: { list: async () => ({ entries: [] }) } });
+  const rpcDeps: RpcDeps = { ...base, controlRoom: { ...base.controlRoom, repos: async () => [listed], compat: { dir: compatDir, run: async (r) => (ran.push(r), Promise.reject(new Error("run failed"))) } } };
+  const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
+  const server = { handle: (rpc: { name: string }, h: never) => void handlers.set(rpc.name, h) } as unknown as PluginServerContext;
+  const { stop } = registerControlRoom(server, rpcDeps);
+  try {
+    const badge = (await handlers.get("orchestration.control.badge")!({}, { paseo: {} })) as { url: string };
+    const root = badge.url.replace(/\/?$/, "/");
+    const host = new URL(badge.url).host;
+    const post = (repoPath: string) =>
+      fetch(`${root}api/act/recheck-compat`, { method: "POST", headers: { Host: host, Origin: `http://${host}`, "content-type": "application/json" }, body: JSON.stringify({ action: "recheck-compat", repo: repoPath }) });
+
+    // Act
+    const board = (await (await fetch(`${root}api/board`, { headers: { Host: host } })).json()) as BoardView;
+    const refused = await (await post(stranger)).json();
+
+    // Assert: the stored score and its top failing check ride on the repo's option; the stranger is refused and never scored.
+    assert.deepEqual(board.picker!.repos.find((r) => r.root === listed)!.compat, { score: 42, commit: "abcdef1234567", failing: [{ label: "Has tests", fix: "Add a test command" }] });
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /not listed/);
+    assert.deepEqual(ran, []);
+
+    // Act: a listed repo whose run fails.
+    const failed = await (await post(listed)).json();
+
+    // Assert: the failure is a refusal, after the run was tried.
+    assert.equal(failed.ok, false);
+    assert.deepEqual(ran, [listed]);
   } finally {
     stop();
   }

@@ -35,12 +35,23 @@ after(async () => {
   while (cleanups.length) await cleanups.pop()();
 });
 
-const option = (root, name, over = {}) => ({ root, name, hasInitiatives: true, active: false, agents: 0, lastActivityAt: null, ...over });
+const option = (root, name, over = {}) => ({ root, name, hasInitiatives: true, active: false, agents: 0, lastActivityAt: null, compat: null, ...over });
+
+const compat = {
+  score: 70,
+  commit: "abc1234def5678900000000000000000000000aa",
+  failing: [
+    { label: "Tests run", fix: "Add an npm test script." },
+    { label: "Typecheck", fix: "Add a typecheck script." },
+    { label: "Agent notes", fix: "Add an AGENTS.md." },
+    { label: "Lint", fix: "Add a lint script." },
+  ],
+};
 
 // `state.defaultRepo` can change between polls; `state.plans` collects what Plan an initiative posted.
 async function open(t, path = "") {
   if (skipReason) return t.skip(skipReason), null;
-  const state = { defaultRepo: empty, plans: [] };
+  const state = { defaultRepo: empty, plans: [], acts: [] };
   const dir = mkdtempSync(join(tmpdir(), "picker-e2e-state-"));
   const server = await startConsoleServer({
     port: 0,
@@ -50,11 +61,11 @@ async function open(t, path = "") {
     board: async () => ({
       ...buildBoard({ repos: [planned], connected: true, rows: [], baseCap: 10, adopted: () => false }),
       picker: {
-        repos: [option(empty, "empty-repo", { hasInitiatives: false, active: true, agents: 2, lastActivityAt: new Date().toISOString() }), option(planned, "planned-repo")],
+        repos: [option(empty, "empty-repo", { hasInitiatives: false, active: true, agents: 2, lastActivityAt: new Date().toISOString(), compat }), option(planned, "planned-repo")],
         defaultRepo: state.defaultRepo,
       },
     }),
-    act: async () => ({ ok: true, error: null, state: null, agentId: null, undo: null, confirm: null }),
+    act: async (raw) => (state.acts.push(raw), state.refuse ? { ok: false, error: state.refuse, state: null, agentId: null, undo: null, confirm: null } : { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null, note: "score 70/100 at abc1234" }),
     planInitiative: async (input) => (state.plans.push(input), { ok: true, error: null, epic: ".harness/initiatives/x/phases/1-x", agentId: "arch-1" }),
   });
   const context = await browser.newContext();
@@ -79,7 +90,7 @@ test("the dropdown lists active repos first and opens on the default repo, whose
   const select = page.getByRole("combobox", { name: "Repo" });
   assert.equal(await select.inputValue(), empty);
   const labels = await select.locator("option").allTextContents();
-  assert.deepEqual(labels, ["● empty-repo — 2 agents active · no initiatives", "planned-repo · 1 needs you"]);
+  assert.deepEqual(labels, ["● empty-repo — 2 agents active · no initiatives · 70/100", "planned-repo · 1 needs you · not scored"]);
   assert.ok(await page.getByRole("button", { name: "Plan an initiative" }).isVisible());
   // The other repo's card is not on this repo's board.
   assert.equal(await page.getByText("Title of S1").count(), 0);
@@ -127,4 +138,49 @@ test("Plan an initiative posts the repo, name and first phase, and says the arch
 
   await page.getByText("The architect started in Paseo.").waitFor();
   assert.deepEqual(state.plans, [{ repo: empty, title: "Ship search", phase: "Index" }]);
+});
+
+test("the empty view lists the top three failing checks with their fixes, and the score line names the commit", async (t) => {
+  const opened = await open(t);
+  if (!opened) return;
+  const { page } = opened;
+
+  await page.getByText("No initiatives yet").waitFor();
+
+  // Three fixes, in order; the fourth failing check is left out.
+  const items = await page.getByRole("region", { name: "No initiatives" }).getByRole("listitem").allTextContents();
+  assert.deepEqual(items, ["Tests run: Add an npm test script.", "Typecheck: Add a typecheck script.", "Agent notes: Add an AGENTS.md."]);
+  assert.ok(await page.getByText("Agent score 70/100 at abc1234").isVisible());
+  // A repo that was never scored has no score to show.
+  await page.getByRole("combobox", { name: "Repo" }).selectOption(planned);
+  await page.getByText("Title of S1").waitFor();
+  assert.ok(await page.getByText("Not scored yet").isVisible());
+  assert.equal(await page.getByText("Agent score").count(), 0);
+});
+
+test("Re-check posts recheck-compat with the shown repo", async (t) => {
+  const opened = await open(t);
+  if (!opened) return;
+  const { page, state } = opened;
+  await page.getByText("No initiatives yet").waitFor();
+
+  // Act
+  await page.getByRole("button", { name: "Re-check" }).click();
+
+  // Assert: the person sees the result, and the post carried the shown repo
+  await page.getByRole("status").filter({ hasText: /^score 70\/100 at abc1234$/ }).waitFor();
+  assert.deepEqual(state.acts, [{ repo: empty, action: "recheck-compat" }]);
+});
+
+test("a refused Re-check shows the reason, not \"Re-checked.\"", async (t) => {
+  const opened = await open(t);
+  if (!opened) return;
+  const { page, state } = opened;
+  await page.getByText("No initiatives yet").waitFor();
+  state.refuse = "not a git repository";
+
+  await page.getByRole("button", { name: "Re-check" }).click();
+
+  await page.getByText("not a git repository").waitFor();
+  assert.equal(await page.getByText("Re-checked.").count(), 0);
 });

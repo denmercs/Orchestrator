@@ -29,7 +29,7 @@ export type ActionName = (typeof CONTROL_ACTIONS)[number];
 
 const CONFIRM_KINDS = ["cap", "round", "parallel", "merge", "conflict", "update", "release", "hold"] as const;
 // The plugin actions take no story reference: they act on the plugin's own checkout, with or without Paseo.
-export const PLUGIN_ACTIONS = ["update-plugin", "fetch-plugin", "rerun-tests"] as const;
+export const PLUGIN_ACTIONS = ["update-plugin", "fetch-plugin", "rerun-tests", "recheck-compat"] as const;
 export type PluginActionName = (typeof PLUGIN_ACTIONS)[number];
 
 export type ConfirmKind = (typeof CONFIRM_KINDS)[number];
@@ -174,6 +174,13 @@ export type BoardView = {
   picker?: RepoPicker;
 };
 
+// A repo's agent-compatibility score at one commit, with the checks it fails and how to fix each.
+export interface CompatView {
+  score: number;
+  commit: string | null;
+  failing: { label: string; fix: string }[];
+}
+
 // One repo in the dropdown. `agents` counts its running agents (worktrees included); `active` is agents > 0.
 export type RepoOption = {
   root: string;
@@ -183,6 +190,8 @@ export type RepoOption = {
   agents: number;
   // The newest activity of any of its open agents (ISO), or null when none.
   lastActivityAt: string | null;
+  // Its latest agent-compatibility score, or null when never scored.
+  compat: CompatView | null;
 };
 
 // Active repos first, then the rest; `defaultRepo` is the one with the newest agent activity.
@@ -214,6 +223,8 @@ export type ActResult = {
   undo: { token: string; expiresAt: string } | null;
   // A follow-up line for the person after an ok (e.g. reload the plugin after Update); absent otherwise.
   note?: string | null;
+  // After a Re-check: the score it found, so the activity line is built from data, not from the note.
+  score?: number;
   // With `error: "confirm"`: what the person must confirm before the action runs; otherwise null.
   confirm: ConfirmView | null;
 };
@@ -258,7 +269,9 @@ const fetchPluginInput = z.object({ action: z.literal("fetch-plugin"), ...confir
 // Rerun tests names the repo, and optionally the story whose worktree runs them.
 const rerunTestsInput = z.object({ action: z.literal("rerun-tests"), repo: z.string(), initiative: z.string().optional(), storyId: z.string().optional() });
 
-export const controlActInput = z.discriminatedUnion("action", [...storyActions, setAutoConfirmInput, updatePluginInput, fetchPluginInput, rerunTestsInput]);
+const recheckCompatInput = z.object({ action: z.literal("recheck-compat"), repo: z.string() });
+
+export const controlActInput = z.discriminatedUnion("action", [...storyActions, setAutoConfirmInput, updatePluginInput, fetchPluginInput, rerunTestsInput, recheckCompatInput]);
 
 const confirmStory = z.object({ storyId: z.string(), title: z.string() });
 

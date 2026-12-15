@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import type { RepoOption, RepoPicker } from "../shared/control-room";
+import type { CompatView, RepoOption, RepoPicker } from "../shared/control-room";
 import { initiativesDir } from "./harness-layout";
 import { git } from "./plugin-live";
 
@@ -60,12 +60,14 @@ export async function buildRepoPicker(input: {
   resolveRepo: (cwd: string) => Promise<string | null>;
   // The harness repo, the fallback default when no agent has activity.
   current?: string | null;
+  // A repo's stored compatibility view; omitted means no repo carries one.
+  compat?: (root: string) => CompatView | null;
 }): Promise<RepoPicker> {
   const byKey = new Map<string, RepoOption>();
   for (const root of input.roots) {
     const key = pathKey(root);
     if (byKey.has(key)) continue;
-    byKey.set(key, { root, name: nameOf(root), hasInitiatives: existsSync(initiativesDir(root)), active: false, agents: 0, lastActivityAt: null });
+    byKey.set(key, { root, name: nameOf(root), hasInitiatives: existsSync(initiativesDir(root)), active: false, agents: 0, lastActivityAt: null, compat: input.compat?.(root) ?? null });
   }
   const open = input.agents.filter((agent) => agent.cwd && !agent.archivedAt && agent.status !== "closed");
   const repos = await Promise.all(open.map((agent) => input.resolveRepo(agent.cwd!).catch(() => null)));

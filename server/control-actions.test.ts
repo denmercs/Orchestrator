@@ -581,3 +581,41 @@ test("a person's story action on a listed repo is a decision line: kind action, 
   assert.deepEqual([entry.who, entry.kind, entry.by], ["you", "action", "you"]);
   assert.ok(entry.why.length > 0);
 });
+
+// P16: Re-check recomputes a repo's agent-compatibility score; it only runs git, so it needs no Paseo.
+test("recheck-compat answers with a note and writes one global decision line with the score", async () => {
+  // Arrange: a plugin-only context whose compat port scores the listed repo at 70 on a full sha
+  const repo = join(dir, "my-repo");
+  const asked: string[] = [];
+  const activityFile = join(dir, "global.jsonl");
+  const compat = { recheck: async (r: string) => (asked.push(r), { ok: true as const, view: { score: 70, commit: "abcdef1234567890", failing: [] } }) };
+  const ctx = { ...pluginOnlyContext({ connected: async () => false, activityFile }), compat, now: () => new Date("2026-01-02T03:04:05.000Z") };
+  // Act
+  const result = await dispatch({ action: "recheck-compat", repo }, ctx);
+  // Assert: ok with a note, the port got the repo, and the line is a decision with the 7-char commit
+  assert.equal(result.ok, true);
+  assert.match(result.note ?? "", /70\/100/);
+  assert.deepEqual(asked, [repo]);
+  const [line] = readLines(activityFile);
+  assert.equal(line.kind, "action");
+  assert.equal(line.by, "you");
+  assert.equal(line.text, "You re-checked my-repo: 70/100");
+  assert.equal(line.why, "score 70/100 at abcdef1");
+  assert.equal(readLines(activityFile).length, 1);
+});
+
+test("recheck-compat refuses when the port refuses an unlisted repo, and when there is no port", async () => {
+  // Arrange
+  const activityFile = join(dir, "global.jsonl");
+  const base = pluginOnlyContext({ connected: async () => false, activityFile });
+  const refusing = { ...base, compat: { recheck: async () => ({ ok: false as const, reason: "That repo isn't listed." }) } };
+  // Act
+  const unlisted = await dispatch({ action: "recheck-compat", repo: "/nope" }, refusing);
+  const absent = await dispatch({ action: "recheck-compat", repo: "/nope" }, base);
+  // Assert: both refuse, and neither claims a score
+  assert.equal(unlisted.ok, false);
+  assert.equal(unlisted.error, "That repo isn't listed.");
+  assert.equal(absent.ok, false);
+  assert.match(absent.error ?? "", /can't be re-checked/);
+  assert.ok(readLines(activityFile).every((l) => l.ok === false && l.why === undefined));
+});
