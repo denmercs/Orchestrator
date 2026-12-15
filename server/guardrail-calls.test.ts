@@ -110,15 +110,28 @@ test("with no policy file every guard helper allows straight away", async () => 
   assert.equal(meta().status, "implementing");
 });
 
-test("ntfyAllowed is false for a phonePush:false repo, by story path and by repo path", () => {
+test("ntfyAllowed is false for a phonePush:false repo, by story path and by repo path", async () => {
   // Arrange
   const home = freshHome();
   const repo = join(tmpdir(), "quiet-repo");
   policyFile(home, JSON.stringify({ repos: [{ match: [repo.replace(/\\/g, "/").toLowerCase()], phonePush: false }] }));
   const storyPath = join(repo, ".harness", "initiatives", "demo", "phases", "1-meter", "stories", "01-story.md");
   // Act, Assert
-  assert.equal(ntfyAllowed(repo, home), false);
-  assert.equal(ntfyAllowed(storyPath, home), false);
-  assert.equal(ntfyAllowed(join(tmpdir(), "other-repo"), home), true);
-  assert.equal(ntfyAllowed(repo, freshHome()), true);
+  assert.equal(await ntfyAllowed(repo, home), false);
+  assert.equal(await ntfyAllowed(storyPath, home), false);
+  assert.equal(await ntfyAllowed(join(tmpdir(), "other-repo"), home), true);
+  assert.equal(await ntfyAllowed(repo, freshHome()), true);
+});
+
+test("ntfyAllowed matches a repo named only by its origin URL, as guard does", async () => {
+  // Arrange: a policy whose match is the origin, not the path
+  const home = freshHome();
+  const { root } = repoWithStory();
+  const other = mkdtempSync(join(tmpdir(), "guardrail-calls-other-"));
+  git(other, "init", "-q");
+  git(other, "remote", "add", "origin", "git@github.com:someone-else/tool.git");
+  policyFile(home, JSON.stringify({ repos: [{ match: ["github.com/example-org/*"], phonePush: false }] }));
+  // Act, Assert: the matching origin is barred, another origin is not
+  assert.equal(await ntfyAllowed(root, home), false);
+  assert.equal(await ntfyAllowed(other, home), true);
 });

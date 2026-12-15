@@ -73,7 +73,7 @@ export type AlertsDeps = {
   ntfy: () => string;
   host: () => boolean;
   // False when the repo's policy forbids a phone push for this alert: ntfy is skipped, the host alert still goes out.
-  ntfyAllowed?: (alert: AlertEvent) => boolean;
+  ntfyAllowed?: (alert: AlertEvent) => boolean | Promise<boolean>;
   fetch?: typeof fetch;
   notify: (toast: Toast) => unknown;
   sendMs?: number;
@@ -117,7 +117,7 @@ export function createAlerts(deps: AlertsDeps) {
   async function send(alert: AlertEvent): Promise<void> {
     const url = deps.ntfy().trim();
     const enabled: Adapter[] = [];
-    const phoneBarred = Boolean(url) && deps.ntfyAllowed?.(alert) === false;
+    const phoneBarred = Boolean(url) && (await deps.ntfyAllowed?.(alert)) === false;
     if (url && !phoneBarred) enabled.push("ntfy");
     if (deps.host()) enabled.push("host");
     const state = readState(file) ?? { sent: {} };

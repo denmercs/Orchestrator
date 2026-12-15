@@ -13,6 +13,7 @@ import { adviseOnce } from "./advisor";
 import { createAlerts, type Toast } from "./alerts";
 import { storyDecisions } from "./decision-log";
 import { guardrailsFile } from "./guardrails";
+import { ntfyAllowed } from "./guardrail-calls";
 import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { createContext } from "./initiative-loop/context";
 import { openPr, finishFix } from "./initiative-loop/pr";
@@ -97,10 +98,13 @@ test("a second Review on a profile the policy excludes is not started", async ()
 });
 
 test("a step on an allowed provider still starts", async () => {
+  // Arrange
   const f = fixture([provider]);
 
+  // Act
   const started = await startStep(f.ctx, f.fake.host, DEFAULT_LOOP_CONFIG, f.init, f.phaseDir, f.story(), "implement", 1);
 
+  // Assert
   assert.ok(started);
   assert.equal(f.fake.created.length, 1);
   assert.equal(f.blocks().length, 0);
@@ -152,7 +156,8 @@ function assertPushBlock(f: ReturnType<typeof pushFixture>) {
   assert.equal(f.meta().block_cause, "guardrail");
   const blocks = f.blocks();
   assert.equal(blocks.length, 1, "only the guardrail block, no ci block over it");
-  assert.match(blocks[0]!.why ?? "", /push/);
+  assert.equal(blocks[0]!.by, "policy");
+  assert.match(blocks[0]!.why ?? "", /Guardrail secrets: push/);
 }
 
 test("openPr does not push a diff that adds a secret: the story blocks as a guardrail naming push", async () => {
@@ -218,10 +223,13 @@ test("a Verify command the policy denies starts no job: the story blocks as a gu
 });
 
 test("a Verify command the policy allows still starts its job", async () => {
+  // Arrange
   const f = verifyFixture("npm test");
 
+  // Act
   await runVerifyNode(f.ctx, f.init, f.phaseDir, f.story(), { id: "verify" } as never);
 
+  // Assert
   assert.equal(f.started.length, 1);
   assert.equal(f.blocks().length, 0);
 });
@@ -283,4 +291,64 @@ test("an unparsable policy file blocks the story as policy-unreadable with one a
   assert.equal(f.blocks().length, 1);
   assert.equal(rig.toasts.length, 1);
   assert.match(rig.toasts[0]!.body, /Guardrail policy-unreadable/);
+});
+
+test("a push violation gives one host alert naming the rule and push", async () => {
+  // Arrange
+  const f = pushFixture();
+  const rig = await alertRig(f);
+
+  // Act
+  await openPr(f.ctx, f.init, f.phaseDir, f.story());
+  await rig.pass();
+  await rig.pass();
+
+  // Assert
+  assert.equal(rig.toasts.length, 1);
+  assert.match(rig.toasts[0]!.body, /Guardrail secrets: push/);
+});
+
+test("a denied Verify command gives one host alert naming the rule and the command", async () => {
+  // Arrange
+  const f = verifyFixture("npm publish --tag latest");
+  const rig = await alertRig(f);
+
+  // Act
+  await runVerifyNode(f.ctx, f.init, f.phaseDir, f.story(), { id: "verify" } as never);
+  await rig.pass();
+  await rig.pass();
+
+  // Assert
+  assert.equal(rig.toasts.length, 1);
+  assert.match(rig.toasts[0]!.body, /Guardrail deniedCommands: command npm publish --tag latest/);
+});
+
+test("a repo with phonePush off gets the host alert but no ntfy POST, through the real policy file", async () => {
+  // Arrange: a blocked story, ntfy configured, ntfyAllowed wired as index.server.ts does
+  const f = fixture(["not-" + provider]);
+  const home = dirname(dirname(f.ctx.registryFile));
+  writeFileSync(guardrailsFile(home), JSON.stringify({ repos: [{ match: [f.init.root.replaceAll("\\", "/")], providers: ["not-" + provider], phonePush: false }] }), "utf8");
+  const toasts: Toast[] = [];
+  const posts: string[] = [];
+  const alerts = createAlerts({
+    file: join(home, ".orchestrator", "alerts.json"),
+    ntfy: () => "http://ntfy.invalid/topic",
+    host: () => true,
+    notify: (toast) => toasts.push(toast),
+    fetch: (async (url: string) => (posts.push(url), { ok: true })) as never,
+    ntfyAllowed: (alert) => ntfyAllowed(alert.story, home),
+  });
+  const pass = async () => {
+    await alerts.schedule([{ slug: f.init.slug, stories: [f.story()], link: (story) => `link/${story.id}` }]);
+    await alerts.settled();
+  };
+  await pass(); // seeds the record before the violation
+
+  // Act
+  await startStep(f.ctx, f.fake.host, DEFAULT_LOOP_CONFIG, f.init, f.phaseDir, f.story(), "implement", 1);
+  await pass();
+
+  // Assert
+  assert.equal(toasts.length, 1);
+  assert.equal(posts.length, 0);
 });

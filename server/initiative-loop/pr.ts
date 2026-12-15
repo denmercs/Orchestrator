@@ -76,7 +76,7 @@ export async function finishFix(ctx: LoopContext, story: StoryFile, init: Initia
   const state = readText(stateFile(meta.worktree));
   if (readMarker(state).marker !== MARKERS.fixDone) return;
   try {
-    const committed = await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"), () => guardPush(ctx, story, meta.worktree!, meta.base ?? "origin/main"));
+    const committed = await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"), () => guardPush(ctx, story, meta.worktree!, storyContext(init, dirname(dirname(story.path)), story).base));
     // Nothing to push: the Fix may only have explained scope, which Verify has to look at again.
     if (!committed) requeueVerifyForScope(story, init, repoVerify(init.root) ?? repoVerify(meta.worktree));
   } catch (error) {

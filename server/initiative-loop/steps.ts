@@ -197,7 +197,7 @@ export async function startStep(
     );
     if (existing) return null;
   }
-  if (!(await guardModel(ctx, loopHost, config, init, story, step, extra))) return null;
+  if (!(await guardModel(ctx, loopHost, story, () => stepProviderId(ctx, loopHost, config, step, story.meta.worktree || null, init.root, init.slug), extra))) return null;
   ctx.started.add(key);
   try {
     const storyCtx = storyContext(init, phaseDir, story);

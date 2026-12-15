@@ -1,14 +1,12 @@
 import { dirname } from "node:path";
 import { pickProfile } from "../shared/agent-profiles";
 import { checkGuardrail } from "../shared/guardrails";
-import type { LoopConfig, LoopStep } from "../shared/initiative-loop";
 import type { LoopHost } from "../shared/loop-host";
 import { profilesFromConfigGet } from "./agent-runner";
 import { guard, readGuardrails } from "./guardrails";
-import { blockOnGuardrail, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { blockOnGuardrail, type StoryFile } from "./initiative-loop/common";
 import type { LoopContext } from "./initiative-loop/context";
-import { stepProviderId } from "./initiative-loop/steps";
-import { git } from "./plugin-live";
+import { git, gitOrigin } from "./plugin-live";
 
 // The call sites' helpers for the org policy. With no policy file each one allows at once: no git, no provider lookup.
 
@@ -28,14 +26,12 @@ export async function guardProvider(ctx: LoopContext, story: StoryFile, provider
   return guard(story, { kind: "model", provider: provider?.split("/")[0] ?? "unknown" }, home);
 }
 
-// The model guard at a step start: the second Review's profile provider, else the step's own.
+// The model guard at a step start: the second Review's profile provider, else `stepProvider()` (the step's own).
 export async function guardModel(
   ctx: LoopContext,
   host: LoopHost,
-  config: LoopConfig,
-  init: Initiative,
   story: StoryFile,
-  step: LoopStep,
+  stepProvider: () => Promise<string | null>,
   extra: { second?: { profile: string } } = {},
 ): Promise<boolean> {
   if (!hasRules(guardHome(ctx))) return true;
@@ -43,7 +39,7 @@ export async function guardModel(
   try {
     provider = extra.second
       ? (pickProfile(profilesFromConfigGet(await host.readRunnerProfiles()), extra.second.profile)?.provider ?? null)
-      : await stepProviderId(ctx, host, config, step, story.meta.worktree || null, init.root, init.slug);
+      : await stepProvider();
   } catch {
     provider = null;
   }
@@ -81,10 +77,12 @@ export async function guardCommands(ctx: LoopContext, story: StoryFile, commands
   return true;
 }
 
-// A pure check, no block. `path` is a repo root or a story file inside one.
-export function ntfyAllowed(path: string, home?: string): boolean {
+// A pure check, no block. `path` is a repo root or a story file inside one. The origin is resolved the way `guard` does.
+export async function ntfyAllowed(path: string, home?: string): Promise<boolean> {
   const normal = path.replace(/\\/g, "/");
   const cut = normal.indexOf("/.harness/");
   const repo = cut === -1 ? path : path.slice(0, cut);
-  return checkGuardrail(readGuardrails(home), { origin: "", path: repo }, { kind: "outbound", target: "ntfy" }) === null;
+  const policy = readGuardrails(home);
+  if (!policy.repos.length && policy.error === undefined) return true;
+  return checkGuardrail(policy, { origin: await gitOrigin(repo), path: repo }, { kind: "outbound", target: "ntfy" }) === null;
 }
