@@ -1,8 +1,9 @@
 // Scores how ready a repo is for agents, out of 100, from its HEAD commit only (never the working tree), so the
 // same commit always gives the same score. No model, no network. Self-contained: worktree copies take one skill folder.
 import { spawnSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const SOURCE_EXT = "ts tsx js jsx mjs cjs py go rs java kt swift rb cs".split(" ");
 const SKIP_DIRS = /(^|\/)(node_modules|dist|build|vendor)\//;
@@ -17,7 +18,7 @@ const parseJson = (text) => {
 };
 // The same "usable test script" rule setup-orchestrator uses: npm's "no test specified" stub is not a test.
 const hasTest = (scripts) => typeof scripts?.test === "string" && !/no test specified/.test(scripts.test);
-const hasTarget = (makefile, names) => names.some((n) => new RegExp(`^${n}\\s*:`, "m").test(makefile ?? ""));
+const hasTarget = (makefile, names) => names.some((n) => new RegExp(`^${n}\\s*:(?!=)`, "m").test(makefile ?? ""));
 const hasMcpServer = (repo) => [".mcp.json", ".cursor/mcp.json"].some((f) => parseJson(repo.read(f))?.mcpServers?.["test-orchestrator"]);
 
 // One row per check: weight, one-line fix, and `run(repo)` -> pass boolean or { pass, detail }.
@@ -25,7 +26,7 @@ export const CHECKS = [
   { id: "agent-notes", label: "Agent notes", weight: 20, fix: "Add AGENTS.md (or CLAUDE.md) at the repo root: how to build, test and what to avoid.",
     run: (r) => r.has("AGENTS.md") || r.has("CLAUDE.md") },
   { id: "vocabulary", label: "Vocabulary index", weight: 10, fix: "Add CONTEXT.md, a short index of the names the code uses, or a Glossary section in README.md.",
-    run: (r) => r.has("CONTEXT.md") || /^#+ .*(vocabulary|glossary|terms)/im.test(r.read("README.md") ?? "") },
+    run: (r) => r.has("CONTEXT.md") || /^#+\s+(.*\b(vocabulary|glossary)\b.*|terms)\s*$/im.test(r.read("README.md") ?? "") },
   { id: "test-command", label: "Test command", weight: 20, fix: 'Add a real "test" script to package.json (or a Makefile test: target).',
     run: (r) => hasTest(parseJson(r.read("package.json"))?.scripts) || hasTarget(r.read("Makefile"), ["test"]) },
   { id: "typecheck-or-lint", label: "Typecheck or lint command", weight: 10, fix: 'Add a "typecheck" or "lint" script to package.json (or a Makefile target).',
@@ -61,7 +62,7 @@ function readHead(dir) {
     has: (path) => set.has(path),
     read: (path) => (set.has(path) ? git(dir, ["show", `HEAD:${path}`]).stdout : null),
     largestSource() {
-      const out = git(dir, ["grep", "-I", "-c", "", "HEAD", "--", ...SOURCE_EXT.map((e) => `*.${e}`)]).stdout;
+      const out = git(dir, ["-c", "core.quotePath=false", "grep", "--no-color", "-I", "-c", "", "HEAD", "--", ...SOURCE_EXT.map((e) => `*.${e}`)]).stdout;
       let best = null;
       for (const line of out.split("\n")) {
         const m = /^HEAD:(.+):(\d+)\r?$/.exec(line);
@@ -74,6 +75,7 @@ function readHead(dir) {
 }
 
 export function scoreRepo(dir) {
+  if (!existsSync(dir)) throw new Error(`not a git repository: ${dir} (no such folder)`);
   if (git(dir, ["rev-parse", "--git-dir"]).status !== 0) throw new Error(`not a git repository: ${dir}`);
   const head = git(dir, ["rev-parse", "--verify", "HEAD"]);
   const commit = head.status === 0 ? head.stdout.trim() : null;
@@ -102,4 +104,4 @@ export function main(argv, out = console.log, err = console.error) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
