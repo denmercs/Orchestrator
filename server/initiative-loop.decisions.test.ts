@@ -338,7 +338,7 @@ test("a stuck story at its retry cap writes a giving-up recover line before the 
   assert.equal(rest.length, 0);
   assert.equal(recover!.text, "Loop is giving up on S1 (idle)");
   assert.equal(recover!.by, "policy");
-  assert.match(recover!.why!, /^idle reached its retry cap \(\d+\)$/);
+  assert.match(recover!.why!, /^idle reached its retry cap \(2\)$/);
   const block = ofKind(lines, "block")[0]!;
   assert.ok(lines.indexOf(recover!) < lines.indexOf(block));
 });

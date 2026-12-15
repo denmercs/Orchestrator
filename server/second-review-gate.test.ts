@@ -245,6 +245,29 @@ test("a git failure leaves the head uncompared, logs the error once and holds th
   assert.deepEqual(merges(), []);
 });
 
+test("a new reason for the same held PR writes a second hold line, once each", async () => {
+  // Arrange: the head isn't pushed yet, so the first tick can't compare it
+  const { root, branch } = setup();
+  git(repo, "checkout", "-q", "-B", `scratch-${seq}`, reviewed);
+  put("src/auth/login.ts", lines({ 2: `late push ${seq}` }));
+  const head = commit("late push");
+  ghPr(head);
+  const ctx = ctxOf();
+  await tick(ctx, root);
+  assert.equal(holdLines().length, 1);
+  assert.match(holdLines()[0].why, /not yet compared/);
+
+  // Act: the branch is pushed, so the next tick compares the head and finds the stale file; a third tick repeats nothing
+  git(repo, "push", "origin", `${head}:refs/heads/${branch}`);
+  await tick(ctx, root);
+  await tick(ctx, root);
+
+  // Assert: one line per reason, the second naming the changed file
+  assert.equal(holdLines().length, 2);
+  assert.match(holdLines()[1].why, /src\/auth\/login\.ts/);
+  assert.notEqual(holdLines()[0].why, holdLines()[1].why);
+});
+
 test("mergeStory refuses a head with changed high-risk files, naming them, and an uncompared head", async () => {
   // Arrange: one story whose head was compared and is stale
   const { ref } = setup();
