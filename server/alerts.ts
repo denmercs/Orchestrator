@@ -72,6 +72,8 @@ export type AlertsDeps = {
   // The ntfy topic URL ("" = off) and whether the host notification is on; getters so settings changes apply.
   ntfy: () => string;
   host: () => boolean;
+  // False when the repo's policy forbids a phone push for this alert: ntfy is skipped, the host alert still goes out.
+  ntfyAllowed?: (alert: AlertEvent) => boolean | Promise<boolean>;
   fetch?: typeof fetch;
   notify: (toast: Toast) => unknown;
   sendMs?: number;
@@ -115,7 +117,8 @@ export function createAlerts(deps: AlertsDeps) {
   async function send(alert: AlertEvent): Promise<void> {
     const url = deps.ntfy().trim();
     const enabled: Adapter[] = [];
-    if (url) enabled.push("ntfy");
+    const phoneBarred = Boolean(url) && (await deps.ntfyAllowed?.(alert)) === false;
+    if (url && !phoneBarred) enabled.push("ntfy");
     if (deps.host()) enabled.push("host");
     const state = readState(file) ?? { sent: {} };
     const story = (state.sent[alert.story] ??= {});
@@ -138,7 +141,7 @@ export function createAlerts(deps: AlertsDeps) {
     if (!done.size) return;
     // The first delivery of a story's alert is a decision: one line with the key, so the record says it was sent.
     if (alert.storyId && !(alert.key in story) && STORY_FILE.test(alert.story)) {
-      recordDecision({ path: alert.story, id: alert.storyId }, { kind: "alert", text: `Alert sent for ${alert.storyId}: ${alert.key}`, by: "policy", why: "the story is blocked and needs a person" });
+      recordDecision({ path: alert.story, id: alert.storyId }, { kind: "alert", text: `Alert sent for ${alert.storyId}: ${alert.key}`, by: "policy", why: phoneBarred ? "the story is blocked and needs a person; phone push skipped by the repo's rule" : "the story is blocked and needs a person" });
     }
     delete story[alert.key];
     story[alert.key] = [...done];

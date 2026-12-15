@@ -133,7 +133,7 @@ export function storyCap(meta: Record<string, string>, base: number) {
 }
 // `cause` names why (shared/block-cause.ts); `kind` still says what Retry redoes.
 // A permission wait is answered in the session, so it passes `record = false` and stays out of ## Outcome.
-export function block(story: StoryFile, reason: string, cause: BlockCause, kind?: BlockKind, record = true, signal?: StuckSignal, alert?: BlockCause) {
+export function block(story: StoryFile, reason: string, cause: BlockCause, kind?: BlockKind, record = true, signal?: StuckSignal, alert?: BlockCause, by = "plugin") {
   const blockedAt = new Date().toISOString();
   // A step that was running ends here; a story that was already blocked, in a PR or merged has no running step.
   if (story.meta.step_started_at && !["blocked", "pr-open", "merged"].includes(story.meta.status ?? "")) void endStep(story, "blocked", [reason]);
@@ -150,12 +150,12 @@ export function block(story: StoryFile, reason: string, cause: BlockCause, kind?
     // Always written: a block that isn't one of the four exceptions must not inherit an earlier block's `alert`.
     alert: alert ?? null,
   });
-  recordDecision(story, { kind: "block", text: `Loop blocked ${story.id}${kind ? ` (${kind})` : ""}`, by: "plugin", why: `${cause}: ${reason}` });
+  recordDecision(story, { kind: "block", text: `Loop blocked ${story.id}${kind ? ` (${kind})` : ""}`, by, why: `${cause}: ${reason}` });
 }
 
 // The hook Phase 5's org-rule check calls when a rule is violated: a guardrail block that alerts the person.
 export function blockOnGuardrail(story: StoryFile, rule: string, reason: string) {
-  block(story, `Guardrail ${rule}: ${reason}`, "guardrail", "step", true, undefined, "guardrail");
+  block(story, `Guardrail ${rule}: ${reason}`, "guardrail", "step", true, undefined, "guardrail", "policy");
 }
 
 // A stopped initiative still records merges and CI for PRs it opened.

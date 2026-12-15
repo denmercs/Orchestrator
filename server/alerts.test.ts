@@ -11,7 +11,7 @@ const ok = { ok: true, status: 200 } as Response;
 const alert = { key: "s1.md:cap:t1", title: "Orchestrator: H10 needs you", body: "Raise the cap or leave it stopped.", ntfyBody: "Raise the cap (ntfy).", story: "s1.md" };
 
 // A fake ntfy and host that record what they were given; `ntfyDown` makes ntfy fail while it is true.
-function rig(options: { ntfy?: string; host?: boolean; file?: string } = {}) {
+function rig(options: { ntfy?: string; host?: boolean; file?: string; ntfyAllowed?: (alert: AlertEvent) => boolean } = {}) {
   const posts: { url: string; title: string; body: string }[] = [];
   const toasts: { title: string; body: string; key: string }[] = [];
   const state = { ntfyDown: false, hostDown: false };
@@ -20,6 +20,7 @@ function rig(options: { ntfy?: string; host?: boolean; file?: string } = {}) {
     file,
     ntfy: () => options.ntfy ?? "https://ntfy.example/topic",
     host: () => options.host ?? true,
+    ntfyAllowed: options.ntfyAllowed,
     fetch: async (url, init) => {
       if (state.ntfyDown) throw new Error("ntfy unreachable");
       posts.push({ url: String(url), title: String((init?.headers as Record<string, string>).Title), body: String(init?.body) });
@@ -288,4 +289,35 @@ test("the alert line keeps the whole key in its text even when the story path is
   assert.ok(alertKey(path, "guardrail", "t1-end").length > 200);
   assert.ok(line!.text.endsWith(alertKey(path, "guardrail", "t1-end")));
   assert.equal(line!.by, "policy");
+});
+
+test("a repo that forbids phone push gets no ntfy post, the host alert goes out once, and a second pass sends nothing", async () => {
+  // Arrange: ntfy is on, but the repo's policy says no.
+  const { alerts, posts, toasts } = rig({ ntfyAllowed: () => false });
+
+  // Act
+  await alerts.send(alert);
+  await alerts.send(alert);
+
+  // Assert: the phone got nothing; the host was told exactly once.
+  assert.equal(posts.length, 0);
+  assert.deepEqual(toasts, [{ title: alert.title, body: alert.body, key: alert.key }]);
+});
+
+test("the alert line says the phone push was skipped by the repo's rule", async () => {
+  // Arrange
+  const root = mkdtempSync(join(tmpdir(), "alert-skip-"));
+  const stories = join(root, "init", "phases", "p1", "stories");
+  mkdirSync(stories, { recursive: true });
+  const path = join(stories, "S1.md");
+  writeFileSync(path, "---\nid: S1\n---\n");
+  const [event] = alertEvents("init", { id: "S1", path, meta: { status: "blocked", alert: "guardrail", blocked_at: "t1", title: "Demo" } }, "http://link");
+  const { alerts } = rig({ ntfyAllowed: () => false });
+
+  // Act
+  await alerts.send(event);
+
+  // Assert
+  const [line] = storyDecisions(join(root, "init"), "S1");
+  assert.match(line.why ?? "", /phone push skipped/);
 });

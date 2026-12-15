@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { commitSubject } from "../../shared/story-method";
 import type { TreePhase } from "../../shared/loop-tree";
+import { guardCommands } from "../guardrail-calls";
 import { readHead } from "../head";
 import { commitStory } from "../story-git";
 import { readStoryFiles, writeFrontmatter } from "../harness-layout";
@@ -68,6 +69,7 @@ export async function runVerifyNode(ctx: LoopContext, init: Initiative, phaseDir
     }
     if (current.meta.verify === "failed") return failed(init, current, worktree, phase);
   } else if (current.meta.verify === "queued") {
+    if (!(await guardCommands(ctx, current, config.commands))) return STAY;
     await startStoryVerify(ctx.verify, init, current, config, current.meta.verify_sha ?? head.sha, "node");
     return STAY;
   }
@@ -75,6 +77,7 @@ export async function runVerifyNode(ctx: LoopContext, init: Initiative, phaseDir
   await commitStory(worktree, commitSubject(readText(stateFile(worktree)), "Commit remaining changes"));
   const now = await readHead(worktree);
   if (!now) return { kind: "block", reason: "Could not read the story's HEAD to verify it.", cause: "verify" };
+  if (!(await guardCommands(ctx, current, config.commands))) return STAY;
   await startStoryVerify(ctx.verify, init, current, config, now.sha, "node");
   return STAY;
 }

@@ -18,6 +18,7 @@ import { createInitiativeLoop, type ReadCost } from "./server/initiative-loop";
 import { createLoopTrees } from "./server/loop-trees";
 import { repoPipelineConfig } from "./server/repo-pipeline";
 import { createManagerPush, managerPushFile } from "./server/manager-push";
+import { ntfyAllowed } from "./server/guardrail-calls";
 import { alertsFile, createAlerts, type Toast } from "./server/alerts";
 import { readBranchInitials } from "./server/git-identity";
 import { createContextWatch, paseoPort } from "./server/context-watch";
@@ -208,6 +209,8 @@ export default function contribute(
         ntfy: () => alertSettings.ntfyTopicUrl,
         host: () => alertSettings.host && Boolean(hostNotify),
         notify: (toast: Toast) => hostNotify?.send(toast),
+        // The policy file sits in the same ~/.orchestrator as the alerts record, so home is two levels up from the registry.
+        ntfyAllowed: (alert) => ntfyAllowed(alert.story, deps.initiativeLoopsFile ? dirname(dirname(deps.initiativeLoopsFile)) : undefined),
       }),
       // The full link opens the story in the Control Room: the token and bound port come from its state file.
       link: (root, slug, id) => {

@@ -141,6 +141,24 @@ _Avoid_: watcher, poller (for this; those were the hand-run shell scripts it rep
 
 The one place the loop alerts the person, only for the four HITL-1 exceptions. A block site writes `alert: <cause>` beside `block_cause` (`block()` takes it as an optional last argument): retries at their cap (`recover`), the cost ceiling at 3× the story cap (`cost-ceiling`), a second Review with findings twice (`second-review`), and `blockOnGuardrail(story, rule, reason)` (`guardrail`; Phase 5's check will call it). Other blocks never write it, so repo-setup `guardrail` blocks and Verify or CI give-ups stay quiet. After each tick, off the chain, `server/alerts.ts` reads blocked stories with `alert` set; each gets the key `<story path>:<cause>:<blocked_at>` and is sent once through ntfy (the `alerts.ntfyTopicUrl` setting) and the host notification (`alerts.host`), recorded per adapter in `~/.orchestrator/alerts.json` so a failed adapter is retried alone. The first run seeds the file without sending. The ntfy text carries no token or repo path.
 
+## Guardrails
+
+One org policy file, `~/.orchestrator/guardrails.json` (in the person's home, never in a repo, never synced), read fresh on every check so an edit needs no restart. `checkGuardrail(policy, repo, action)` in `shared/guardrails.ts` is the pure check: it finds the first `repos` entry whose `match` glob fits the repo's origin URL (https and `git@host:` forms alike, `.git` dropped) or its path, then checks the action against that entry and returns `{ rule, reason }` or null. No matching entry means no rules. The four actions: `model` (provider not in `providers`), `push` (an added line matches a secret pattern), `command` (a Verify command matches a `deniedCommands` glob) and `outbound` (`ntfy` when `phonePush` is false). `secrets` is `"default"` (built-in private key, cloud key and token patterns), `false`, or an array of regex sources added to the default; absent means no scan. A secret violation names the pattern and the added line's number, never the line. `readGuardrails(home?)` in `server/guardrails.ts`: a missing file is no rules; bad JSON, a wrong shape, an unknown key or a bad regex sets `error`, and then every check, matched repo or not, returns rule `policy-unreadable` (fail closed). `guard(story, action, home?)` reads, checks and on a violation calls `blockOnGuardrail`, then returns false; it never throws, and a failure inside it is also a block. The call sites come in a later story.
+
+```json
+{
+  "repos": [
+    {
+      "match": ["github.com/example-org/*"],
+      "providers": ["claude"],
+      "phonePush": false,
+      "deniedCommands": ["*--deep*"],
+      "secrets": "default"
+    }
+  ]
+}
+```
+
 ## Repo targets
 
 `server/repo-targets.ts` turns a repo's merged stories (by `merged_at`, from every initiative under `.harness/initiatives`) into five per-story numbers: cost, step cycle time, step error rate, stuck rate (`### Blocked` entries per step run) and completion (no Blocked entry). `targetsFor(repo, source)` gives each metric a target (the median of the last 20 stories; completion uses the mean share; none under 5) and the latest story's actual. A breach is the latest 3 stories each worse than 1.5× the target from the stories merged before them. The Alerts pass sends it (`schedule(targets, breaches)`) keyed `<repo>:<metric>:<first story of the streak>`, so it alerts once and only a new streak alerts again. The story files and telemetry sit behind `TargetSource`, so agent-memory L1 can replace them; `createRepoTargets` memoises on the merged-story ids and the telemetry file's size and mtime. The Control Room's Landed view shows target beside actual (`GET api/targets?repo=`).

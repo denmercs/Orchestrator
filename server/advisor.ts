@@ -6,6 +6,7 @@ import type { LoopHost, LoopTurnEnded } from "../shared/loop-host";
 import { clearCauses, formatTally, parseTally } from "../shared/recovery";
 import { readCycles } from "../shared/story-method";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
+import { guardProvider } from "./guardrail-calls";
 import { recordDecision } from "./decision-log";
 import { KIND, block, confirmGone, git, isDeadSession, readText, stateFile, type Initiative, type StoryFile } from "./initiative-loop/common";
 import type { LoopContext } from "./initiative-loop/context";
@@ -115,6 +116,7 @@ export async function adviseOnce(
   try {
     const config = await stepAgentConfig(ctx, host, await ctx.readConfig(), "review", meta.worktree, init.root, init.slug);
     if (!config) return giveUp("The same tests keep failing, and the advisor's agent config can't be read.");
+    if (!(await guardProvider(ctx, story, config.provider))) return true;
     const prompt = advisorPrompt(await gather(story));
     const step = meta.step || "implement";
     const round = Number(meta.round) || 1;
