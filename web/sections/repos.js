@@ -43,11 +43,22 @@ export const RepoSelect = ({ picker, repo, needsYou, onPick }) => html`
   </select>`;
 
 // The shown repo's agent score and the commit it was scored at; Re-check scores it again.
-export const CompatLine = ({ option, onRecheck }) => html`
-  <span class="compat-line">
-    ${option.compat ? `Agent score ${option.compat.score}/100${option.compat.commit ? ` at ${option.compat.commit.slice(0, 7)}` : ""}` : "Not scored yet"} ·
-    <button class="btn" onClick=${() => onRecheck(option.root)}>Re-check</button>
-  </span>`;
+export const CompatLine = ({ option, onRecheck }) => {
+  const [busy, setBusy] = useState(false);
+  const recheck = async () => {
+    setBusy(true);
+    try {
+      await onRecheck(option.root);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return html`
+    <span class="compat-line">
+      ${option.compat ? `Agent score ${option.compat.score}/100${option.compat.commit ? ` at ${option.compat.commit.slice(0, 7)}` : ""}` : "Not scored yet"} ·
+      <button class="btn" disabled=${busy} onClick=${recheck}>${busy ? "Re-checking…" : "Re-check"}</button>
+    </span>`;
+};
 
 // A repo with no initiatives: Plan an initiative starts the architecture session for its first phase.
 export const EmptyRepo = ({ option, base, connected, notConnected, onDone }) => {

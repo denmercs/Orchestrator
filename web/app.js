@@ -553,7 +553,10 @@ const App = () => {
     <div class="topbar">
       <h1>Orchestrator</h1>
       ${fullBoard.picker && fullBoard.picker.repos.length > 0 ? html`<${RepoSelect} picker=${fullBoard.picker} repo=${repo} needsYou=${fullBoard.needsYou} onPick=${pickRepo} />` : ""}
-      ${repoOption ? html`<${CompatLine} option=${repoOption} onRecheck=${async (root) => say((await post({ action: "recheck-compat", input: { repo: root } })).note ?? "Re-checked.")} />` : ""}
+      ${repoOption ? html`<${CompatLine} option=${repoOption} onRecheck=${async (root) => {
+        const result = await post({ action: "recheck-compat", input: { repo: root } });
+        say(result.ok ? result.note ?? "Re-checked." : result.error ?? "The re-check failed.");
+      }} />` : ""}
       ${pill ? html`<span class=${`pill ${pill.tone}`} role="status" aria-label="Plugin live status" title=${pill.title}>${pill.text}</span>` : ""}
       <span>Loop: ${board.loop.paused ? "paused" : "running"}</span>
       <button class="btn" aria-expanded=${menu} onClick=${() => setMenu((m) => !m)}>Loop</button>

@@ -122,8 +122,7 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
   const compatPort: CompatPort = {
     recheck: async (repo) => {
       if (!(await allRepos()).includes(repo)) return { ok: false, reason: "That repo is not listed in the Control Room." };
-      const view = await scorer.recheck(repo);
-      return view ? { ok: true, view } : { ok: false, reason: "The compatibility check failed to run." };
+      return scorer.recheck(repo);
     },
   };
   const repoPicker = async (): Promise<RepoPicker | undefined> => {

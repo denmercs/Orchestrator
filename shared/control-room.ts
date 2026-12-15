@@ -223,6 +223,8 @@ export type ActResult = {
   undo: { token: string; expiresAt: string } | null;
   // A follow-up line for the person after an ok (e.g. reload the plugin after Update); absent otherwise.
   note?: string | null;
+  // After a Re-check: the score it found, so the activity line is built from data, not from the note.
+  score?: number;
   // With `error: "confirm"`: what the person must confirm before the action runs; otherwise null.
   confirm: ConfirmView | null;
 };

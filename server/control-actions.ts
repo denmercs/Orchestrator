@@ -234,7 +234,7 @@ async function recheckCompat(input: { repo: string }, ctx: ControlContext): Prom
   const scored = await ctx.compat.recheck(input.repo);
   if (!scored.ok) return done(scored.reason, null);
   const { score, commit } = scored.view;
-  return { ...done(null, null), note: `score ${score}/100${commit ? ` at ${commit.slice(0, 7)}` : ""}` };
+  return { ...done(null, null), score, note: `score ${score}/100${commit ? ` at ${commit.slice(0, 7)}` : ""}` };
 }
 
 // A context with no Paseo: the plugin actions run on it, and any other action that reaches for Paseo is refused.
@@ -311,11 +311,11 @@ async function logActivity(ctx: ControlContext, raw: Record<string, unknown>, re
   }
   const file = ctx.activityFile ?? ACTIVITY_FILE;
   // A re-check is a decision the person made: the global line carries the score it found.
-  const rechecked = raw.action === "recheck-compat" && result.ok && typeof repo === "string" && result.note ? { name: basename(repo), why: result.note } : null;
+  const rechecked = raw.action === "recheck-compat" && result.ok && typeof repo === "string" && result.note && result.score !== undefined ? { name: basename(repo), score: result.score, why: result.note } : null;
   const line = {
     at,
     who: "you",
-    ...(rechecked && { kind: "action", by: "you", text: `You re-checked ${rechecked.name}: ${/\d+\/100/.exec(rechecked.why)?.[0] ?? "scored"}`, why: rechecked.why }),
+    ...(rechecked && { kind: "action", by: "you", text: `You re-checked ${rechecked.name}: ${rechecked.score}/100`, why: rechecked.why }),
     action: typeof raw.action === "string" ? raw.action : null,
     story,
     ok: result.ok,

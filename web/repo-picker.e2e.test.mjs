@@ -65,7 +65,7 @@ async function open(t, path = "") {
         defaultRepo: state.defaultRepo,
       },
     }),
-    act: async (raw) => (state.acts.push(raw), { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null }),
+    act: async (raw) => (state.acts.push(raw), state.refuse ? { ok: false, error: state.refuse, state: null, agentId: null, undo: null, confirm: null } : { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null, note: "score 70/100 at abc1234" }),
     planInitiative: async (input) => (state.plans.push(input), { ok: true, error: null, epic: ".harness/initiatives/x/phases/1-x", agentId: "arch-1" }),
   });
   const context = await browser.newContext();
@@ -164,8 +164,23 @@ test("Re-check posts recheck-compat with the shown repo", async (t) => {
   const { page, state } = opened;
   await page.getByText("No initiatives yet").waitFor();
 
+  // Act
   await page.getByRole("button", { name: "Re-check" }).click();
 
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  // Assert: the person sees the result, and the post carried the shown repo
+  await page.getByRole("status").filter({ hasText: /^score 70\/100 at abc1234$/ }).waitFor();
   assert.deepEqual(state.acts, [{ repo: empty, action: "recheck-compat" }]);
+});
+
+test("a refused Re-check shows the reason, not \"Re-checked.\"", async (t) => {
+  const opened = await open(t);
+  if (!opened) return;
+  const { page, state } = opened;
+  await page.getByText("No initiatives yet").waitFor();
+  state.refuse = "not a git repository";
+
+  await page.getByRole("button", { name: "Re-check" }).click();
+
+  await page.getByText("not a git repository").waitFor();
+  assert.equal(await page.getByText("Re-checked.").count(), 0);
 });

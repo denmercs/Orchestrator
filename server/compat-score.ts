@@ -63,19 +63,44 @@ export function runScore(root: string): Promise<CompatRun> {
   });
 }
 
+export type RecheckResult = { ok: true; view: CompatView } | { ok: false; reason: string };
+
+// First-sight runs go through a small queue, so a first poll of many repos does not start a burst of git greps.
+const FIRST_SIGHT_LIMIT = 2;
+
 export function createCompatScorer(options: { dir: string; run?: (root: string) => Promise<CompatRun> }) {
   const run = options.run ?? runScore;
   const started = new Set<string>();
+  const waiting: (() => void)[] = [];
+  let active = 0;
 
-  async function score(root: string): Promise<void> {
+  // Runs and stores one score. Never rejects: a run that throws, or a folder that can't be written, reads as "not scored".
+  // Returns why it failed, or null.
+  async function score(root: string): Promise<string | null> {
     let stored: Stored;
     try {
       stored = { ...(await run(root)), root, scoredAt: new Date().toISOString() };
     } catch (e) {
       stored = { error: e instanceof Error ? e.message : String(e), at: new Date().toISOString() };
     }
-    mkdirSync(options.dir, { recursive: true });
-    writeFileSync(compatFile(options.dir, root), JSON.stringify(stored, null, 2));
+    try {
+      mkdirSync(options.dir, { recursive: true });
+      writeFileSync(compatFile(options.dir, root), JSON.stringify(stored, null, 2));
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+    return "error" in stored ? stored.error : null;
+  }
+
+  async function queued(root: string): Promise<void> {
+    if (active >= FIRST_SIGHT_LIMIT) await new Promise<void>((go) => waiting.push(go));
+    active++;
+    try {
+      await score(root);
+    } finally {
+      active--;
+      waiting.shift()?.();
+    }
   }
 
   return {
@@ -84,14 +109,16 @@ export function createCompatScorer(options: { dir: string; run?: (root: string) 
       const key = pathKey(root);
       if (!started.has(key) && !existsSync(compatFile(options.dir, root))) {
         started.add(key);
-        void score(root);
+        void queued(root);
       }
       return readCompat(options.dir, root);
     },
-    async recheck(root: string): Promise<CompatView | null> {
+    // Scores again now, and says why when it could not.
+    async recheck(root: string): Promise<RecheckResult> {
       started.add(pathKey(root));
-      await score(root);
-      return readCompat(options.dir, root);
+      const failure = await score(root);
+      const view = readCompat(options.dir, root);
+      return view ? { ok: true, view } : { ok: false, reason: failure ?? "The compatibility check failed to run." };
     },
   };
 }

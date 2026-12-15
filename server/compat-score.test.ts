@@ -34,10 +34,12 @@ test("view on an unseen root starts one run and returns null, then the stored sc
   const { run, calls } = fakeRun();
   const scorer = createCompatScorer({ dir, run });
 
+  // Act: a first poll, then a later one after the run settles
   const first = scorer.view("/repo/one");
   await settle();
   const second = scorer.view("/repo/one");
 
+  // Assert: null at first sight, one run, then the stored score
   assert.equal(first, null);
   assert.equal(calls.length, 1);
   assert.deepEqual(second, {
@@ -52,6 +54,7 @@ test("repeated view calls, like polls, never run it again", async () => {
   const { run, calls } = fakeRun();
   const scorer = createCompatScorer({ dir, run });
 
+  // Act: many polls, before and after the run settles
   scorer.view("/repo/one");
   scorer.view("/repo/one");
   await settle();
@@ -59,6 +62,7 @@ test("repeated view calls, like polls, never run it again", async () => {
   scorer.view("/repo/one");
   await settle();
 
+  // Assert: still the one run
   assert.equal(calls.length, 1);
 });
 
@@ -70,11 +74,13 @@ test("a run that throws stores a failure that reads as null and is not retried b
   };
   const scorer = createCompatScorer({ dir, run });
 
+  // Act: first sight fails, then a poll
   scorer.view("/repo/bad");
   await settle();
   const after = scorer.view("/repo/bad");
   await settle();
 
+  // Assert: "not scored", the failure is stored, and the poll did not retry
   assert.equal(after, null);
   assert.equal(calls, 1);
   const stored = JSON.parse(readFileSync(compatFile(dir, "/repo/bad"), "utf8"));
@@ -86,8 +92,10 @@ test("a stored file from an earlier process is read without running", () => {
   mkdirSync(dir, { recursive: true });
   writeFileSync(compatFile(dir, "/repo/old"), JSON.stringify({ root: "/repo/old", commit: "fff0000", score: 40, checks, scoredAt: "2026-01-01T00:00:00.000Z" }));
 
+  // Act
   const view = createCompatScorer({ dir, run }).view("/repo/old");
 
+  // Assert: the stored score, and no run
   assert.equal(view?.score, 40);
   assert.equal(view?.commit, "fff0000");
   assert.equal(calls.length, 0);
@@ -101,16 +109,64 @@ test("recheck runs again, returns the new score and overwrites the file", async 
   scorer.view("/repo/one");
   await settle();
 
+  // Act: the score changes, then Re-check
   score = 85;
   const rechecked = await scorer.recheck("/repo/one");
 
+  // Assert: a second run, the new score returned and stored
   assert.equal(calls.length, 2);
-  assert.equal(rechecked?.score, 85);
+  assert.equal(rechecked.ok && rechecked.view.score, 85);
   assert.equal(scorer.view("/repo/one")?.score, 85);
   assert.equal(JSON.parse(readFileSync(compatFile(dir, "/repo/one"), "utf8")).score, 85);
 });
 
+test("a failed Re-check says why, and a run that cannot be stored never throws from view", async () => {
+  // Arrange: a run that fails, and a compat dir that is really a file
+  const failing = createCompatScorer({ dir, run: async () => Promise.reject(new Error("not a git repository")) });
+  const blocked = join(dir, "blocked");
+  writeFileSync(blocked, "a file where the folder should be");
+  const unwritable = createCompatScorer({ dir: blocked, run: fakeRun().run });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+
+  // Act
+  const rechecked = await failing.recheck("/repo/bad");
+  const view = unwritable.view("/repo/one");
+  await settle();
+  await settle();
+  process.off("unhandledRejection", onUnhandled);
+
+  // Assert: the stored error is handed back; the picker read is null with nothing unhandled
+  assert.deepEqual(rechecked, { ok: false, reason: "not a git repository" });
+  assert.equal(view, null);
+  assert.deepEqual(unhandled, []);
+  assert.equal((await unwritable.recheck("/repo/one")).ok, false);
+});
+
+test("first-sight runs go two at a time: a third root starts only after one settles", async () => {
+  // Arrange: runs that wait to be released
+  const started: string[] = [];
+  const release: (() => void)[] = [];
+  const run = (root: string) => new Promise<CompatRun>((done) => (started.push(root), release.push(() => done({ commit: "abc1234", score: 70, checks }))));
+  const scorer = createCompatScorer({ dir, run });
+
+  // Act: one poll over three unseen repos
+  for (const root of ["/repo/a", "/repo/b", "/repo/c"]) scorer.view(root);
+  await settle();
+  const before = [...started];
+  release[0]();
+  await settle();
+  await settle();
+
+  // Assert
+  assert.deepEqual(before, ["/repo/a", "/repo/b"]);
+  assert.deepEqual(started, ["/repo/a", "/repo/b", "/repo/c"]);
+  release.forEach((go) => go());
+});
+
 test("compatKey is the same across spellings of one path and differs across repos", () => {
+  // Act and assert
   assert.equal(compatFile(dir, "/work/My-Repo"), compatFile(dir, "/work/My-Repo/"));
   assert.equal(compatFile(dir, "/work/a/../My-Repo"), compatFile(dir, "/work/My-Repo"));
   assert.notEqual(compatKey("/work/one/app"), compatKey("/work/two/app"));
@@ -121,14 +177,17 @@ test("runScore on a real git repo returns its HEAD commit", async () => {
   const repo = join(dir, "repo");
   mkdirSync(repo);
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, stdio: "pipe" });
+  // Arrange: a repo with one commit
   git("init");
   writeFileSync(join(repo, "README.md"), "hi\n");
   git("add", ".");
   git("commit", "-m", "init");
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo }).toString().trim();
 
+  // Act
   const result = await runScore(repo);
 
+  // Assert
   assert.equal(result.commit, head);
   assert.equal(typeof result.score, "number");
   assert.ok(result.checks.length > 0);
