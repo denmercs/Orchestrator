@@ -46,10 +46,19 @@ export async function commitStory(cwd: string, message: string) {
   return true;
 }
 
+// A caller's check refused the push (the guardrail policy); it has already recorded why.
+export class PushRefused extends Error {
+  constructor() {
+    super("The push was refused by a guardrail.");
+  }
+}
+
 // Commits a Fix CI agent's work and pushes it to the open PR's branch. Never force-pushes.
-export async function pushStoryFix(cwd: string, message: string) {
+// `beforePush` runs after the commit; false throws PushRefused and nothing is pushed.
+export async function pushStoryFix(cwd: string, message: string, beforePush?: () => Promise<boolean>) {
   const committed = await commitStory(cwd, message);
   if (committed) {
+    if (beforePush && !(await beforePush())) throw new PushRefused();
     await git(cwd, ["push"], 120_000);
   }
   return committed;
@@ -77,6 +86,7 @@ async function commitsAhead(cwd: string, base: string) {
 export async function openStoryPr(
   cwd: string,
   input: { id: string; title: string; jira: boolean; branch: string; base: string; subject?: string; unfixed?: string[]; draft?: boolean },
+  beforePush?: () => Promise<boolean>,
 ): Promise<OpenedPr | null> {
   const base = input.base.replace(/^origin\//, "");
   if (!input.branch || input.branch === "HEAD" || input.branch === base) {
@@ -86,6 +96,7 @@ export async function openStoryPr(
   if ((await commitsAhead(cwd, input.base)) === 0) {
     return null;
   }
+  if (beforePush && !(await beforePush())) throw new PushRefused();
   await git(cwd, ["push", "-u", "origin", input.branch], 120_000);
   const existing = await prForBranch(cwd, input.branch);
   if (existing) {
