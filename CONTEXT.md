@@ -35,7 +35,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Block cause** · docs/context/loop.md · Why a story is blocked: 16 named causes, one classifier (`causeOf`), shown on the card and in the push line. Names: block_cause, PLAIN_CAUSE.
 - **LoopHost** · docs/context/loop.md · The host port the initiative loop uses for agents and workspaces.
 - **Loop supervision** · docs/context/control-room.md · How the loop keeps a step moving unwatched. Names: Control Room, Repo picker, Activity log, Landed, Story page, Coverage view, Gutter circle, Control Room token, Phase hold, Manager pause, Parallel override, Control action, Connected, Resume agent, stuck_signal, stuck_ack, Resume now, Plan auto-approve, Stalled, Dead session, Worktree gone, Retry, Stuck, Permission wait, Agent-compatibility score.
-- **Agent-compatibility score** · docs/context/control-room.md · A repo's agent-readiness score, taken once at first sight with the kit's `score.mjs` and re-run only by Re-check (`server/compat-score.ts`).
+- **Agent-compatibility score** · docs/context/control-room.md · A repo's agent-readiness score, taken once at first sight with the kit's `score.mjs` and re-run only by Re-check.
 - **Testorch fold** · docs/context/control-room.md · How the failing-test streak reads testorch: flaky tests dropped, a shared root cause counted once (`testorchView`, `applyTestorch`).
 - **Recovery policy** · docs/context/loop.md · What the loop does per block cause, capped at 2 tries: `nextRecovery` (shared) and `recover` (server), tallied in `cause_tally`.
 - **Manager push** · docs/context/loop.md · The loop telling a repo's factory manager what needs the human.
