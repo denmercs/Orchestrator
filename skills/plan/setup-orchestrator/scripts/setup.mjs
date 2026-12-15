@@ -72,14 +72,40 @@ function modelsStep(ctx) {
   return { status: "skipped", text: `${PIPELINE_FILE} exists and is never edited, add by hand: ${lines}` };
 }
 
+// The commands a repo's Verify runs, from its package.json scripts: test, then typecheck, then lint. Null when there is
+// no usable test script. testorch ({ launcher, kit? }) swaps the test command for the testorch CLI when the repo has Vitest or Jest.
+function verifyCommands(repo, testorch) {
+  const scripts = readJson(join(repo, "package.json"))?.scripts ?? {};
+  const pm = existsSync(join(repo, "pnpm-lock.yaml")) ? "pnpm" : existsSync(join(repo, "yarn.lock")) ? "yarn" : "npm";
+  const run = (name) => (pm === "npm" ? `npm run ${name}` : `${pm} ${name}`);
+  if (typeof scripts.test !== "string" || /no test specified/.test(scripts.test)) return null;
+  const deps = depsOf(repo);
+  const unit = testorch && (deps.has("vitest") || deps.has("jest"));
+  const commands = [unit ? `node "${testorch.launcher}" --cli test${testorch.kit ? ` --kit "${testorch.kit}"` : ""}` : `${pm} test`];
+  if (scripts.typecheck) commands.push(run("typecheck"));
+  if (scripts.lint) commands.push(run("lint"));
+  return commands;
+}
+
 function pipelineStep(ctx) {
   const file = join(ctx.repo, PIPELINE_FILE);
   if (existsSync(file)) return { status: "unchanged", text: `${PIPELINE_FILE} exists, left alone` };
   const starter = { rules: pickRules(depsOf(ctx.repo)), testingSkill: true, uiGlobs: [...UI_GLOBS] };
+  const commands = verifyCommands(ctx.repo, ctx.testorch);
+  if (commands) starter.verify = { commands };
+  ctx.verifyWritten = Boolean(commands);
   if (Object.keys(ctx.profiles).length) starter.phases = Object.fromEntries(Object.entries(ctx.profiles).map(([phase, profile]) => [phase, { profile }]));
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(starter, null, 2)}\n`);
   return { status: "done", text: `wrote starter ${PIPELINE_FILE}` };
+}
+
+function verifyStep(ctx) {
+  if (ctx.verifyWritten) return { status: "done", text: `wrote verify.commands into the starter ${PIPELINE_FILE}` };
+  const commands = verifyCommands(ctx.repo, ctx.testorch);
+  if (!commands) return { status: "missing", text: "no test script in package.json, add a `test` script so Verify has a command to run" };
+  if (readJson(join(ctx.repo, PIPELINE_FILE))?.verify) return { status: "unchanged", text: `${PIPELINE_FILE} already has a verify block` };
+  return { status: "skipped", text: `${PIPELINE_FILE} exists and is never edited, add by hand: "verify": { "commands": ${JSON.stringify(commands)} }` };
 }
 
 const MCP_FILES = { claude: ".mcp.json", cursor: join(".cursor", "mcp.json") };
@@ -126,6 +152,7 @@ async function mcpStep(ctx) {
   const launcher = installLauncher(ctx.home ?? ctx.deps.home ?? homedir());
   // Without --kit the launcher resolves the installed checkout itself on every start; with it, it is pinned.
   const entry = { command: "node", args: [launcher.target, ...(ctx.pinned ? ["--kit", ctx.kit] : [])] };
+  const registered = { launcher: launcher.target, ...(ctx.pinned ? { kit: ctx.kit } : {}) };
   const notes = launcher.changed ? [`installed ${launcher.target}`] : [];
   let status = launcher.changed ? "done" : "unchanged";
   for (const host of hosts) {
@@ -142,12 +169,15 @@ async function mcpStep(ctx) {
     }
     if (json.mcpServers?.[SERVER]) {
       notes.push(`${rel} already has ${SERVER}`);
+      // Only an entry that runs this launcher counts as registered; any other value is left alone and not used.
+      if (json.mcpServers[SERVER].args?.includes(launcher.target)) ctx.testorch = registered;
       continue;
     }
     json.mcpServers = { ...json.mcpServers, [SERVER]: entry };
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
     notes.push(`added ${SERVER} to ${rel}`);
+    ctx.testorch = registered;
     if (status === "unchanged") status = "done";
   }
   return { status, text: notes.join("; ") };
@@ -207,7 +237,7 @@ export async function setup(opts, deps = {}) {
     return { lines: [], changed: false, exitCode: 1, error: `no Orchestrator kit found. Install the plugin (expected under ${plugin}) or pass --kit <Orchestrator checkout>.` };
   }
   const ctx = { ...opts, profiles: parsed.profiles, repo: resolve(opts.repo ?? process.cwd()), kit, pinned: Boolean(opts.kit) || !resolveCheckout({ argv: [], env }), deps };
-  const lines = [{ step: "kit", ...(await kitStep(ctx)) }, { step: "mcp", ...(await mcpStep(ctx)) }, { step: "models", ...modelsStep(ctx) }, { step: "pipeline", ...pipelineStep(ctx) }, ...toolsStep(ctx).map((l) => ({ step: "tools", ...l }))];
+  const lines = [{ step: "kit", ...(await kitStep(ctx)) }, { step: "mcp", ...(await mcpStep(ctx)) }, { step: "models", ...modelsStep(ctx) }, { step: "pipeline", ...pipelineStep(ctx) }, { step: "verify", ...verifyStep(ctx) }, ...toolsStep(ctx).map((l) => ({ step: "tools", ...l }))];
   const changed = lines.some((l) => l.status === "done");
   return { lines, changed, exitCode: 0 };
 }

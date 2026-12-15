@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { canSymlink } from "../../../../test-support/platform.mjs";
 import { DEFAULT_UI_GLOBS } from "../../../../shared/runtime-evidence.ts";
 import { parseRepoPipeline } from "../../../../shared/repo-pipeline.ts";
+import { isTestorchCommand } from "../../../../server/verify-testorch.ts";
 import { setup } from "./setup.mjs";
 
 async function withRepo(packageJson, fn) {
@@ -293,7 +294,7 @@ test("a bad flag or a Sonnet manager exits 1 with the reason on stderr", () => {
 });
 
 test("a full CLI run twice: the second run changes nothing and says so", async () => {
-  await withRepo({ dependencies: { react: "19" } }, async (repo) => {
+  await withRepo({ dependencies: { react: "19" }, scripts: { test: "x" } }, async (repo) => {
     // An empty temp kit (no link-kit, so the kit step is skipped) holding only mcp.ts; --home repo keeps links out of the real home.
     const kit = mkdtempSync(join(tmpdir(), "setup-kit-"));
     mkdirSync(join(kit, "test-orchestrator"));
@@ -303,6 +304,7 @@ test("a full CLI run twice: the second run changes nothing and says so", async (
       const first = cli(...args);
       assert.equal(first.status, 0, first.stderr);
       assert.doesNotMatch(first.stdout, /nothing changed/);
+      assert.match(first.stdout, /verify: done/);
       const files = [".mcp.json", PIPELINE].map((f) => readFileSync(join(repo, f), "utf8"));
       const second = cli(...args);
       assert.equal(second.status, 0, second.stderr);
@@ -310,6 +312,7 @@ test("a full CLI run twice: the second run changes nothing and says so", async (
       assert.match(second.stdout, /mcp: unchanged/);
       assert.match(second.stdout, /models: unchanged/);
       assert.match(second.stdout, /pipeline: unchanged/);
+      assert.match(second.stdout, /verify: unchanged/);
       assert.deepEqual([".mcp.json", PIPELINE].map((f) => readFileSync(join(repo, f), "utf8")), files);
     } finally {
       rmSync(kit, { recursive: true, force: true });
@@ -458,4 +461,140 @@ test("the launcher's failed-build marker is gitignored in this repo", () => {
   const marker = "test-orchestrator/.testorch-prepare-failed";
   const out = spawnSync("git", ["check-ignore", "-q", marker], { cwd: ROOT });
   assert.equal(out.status, 0, `${marker} is not covered by .gitignore`);
+});
+
+const starterVerify = (repo) => {
+  const { override, error } = parseRepoPipeline(readFileSync(join(repo, PIPELINE), "utf8"));
+  assert.equal(error, null);
+  return override.verify?.commands;
+};
+
+// Arrange: a Node repo with test and typecheck scripts. Act: setup. Assert: both commands parse with RepoPipeline.
+test("a node repo with test and typecheck scripts gets a verify block the loop accepts", async () => {
+  await withRepo({ scripts: { test: "node --test", typecheck: "tsc --noEmit" } }, async (repo) => {
+    const result = await setup({ repo }, quiet);
+    // Host unknown, so testorch is not registered and the plain package-manager commands are used.
+    assert.deepEqual(starterVerify(repo), ["npm test", "npm run typecheck"]);
+    assert.equal(lineFor(result, "verify").status, "done");
+  });
+});
+
+// Arrange: a repo with test, typecheck and lint scripts. Act: setup. Assert: lint comes last.
+test("a lint script adds npm run lint after typecheck", async () => {
+  await withRepo({ scripts: { test: "x", typecheck: "y", lint: "z" } }, async (repo) => {
+    await setup({ repo }, quiet);
+    assert.deepEqual(starterVerify(repo), ["npm test", "npm run typecheck", "npm run lint"]);
+  });
+});
+
+// Arrange: repos with a pnpm or yarn lockfile. Act: setup. Assert: the commands use that manager.
+test("the lockfile picks the package manager for the verify commands", async () => {
+  for (const [lock, pm] of [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"]]) {
+    await withRepo({ scripts: { test: "x" } }, async (repo) => {
+      writeFileSync(join(repo, lock), "");
+      await setup({ repo }, quiet);
+      assert.deepEqual(starterVerify(repo), [`${pm} test`]);
+    });
+  }
+});
+
+// Arrange: repos with no usable test script. Act: setup, then rerun. Assert: no verify key, a missing line naming the test script, never a change.
+test("no test script, npm's placeholder, or no package.json: no verify block and a missing line", async () => {
+  const placeholder = 'echo "Error: no test specified" && exit 1';
+  const repos = [{ scripts: { typecheck: "tsc" } }, { scripts: { test: placeholder } }, null];
+  for (const pkg of repos) {
+    await withRepo(pkg, async (repo) => {
+      const first = await setup({ repo }, quiet);
+      const { override, error } = parseRepoPipeline(readFileSync(join(repo, PIPELINE), "utf8"));
+      assert.equal(error, null);
+      assert.equal(override.verify, undefined);
+      const line = lineFor(first, "verify");
+      assert.equal(line.status, "missing");
+      assert.match(line.text, /`?test`? script/);
+      const second = await setup({ repo }, quiet);
+      assert.equal(lineFor(second, "verify").status, "missing");
+      assert.equal(second.changed, false);
+    });
+  }
+});
+
+// Arrange: repos with a unit runner and scripts. Act: setup with mcp registered, or not. Assert: the first command is the testorch CLI only when registered.
+test("testorch registered and a Vitest or Jest dependency: the first verify command is the testorch CLI", async () => {
+  const cli = `node "${launcherPath(quiet.home)}" --cli test --kit "${resolve(KIT)}"`;
+  for (const field of ["devDependencies", "dependencies"]) {
+    for (const runner of ["vitest", "jest"]) {
+      await withRepo({ scripts: { test: "x", typecheck: "tsc" }, [field]: { [runner]: "1.0.0" } }, async (repo) => {
+        await setup({ repo, kit: KIT, host: "claude" }, quiet);
+        const commands = starterVerify(repo);
+        assert.deepEqual(commands, [cli, "npm run typecheck"]);
+        assert.equal(isTestorchCommand(commands[0]), true);
+      });
+    }
+  }
+});
+
+// Arrange: an existing pipeline.json without, then with, a verify block. Act: setup. Assert: file untouched; skipped with the block to add, then unchanged; never a change.
+test("an existing pipeline.json without verify is skipped with the block to add; one with verify is unchanged", async () => {
+  await withRepo({ scripts: { test: "x", typecheck: "tsc" } }, async (repo) => {
+    mkdirSync(join(repo, ".orchestrator"));
+    const mine = '{ "rules": [ "mine" ] }\n';
+    writeFileSync(join(repo, PIPELINE), mine);
+    const result = await setup({ repo }, quiet);
+    assert.equal(readFileSync(join(repo, PIPELINE), "utf8"), mine);
+    const line = lineFor(result, "verify");
+    assert.equal(line.status, "skipped");
+    assert.ok(line.text.includes(`"verify": { "commands": ${JSON.stringify(["npm test", "npm run typecheck"])} }`), line.text);
+    assert.equal(result.changed, false);
+
+    const withVerify = '{ "verify": { "commands": ["make check"] } }\n';
+    writeFileSync(join(repo, PIPELINE), withVerify);
+    const again = await setup({ repo }, quiet);
+    assert.equal(readFileSync(join(repo, PIPELINE), "utf8"), withVerify);
+    assert.equal(lineFor(again, "verify").status, "unchanged");
+  });
+});
+
+// Arrange: an existing pipeline.json and no test script. Act: setup. Assert: the missing line stays.
+test("an existing pipeline.json without verify and no test script keeps the missing line", async () => {
+  await withRepo({ scripts: {} }, async (repo) => {
+    mkdirSync(join(repo, ".orchestrator"));
+    writeFileSync(join(repo, PIPELINE), "{}\n");
+    assert.equal(lineFor(await setup({ repo }, quiet), "verify").status, "missing");
+  });
+});
+
+// Arrange: no unit runner, then an unregistered host. Act: setup. Assert: the first command stays npm test.
+test("without a unit runner, or with the host unknown, the first verify command stays npm test", async () => {
+  await withRepo({ scripts: { test: "x", typecheck: "tsc" }, devDependencies: { mocha: "1" } }, async (repo) => {
+    await setup({ repo, kit: KIT, host: "claude" }, quiet);
+    assert.deepEqual(starterVerify(repo), ["npm test", "npm run typecheck"]);
+  });
+  await withRepo({ scripts: { test: "x", typecheck: "tsc" }, devDependencies: { vitest: "1" } }, async (repo) => {
+    await setup({ repo, kit: KIT }, quiet);
+    assert.deepEqual(starterVerify(repo), ["npm test", "npm run typecheck"]);
+  });
+});
+
+// Arrange: a Vitest repo and a fake plugin install, unpinned. Act: setup without --kit. Assert: the testorch command carries no --kit.
+test("unpinned (installed plugin checkout): the testorch command has no --kit", async () => {
+  const plugin = fakePlugin();
+  try {
+    await withRepo({ scripts: { test: "x" }, devDependencies: { vitest: "1" } }, async (repo) => {
+      await setup({ repo, host: "claude" }, { ...quiet, env: { PASEO_HOME: plugin.paseoHome } });
+      assert.deepEqual(starterVerify(repo), [`node "${launcherPath(quiet.home)}" --cli test`]);
+    });
+  } finally {
+    plugin.cleanup();
+  }
+});
+
+// Arrange: a Vitest repo whose .mcp.json is broken, or holds another test-orchestrator entry. Act: setup. Assert: no testorch command.
+test("testorch is used only when the mcp step registered it", async () => {
+  for (const mcp of ["{ not json", JSON.stringify({ mcpServers: { "test-orchestrator": { command: "other" } } })]) {
+    await withRepo({ scripts: { test: "x" }, devDependencies: { vitest: "1" } }, async (repo) => {
+      writeFileSync(join(repo, ".mcp.json"), mcp);
+      await setup({ repo, kit: KIT, host: "claude" }, quiet);
+      assert.deepEqual(starterVerify(repo), ["npm test"]);
+    });
+  }
 });
