@@ -382,6 +382,7 @@ export function turnEndMethods(ctx: LoopContext) {
           );
           const cap = storyCap(story.meta, await ctx.readCost.cap());
           if (spent !== null && cap > 0 && spent >= cap * 3) {
+            recordDecision(story, { kind: "cost", text: `${story.id} hit 3x its cost cap ($${spent.toFixed(2)} of ${budgetMoney(cap)}); the loop stopped it`, by: "policy", why: `spend $${spent.toFixed(2)} reached 3x the ${budgetMoney(cap)} cap` });
             block(story, `cost cap ($${spent.toFixed(2)} of ${budgetMoney(cap)})`, "cost-ceiling", "cost-cap", true, undefined, "cost-ceiling");
             ctx.onCostCap?.(event.agentId);
             return;

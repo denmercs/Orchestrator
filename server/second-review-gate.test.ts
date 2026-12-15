@@ -157,6 +157,8 @@ const fixedHead = (branch: string) => {
 };
 const metaOf = () => readStoryFiles(join(initDir, "phases", "epic"))[0].meta;
 const activity = () => (existsSync(join(initDir, "activity.jsonl")) ? readFileSync(join(initDir, "activity.jsonl"), "utf8").split("\n").filter(Boolean) : []);
+// The "Loop is holding PR #45" lines, parsed.
+const holdLines = () => activity().map((line) => JSON.parse(line) as { kind: string; by: string; text: string; why: string }).filter((entry) => entry.text === "Loop is holding PR #45 for s1");
 const ctxOf = () =>
   createContext({
     readConfig: async () => DEFAULT_LOOP_CONFIG,
@@ -182,10 +184,14 @@ test("watchPr compares the head once, records the changed files, and does not au
   // Act
   await tick(ctx, root);
 
-  // Assert: the stale file and the compared head are recorded, and nothing merged
+  // Assert: the stale file and the compared head are recorded, nothing merged, and one hold line says why
   assert.equal(metaOf().second_review_stale, "src/auth/login.ts");
   assert.equal(metaOf().second_review_stale_sha, head);
   assert.deepEqual(merges(), []);
+  assert.equal(holdLines().length, 1);
+  assert.equal(holdLines()[0].kind, "merge");
+  assert.equal(holdLines()[0].by, "policy");
+  assert.match(holdLines()[0].why, /src\/auth\/login\.ts/);
 
   // Act: the second tick, with git unable to run (no origin) - a recompare would fail and log
   git(repo, "remote", "rename", "origin", "gone");
@@ -195,8 +201,9 @@ test("watchPr compares the head once, records the changed files, and does not au
     git(repo, "remote", "rename", "gone", "origin");
   }
 
-  // Assert: the head wasn't compared again (no error logged), the record stands and the merge is still held
-  assert.deepEqual(activity(), []);
+  // Assert: the head wasn't compared again (no error logged), the record stands, the merge is still held and no second hold line is added
+  assert.equal(holdLines().length, 1);
+  assert.equal(activity().length, 1);
   assert.equal(metaOf().second_review_stale_sha, head);
   assert.deepEqual(merges(), []);
 });
@@ -231,9 +238,34 @@ test("a git failure leaves the head uncompared, logs the error once and holds th
 
   // Assert
   assert.equal(metaOf().second_review_stale_sha, undefined);
-  assert.equal(activity().length, 1);
+  assert.equal(activity().length, 2);
   assert.match(activity()[0], /Second Review check couldn't compare/);
+  assert.equal(holdLines().length, 1);
+  assert.match(holdLines()[0].why, /not yet compared/);
   assert.deepEqual(merges(), []);
+});
+
+test("a new reason for the same held PR writes a second hold line, once each", async () => {
+  // Arrange: the head isn't pushed yet, so the first tick can't compare it
+  const { root, branch } = setup();
+  git(repo, "checkout", "-q", "-B", `scratch-${seq}`, reviewed);
+  put("src/auth/login.ts", lines({ 2: `late push ${seq}` }));
+  const head = commit("late push");
+  ghPr(head);
+  const ctx = ctxOf();
+  await tick(ctx, root);
+  assert.equal(holdLines().length, 1);
+  assert.match(holdLines()[0].why, /not yet compared/);
+
+  // Act: the branch is pushed, so the next tick compares the head and finds the stale file; a third tick repeats nothing
+  git(repo, "push", "origin", `${head}:refs/heads/${branch}`);
+  await tick(ctx, root);
+  await tick(ctx, root);
+
+  // Assert: one line per reason, the second naming the changed file
+  assert.equal(holdLines().length, 2);
+  assert.match(holdLines()[1].why, /src\/auth\/login\.ts/);
+  assert.notEqual(holdLines()[0].why, holdLines()[1].why);
 });
 
 test("mergeStory refuses a head with changed high-risk files, naming them, and an uncompared head", async () => {

@@ -72,7 +72,7 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
     recordDecision(story, { kind: "recover", text: recoverText.advise(story.id), by: "policy", why: `${cause} kept failing after ${cap} retries` });
     return adviseOnce(ctx, story, evidence);
   }
-  if (next.action !== "retry") return escalate(ctx, story, cause, evidence, next.atCap, Boolean(story.meta.advised_for));
+  if (next.action !== "retry") return escalate(ctx, story, cause, evidence, next.atCap ? cap : undefined, Boolean(story.meta.advised_for), true);
   if (next.how === "merge-main") return mergeMain(ctx, story, cause, tally, evidence, cap);
   // The attempt counts even if the send fails, so a dead send can't be retried forever.
   const attempt = (tally[cause] ?? 0) + 1;
@@ -133,9 +133,10 @@ async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEv
 const ADVISED_NOTE = "Retries and the advisor couldn't fix it; read ## Advisor in .harness/state.md.";
 
 // `record` is false for a block that is a retry in progress (a conflict the fixer is about to work on), which is not a give-up.
-function escalate(ctx: LoopContext, story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence, atCap?: true, advised = false, record = true): boolean {
+function escalate(ctx: LoopContext, story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence, capReached?: number, advised = false, record = true): boolean {
   const reason = evidence.blockReason ?? evidence.reason;
-  block(story, advised && cause === "same-test-failing" ? `${reason} ${ADVISED_NOTE}` : reason, cause, evidence.kind, true, evidence.signal, atCap ? cause : undefined);
+  if (record) recordDecision(story, { kind: "recover", text: recoverText.giveUp(story.id, cause), by: "policy", why: capReached !== undefined ? `${cause} reached its retry cap (${capReached})` : `${cause}: ${evidence.reason}` });
+  block(story, advised && cause === "same-test-failing" ? `${reason} ${ADVISED_NOTE}` : reason, cause, evidence.kind, true, evidence.signal, capReached !== undefined ? cause : undefined);
   if (record) recordStory(ctx.storyRecord, evidence.loop?.init ?? initiativeOfStory(story), story, "gave-up");
   return true;
 }

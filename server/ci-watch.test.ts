@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ciAction } from "./ci-watch";
+import { ciAction, secondReviewHold } from "./ci-watch";
 import type { PrStatus } from "./pr-checks";
 import type { VerifyGate } from "../shared/verify";
 
@@ -160,4 +160,16 @@ test("ciAction merges a green head once the second Review has cleared it", () =>
   assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, cleared), { kind: "merge", ci: "green", headSha: "abc" });
   const noVerify = gateOf({ configured: false, secondReview: { stale: [] } });
   assert.deepEqual(ciAction(pr("green", "abc"), fresh, 3, true, noVerify), { kind: "merge", ci: "green", headSha: "abc" });
+});
+
+test("secondReviewHold returns the second Review's reason only when it alone holds the merge", () => {
+  // Arrange: Verify passed at this head in two gates, so only the second Review can hold it
+  const verified = { configured: true, status: "passed", verifySha: "abc", verifiedSha: "abc" } as const;
+  const held: VerifyGate = { ...verified, secondReview: { stale: ["server/auth.ts"] } };
+  const verifyHeld: VerifyGate = { configured: true, status: "failed", verifySha: "abc", verifiedSha: null, secondReview: { stale: ["server/auth.ts"] } };
+  const allowed: VerifyGate = { ...verified, secondReview: { stale: [] } };
+  // Act and assert
+  assert.equal(secondReviewHold(held, pr("green")), "High-risk files changed since the second Review: server/auth.ts");
+  assert.equal(secondReviewHold(verifyHeld, pr("green")), null);
+  assert.equal(secondReviewHold(allowed, pr("green")), null);
 });

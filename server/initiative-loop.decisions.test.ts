@@ -46,6 +46,8 @@ type Opts = {
   labels?: Record<string, string>;
   cost?: { spent: number; cap: number };
   verify?: VerifyDriver;
+  stuckTurns?: number;
+  timeline?: unknown[];
 };
 
 // One story at a turn end, on a git worktree with one commit over origin/main.
@@ -87,11 +89,11 @@ function storyAt(opts: Opts = {}) {
   const rows = [{ at: "2026-10-01T10:00:00.000Z", agentId: "p0", step: "plan", event: "turn", initiative: "demo", story: "S1", costUsd: 1 }] as never;
   const cost = opts.cost;
   const loop = createInitiativeLoop(
-    async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, async () => ({ phases: DEFAULT_PHASES, sources: [] }), async () => "dm",
+    async () => ({ ...DEFAULT_LOOP_CONFIG, ...(opts.stuckTurns ? { stuckTurns: opts.stuckTurns } : {}) }), async () => FALLBACK_AGENT_CONFIG, async () => ({ phases: DEFAULT_PHASES, sources: [] }), async () => "dm",
     cost ? { cap: async () => cost.cap, rows: async () => rows } : undefined, undefined, undefined, undefined, undefined, registry,
     undefined, undefined, opts.verify,
   );
-  const end = () => loop.onTurnEnded(fake.host, { agentId: "a1", ...completed } as never);
+  const end = () => loop.onTurnEnded(fake.host, { agentId: "a1", ...completed, ...(opts.timeline ? { timeline: opts.timeline } : {}) } as never);
   const lines = () => storyDecisions(init, "S1");
   return { fake, loop, end, lines, meta: () => frontmatter(readFileSync(story, "utf8")), story, worktree, root, init };
 }
@@ -295,6 +297,50 @@ test("3x the cost cap writes a block line whose why names the cost ceiling", asy
   const [line] = ofKind(fx.lines(), "block");
   assert.match(line!.why!, /^cost-ceiling: /);
   assert.match(line!.why!, /cost cap/);
+});
+
+test("3x the cost cap writes one cost line by policy with a why", async () => {
+  // Arrange: a story whose spend reaches 3x its cap.
+  const fx = storyAt({ step: "implement", status: "implementing", cost: { spent: 0, cap: 5 } });
+  (fx.fake.live[0] as { lastUsage?: unknown }).lastUsage = { totalCostUsd: 14 };
+
+  // Act
+  await fx.end();
+
+  // Assert: the stop is on record as the policy's, with why, beside the block line.
+  const [line, ...rest] = ofKind(fx.lines(), "cost");
+  assert.equal(rest.length, 0);
+  assert.equal(line!.by, "policy");
+  assert.match(line!.text, /hit 3x its cost cap/);
+  assert.ok(line!.why && line!.why.length > 0);
+  assert.equal(ofKind(fx.lines(), "block").length, 1);
+});
+
+test("a stuck story at its retry cap writes a giving-up recover line before the block line", async () => {
+  // Arrange: an implementing story already nudged to the cap, whose next turn end only reads a file.
+  const readCall = { type: "tool_call", status: "completed", detail: { type: "read", filePath: "a.ts", content: "abc" } };
+  const fx = storyAt({
+    step: "implement",
+    status: "implementing",
+    state: "# S1 — Demo story\n\n## Status\nimplement-running\n",
+    meta: { idle_turns: 3, cause_tally: "idle:2" },
+    stuckTurns: 3,
+    timeline: [{ type: "user_message" }, readCall],
+  });
+
+  // Act
+  await fx.end();
+
+  // Assert: the give-up is on record as the policy's, with why, and comes right before the block line.
+  assert.equal(fx.meta().status, "blocked");
+  const lines = fx.lines();
+  const [recover, ...rest] = ofKind(lines, "recover");
+  assert.equal(rest.length, 0);
+  assert.equal(recover!.text, "Loop is giving up on S1 (idle)");
+  assert.equal(recover!.by, "policy");
+  assert.match(recover!.why!, /^idle reached its retry cap \(2\)$/);
+  const block = ofKind(lines, "block")[0]!;
+  assert.ok(lines.indexOf(recover!) < lines.indexOf(block));
 });
 
 test("one story from plan to merge leaves a plan, review, verify, scope and merge line, each with a why", async () => {

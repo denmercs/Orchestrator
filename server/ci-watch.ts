@@ -27,6 +27,13 @@ export type CiAction =
   | { kind: "skip"; ci: "failing"; headSha: string; reason: string }
   | { kind: "give-up"; ci: "failing"; reason: string };
 
+// The second Review's reason when it alone holds this head (Verify would allow it), else null.
+export function secondReviewHold(gate: VerifyGate, pr: PrStatus): string | null {
+  const held = mergeAllowed(gate, pr.headSha);
+  if (held.ok || !mergeAllowed({ ...gate, secondReview: null }, pr.headSha).ok) return null;
+  return held.why;
+}
+
 // With `autoMerge`, a green head is merged instead of waiting for you; no checks at all still waits.
 // A configured `gate` (the repo has a verify block) adds Verify: a failed Verify at the head counts as a
 // failing check named `Verify`, a green head merges only once it is verified, and a green head with no
@@ -35,7 +42,7 @@ export function ciAction(pr: PrStatus, watch: CiWatch, maxFixes: number, autoMer
   if (pr.state === "merged") return { kind: "merged" };
   if (pr.state === "closed") return { kind: "closed" };
   // Held only by the second Review (Verify would allow it): wait for a person, never verify or merge.
-  if (gate && pr.state === "green" && !mergeAllowed(gate, pr.headSha).ok && mergeAllowed({ ...gate, secondReview: null }, pr.headSha).ok) {
+  if (gate && pr.state === "green" && secondReviewHold(gate, pr) !== null) {
     return { kind: "wait", ci: "green" };
   }
   if (gate?.configured) {

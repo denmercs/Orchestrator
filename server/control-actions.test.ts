@@ -491,7 +491,7 @@ test("a story action on a listed repo logs one plain-words line in the initiativ
   await dispatch({ action: "retry", repo, initiative: "init", storyId: "V1" }, listed);
   // Assert: the line is in the initiative file, and the global file got nothing.
   assert.deepEqual(readLines(join(initiativeDir, "activity.jsonl")), [
-    { at: "2026-01-02T03:04:05.000Z", who: "you", text: "You retried V1", story: "V1", initiative: "init" },
+    { at: "2026-01-02T03:04:05.000Z", who: "you", text: "You retried V1", story: "V1", initiative: "init", kind: "action", by: "you", why: "done from the Control Room" },
   ]);
   assert.equal(existsSync(ctx.activityFile), false);
 });

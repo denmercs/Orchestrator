@@ -55,6 +55,7 @@ export function decisionsTsv(decisions: { at: string; kind: string; by?: string;
 export const recoverText = {
   retry: (cause: string, attempt: number, cap: number) => `Retrying: ${cause}, attempt ${attempt} of ${cap}`,
   advise: (id: string) => `Starting the advisor for ${id}`,
+  giveUp: (id: string, cause: string) => `Loop is giving up on ${id} (${cause})`,
 };
 
 // The Review verdict line: first or second Review, who judged, and why (the top open finding when it sent the story back).
