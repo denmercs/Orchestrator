@@ -1,5 +1,6 @@
-// Starts the test orchestrator MCP server from the installed Orchestrator plugin.
-//   node testorch-mcp-launcher.mjs [--kit <Orchestrator checkout>]
+// Starts the test orchestrator MCP server, or its CLI, from the installed Orchestrator plugin.
+//   node testorch-mcp-launcher.mjs [--kit <Orchestrator checkout>]            the MCP server
+//   node testorch-mcp-launcher.mjs --cli <testorch args> [--kit <checkout>]   the CLI, e.g. `--cli test`
 // Setup copies this file to a fixed path and registers it, so the MCP config never holds a path that changes on
 // `paseo plugin update`. Each start it finds the current checkout, builds it once if needed, and runs the server.
 // Self-contained on purpose: it is copied out of the skill, so it imports nothing from the kit. stdout belongs to the
@@ -33,13 +34,34 @@ export function resolveCheckout({ argv = [], env = process.env } = {}) {
 const pkgDir = (checkout) => join(checkout, "test-orchestrator");
 const builtBin = (checkout) => join(pkgDir(checkout), "dist", "bin", "testorch-mcp.js");
 
-// The built bin when it exists, else mcp.ts with a warning, else null.
-export function pickEntry(checkout, { warn = () => {} } = {}) {
-  if (existsSync(builtBin(checkout))) return { file: builtBin(checkout), args: [] };
-  const source = join(pkgDir(checkout), "mcp.ts");
+const BINS = {
+  mcp: { dist: "testorch-mcp.js", source: "mcp.ts" },
+  cli: { dist: "testorch.js", source: "cli.ts" },
+};
+
+// The built bin when it exists, else the TypeScript source with a warning, else null. `bin` is "mcp" or "cli";
+// `passArgs` go to the started entry after its file.
+export function pickEntry(checkout, { warn = () => {}, bin = "mcp", passArgs = [] } = {}) {
+  const { dist, source: sourceName } = BINS[bin];
+  const built = join(pkgDir(checkout), "dist", "bin", dist);
+  if (existsSync(built)) return { file: built, args: [], passArgs };
+  const source = join(pkgDir(checkout), sourceName);
   if (!existsSync(source)) return null;
-  warn(`testorch-mcp: ${builtBin(checkout)} is missing, running mcp.ts instead (needs Node's TypeScript stripping)`);
-  return { file: source, args: ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON"] };
+  warn(`testorch-mcp: ${built} is missing, running ${sourceName} instead (needs Node's TypeScript stripping)`);
+  return { file: source, args: ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON"], passArgs };
+}
+
+// Splits argv into the bin choice and the args for a CLI run; --kit and its value are the launcher's, not the CLI's.
+function parseArgv(argv) {
+  const at = argv.indexOf("--cli");
+  if (at < 0) return { bin: "mcp", passArgs: [] };
+  const passArgs = [];
+  const rest = argv.slice(at + 1);
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === "--kit") i++;
+    else passArgs.push(rest[i]);
+  }
+  return { bin: "cli", passArgs };
 }
 
 // stdout stays clean for the MCP protocol: child output goes to stderr.
@@ -72,9 +94,9 @@ export function prepare(checkout, { run = runToStderr, warn = () => {} } = {}) {
   return true;
 }
 
-const runEntry = ({ file, args }) =>
+const runEntry = ({ file, args, passArgs = [] }) =>
   new Promise((done) => {
-    const child = spawn(process.execPath, [...args, file], { stdio: "inherit" });
+    const child = spawn(process.execPath, [...args, file, ...passArgs], { stdio: "inherit" });
     child.on("error", () => done(1));
     child.on("exit", (code) => done(code ?? 1));
   });
@@ -86,9 +108,11 @@ export async function main(argv, { env = process.env, warn = (m) => console.erro
     return 1;
   }
   prepare(checkout, { run, warn });
-  const entry = pickEntry(checkout, { warn });
+  const { bin, passArgs } = parseArgv(argv);
+  const entry = pickEntry(checkout, { warn, bin, passArgs });
   if (!entry) {
-    warn(`testorch-mcp: neither dist/bin/testorch-mcp.js nor mcp.ts exists under ${pkgDir(checkout)}.`);
+    const { dist, source } = BINS[bin];
+    warn(`testorch-mcp: neither dist/bin/${dist} nor ${source} exists under ${pkgDir(checkout)}.`);
     return 1;
   }
   return start(entry);

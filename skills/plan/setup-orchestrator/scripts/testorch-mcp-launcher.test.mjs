@@ -221,3 +221,32 @@ test("the real launcher process runs a fake built bin and passes its exit code a
     assert.match(out.stdout, /marker-from-bin/);
   });
 });
+
+const CLI_BIN = join("dist", "bin", "testorch.js");
+
+// Arrange: a checkout with both built bins. Act: main with --cli test, then plain. Assert: the CLI bin gets `test`; the plain start is still the MCP bin with no args.
+test("main --cli starts the testorch CLI bin with the args after it, while plain main still starts the MCP bin", async () => {
+  await withHome(async (home) => {
+    const checkout = fakeCheckout(home, { [BIN]: "", [CLI_BIN]: "" });
+    const { started, start } = recorder();
+    await main(["--cli", "test"], { env: { PASEO_HOME: home }, warn: () => {}, start });
+    await main([], { env: { PASEO_HOME: home }, warn: () => {}, start });
+    assert.equal(started[0].file, join(checkout, "test-orchestrator", CLI_BIN));
+    assert.deepEqual(started[0].passArgs, ["test"]);
+    assert.equal(started[1].file, join(checkout, "test-orchestrator", BIN));
+    assert.deepEqual(started[1].passArgs ?? [], []);
+  });
+});
+
+// Arrange: only cli.ts, and --kit among the args. Act: main --cli. Assert: cli.ts with a warning, and --kit and its value are not passed on.
+test("main --cli falls back to cli.ts when dist is missing and strips --kit from the passed args", async () => {
+  await withHome(async (home) => {
+    const checkout = fakeCheckout(home, { "cli.ts": "" });
+    const { started, start } = recorder();
+    const { messages, warn } = collect();
+    await main(["--cli", "test", "--kit", checkout, "--base", "main"], { env: { PASEO_HOME: home }, warn, start });
+    assert.equal(started[0].file, join(checkout, "test-orchestrator", "cli.ts"));
+    assert.deepEqual(started[0].passArgs, ["test", "--base", "main"]);
+    assert.ok(messages.some((m) => /testorch\.js.*missing.*cli\.ts/.test(m)));
+  });
+});
