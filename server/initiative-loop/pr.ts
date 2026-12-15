@@ -17,7 +17,8 @@ import { repoAutoMerge, repoMaxFixes, repoSecondReview } from "../repo-pipeline"
 import { mergeAllowed } from "../../shared/verify";
 import { gateOf, ingestVerify, repoVerify, rerunVerify, requeueVerifyForScope, secondReviewStaleOf, startStoryVerify, verifyFixReport } from "../verify-gate";
 import { syncVerifyStatus } from "../verify-status";
-import { failureText, openStoryPr, pushStoryFix } from "../story-git";
+import { PushRefused, failureText, openStoryPr, pushStoryFix } from "../story-git";
+import { guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
 import { recordStory } from "../story-record";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, block } from "./common";
@@ -35,7 +36,7 @@ export async function openPr(ctx: LoopContext, init: Initiative, phaseDir: strin
   const storyCtx = storyContext(init, phaseDir, story);
   try {
     const subject = commitSubject(readText(stateFile(meta.worktree)), "Commit remaining changes");
-    const pr = await openStoryPr(meta.worktree, { id: story.id, title: storyCtx.title, jira: false, branch: meta.branch ?? "", base: storyCtx.base, subject, unfixed });
+    const pr = await openStoryPr(meta.worktree, { id: story.id, title: storyCtx.title, jira: false, branch: meta.branch ?? "", base: storyCtx.base, subject, unfixed }, () => guardPush(ctx, story, meta.worktree!, storyCtx.base));
     // Nothing to ship: the work is already on the base, so the story is done and its dependents can go.
     if (!pr) {
       recordOutcome(story, { kind: "no-change" });
@@ -63,6 +64,7 @@ export async function openPr(ctx: LoopContext, init: Initiative, phaseDir: strin
       console.warn(`Could not write the coverage snapshot for ${story.id}: ${failureText(error)}`);
     }
   } catch (error) {
+    if (error instanceof PushRefused) return;
     block(story, `Could not open the PR: ${failureText(error)}`, "ci", "pr");
   }
 }
@@ -74,10 +76,11 @@ export async function finishFix(ctx: LoopContext, story: StoryFile, init: Initia
   const state = readText(stateFile(meta.worktree));
   if (readMarker(state).marker !== MARKERS.fixDone) return;
   try {
-    const committed = await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"));
+    const committed = await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"), () => guardPush(ctx, story, meta.worktree!, meta.base ?? "origin/main"));
     // Nothing to push: the Fix may only have explained scope, which Verify has to look at again.
     if (!committed) requeueVerifyForScope(story, init, repoVerify(init.root) ?? repoVerify(meta.worktree));
   } catch (error) {
+    if (error instanceof PushRefused) return;
     block(story, `Could not push the CI fix: ${failureText(error)}`, "ci", "ci");
   }
 }

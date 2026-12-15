@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { checkGuardrail } from "../shared/guardrails";
+import { storyDecisions } from "./decision-log";
 import { frontmatter, readStoryFiles } from "./harness-layout";
 import { guard, guardrailsFile, readGuardrails } from "./guardrails";
 
@@ -81,6 +82,21 @@ test("guard blocks the story on a violation with a guardrail alert and a reason 
   assert.equal(meta().block_cause, "guardrail");
   assert.equal(meta().alert, "guardrail");
   assert.match(meta().blocked_reason ?? "", /^Guardrail providers: model codex: /);
+});
+
+test("a violating guard leaves one block decision made by policy that names the rule and the action", async () => {
+  // Arrange
+  const home = freshHome();
+  policyFile(home, claudeOnly);
+  const { read } = fixture();
+  const story = read();
+  // Act
+  await guard(story, codex, home);
+  // Assert: the decision says the policy blocked it, not the plugin
+  const blocks = storyDecisions(dirname(dirname(dirname(dirname(story.path)))), story.id).filter((d) => d.kind === "block");
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0]!.by, "policy");
+  assert.match(blocks[0]!.why ?? "", /Guardrail providers: model codex/);
 });
 
 test("a guardrails.json that cannot be read (a directory) fails closed", () => {

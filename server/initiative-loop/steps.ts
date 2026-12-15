@@ -17,6 +17,7 @@ import { MARK, launchStep, repoPhases } from "../story-steps";
 import { skillPaths } from "../skill-sources";
 import { uniqueBranch } from "../story-git";
 import { clockTime, providerName } from "../../shared/plan-usage";
+import { guardModel } from "../guardrail-calls";
 import type { LoopHost } from "../../shared/loop-host";
 import { inHoldWindow, planLimitUntil } from "../usage-limit";
 import { beginStory, snapshotPhase } from "../story-tree";
@@ -196,6 +197,7 @@ export async function startStep(
     );
     if (existing) return null;
   }
+  if (!(await guardModel(ctx, loopHost, config, init, story, step, extra))) return null;
   ctx.started.add(key);
   try {
     const storyCtx = storyContext(init, phaseDir, story);
