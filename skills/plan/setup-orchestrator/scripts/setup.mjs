@@ -81,7 +81,7 @@ function verifyCommands(repo, testorch) {
   if (typeof scripts.test !== "string" || /no test specified/.test(scripts.test)) return null;
   const deps = depsOf(repo);
   const unit = testorch && (deps.has("vitest") || deps.has("jest"));
-  const commands = [unit ? `node "${testorch.launcher}" --cli test${testorch.kit ? ` --kit ${testorch.kit}` : ""}` : `${pm} test`];
+  const commands = [unit ? `node "${testorch.launcher}" --cli test${testorch.kit ? ` --kit "${testorch.kit}"` : ""}` : `${pm} test`];
   if (scripts.typecheck) commands.push(run("typecheck"));
   if (scripts.lint) commands.push(run("lint"));
   return commands;
@@ -152,7 +152,7 @@ async function mcpStep(ctx) {
   const launcher = installLauncher(ctx.home ?? ctx.deps.home ?? homedir());
   // Without --kit the launcher resolves the installed checkout itself on every start; with it, it is pinned.
   const entry = { command: "node", args: [launcher.target, ...(ctx.pinned ? ["--kit", ctx.kit] : [])] };
-  ctx.testorch = { launcher: launcher.target, ...(ctx.pinned ? { kit: ctx.kit } : {}) };
+  const registered = { launcher: launcher.target, ...(ctx.pinned ? { kit: ctx.kit } : {}) };
   const notes = launcher.changed ? [`installed ${launcher.target}`] : [];
   let status = launcher.changed ? "done" : "unchanged";
   for (const host of hosts) {
@@ -169,12 +169,15 @@ async function mcpStep(ctx) {
     }
     if (json.mcpServers?.[SERVER]) {
       notes.push(`${rel} already has ${SERVER}`);
+      // Only an entry that runs this launcher counts as registered; any other value is left alone and not used.
+      if (json.mcpServers[SERVER].args?.includes(launcher.target)) ctx.testorch = registered;
       continue;
     }
     json.mcpServers = { ...json.mcpServers, [SERVER]: entry };
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
     notes.push(`added ${SERVER} to ${rel}`);
+    ctx.testorch = registered;
     if (status === "unchanged") status = "done";
   }
   return { status, text: notes.join("; ") };

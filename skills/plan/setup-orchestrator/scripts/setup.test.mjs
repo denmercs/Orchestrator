@@ -469,6 +469,7 @@ const starterVerify = (repo) => {
   return override.verify?.commands;
 };
 
+// Arrange: a Node repo with test and typecheck scripts. Act: setup. Assert: both commands parse with RepoPipeline.
 test("a node repo with test and typecheck scripts gets a verify block the loop accepts", async () => {
   await withRepo({ scripts: { test: "node --test", typecheck: "tsc --noEmit" } }, async (repo) => {
     const result = await setup({ repo }, quiet);
@@ -478,6 +479,7 @@ test("a node repo with test and typecheck scripts gets a verify block the loop a
   });
 });
 
+// Arrange: a repo with test, typecheck and lint scripts. Act: setup. Assert: lint comes last.
 test("a lint script adds npm run lint after typecheck", async () => {
   await withRepo({ scripts: { test: "x", typecheck: "y", lint: "z" } }, async (repo) => {
     await setup({ repo }, quiet);
@@ -485,6 +487,7 @@ test("a lint script adds npm run lint after typecheck", async () => {
   });
 });
 
+// Arrange: repos with a pnpm or yarn lockfile. Act: setup. Assert: the commands use that manager.
 test("the lockfile picks the package manager for the verify commands", async () => {
   for (const [lock, pm] of [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"]]) {
     await withRepo({ scripts: { test: "x" } }, async (repo) => {
@@ -517,7 +520,7 @@ test("no test script, npm's placeholder, or no package.json: no verify block and
 
 // Arrange: repos with a unit runner and scripts. Act: setup with mcp registered, or not. Assert: the first command is the testorch CLI only when registered.
 test("testorch registered and a Vitest or Jest dependency: the first verify command is the testorch CLI", async () => {
-  const cli = `node "${launcherPath(quiet.home)}" --cli test --kit ${resolve(KIT)}`;
+  const cli = `node "${launcherPath(quiet.home)}" --cli test --kit "${resolve(KIT)}"`;
   for (const field of ["devDependencies", "dependencies"]) {
     for (const runner of ["vitest", "jest"]) {
       await withRepo({ scripts: { test: "x", typecheck: "tsc" }, [field]: { [runner]: "1.0.0" } }, async (repo) => {
@@ -551,6 +554,7 @@ test("an existing pipeline.json without verify is skipped with the block to add;
   });
 });
 
+// Arrange: an existing pipeline.json and no test script. Act: setup. Assert: the missing line stays.
 test("an existing pipeline.json without verify and no test script keeps the missing line", async () => {
   await withRepo({ scripts: {} }, async (repo) => {
     mkdirSync(join(repo, ".orchestrator"));
@@ -559,6 +563,7 @@ test("an existing pipeline.json without verify and no test script keeps the miss
   });
 });
 
+// Arrange: no unit runner, then an unregistered host. Act: setup. Assert: the first command stays npm test.
 test("without a unit runner, or with the host unknown, the first verify command stays npm test", async () => {
   await withRepo({ scripts: { test: "x", typecheck: "tsc" }, devDependencies: { mocha: "1" } }, async (repo) => {
     await setup({ repo, kit: KIT, host: "claude" }, quiet);
@@ -568,4 +573,28 @@ test("without a unit runner, or with the host unknown, the first verify command 
     await setup({ repo, kit: KIT }, quiet);
     assert.deepEqual(starterVerify(repo), ["npm test", "npm run typecheck"]);
   });
+});
+
+// Arrange: a Vitest repo and a fake plugin install, unpinned. Act: setup without --kit. Assert: the testorch command carries no --kit.
+test("unpinned (installed plugin checkout): the testorch command has no --kit", async () => {
+  const plugin = fakePlugin();
+  try {
+    await withRepo({ scripts: { test: "x" }, devDependencies: { vitest: "1" } }, async (repo) => {
+      await setup({ repo, host: "claude" }, { ...quiet, env: { PASEO_HOME: plugin.paseoHome } });
+      assert.deepEqual(starterVerify(repo), [`node "${launcherPath(quiet.home)}" --cli test`]);
+    });
+  } finally {
+    plugin.cleanup();
+  }
+});
+
+// Arrange: a Vitest repo whose .mcp.json is broken, or holds another test-orchestrator entry. Act: setup. Assert: no testorch command.
+test("testorch is used only when the mcp step registered it", async () => {
+  for (const mcp of ["{ not json", JSON.stringify({ mcpServers: { "test-orchestrator": { command: "other" } } })]) {
+    await withRepo({ scripts: { test: "x" }, devDependencies: { vitest: "1" } }, async (repo) => {
+      writeFileSync(join(repo, ".mcp.json"), mcp);
+      await setup({ repo, kit: KIT, host: "claude" }, quiet);
+      assert.deepEqual(starterVerify(repo), ["npm test"]);
+    });
+  }
 });
