@@ -12,7 +12,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 
 ## Terms
 
-- **Kit** · docs/context/kit-and-skills.md · The skills and rules this repo ships, grouped by Story pipeline phase.
+- **Kit** · docs/context/kit-and-skills.md · The skills and rules this repo ships, grouped by Story pipeline phase, also packaged by four plugin manifests (`.claude-plugin/` and `.cursor-plugin/` `plugin.json` and `marketplace.json`).
 - **Skill source** · docs/context/kit-and-skills.md · Where skills are read from: git, folder or installed sources; Pin, Checkout.
 - **Catalog skill** · docs/context/kit-and-skills.md · One pickable skill in the catalog, with its source and kind.
 - **Skill ref** · docs/context/kit-and-skills.md · A pointer from the pipeline settings to a catalog skill.

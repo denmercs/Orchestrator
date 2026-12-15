@@ -1,0 +1,22 @@
+{
+  "name": "orchestrator",
+  "description": "Skills for planning, implementing, reviewing and shipping work with an agent loop, plus the test-orchestrator MCP server.",
+  "version": "0.1.0",
+  "skills": [
+    "./skills/done/",
+    "./skills/implement/",
+    "./skills/plan/",
+    "./skills/review/"
+  ],
+  "rules": "./rules/*.mdc",
+  "mcpServers": {
+    "test-orchestrator": {
+      "command": "node",
+      "args": [
+        "${CURSOR_PLUGIN_ROOT}/skills/plan/setup-orchestrator/scripts/testorch-mcp-launcher.mjs",
+        "--kit",
+        "${CURSOR_PLUGIN_ROOT}"
+      ]
+    }
+  }
+}

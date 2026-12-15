@@ -1,0 +1,13 @@
+{
+  "name": "orchestrator-kit",
+  "owner": {
+    "name": "Orchestrator"
+  },
+  "plugins": [
+    {
+      "name": "orchestrator",
+      "source": "./",
+      "description": "Skills for planning, implementing, reviewing and shipping work with an agent loop, plus the test-orchestrator MCP server."
+    }
+  ]
+}

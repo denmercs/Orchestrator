@@ -1,0 +1,45 @@
+{
+  "name": "orchestrator",
+  "description": "Skills for planning, implementing, reviewing and shipping work with an agent loop, plus the test-orchestrator MCP server.",
+  "version": "0.1.0",
+  "skills": [
+    "./skills/done/jira-close-story",
+    "./skills/done/submit-github-pr",
+    "./skills/implement/bugfix",
+    "./skills/implement/feature-video-evidence",
+    "./skills/implement/investigate",
+    "./skills/implement/rea-capture",
+    "./skills/implement/run-the-app",
+    "./skills/implement/story-impl",
+    "./skills/implement/tdd",
+    "./skills/implement/visual-parity-check",
+    "./skills/plan/anti-slop",
+    "./skills/plan/arch-plan",
+    "./skills/plan/grill-me",
+    "./skills/plan/grill-tdd",
+    "./skills/plan/jira-write-ticket",
+    "./skills/plan/major-feature-roadmap",
+    "./skills/plan/orbit",
+    "./skills/plan/plan-html",
+    "./skills/plan/prototype",
+    "./skills/plan/router",
+    "./skills/plan/setup-orchestrator",
+    "./skills/plan/stacked-prs",
+    "./skills/plan/story-plan",
+    "./skills/plan/ui-ux-planner",
+    "./skills/review/code-handoff",
+    "./skills/review/peer-review",
+    "./skills/review/review-patterns",
+    "./skills/review/security-plan"
+  ],
+  "mcpServers": {
+    "test-orchestrator": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/skills/plan/setup-orchestrator/scripts/testorch-mcp-launcher.mjs",
+        "--kit",
+        "${CLAUDE_PLUGIN_ROOT}"
+      ]
+    }
+  }
+}
