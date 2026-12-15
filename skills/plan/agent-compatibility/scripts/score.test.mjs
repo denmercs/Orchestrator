@@ -215,3 +215,16 @@ test("main prints the score line and each failing check's fix, and exits 1 outsi
     rmSync(plain, { recursive: true, force: true });
   }
 });
+
+// Proves --json prints the whole result (commit, score, checks) as one parseable document, not the text report.
+test("main with --json prints JSON that parses to { commit, score, checks }", () => {
+  withRepo(PARTIAL, (dir) => {
+    const out = [];
+    assert.equal(main([dir, "--json"], (l) => out.push(l)), 0);
+    const parsed = JSON.parse(out.join("\n"));
+    assert.deepEqual(Object.keys(parsed).sort(), ["checks", "commit", "score"]);
+    assert.equal(parsed.commit, git(dir, "rev-parse", "HEAD").stdout.trim());
+    assert.equal(parsed.score, 80);
+    assert.deepEqual(parsed.checks, scoreRepo(dir).checks);
+  });
+});

@@ -5,7 +5,7 @@ import { Activity, SEEN_KEY, unseenCount } from "./sections/activity.js";
 import { Story, storyHref } from "./sections/story.js";
 import { Coverage } from "./sections/coverage.js";
 import { CiChip, VerifyChip } from "./sections/verify.js";
-import { boardHref, EmptyRepo, pickedRepo, RepoSelect, scopeBoard, shownRepo } from "./sections/repos.js";
+import { boardHref, CompatLine, EmptyRepo, pickedRepo, RepoSelect, scopeBoard, shownRepo } from "./sections/repos.js";
 
 // Every request goes under the page's own token: the first path segment, whatever deep link the page was opened at.
 const BASE = `/${location.pathname.split("/")[1]}/`;
@@ -553,6 +553,7 @@ const App = () => {
     <div class="topbar">
       <h1>Orchestrator</h1>
       ${fullBoard.picker && fullBoard.picker.repos.length > 0 ? html`<${RepoSelect} picker=${fullBoard.picker} repo=${repo} needsYou=${fullBoard.needsYou} onPick=${pickRepo} />` : ""}
+      ${repoOption ? html`<${CompatLine} option=${repoOption} onRecheck=${async (root) => say((await post({ action: "recheck-compat", input: { repo: root } })).note ?? "Re-checked.")} />` : ""}
       ${pill ? html`<span class=${`pill ${pill.tone}`} role="status" aria-label="Plugin live status" title=${pill.title}>${pill.text}</span>` : ""}
       <span>Loop: ${board.loop.paused ? "paused" : "running"}</span>
       <button class="btn" aria-expanded=${menu} onClick=${() => setMenu((m) => !m)}>Loop</button>

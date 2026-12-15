@@ -1,7 +1,9 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { createCompatScorer } from "../compat-score";
 import { gateAct } from "../../shared/gates";
 import { PLUGIN_ACTIONS, controlAct, controlBadge } from "../../shared/control-room";
 import { contextAct } from "../../shared/context";
@@ -22,7 +24,7 @@ import { installedPluginDir } from "../kit-source";
 import { gitOrigin, liveRepos, liveStatus, normalizeRemote, pluginPort, pluginStamp, readLoadedRevision, storyLive, type PluginLoad } from "../plugin-live";
 import { mergeNumstat, resolveLanded, worktreeNumstat } from "../landed";
 import { resolveAgentLog, resolveStory } from "../story-view";
-import { ACTIVITY_FILE, NOT_CONNECTED, dispatch, pluginOnlyContext, type RerunPort } from "../control-actions";
+import { ACTIVITY_FILE, NOT_CONNECTED, dispatch, pluginOnlyContext, type CompatPort, type RerunPort } from "../control-actions";
 import { buildRepoPicker, createRepoResolver, type PickerAgent } from "../repo-picker";
 import { startInitiativeArchitect } from "../harness-architect";
 import type { RepoPicker } from "../../shared/control-room";
@@ -115,6 +117,15 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
   // The repo dropdown: Paseo's open agents are asked at most every 15 s; each agent cwd's repo is cached by the resolver.
   let heldAgents: { at: number; agents: PickerAgent[] } | null = null;
   const resolveRepo = createRepoResolver();
+  // Agent-compatibility scores, one file per repo: the board reads them, the Re-check button rescores a listed repo.
+  const scorer = createCompatScorer({ dir: deps.controlRoom.compat?.dir ?? join(homedir(), ".orchestrator", "compat"), run: deps.controlRoom.compat?.run });
+  const compatPort: CompatPort = {
+    recheck: async (repo) => {
+      if (!(await allRepos()).includes(repo)) return { ok: false, reason: "That repo is not listed in the Control Room." };
+      const view = await scorer.recheck(repo);
+      return view ? { ok: true, view } : { ok: false, reason: "The compatibility check failed to run." };
+    },
+  };
   const repoPicker = async (): Promise<RepoPicker | undefined> => {
     try {
       let agents: PickerAgent[] = [];
@@ -130,7 +141,7 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
         agents = heldAgents?.agents ?? [];
       }
       const { repo } = await readHarness();
-      return await buildRepoPicker({ roots: await allRepos(), agents, resolveRepo, current: repo || null });
+      return await buildRepoPicker({ roots: await allRepos(), agents, resolveRepo, current: repo || null, compat: scorer.view });
     } catch {
       return undefined;
     }
@@ -291,6 +302,7 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
             pluginOnlyContext({
               plugin: pluginPortFor,
               rerun: rerunPort,
+              compat: compatPort,
               connected: connection.connected,
               activityFile: deps.controlRoom.activityFile,
             }),

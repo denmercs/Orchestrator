@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { controlActInput, type ActResult, type ActionName, type ActivityEntry, type StoryState, type UpdateInfo } from "../shared/control-room";
+import { controlActInput, type ActResult, type ActionName, type ActivityEntry, type CompatView, type StoryState, type UpdateInfo } from "../shared/control-room";
 import { boardKey } from "../shared/gates";
 import type { LoopHost } from "../shared/loop-host";
 import { baseBranch, conflictBlock, roundLimitBlock } from "../shared/story-method";
@@ -28,11 +28,15 @@ export type PluginPort = {
 // Starts the rerun in a story's worktree or the repo's checkout; the reason says why it did not.
 export type RerunPort = { start: (ref: { repo: string; initiative?: string; storyId?: string }) => Promise<{ ok: true } | { ok: false; reason: string }> };
 
+// Re-scores a listed repo's agent compatibility; the reason says why it did not (an unlisted repo, a failed run).
+export type CompatPort = { recheck: (repo: string) => Promise<{ ok: true; view: CompatView } | { ok: false; reason: string }> };
+
 export type ControlContext = {
   port: GatePort;
   loop: LoopControlPort;
   plugin?: PluginPort;
   rerun?: RerunPort;
+  compat?: CompatPort;
   connected: () => Promise<boolean>;
   // Where the activity line goes; tests point it at a temp folder.
   activityFile?: string;
@@ -224,8 +228,17 @@ async function rerunTests(input: { repo: string; initiative?: string; storyId?: 
   return done(started.ok ? null : started.reason, null);
 }
 
+// Re-check: scores the repo again from its HEAD commit. The note carries the score and the 7-char commit.
+async function recheckCompat(input: { repo: string }, ctx: ControlContext): Promise<ActResult> {
+  if (!ctx.compat) return done("Agent compatibility can't be re-checked here.", null);
+  const scored = await ctx.compat.recheck(input.repo);
+  if (!scored.ok) return done(scored.reason, null);
+  const { score, commit } = scored.view;
+  return { ...done(null, null), note: `score ${score}/100${commit ? ` at ${commit.slice(0, 7)}` : ""}` };
+}
+
 // A context with no Paseo: the plugin actions run on it, and any other action that reaches for Paseo is refused.
-export function pluginOnlyContext(rest: Pick<ControlContext, "plugin" | "rerun" | "connected" | "activityFile">): ControlContext {
+export function pluginOnlyContext(rest: Pick<ControlContext, "plugin" | "rerun" | "compat" | "connected" | "activityFile">): ControlContext {
   const absent = new Proxy({}, { get: () => { throw new Error(NOT_CONNECTED); } });
   return { ...rest, port: absent as GatePort, loop: absent as LoopControlPort };
 }
@@ -297,9 +310,12 @@ async function logActivity(ctx: ControlContext, raw: Record<string, unknown>, re
     return;
   }
   const file = ctx.activityFile ?? ACTIVITY_FILE;
+  // A re-check is a decision the person made: the global line carries the score it found.
+  const rechecked = raw.action === "recheck-compat" && result.ok && typeof repo === "string" && result.note ? { name: basename(repo), why: result.note } : null;
   const line = {
     at,
     who: "you",
+    ...(rechecked && { kind: "action", by: "you", text: `You re-checked ${rechecked.name}: ${/\d+\/100/.exec(rechecked.why)?.[0] ?? "scored"}`, why: rechecked.why }),
     action: typeof raw.action === "string" ? raw.action : null,
     story,
     ok: result.ok,
@@ -331,7 +347,9 @@ export async function dispatch(input: unknown, ctx: ControlContext): Promise<Act
               ? await fetchPlugin(data, ctx)
               : data.action === "rerun-tests"
                 ? await rerunTests(data, ctx)
-                : await HANDLERS[data.action](data, ctx);
+                : data.action === "recheck-compat"
+                  ? await recheckCompat(data, ctx)
+                  : await HANDLERS[data.action](data, ctx);
     } catch (cause) {
       result = done(cause instanceof Error ? cause.message : String(cause), null);
     }

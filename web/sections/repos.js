@@ -33,6 +33,7 @@ const optionLabel = (option, waiting) => {
   const parts = [option.active ? `● ${option.name} — ${option.agents} ${option.agents === 1 ? "agent" : "agents"} active` : option.name];
   if (!option.hasInitiatives) parts.push("no initiatives");
   if (waiting > 0) parts.push(`${waiting} need${waiting === 1 ? "s" : ""} you`);
+  parts.push(option.compat ? `${option.compat.score}/100` : "not scored");
   return parts.join(" · ");
 };
 
@@ -40,6 +41,13 @@ export const RepoSelect = ({ picker, repo, needsYou, onPick }) => html`
   <select class="repo-select" aria-label="Repo" value=${repo ?? ""} onChange=${(e) => onPick(e.target.value)}>
     ${picker.repos.map((o) => html`<option key=${o.root} value=${o.root} title=${o.root}>${optionLabel(o, needsYou.filter((c) => c.story?.repo === o.root).length)}</option>`)}
   </select>`;
+
+// The shown repo's agent score and the commit it was scored at; Re-check scores it again.
+export const CompatLine = ({ option, onRecheck }) => html`
+  <span class="compat-line">
+    ${option.compat ? `Agent score ${option.compat.score}/100${option.compat.commit ? ` at ${option.compat.commit.slice(0, 7)}` : ""}` : "Not scored yet"} ·
+    <button class="btn" onClick=${() => onRecheck(option.root)}>Re-check</button>
+  </span>`;
 
 // A repo with no initiatives: Plan an initiative starts the architecture session for its first phase.
 export const EmptyRepo = ({ option, base, connected, notConnected, onDone }) => {
@@ -72,6 +80,7 @@ export const EmptyRepo = ({ option, base, connected, notConnected, onDone }) => 
     <section aria-label="No initiatives">
       <h2>${option.name}</h2>
       <p class="empty">No initiatives yet</p>
+      ${option.compat?.failing.length ? html`<ul>${option.compat.failing.slice(0, 3).map((f) => html`<li key=${f.label}>${f.label}: ${f.fix}</li>`)}</ul>` : ""}
       ${open
         ? html`<form class="plan-form" onSubmit=${submit}>
             <label>Initiative <input required value=${title} onInput=${(e) => setTitle(e.target.value)} placeholder="What should be true when it is done?" /></label>

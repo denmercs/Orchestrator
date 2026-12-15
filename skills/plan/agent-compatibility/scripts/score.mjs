@@ -96,7 +96,9 @@ export function formatReport({ commit, score, checks }) {
 
 export function main(argv, out = console.log, err = console.error) {
   try {
-    out(formatReport(scoreRepo(resolve(argv[0] ?? "."))));
+    const json = argv.includes("--json");
+    const result = scoreRepo(resolve(argv.find((a) => a !== "--json") ?? "."));
+    out(json ? JSON.stringify(result, null, 2) : formatReport(result));
     return 0;
   } catch (e) {
     err(e instanceof Error ? e.message : String(e));

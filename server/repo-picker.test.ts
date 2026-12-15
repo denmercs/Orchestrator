@@ -141,3 +141,20 @@ test("the same root spelled two ways is listed once", async () => {
   const picker = await buildRepoPicker({ roots: [root, `${root}/`], agents: [], resolveRepo: async () => null });
   assert.equal(picker.repos.length, 1);
 });
+
+test("each listed repo carries the compatibility view the lookup gives for its root, and null without a lookup", async () => {
+  // Arrange
+  const scored = repo("picker-scored-");
+  const unscored = repo("picker-unscored-");
+  const view = { score: 72, commit: "abc1234", failing: [{ label: "Has tests", fix: "Add a test command" }] };
+  const compat = (root: string) => (root === scored ? view : null);
+
+  // Act
+  const withLookup = await buildRepoPicker({ roots: [scored, unscored], agents: [], resolveRepo: createRepoResolver(), compat });
+  const without = await buildRepoPicker({ roots: [scored, unscored], agents: [], resolveRepo: createRepoResolver() });
+
+  // Assert
+  const byRoot = (picker: typeof withLookup) => Object.fromEntries(picker.repos.map((r) => [r.root, r.compat]));
+  assert.deepEqual(byRoot(withLookup), { [scored]: view, [unscored]: null });
+  assert.deepEqual(byRoot(without), { [scored]: null, [unscored]: null });
+});

@@ -18,6 +18,7 @@ import type { HubPorts } from "../voice/voice-turns";
 import type { LocalPorts } from "../voice/voice-local";
 import type { SpeakerPorts } from "../voice/voice-speaker";
 import type { Ask } from "../claude-cli";
+import type { CompatRun } from "../compat-score";
 
 // The shared singletons `index.server.ts` builds once and hands to every `register<Area>(server, deps)`.
 // Area files never build their own settings or loop: they read them from here.
@@ -93,6 +94,8 @@ export type RpcDeps = {
     initiativeLoopsFile?: string;
     // The memoised repo targets the Control Room's api/targets reads.
     targets?: (repo: string) => Promise<RepoTargetsView>;
+    // Where the agent-compatibility scores are stored (default ~/.orchestrator/compat) and the run that scores a repo; tests stub both.
+    compat?: { dir?: string; run?: (root: string) => Promise<CompatRun> };
   };
   readLoopStepAgentConfig: (paseo: Parameters<typeof loadRunnerConfig>[0], repo: string, step: LoopStep) => ReturnType<typeof loadRunnerConfig>;
   initiativeLoop: ReturnType<typeof createInitiativeLoop>;
