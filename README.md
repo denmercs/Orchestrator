@@ -157,11 +157,10 @@ claude plugin marketplace add denmercs/Orchestrator
 claude plugin install orchestrator@orchestrator-kit
 ```
 
-Cursor (from the Cursor plugin docs; the exact flow is unconfirmed here, so check it against your Cursor version):
+Cursor (see the [Cursor plugins docs](https://cursor.com/docs/plugins) if your version differs):
 
 - Local: copy or symlink this repo to `~/.cursor/plugins/local/orchestrator`, then reload Cursor.
 - Team marketplace: import this repo's URL (`https://github.com/denmercs/Orchestrator`) as a team marketplace.
-- Unconfirmed: whether a skills entry may point at a skill folder itself rather than a parent folder such as `./skills/`.
 
 The test orchestrator also installs on its own, without the plugin: see [test-orchestrator/README.md](test-orchestrator/README.md).
 

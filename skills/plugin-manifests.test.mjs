@@ -8,8 +8,9 @@
 //   https://docs.grok.com/build/agents-window/plugins ('Installing plugins', 'Test plugins locally')
 //   - MCP: Cursor expands ${CURSOR_PLUGIN_ROOT} (and ${CLAUDE_PLUGIN_ROOT}) in command, args, env and cwd, so the Cursor
 //     manifest passes --kit ${CURSOR_PLUGIN_ROOT}; the launcher needs no change.
-//   - Skills: default discovery scans only skills/<name>/SKILL.md (one level), so the manifest lists all 28 dirs explicitly.
-//     That an explicit entry may be a skill dir itself (not a parent of skill dirs) is not confirmed in the docs.
+//   - Skills: default discovery scans only skills/<name>/SKILL.md (one level), so the Cursor manifest lists the four phase
+//     folders (parents of <name>/SKILL.md folders), the documented form; the Claude manifest lists each skill folder.
+//     checkPlugin expands either form to skill folders before comparing with skills/*/*/SKILL.md.
 //   - Marketplace: owner is required by the docs page (optional in the schema); a source is a path relative to the repo root.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -32,6 +33,17 @@ function skillDirs(root) {
     }
   }
   return out.sort();
+}
+
+// A skills entry names a skill folder (holds SKILL.md) or a parent folder of skill folders.
+function expandSkillEntry(root, entry) {
+  const rel = String(entry).replace(/^\.\//, "").replace(/\/+$/, "");
+  const dir = join(root, rel);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
+  if (existsSync(join(dir, "SKILL.md"))) return [`./${rel}`];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && existsSync(join(dir, e.name, "SKILL.md")))
+    .map((e) => `./${rel}/${e.name}`);
 }
 
 function load(root, rel, problems) {
@@ -64,15 +76,17 @@ function checkPlugin(rel, plugin, root, problems, { cursor }) {
   if (cursor) for (const k of Object.keys(plugin)) if (!CURSOR_KEYS.includes(k)) problems.push(`${rel}: unknown key ${k}`);
   if (plugin.skills !== undefined) {
     checkPaths(rel, plugin.skills, root, problems);
-    const listed = (Array.isArray(plugin.skills) ? plugin.skills : [plugin.skills]).map(String).sort();
+    const listed = (Array.isArray(plugin.skills) ? plugin.skills : [plugin.skills]).flatMap((e) => expandSkillEntry(root, e)).sort();
     if (JSON.stringify(listed) !== JSON.stringify(skillDirs(root))) problems.push(`${rel}: skills differ from skills/*/*/SKILL.md`);
   }
   if (plugin.rules !== undefined) checkPaths(rel, plugin.rules, root, problems);
   if (plugin.mcpServers && typeof plugin.mcpServers === "object" && !Array.isArray(plugin.mcpServers)) {
     for (const [name, srv] of Object.entries(plugin.mcpServers)) {
       for (const arg of srv.args ?? []) {
-        const path = withRootVar(arg, root);
-        if (/\.mjs$/.test(path) && !existsSync(path)) problems.push(`${rel}: mcpServers.${name} path ${arg} does not exist`);
+        const text = String(arg);
+        if (!ROOT_VARS.some((v) => text.includes(v)) && !text.startsWith("./")) continue;
+        const path = text.startsWith("./") ? join(root, text) : withRootVar(text, root);
+        if (!existsSync(path)) problems.push(`${rel}: mcpServers.${name} path ${arg} does not exist`);
       }
     }
   }
@@ -121,6 +135,8 @@ function expandPath(root, p) {
 }
 
 // Every file the manifests ship, as root-relative paths: manifests, skill dirs, rules and MCP launcher files.
+// With source "./" the hosts copy the whole repo, so this covers the components the manifests declare, not every file in
+// the installed copy (README.md and test-orchestrator/ are installed but not scanned).
 export function shippedFiles(root) {
   const out = new Set();
   const add = (full) => out.add(posix(relative(root, full)));
@@ -252,6 +268,28 @@ test("an MCP launcher path that does not exist fails", () => {
   });
 });
 
+test("phase-folder skill entries match skills/*/*/SKILL.md, and a partial phase list fails", () => {
+  const phases = ["./skills/a/", "./skills/b/"];
+  withRoot({ ...valid(), ...cursorPlugin({ skills: phases }) }, (root) => {
+    assert.deepEqual(checkManifests(root), []);
+  });
+  withRoot({ ...valid(), ...cursorPlugin({ skills: ["./skills/a/"] }) }, (root) => {
+    assert.deepEqual(checkManifests(root), [".cursor-plugin/plugin.json: skills differ from skills/*/*/SKILL.md"]);
+  });
+});
+
+test("a .js MCP launcher that does not exist fails, and one that exists is shipped", () => {
+  const js = { mcpServers: { s: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/bin/run.js"] } } };
+  const f = { ...valid(), ".claude-plugin/plugin.json": { name: "demo", skills: SKILLS, ...js } };
+  withRoot(f, (root) => {
+    assert.deepEqual(checkManifests(root), [".claude-plugin/plugin.json: mcpServers.s path ${CLAUDE_PLUGIN_ROOT}/bin/run.js does not exist"]);
+  });
+  withRoot({ ...f, "bin/run.js": planted() }, (root) => {
+    assert.deepEqual(checkManifests(root), []);
+    assert.deepEqual(scanShipped(root).map((h) => h.file), ["bin/run.js"]);
+  });
+});
+
 test("a skill list unequal to skills/*/*/SKILL.md fails", () => {
   withRoot({ ...valid(), "skills/c/z/SKILL.md": "z" }, (root) => {
     assert.deepEqual(checkManifests(root), [
@@ -348,7 +386,6 @@ test("the real repo's .claude-plugin passes checkManifests and scanShipped", () 
   const plugin = JSON.parse(readFileSync(join(REPO, ".claude-plugin/plugin.json"), "utf8"));
   assert.equal(plugin.name, "orchestrator");
   assert.deepEqual([...plugin.skills].sort(), skillDirs(REPO));
-  assert.equal(plugin.skills.length, 28);
   assert.deepEqual(plugin.mcpServers["test-orchestrator"].args.slice(1), ["--kit", "${CLAUDE_PLUGIN_ROOT}"]);
   // Act + Assert: no Claude problems, and nothing shipped carries a forbidden string.
   assert.deepEqual(checkManifests(REPO).filter((p) => p.startsWith(".claude-plugin/")), []);
@@ -387,7 +424,7 @@ test("the real repo's .cursor-plugin passes checkManifests and scanShipped", () 
   const market = JSON.parse(readFileSync(join(REPO, ".cursor-plugin/marketplace.json"), "utf8"));
   assert.equal(plugin.name, "orchestrator");
   assert.equal(plugin.version, "0.1.0");
-  assert.deepEqual([...plugin.skills].sort(), skillDirs(REPO));
+  assert.deepEqual(plugin.skills, ["./skills/done/", "./skills/implement/", "./skills/plan/", "./skills/review/"]);
   assert.equal(plugin.rules, "./rules/*.mdc");
   assert.deepEqual(plugin.mcpServers["test-orchestrator"].args.slice(1), ["--kit", "${CURSOR_PLUGIN_ROOT}"]);
   assert.equal(market.name, "orchestrator-kit");
