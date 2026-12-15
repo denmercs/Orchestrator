@@ -59,6 +59,7 @@ Each kit skill appears once, so every one is reachable from here.
 
 | Skill | Use when |
 | --- | --- |
+| `agent-compatibility` | Scoring how ready a repo is for agents, with the fix for each gap. |
 | `anti-slop` | Prose or chat reads like filler and needs to sound human. |
 | `arch-plan` | Setting the architecture direction of a project or plugin. |
 | `bugfix` | Hunting a bug with probes and a debug log before changing code. |
