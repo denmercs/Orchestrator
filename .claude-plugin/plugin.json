@@ -13,6 +13,7 @@
     "./skills/implement/story-impl",
     "./skills/implement/tdd",
     "./skills/implement/visual-parity-check",
+    "./skills/plan/agent-compatibility",
     "./skills/plan/anti-slop",
     "./skills/plan/arch-plan",
     "./skills/plan/grill-me",
