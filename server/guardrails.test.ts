@@ -80,8 +80,28 @@ test("guard blocks the story on a violation with a guardrail alert and a reason 
   assert.equal(meta().status, "blocked");
   assert.equal(meta().block_cause, "guardrail");
   assert.equal(meta().alert, "guardrail");
-  assert.match(meta().blocked_reason ?? "", /providers/);
-  assert.match(meta().blocked_reason ?? "", /model codex/);
+  assert.match(meta().blocked_reason ?? "", /^Guardrail providers: model codex: /);
+});
+
+test("a guardrails.json that cannot be read (a directory) fails closed", () => {
+  // Arrange: EISDIR, not ENOENT
+  const home = freshHome();
+  mkdirSync(guardrailsFile(home), { recursive: true });
+  // Act, Assert
+  assert.equal(checkGuardrail(readGuardrails(home), repoOf, claude)?.rule, "policy-unreadable");
+});
+
+test("when the check itself throws, guard returns false and blocks with policy-unreadable", async () => {
+  // Arrange: a push with no addedLines makes the secret scan throw
+  const home = freshHome();
+  policyFile(home, JSON.stringify({ repos: [{ match: ["github.com/example-org/*"], secrets: "default" }] }));
+  const { read, meta } = fixture();
+  const bad = { kind: "push" } as unknown as Parameters<typeof guard>[1];
+  // Act
+  const allowed = await guard(read(), bad, home);
+  // Assert
+  assert.equal(allowed, false);
+  assert.match(meta().blocked_reason ?? "", /^Guardrail policy-unreadable: push: /);
 });
 
 test("guard returns true and leaves the story alone when the action is allowed", async () => {

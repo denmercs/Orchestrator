@@ -35,7 +35,8 @@ function normalizeOrigin(origin: string) {
     .toLowerCase()
     .replace(/^[a-z+]+:\/\//, "")
     .replace(/^[^@/]+@/, "")
-    .replace(/^([^/:]+):(?!\d+\/)/, "$1/")
+    .replace(/^([^/:]+):\d+(?=\/)/, "$1")
+    .replace(/^([^/:]+):/, "$1/")
     .replace(/\/+$/, "")
     .replace(/\.git$/, "");
 }

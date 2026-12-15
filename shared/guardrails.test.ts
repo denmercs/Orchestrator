@@ -52,6 +52,16 @@ test("https, ssh and path forms of a repo all match", () => {
   assert.equal(checkGuardrail(byPath, { origin: "", path: "D:\\other\\app" }, model("codex")), null);
 });
 
+test("ssh://, port, credential and trailing-slash origin forms all match the same glob", () => {
+  // Arrange
+  const policy = policyOf({ providers: ["claude"] });
+  const forms = ["ssh://git@github.com/example-org/app.git", "https://github.com:443/example-org/app", "https://user:tok@github.com/example-org/app", "https://github.com/example-org/app/"];
+  for (const origin of forms) {
+    // Act, Assert
+    assert.equal(checkGuardrail(policy, { origin, path: "/x" }, model("codex"))?.rule, "providers", origin);
+  }
+});
+
 test("a command matching a deniedCommands glob breaks the rule, with or without a slash in it", () => {
   // Arrange
   const policy = policyOf({ deniedCommands: ["*--deep*", "curl *"] });

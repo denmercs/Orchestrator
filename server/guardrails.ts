@@ -62,8 +62,18 @@ export function readGuardrails(home?: string): GuardrailPolicy {
   return { repos: root.repos as RepoRule[] };
 }
 
-const describe = (action: GuardrailAction) =>
-  action.kind === "model" ? `model ${action.provider}` : action.kind === "push" ? "push" : action.kind === "command" ? `command ${action.command}` : `outbound ${action.target}`;
+function actionLabel(action: GuardrailAction): string {
+  switch (action.kind) {
+    case "model":
+      return `model ${action.provider}`;
+    case "push":
+      return "push";
+    case "command":
+      return `command ${action.command}`;
+    case "outbound":
+      return `outbound ${action.target}`;
+  }
+}
 
 // True when the action may go ahead. On a violation the story is blocked with a guardrail alert and this returns
 // false. It never throws: anything that goes wrong becomes a policy-unreadable block, and if even that block
@@ -75,11 +85,11 @@ export async function guard(story: StoryFile, action: GuardrailAction, home?: st
     const root = [1, 2, 3, 4, 5, 6, 7].reduce((dir) => dirname(dir), story.path);
     const violation = checkGuardrail(policy, { origin: await gitOrigin(root), path: root }, action);
     if (!violation) return true;
-    blockOnGuardrail(story, violation.rule, `${describe(action)}: ${violation.reason}`);
+    blockOnGuardrail(story, violation.rule, `${actionLabel(action)}: ${violation.reason}`);
     return false;
   } catch (error) {
     try {
-      blockOnGuardrail(story, "policy-unreadable", `${describe(action)}: the guardrail check failed (${error instanceof Error ? error.message : String(error)})`);
+      blockOnGuardrail(story, "policy-unreadable", `${actionLabel(action)}: the guardrail check failed (${error instanceof Error ? error.message : String(error)})`);
     } catch {
       // Nothing more to do: the action is still refused.
     }
