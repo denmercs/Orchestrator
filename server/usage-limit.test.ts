@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProviderUsage } from "../shared/plan-usage";
-import { PLAN_LIMIT_PCT, inHoldWindow, limitNotice, planLimitUntil, usageLimitResumeAt } from "./usage-limit";
+import { PLAN_LIMIT_PCT, inHoldWindow, limitNotice, limitNoticeProvider, planLimitUntil, usageLimitResumeAt } from "./usage-limit";
 
 const at = (hour: number, minute = 0) => new Date(2026, 9, 9, hour, minute);
 
@@ -81,4 +81,14 @@ test("limitNotice refuses a reply that only mentions a limit", () => {
   assert.equal(limitNotice("retry limit reached", at(1)), null);
   assert.equal(limitNotice("I added a check for the usage limit.", at(1)), null);
   assert.equal(limitNotice(`You've hit your limit ${"and so on ".repeat(30)}`, at(1)), null);
+});
+
+test("Cursor's 'Upgrade your plan to continue' is a plan-limit notice for Cursor, retried in an hour", () => {
+  assert.equal(limitNotice("Upgrade your plan to continue", at(1))?.getTime(), at(1).getTime() + 3_600_000);
+  assert.ok(limitNotice("  upgrade your plan to continue.\n", at(1)));
+  assert.equal(limitNoticeProvider("Upgrade your plan to continue"), "cursor");
+  assert.equal(limitNoticeProvider("You've hit your session limit · resets 3am (America/Chicago)"), "claude");
+  assert.equal(limitNoticeProvider("I checked whether we should upgrade your plan to continue the work."), null);
+  assert.equal(limitNotice("I checked whether we should upgrade your plan to continue the work.", at(1)), null);
+  assert.ok(usageLimitResumeAt("Upgrade your plan to continue", at(1)));
 });

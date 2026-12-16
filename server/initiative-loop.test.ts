@@ -1,4 +1,4 @@
-// size-ceiling: 5005
+// size-ceiling: 5015
 import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -3471,7 +3471,7 @@ function autoApproveFixture(approve = "auto") {
   const fx = fixture("a1");
   writeFrontmatter(join(fx.root, ".harness", "initiatives", "demo", "initiative.md"), { approve });
   writeFrontmatter(fx.story, { status: "planning", step: "plan" });
-  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-running\n", "utf8");
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-running\n\n## Plan\n\nAdd the meter.\n", "utf8");
   const { api, created, sent } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "plan" } }]);
   const turnEnded = { agentId: "a1", outcome: { kind: "completed" } } as unknown as Parameters<ReturnType<typeof loop>["onTurnEnded"]>[1];
   return { ...fx, api, created, sent, turnEnded };
@@ -3503,6 +3503,16 @@ test("approve: auto picks up a story already waiting at the plan gate on the nex
 
   assert.deepEqual(fx.sent.map((item) => item.text), [APPROVE_MESSAGE]);
   assert.equal(storyMeta(fx.story).status, "planning");
+});
+
+test("approve: auto doesn't approve a planner that wrote no plan (its session died or hit a usage limit)", async () => {
+  const fx = autoApproveFixture();
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nplan-running\n\n## Plan\n\n## Open decisions\n", "utf8");
+
+  await loop().onTurnEnded(fx.api, fx.turnEnded);
+
+  assert.equal(fx.sent.length, 0);
+  assert.equal(storyMeta(fx.story).auto_approved, undefined);
 });
 
 test("without approve: auto the plan gate still waits for a person", async () => {
