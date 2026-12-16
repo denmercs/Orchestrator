@@ -4,7 +4,7 @@ import type { RpcInput } from "@getpaseo/plugin";
 import { loadStepConfig } from "../agent-runner";
 import { askUnavailable } from "../ask";
 import { createMemoryReplay, DEFAULT_COST_CAP_USD } from "../memory-replay";
-import { readArms, readCorpus, readCostCap, readRunName, realReplayPorts } from "../replay-start";
+import { readArms, readCorpus, readCostCap, readRunName, realReplayPorts, replayAgentConfig } from "../replay-start";
 import { type Notify, SlackDrawerPoller } from "../slack-drawer-poller";
 import { startMemoryReplay } from "../../shared/replay-rpc";
 import { dismissSlackItem, getSlackDrawer, refreshSlackDrawer } from "../../shared/slack-drawer";
@@ -12,14 +12,16 @@ import type { RpcDeps } from "./deps";
 
 export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDeps) {
   const { handles, connection, readLoopSetting, readRunnerProfileId, testHooks } = deps;
+  // The repo the running replay belongs to, so its Review follows that repo's agent-memory `models` setting.
+  let replayRoot: string | null = null;
   const memoryReplay =
     testHooks.replay ??
     createMemoryReplay(
       realReplayPorts(
         () => handles.replay,
-        async (paseo) =>
-          // The replayed Review runs on the Review step's default model.
-          loadStepConfig(paseo, await readLoopSetting(), "review", await readRunnerProfileId()),
+        (paseo) =>
+          // The replayed Review runs on the Review step's default model, or Claude when agent-memory sets `models: claude`.
+          replayAgentConfig(replayRoot, async () => loadStepConfig(paseo, await readLoopSetting(), "review", await readRunnerProfileId())),
       ),
     );
   let replaying = false;
@@ -37,6 +39,7 @@ export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDep
     const run = readRunName(input.root);
     const runDir = join(input.root, ".harness", "replay", run);
     replaying = true;
+    replayRoot = input.root;
     void memoryReplay
       .replay(corpus, { run, root: input.root, runDir, costCap, arms })
       .catch((error) => console.warn("orchestrator: memory replay failed", error))

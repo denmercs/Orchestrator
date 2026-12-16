@@ -4,7 +4,7 @@ import type { TelemetryRow } from "./context-telemetry";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastTurn, readArms, readRunName } from "./replay-start";
+import { lastTurn, readArms, readRunName, replayAgentConfig } from "./replay-start";
 
 const row = (agentId: string, event: TelemetryRow["event"], costUsd: number): TelemetryRow => ({
   at: "2026-10-10T00:00:00.000Z",
@@ -51,4 +51,19 @@ test("readRunName: the run-name file's name, \"run\" when absent or empty, and a
     assert.throws(() => readRunName(root), /run-name/);
   }
   rmSync(root, { recursive: true, force: true });
+});
+
+test("replayAgentConfig: Claude's Review model when agent-memory sets models: claude, else the fallback", async () => {
+  const root = mkdtempSync(join(tmpdir(), "replay-models-"));
+  try {
+    const fallback = async () => ({ provider: "cursor/claude-opus-5-5" });
+    assert.equal((await replayAgentConfig(root, fallback)).provider, "cursor/claude-opus-5-5");
+    assert.equal((await replayAgentConfig(null, fallback)).provider, "cursor/claude-opus-5-5");
+    const dir = join(root, ".harness", "initiatives", "agent-memory");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "initiative.md"), "---\nloop: on\nmodels: claude\n---\n# Agent Memory\n");
+    assert.equal((await replayAgentConfig(root, fallback)).provider, "claude/claude-opus-5-5");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
