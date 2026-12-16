@@ -1,13 +1,15 @@
 // The model a factory seat spawned by spawn-factory-seat.mjs starts on. quickpress-rea reads it from the mission's own
-// `.harness/factory/missions/quickpress-rea/pipeline.json` (seats, else steps) and refuses anything but Gemini 4 Neon or
-// Composer 2.5 with medium thinking; every other mission keeps the script's built-in table.
+// `.harness/factory/missions/quickpress-rea/pipeline.json` (seats, else steps) and refuses anything outside the allowed
+// models (Kiro Opus and Sonnet, or Cursor Gemini 4 Neon and Composer 2.5 with medium thinking); every other mission keeps
+// the script's built-in table. Cursor models need medium thinking; Kiro has no thinking setting.
 // Keep in step with server/mission-models.ts.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const PINNED_MISSIONS = new Set(["quickpress-rea"]);
-export const ALLOWED_MODELS = ["cursor/gemini-4-neon", "cursor/composer-2.5"];
+export const ALLOWED_MODELS = ["kiro/claude-opus-5.5", "kiro/claude-sonnet-5.5", "cursor/gemini-4-neon", "cursor/composer-2.5"];
 export const REQUIRED_THINKING = "medium";
+const isCursor = (provider) => provider.split("/")[0] === "cursor";
 
 const DEFAULT_PROVIDERS = { qa: "cursor/composer-2.5", builder: "cursor/composer-2.5", reviewer: "cursor/grok-4.7" };
 
@@ -32,10 +34,11 @@ export function seatModel(repoRoot, mission, seat) {
     entry(pipeline?.seats?.[seat]) ??
     (seat === "reviewer" ? (entry(steps.review) ?? entry(steps.plan)) : (entry(steps.implement) ?? entry(steps.fix)));
   if (!picked) return { refused: `${mission} pipeline.json sets no model for seat ${seat}` };
-  const thinkingOptionId = picked.thinkingOptionId ?? REQUIRED_THINKING;
   if (!ALLOWED_MODELS.includes(picked.provider)) {
     return { refused: `${mission} seat ${seat}: model ${picked.provider} is not allowed (only ${ALLOWED_MODELS.join(" or ")})` };
   }
+  if (!isCursor(picked.provider)) return { provider: picked.provider };
+  const thinkingOptionId = picked.thinkingOptionId ?? REQUIRED_THINKING;
   if (thinkingOptionId !== REQUIRED_THINKING) {
     return { refused: `${mission} seat ${seat}: ${picked.provider} has thinking ${thinkingOptionId}, not ${REQUIRED_THINKING}` };
   }
