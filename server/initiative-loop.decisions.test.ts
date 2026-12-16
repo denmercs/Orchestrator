@@ -79,7 +79,7 @@ function storyAt(opts: Opts = {}) {
   const story = join(phase, "stories", "01-story.md");
   writeFileSync(story, `---\nid: S1\ntitle: Demo story\nstatus: ${opts.status ?? "reviewing"}\nstep: ${step}\nround: 1\nbranch: feature/s1\nbase: origin/main\nworkspace: ws1\nworktree: ${worktree.replaceAll("\\", "/")}\nagent: a1\n---\n\n## Goal\n\nShip it.\n`, "utf8");
   writeFrontmatter(story, { review_model: "cursor/grok-4.7", ...opts.meta });
-  writeFileSync(join(worktree, ".harness", "state.md"), opts.state ?? (step === "plan" ? "# S1 — Demo story\n\n## Status\nplan-running\n" : step === "implement" ? "# S1 — Demo story\n\n## Status\nimplement-done\n" : checklist(CLEAR)), "utf8");
+  writeFileSync(join(worktree, ".harness", "state.md"), opts.state ?? (step === "plan" ? "# S1 — Demo story\n\n## Status\nplan-running\n\n## Plan\n\nAdd the meter.\n" : step === "implement" ? "# S1 — Demo story\n\n## Status\nimplement-done\n" : checklist(CLEAR)), "utf8");
   const registry = initiativeLoopsFile(home);
   mkdirSync(join(registry, ".."), { recursive: true });
   writeFileSync(registry, JSON.stringify([root]), "utf8");

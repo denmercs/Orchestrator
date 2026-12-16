@@ -24,7 +24,7 @@ import { prepareStepRuntime, runtimeFailure } from "../runtime-evidence";
 import { retryBadOutput, stepOutputProblems } from "../step-output";
 import { prepareTestingSkill } from "../testing-skill";
 import { commitStory } from "../story-git";
-import { limitNotice, usageLimitResumeAt } from "../usage-limit";
+import { limitNotice, limitNoticeProvider, usageLimitResumeAt } from "../usage-limit";
 import { maybeRoundNudge } from "../round-nudge";
 import { behaviourStep, edge, labelStep, phaseOf, stepOf, treeOf } from "../story-tree";
 import type { PhaseKind, TreePhase } from "../../shared/loop-tree";
@@ -97,7 +97,9 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
     plan: async () => {
       if (marker === MARKERS.planDone) return PASS;
       // `approve: auto` approves a plan once per story, with the Approve button's message; a second ask waits for you.
-      const asked = (turnEnded && meta.status === "planning") || meta.status === "awaiting-approval";
+      // A planner that wrote no `## Plan` didn't plan (its session died, or a usage limit stopped it): nothing to approve.
+      const planned = readSection(state, "Plan").trim().length > 0;
+      const asked = planned && ((turnEnded && meta.status === "planning") || meta.status === "awaiting-approval");
       if (on && meta.agent && !meta.auto_approved && autoApprovesPlans(init) && asked) {
         await loopHost.sendToStep(meta.agent, APPROVE_MESSAGE);
         writeFrontmatter(story.path, { status: "planning", auto_approved: "plan" });
@@ -442,7 +444,7 @@ export function turnEndMethods(ctx: LoopContext) {
             .at(-1)?.text;
           const resumeAt = reply ? limitNotice(reply, new Date()) : null;
           if (resumeAt) {
-            writeFrontmatter(after.path, { paused_until: resumeAt.toISOString(), paused_for: "claude", stalled: null, stalled_cause: null });
+            writeFrontmatter(after.path, { paused_until: resumeAt.toISOString(), paused_for: limitNoticeProvider(reply ?? "") ?? "claude", stalled: null, stalled_cause: null });
             recordDecision(after, { kind: "note", text: `Loop paused ${after.id} (usage limit)`, by: "policy", why: "the agent reported a usage limit" });
             return;
           }
