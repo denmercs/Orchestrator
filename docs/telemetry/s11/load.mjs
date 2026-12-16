@@ -56,12 +56,19 @@ export function transcriptPath(rec, projectsDir = PROJECTS_DIR) {
   return cwd && sessionId ? join(projectsDir, projectSlug(cwd), `${sessionId}.jsonl`) : null;
 }
 
+// True when `stamp` is at or before `cutoff` as times, not strings ("...28.300Z" sorts before "...28Z" but is later).
+// A stamp that doesn't parse counts as inside, like entriesUntil in agent-memory/report.mjs.
+const atOrBefore = (stamp, cutoff) => {
+  const t = Date.parse(stamp);
+  return Number.isNaN(t) || t <= Date.parse(cutoff);
+};
+
 // One entry per API call (message id); the transcript repeats a message per content block, last one wins.
 export function readCalls(file, cutoff = AFTER_END) {
   const calls = new Map();
   for (const e of readJsonl(file)) {
     const u = e.message?.usage;
-    if (e.type !== "assistant" || !u || !e.message.id || e.timestamp > cutoff) continue;
+    if (e.type !== "assistant" || !u || !e.message.id || !atOrBefore(e.timestamp, cutoff)) continue;
     calls.set(e.message.id, {
       at: e.timestamp,
       model: e.message.model,
@@ -161,7 +168,7 @@ export function agentRecord(id, rec, { projectsDir = PROJECTS_DIR, cutoff = AFTE
 // Every agent record with a loop-step label and loop-repo = repo, created at or before `until`; not limited to telemetry rows.
 export function loopAgents({ agentsDir = AGENTS_DIR, projectsDir = PROJECTS_DIR, repo, until = AFTER_END } = {}) {
   return [...indexAgentRecords(agentsDir).values()]
-    .filter((r) => r.labels?.["loop-step"] && r.labels["loop-repo"] === repo && (!r.createdAt || r.createdAt <= until))
+    .filter((r) => r.labels?.["loop-step"] && r.labels["loop-repo"] === repo && (!r.createdAt || atOrBefore(r.createdAt, until)))
     .map((r) => agentRecord(r.id, r, { projectsDir, cutoff: until }));
 }
 
