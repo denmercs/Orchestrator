@@ -19,6 +19,7 @@ import {
   openFindings,
   missionStuckCaps,
   noteFailedRound,
+  hasBlockingFinding,
   noteRespawn,
   roundCapGate,
   stuckHoldGate,
@@ -265,6 +266,25 @@ test("a failure's fingerprint ignores order, bullets, checkboxes and run-specifi
 test("openFindings lists only the unchecked review findings", () => {
   const state = "# S\r\n\r\n## Review findings\r\n- [x] fixed thing\r\n- [ ] still broken\r\n- [ ] also broken\r\n\r\n## Status\r\nreview-failed\r\n";
   assert.equal(openFindings(state), "- [ ] still broken\n- [ ] also broken");
+});
+
+test("hasBlockingFinding ignores findings tagged non-blocking; untagged ones block", () => {
+  assert.equal(hasBlockingFinding("- [ ] non-blocking: rename a field\n- [ ] Non-blocking: add a script"), false);
+  assert.equal(hasBlockingFinding("- [ ] non-blocking: rename\n- [ ] blocking: wrong value"), true);
+  assert.equal(hasBlockingFinding("- [ ] still broken"), true);
+  assert.equal(hasBlockingFinding(""), false);
+});
+
+test("a scout review whose open findings are all non-blocking is not a failed round", () => {
+  const { root, dir, stateFile } = setup({ kind: "scout" });
+  const review = "# S\n\n## Review findings\n- [x] blocking: fixed thing\n- [ ] non-blocking: rename the metric\n- [ ] non-blocking: wire the test\n";
+  noteFailedRound(root, readSlice(root, dir), "review", openFindings(review));
+  noteFailedRound(root, readSlice(root, dir), "review", openFindings(review));
+  assert.equal(fields(stateFile).scout_review_fails, undefined);
+  assert.equal(fields(stateFile).failed_rounds, undefined);
+  noteFailedRound(root, readSlice(root, dir), "review", "- [ ] blocking: pack contradicts the contract");
+  assert.equal(fields(stateFile).scout_review_fails, "1");
+  assert.equal(fields(stateFile).failed_rounds, "1");
 });
 
 test("a round that fails the same way as the one before stops at round 2 as no-progress", async () => {
