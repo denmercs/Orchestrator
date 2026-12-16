@@ -29,6 +29,11 @@ function world(extraCfg = {}) {
   return { root, logDir, cfg, agentsFile };
 }
 function setAgents(w, list) { writeFileSync(w.agentsFile, JSON.stringify(list)); }
+// Quiet stall gate: manager must be idle ≥20 min with no activity in the last 10 min.
+function idleManager(w, ageMin = 25, extra = []) {
+  const updatedAt = new Date(Date.now() - ageMin * MIN).toISOString();
+  setAgents(w, [{ id: "mgr-1", name: "Factory manager m1", status: "idle", updatedAt }, ...extra]);
+}
 function slice(w, id, fm, ageMin) {
   const dir = join(w.root, ".harness", "factory", "missions", "m1", "slices", id);
   mkdirSync(dir, { recursive: true });
@@ -54,13 +59,14 @@ const cleanup = (w) => rmSync(w.root, { recursive: true, force: true });
 const finishedScout = { kind: "scout", phase: "done", run: "off", verdict: "audit-done", ready: "ci", archived: "on" };
 const nextSlice = { kind: "ship", phase: "spec", run: "off", depends: "scout" };
 
-test("finished-idle: finished scout, next slice workable, idle 15 min -> alert + manager nudge", () => {
+test("finished-idle: finished scout, next slice workable, idle 21 min -> alert + manager nudge + outbound", () => {
   const w = world();
-  slice(w, "scout", finishedScout, 15);
-  slice(w, "next", nextSlice, 15);
+  slice(w, "scout", finishedScout, 21);
+  slice(w, "next", nextSlice, 21);
+  idleManager(w);
   const r = run(w);
   const got = kinds(r).includes("finished-idle");
-  note("finished-idle", "scout audit-done, next slice workable, nothing running 15 min", got, true);
+  note("finished-idle", "scout audit-done, next slice workable, nothing running 21 min", got, true);
   assert.ok(got, r.out);
   assert.match(r.out, /would nudge manager \(continue\)/);
   assert.match(r.out, /SIMULATED outbound send/);
@@ -183,23 +189,31 @@ test("manager closed -> woken", () => {
   cleanup(w);
 });
 
-test("dedupe: first stall alert sends immediately; repeat inside 30 min is held; after 30 min it re-sends", () => {
+test("dedupe: stall outbound sends once; quiet holds repeat until state changes", () => {
   const w = world();
-  slice(w, "busy", { kind: "ship", phase: "build", run: "on", phase_since: new Date(Date.now() - 15 * MIN).toISOString() }, 15);
+  const since = new Date(Date.now() - 21 * MIN).toISOString();
+  slice(w, "busy", { kind: "ship", phase: "build", run: "on", phase_since: since }, 21);
+  idleManager(w);
   const a = run(w);
   assert.match(a.out, /SIMULATED outbound send/);
-  note("outbound first occurrence", "first stall alert", /SIMULATED outbound send/.test(a.out), true);
+  note("outbound first occurrence", "first stall alert after 20 min gate", /SIMULATED outbound send/.test(a.out), true);
   const b = run(w);
-  assert.match(b.out, /outbound alert deduped/);
+  assert.match(b.out, /quiet: alert suppressed.*already sent/);
   assert.equal(b.alerts.length, 2, "local record still written each tick");
-  note("outbound repeat inside 30 min", "same stall one tick later", !/outbound alert deduped/.test(b.out), false);
-  const stateFile = join(w.logDir, "outbound-alerts.json");
-  const st = JSON.parse(readFileSync(stateFile, "utf8"));
-  for (const k of Object.keys(st)) st[k] = Date.now() - 31 * MIN;
-  writeFileSync(stateFile, JSON.stringify(st));
+  note("quiet repeat same state", "same stall one tick later", /quiet: alert suppressed/.test(b.out), true);
+  slice(w, "busy", { kind: "ship", phase: "build", run: "off", phase_since: since }, 21);
+  const qf = join(w.logDir, "quiet-dedupe.json");
+  const quietMid = JSON.parse(readFileSync(qf, "utf8"));
+  for (const key of Object.keys(quietMid.sent)) {
+    if (key.startsWith("stall|busy|")) delete quietMid.sent[key];
+  }
+  writeFileSync(qf, JSON.stringify(quietMid));
+  writeFileSync(join(w.logDir, "outbound-alerts.json"), "{}");
+  slice(w, "busy", { kind: "ship", phase: "test", run: "on", phase_since: since }, 21);
+  idleManager(w);
   const c = run(w);
   const resent = (c.out.match(/SIMULATED outbound send/g) || []).length === 1;
-  note("outbound repeat after 30 min", "same stall 31 min later", resent, true);
+  note("outbound after state change", "stall cleared then run on again", resent, true);
   assert.ok(resent, c.out);
   cleanup(w);
 });
@@ -293,8 +307,8 @@ test("supervisor: a new stuck slice goes to the Grok bot with stuck.md, not stra
 
 test("supervisor: a stall alert reaches the Grok bot instead of the phone", () => {
   const w = world({ supervisor: grok });
-  withGrok(w);
-  slice(w, "busy", { kind: "ship", phase: "build", run: "on", phase_since: new Date(Date.now() - 15 * MIN).toISOString() }, 15);
+  idleManager(w, 25, [{ id: "grok-1", name: "Grok bot", status: "idle" }]);
+  slice(w, "busy", { kind: "ship", phase: "build", run: "on", phase_since: new Date(Date.now() - 21 * MIN).toISOString() }, 21);
   const r = run(w);
   assert.match(r.out, /SIMULATED supervisor send.*"kind":"stall"/);
   assert.doesNotMatch(r.out, /SIMULATED outbound send.*"kind":"stall"/);
@@ -368,7 +382,8 @@ test("supervisor: a slice whose stuck hold was released is skipped: no stuck, un
 test("supervisor webhook: the Grok bot app gets stuck slices and alerts by webhook; no Paseo session is needed", () => {
   const w = world({ supervisor: { name: "Grok bot", id: "bot-app-1", webhook: "https://example.invalid/hook" } });
   stuckSlice(w);
-  slice(w, "busy", { kind: "ship", phase: "build", run: "on", phase_since: new Date(Date.now() - 15 * MIN).toISOString() }, 15);
+  slice(w, "busy", { kind: "ship", phase: "build", run: "on", phase_since: new Date(Date.now() - 21 * MIN).toISOString() }, 21);
+  idleManager(w, 25, [{ id: "bot-app-1", name: "Grok bot", status: "idle" }]);
   const r = run(w);
   assert.match(r.out, /SIMULATED supervisor send.*"kind":"stuck".*"via":"webhook"/);
   assert.match(r.out, /SIMULATED supervisor send.*"kind":"stall".*"via":"webhook"/);
@@ -452,13 +467,14 @@ test("followup-stale: a follow-up untouched for more than 3 days alerts once", (
   cleanup(w);
 });
 
-test("skip-debt alerts reach the Grok bot, not Den's phone", () => {
+test("skip-debt and followup-stale stay quiet when the follow-up is run: off", () => {
   const w = world({ supervisor: { name: "Grok bot", id: "bot-app-1", webhook: "https://example.invalid/hook" } });
   productRepo(w);
   slice(w, "s-e2e", { kind: "ship", phase: "spec", run: "off", follow_up_of: "s" }, 4 * 24 * 60);
   const r = run(w);
-  assert.match(r.out, /SIMULATED supervisor send.*"kind":"skip-debt"/);
-  assert.match(r.out, /SIMULATED supervisor send.*"kind":"followup-stale"/);
+  assert.match(r.out, /quiet: alert suppressed.*skip-debt/);
+  assert.match(r.out, /quiet: alert suppressed.*followup-stale/);
+  assert.doesNotMatch(r.out, /SIMULATED supervisor send.*"kind":"(skip-debt|followup-stale)"/);
   assert.doesNotMatch(r.out, /SIMULATED outbound send.*"kind":"(skip-debt|followup-stale)"/);
   cleanup(w);
 });

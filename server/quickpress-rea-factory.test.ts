@@ -9,6 +9,8 @@ import { writeFrontmatter } from "./harness-layout";
 import {
   ensureQuickpressWorktreeBootstrap,
   ensureQuickpressWorktreeEnvFiles,
+  resolveQuickpressWorktreeWpCliContainer,
+  syncQuickpressWorktreeWpCliContainer,
   ensureQuickpressWorktreeMaxFixes,
   quickpressNoteQaSpawn,
   quickpressOnQaTurnEnded,
@@ -502,6 +504,25 @@ test("ensureQuickpressWorktreeBootstrap copies env files and isolates follow-up 
   const isolated = join(wt, ".harness", "factory-slices", "par-006-runtime-evidence", "state.md");
   assert.ok(existsSync(isolated));
   assert.match(readFileSync(isolated, "utf8"), /plan-done/);
+});
+
+test("syncQuickpressWorktreeWpCliContainer rewrites E2E_WP_CLI_CONTAINER in existing .env.e2e files", () => {
+  const root = mkdtempSync(join(tmpdir(), "qp-cli-sync-"));
+  roots.push(root);
+  const wt = join(root, "grid-002-section-attributes");
+  mkdirSync(join(wt, "quickpress-builder"), { recursive: true });
+  writeFileSync(join(wt, ".env.e2e"), "E2E_BASE_URL=http://localhost:8888\nE2E_WP_CLI_CONTAINER=wp-env-qp-main-e2e-stale-cli-1\n", "utf8");
+  writeFileSync(join(wt, "quickpress-builder", ".env.e2e"), "E2E_WP_CLI_CONTAINER=wp-env-qp-main-e2e-stale-cli-1\n", "utf8");
+  const dockerPs = ((cmd: string, args?: readonly string[]) => {
+    if (cmd === "docker" && args?.[0] === "ps") {
+      return "wp-env-grid-002-section-attributes-deadbeef-cli-1\n";
+    }
+    throw new Error(`unexpected exec: ${cmd} ${args?.join(" ")}`);
+  }) as typeof execFileSync;
+  assert.equal(resolveQuickpressWorktreeWpCliContainer(wt, dockerPs), "wp-env-grid-002-section-attributes-deadbeef-cli-1");
+  assert.equal(syncQuickpressWorktreeWpCliContainer(wt, dockerPs), true);
+  assert.match(readFileSync(join(wt, ".env.e2e"), "utf8"), /E2E_WP_CLI_CONTAINER=wp-env-grid-002-section-attributes-deadbeef-cli-1/);
+  assert.match(readFileSync(join(wt, "quickpress-builder", ".env.e2e"), "utf8"), /E2E_WP_CLI_CONTAINER=wp-env-grid-002-section-attributes-deadbeef-cli-1/);
 });
 
 test("ensureQuickpressWorktreeEnvFiles copies gitignored env files from mission repo without overwriting", () => {
