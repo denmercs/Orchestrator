@@ -82,7 +82,16 @@ function entryConfig(entry: ModelEntry, profiles: AgentProfile[]): AgentCreateCo
   const model = rest.join("/");
   const profile = profiles.find((item) => item.provider === provider && (item.model ?? "") === model);
   const base: AgentCreateConfig = profile ? materializeProfile(profile) : { provider: entry.provider };
-  if (provider !== "cursor") return { ...base, provider: entry.provider, ...(entry.modeId ? { modeId: entry.modeId } : {}) };
+  // Den, 2026-12-16: QuickPress seats run unattended, so Kiro seats start with permission prompts auto-accepted (Cursor's
+  // come from its profiles); a prompt nobody answers stalls the slice.
+  if (provider !== "cursor") {
+    return {
+      ...base,
+      provider: entry.provider,
+      ...(entry.modeId ? { modeId: entry.modeId } : {}),
+      featureValues: { ...(base.featureValues ?? {}), auto_accept: true },
+    };
+  }
   const thinkingOptionId = entry.thinkingOptionId ?? base.thinkingOptionId ?? QUICKPRESS_REA_THINKING;
   return {
     ...base,
