@@ -10,6 +10,7 @@ import {
   type AgentCreateConfig,
 } from "../shared/agent-runner";
 import { createAgentInFolder, type FolderAgentPaseo } from "../shared/folder-agent";
+import { missionManagerModels } from "./mission-models";
 import type { LoopStep } from "../shared/story-method";
 import type { VoiceRequest } from "../shared/voice/voice-session";
 import { factoryDir, readFactory } from "./factory-layout";
@@ -317,7 +318,7 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
       labels: override && mission ? { kind: "factory-manager", "factory-mission": mission } : { kind: "factory-manager" },
     },
     ports,
-    managerModels(factory.manager.model, REPO_MANAGER_MODELS),
+    managerModels(factory.manager.model, (override && mission ? missionManagerModels(root, mission) : null) ?? REPO_MANAGER_MODELS),
   );
   const id = result.id;
   if (id !== recorded) {

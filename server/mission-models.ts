@@ -8,8 +8,15 @@ import { factoryDir } from "./factory-layout";
 // the Orchestrator, Hearthplay or product-repo defaults (Cursor Opus for Plan, Grok for Review, Claude Opus managers).
 export const QUICKPRESS_REA_MISSION = "quickpress-rea";
 
-// The models a quickpress-rea seat may start on, each with medium thinking and Cursor's fast mode off.
-export const QUICKPRESS_REA_ALLOWED_MODELS = ["cursor/gemini-4-neon", "cursor/composer-2.5"] as const;
+// The models a quickpress-rea seat may start on. Den, 2026-12-16: QuickPress work moves to Kiro (Claude Opus thinks,
+// Sonnet builds) after Cursor's plan ran out; the Cursor pair stays allowed for a pipeline.json that still names it.
+// Cursor models run with medium thinking and fast mode off; Kiro has neither setting.
+export const QUICKPRESS_REA_ALLOWED_MODELS = [
+  "kiro/claude-opus-5.5",
+  "kiro/claude-sonnet-5.5",
+  "cursor/gemini-4-neon",
+  "cursor/composer-2.5",
+] as const;
 export const QUICKPRESS_REA_THINKING = "medium";
 
 // Steps that think (Plan, Diagnose, Review); every other step runs the mission's build model.
@@ -69,12 +76,13 @@ function seatEntry(pipeline: MissionPipeline, role: string): ModelEntry | undefi
 }
 
 // The create config for an entry: the Paseo profile on the same provider and model (its mode, thinking and features),
-// with the entry's own thinking or mode on top. Thinking defaults to medium and Cursor's fast mode is always off.
+// with the entry's own thinking or mode on top. On Cursor, thinking defaults to medium and fast mode is always off.
 function entryConfig(entry: ModelEntry, profiles: AgentProfile[]): AgentCreateConfig {
   const [provider, ...rest] = entry.provider.split("/");
   const model = rest.join("/");
   const profile = profiles.find((item) => item.provider === provider && (item.model ?? "") === model);
   const base: AgentCreateConfig = profile ? materializeProfile(profile) : { provider: entry.provider };
+  if (provider !== "cursor") return { ...base, provider: entry.provider, ...(entry.modeId ? { modeId: entry.modeId } : {}) };
   const thinkingOptionId = entry.thinkingOptionId ?? base.thinkingOptionId ?? QUICKPRESS_REA_THINKING;
   return {
     ...base,
@@ -87,13 +95,14 @@ function entryConfig(entry: ModelEntry, profiles: AgentProfile[]): AgentCreateCo
 
 export type MissionModel = { config: AgentCreateConfig } | { refused: string };
 
-// Why a quickpress-rea seat must not start on `config`, or null when it may: only the two allowed models, medium
+// Why a quickpress-rea seat must not start on `config`, or null when it may: an allowed model, and on Cursor medium
 // thinking, fast off.
 export function missionModelRefusal(config: AgentCreateConfig | null | undefined): string | null {
   if (!config) return "no model resolved from the mission's pipeline.json";
   if (!(QUICKPRESS_REA_ALLOWED_MODELS as readonly string[]).includes(config.provider)) {
     return `model ${config.provider} is not allowed (only ${QUICKPRESS_REA_ALLOWED_MODELS.join(" or ")})`;
   }
+  if (config.provider.split("/")[0] !== "cursor") return null;
   if (config.thinkingOptionId !== QUICKPRESS_REA_THINKING) {
     return `${config.provider} has thinking ${config.thinkingOptionId ?? "unset"}, not ${QUICKPRESS_REA_THINKING}`;
   }
@@ -116,6 +125,16 @@ export function missionStepModel(root: string, mission: string | null | undefine
   const pipeline = readMissionPipeline(root, mission);
   if (!pipeline) return { refused: `${mission} has no readable ${missionPipelineFile(root, mission)}` };
   return resolved(stepEntry(pipeline, step), profiles, `step ${step}`, mission);
+}
+
+// The models the mission's own manager starts on when its models come from pipeline.json: its `manager` seat, else
+// Plan's (a factory manager never runs on Sonnet, so the build model is never the default); null for any other mission
+// or a pipeline with neither.
+export function missionManagerModels(root: string, mission: string | null | undefined): { provider: string; modeId?: string }[] | null {
+  if (!mission || !missionModelsApply(mission)) return null;
+  const pipeline = readMissionPipeline(root, mission);
+  const entry = pipeline?.seats.manager ?? pipeline?.steps.plan;
+  return entry ? [{ provider: entry.provider, ...(entry.modeId ? { modeId: entry.modeId } : {}) }] : null;
 }
 
 // A factory seat's model (qa, builder, design, reviewer) on such a mission, or null for any other mission.
