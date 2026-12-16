@@ -11,11 +11,21 @@ import { readTelemetry, type TelemetryRow } from "./context-telemetry";
 import type { ReplayPorts } from "./memory-replay";
 import { haikuJudge } from "./replay-judge";
 import { analyze } from "./repo-analyzer";
+import { claudeOnlyStepConfig } from "./factory-manager";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
 const execFileAsync = promisify(execFile);
 const git = (cwd: string, args: string[]) => execFileAsync("git", args, { cwd, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
+
+// The memory replay is the agent-memory initiative's experiment: when that initiative's initiative.md sets
+// `models: claude`, the replayed Review runs on the same Claude model as the initiative's own Review step instead of
+// the loop's default Review model (Cursor on this repo).
+export const REPLAY_INITIATIVE = "agent-memory";
+export function replayAgentConfig(root: string | null, fallback: () => Promise<AgentCreateConfig>): Promise<AgentCreateConfig> {
+  const claude = claudeOnlyStepConfig("review", root, REPLAY_INITIATIVE);
+  return claude ? Promise.resolve(claude) : fallback();
+}
 
 // The run a replay writes to when `.harness/replay/run-name` names none.
 export const REPLAY_RUN = "run";

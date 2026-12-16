@@ -3,8 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   claudeStepConfig,
-  cursorConfigured,
-  cursorModelConfig,
   materializeProfile,
   pickProfile,
   productStepConfig,
@@ -41,8 +39,10 @@ export async function hearthplayStepConfig(
   return { provider: "cursor/composer-2.5" };
 }
 
-// Initiative-loop and Story-pipeline steps on this repo (package @denmercs/orchestrator): Cursor, or Claude's deep
-// and fast profiles when the daemon has no Cursor provider (Paseo refuses a `cursor/...` agent then).
+// Initiative-loop and Story-pipeline steps on this repo (package @denmercs/orchestrator) run on Claude: Opus plans,
+// diagnoses and reviews, Sonnet implements, Haiku fixes CI (the daemon's Claude profiles for those tiers when it has
+// them). Den, 2026-12-16: Cursor ran them from 2026-11-19 until the memory replay used up its plan; Cursor stays for
+// other repos' defaults.
 export async function orchestratorStepConfig(
   step: LoopStep,
   root: string,
@@ -51,19 +51,13 @@ export async function orchestratorStepConfig(
 ): Promise<AgentCreateConfig> {
   if (!isOrchestratorRepo(root)) return fallback;
   try {
-    const got = await profilesPort.config.get();
-    const profiles = profilesFromConfigGet(got);
-    if (!cursorConfigured(got, profiles)) return claudeStepConfig(step, profiles) ?? fallback;
-    const forced = productStepConfig(step, profiles);
-    if (forced) return forced;
-    if (step === "implement" || step === "fix") return cursorModelConfig(profiles, "composer-2.5");
+    const profiled = claudeStepConfig(step, profilesFromConfigGet(await profilesPort.config.get()));
+    if (profiled) return profiled;
   } catch {
-    // fall through to explicit Cursor providers
+    // no profiles: use the fixed Claude models below
   }
-  if (step === "plan") return { provider: "cursor/claude-opus-5-5" };
-  if (step === "review" || step === "diagnose") return { provider: "cursor/grok-4.7" };
-  if (step === "implement" || step === "fix") return { provider: "cursor/composer-2.5" };
-  return fallback;
+  const model = CLAUDE_ONLY_STEP_MODELS[step];
+  return model ? { provider: `claude/${model}`, modeId: "auto" } : fallback;
 }
 
 // The Claude model each loop step runs on for an initiative whose initiative.md sets `models: claude`: Opus plans,
