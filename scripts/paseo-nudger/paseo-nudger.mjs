@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// size-ceiling: 1297
+// size-ceiling: 1520
 /**
  * Portable Paseo factory nudger (Windows and macOS).
  * Polls the local Paseo daemon; keeps configured factory managers alive;
@@ -86,6 +86,9 @@ let SUPERVISOR = null;
 let SUPERVISOR_ESCALATE_MS = 30 * 60 * 1000;
 let SUPERVISOR_STATE = "";
 let FOLLOWUP_STATE = "";
+let QUIET_STATE = "";
+let QUIET_DECISION = null;
+let TICK_AGENTS = [];
 let FOLLOWUP_STALE_MS = 3 * 24 * 60 * 60 * 1000;
 // Webhook: assumed reachable until a send fails. Paseo: set each tick from `paseo ls` (closed is fine; a send wakes it).
 let SUPERVISOR_PRESENT = false;
@@ -213,6 +216,8 @@ function applyConfig() {
   SEAT_SEEN_STATE = join(LOG_DIR, "seat-seen.json");
   SUPERVISOR_STATE = join(LOG_DIR, "supervisor-stuck.json");
   FOLLOWUP_STATE = join(LOG_DIR, "followups.json");
+  // Quiet filter (Den, 2026-12-15): dedupe state for webhook alerts lives next to the script; simulations keep it in their temp logDir.
+  QUIET_STATE = simulate ? join(LOG_DIR, "quiet-dedupe.json") : join(SCRIPT_DIR, "quiet-dedupe.json");
   FOLLOWUP_STALE_MS = (Number.parseFloat(fileCfg.followUpStaleDays ?? repoMgr.followUpStaleDays) > 0 ? Number.parseFloat(fileCfg.followUpStaleDays ?? repoMgr.followUpStaleDays) : 3) * 24 * 60 * 60 * 1000;
   const sup = { ...(repoMgr.supervisor || {}), ...(fileCfg.supervisor || {}) };
   SUPERVISOR = sup.webhook ? { ...sup, via: "webhook" } : sup.paseoAgent ? { ...sup, via: "paseo" } : null;
@@ -302,6 +307,202 @@ function postNtfy(title, message) {
   if (r.status !== 0) log("ERROR", "ntfy post failed", { status: r.status, err: String(r.stderr || r.error || "").slice(0, 200) });
 }
 
+
+// ---- Quiet filter (2026-12-15) ----------------------------------------------------------------
+// Den: the watcher should only wake the supervisor webhook when work is genuinely stuck or needs him.
+// Rules: no bot/Dependabot PRs; no skip-debt; followup-stale only for follow-ups that are actually meant to run;
+// held-slice reminders never when escalated: human, otherwise at most once per 24h; the blocked/needs-Den digest
+// only when it lists a NEW slice; stall/finished-idle only after 20 min with no seat and no manager activity, and
+// never while the manager was active in the last 10 min; every other (kind, slice/PR, reason) at most once until
+// its state changes. Manager-side nudges (paseo send to the manager) are unchanged.
+const QUIET_STALL_MS = 20 * 60 * 1000;
+const QUIET_MANAGER_RECENT_MS = 10 * 60 * 1000;
+const QUIET_HELD_REMINDER_MS = 24 * 60 * 60 * 1000;
+const QUIET_DAY_MS = 24 * 60 * 60 * 1000;
+
+function loadQuiet() {
+  let q = null;
+  try { q = JSON.parse(readFileSync(QUIET_STATE, "utf8")); } catch {}
+  if (!q || typeof q !== "object") {
+    // First run: seed from the old 30-minute outbound dedupe file so alerts already delivered are not re-sent.
+    q = { sent: {}, digestItems: null, seeded: false };
+    try {
+      const old = JSON.parse(readFileSync(OUTBOUND_ALERT_STATE, "utf8"));
+      for (const [k, t] of Object.entries(old)) q.sent[k] = { at: Number(t) || 0, seeded: true };
+    } catch {}
+    q.seeded = true;
+  }
+  q.sent ||= {};
+  return q;
+}
+function saveQuiet(q) {
+  if (dryRun && !simulate) return;
+  try { writeFileSync(QUIET_STATE, JSON.stringify(q, null, 2) + "\n", "utf8"); } catch {}
+}
+
+function quietSliceFields(mission, slice) {
+  if (!slice) return null;
+  const missions = mission ? [mission] : listCapMissions(loadConfig().factoryHome);
+  for (const mid of missions) {
+    const f = join(loadConfig().factoryHome, ".harness", "factory", "missions", mid, "slices", slice, "state.md");
+    if (!existsSync(f)) continue;
+    try { return parseSliceFrontmatter(f).fields; } catch { return null; }
+  }
+  return null;
+}
+const qval = (v) => { const t = String(v ?? "").trim().toLowerCase(); return t === "null" || t === "~" ? "" : t; };
+function quietIsHeld(f) {
+  if (!f) return false;
+  return !!qval(f.hold) || qval(f.run) === "off" || qval(f.escalated) === "human" || qval(f.capture) === "human";
+}
+function quietEscalatedHuman(f) {
+  return !!f && qval(f.escalated) === "human";
+}
+
+// Newest activity of the mission's manager: paseo ls updatedAt / lastUserMessageAt, plus the agent file mtime.
+function quietManagerIdleMs(mission) {
+  const list = Array.isArray(TICK_AGENTS) ? TICK_AGENTS : [];
+  const spec = loadManagers().find((m) => m.mission === mission);
+  let mgr = spec ? resolveManagerAgent(list, spec) : null;
+  if (!mgr) mgr = list.find((a) => String(a.name || a.title || "").startsWith(managerAgentPrefix(mission))) || null;
+  if (!mgr) return { idleMs: Infinity, running: false, found: false };
+  const running = /^(running|thinking|active)$/i.test(String(mgr.status || ""));
+  let last = Math.max(Date.parse(mgr.updatedAt || "") || 0, Date.parse(mgr.lastActivityAt || "") || 0, Date.parse(mgr.lastUserMessageAt || "") || 0);
+  try { const f = findAgentJson(mgr.id); if (f) last = Math.max(last, statSync(f).mtimeMs); } catch {}
+  if (running) return { idleMs: 0, running: true, found: true };
+  return { idleMs: last ? Date.now() - last : Infinity, running: false, found: true };
+}
+// Returns "" when a stall/finished-idle alert may go out, otherwise why it is held back.
+function quietStallGate(mission, idleMs) {
+  if (idleMs < QUIET_STALL_MS) return "under 20 min";
+  const m = quietManagerIdleMs(mission);
+  if (m.running) return "manager running";
+  if (m.idleMs < QUIET_MANAGER_RECENT_MS) return "manager active in last 10 min";
+  if (m.idleMs < QUIET_STALL_MS) return "manager active within 20 min";
+  return "";
+}
+
+function quietSliceFromMessage(msg) {
+  const m = String(msg || "").match(/quickpress-rea\/([A-Za-z0-9._-]+)/) || String(msg || "").match(/\b([a-z0-9]+(?:-[a-z0-9]+)+)\b/);
+  return m ? m[1] : "";
+}
+function quietPrFromMessage(msg) {
+  const m = String(msg || "").match(/#(\d+)/);
+  return m ? m[1] : "";
+}
+function isBotPr(pr) {
+  const login = String(pr?.author?.login || "").toLowerCase();
+  const title = String(pr?.title || "").trim();
+  return pr?.author?.is_bot === true || login === "dependabot" || login === "dependabot[bot]" || login.startsWith("app/") || /^npm(-dev)?\(deps(-dev)?\)\s*:/i.test(title);
+}
+
+// Decide whether an alert may leave the machine. Returns { send, why, key, slice, pr, summary }.
+function quietDecide(kind, message, extra, q) {
+  extra = extra || {};
+  const first = String(message || "").split(/\r?\n/)[0].trim();
+  let slice = extra.slice && extra.slice !== extra.mission ? extra.slice : "";
+  if (!slice && kind !== "notify") slice = quietSliceFromMessage(first);
+  const pr = kind === "notify" ? quietPrFromMessage(first) : "";
+  const mission = extra.mission || "quickpress-rea";
+  const f = slice ? quietSliceFields(extra.mission, slice) : null;
+  let reason = "";
+  const dk = String(extra.dedupeKey || "");
+  const out = (send, why, key) => ({ send, why, key: key || [kind, pr ? "#" + pr : slice || extra.mission || "", reason].join("|"), slice, pr, summary: first.slice(0, 200) });
+
+  if (kind === "notify") {
+    if (/^QuickPress PR ready/i.test(first)) {
+      if (/\bdependabot\b/i.test(first) || /^QuickPress PR ready:\s*#\d+\s+npm(-dev)?\(deps(-dev)?\)\s*:/i.test(first) || extra.botPr) return out(false, "bot/Dependabot PR");
+      reason = "pr-ready";
+      return quietOnce(q, out(true, "", ["notify", "pr", "#" + pr, "ready"].join("|")));
+    }
+    if (/Cannot reach local Paseo daemon/i.test(first)) {
+      reason = "daemon-unreachable";
+      return quietEvery(q, out(true, "", "notify|daemon||unreachable"), QUIET_DAY_MS, "daemon-unreachable reminder under 24h");
+    }
+    reason = first.slice(0, 60);
+    return quietOnce(q, out(true, ""));
+  }
+  if (kind === "skip-debt") {
+    // Lines look like "mission/slice (for parent, phase x, run y): N skipped". Keep the digest only if some
+    // follow-up (and its parent) is not held / run: off / parked.
+    const items = String(message || "").split(/\r?\n/).slice(1).map((l) => l.match(/^\s*([^\s/]+)\/([^\s(]+)\s+\(for\s+([^,)]+)/)).filter(Boolean);
+    const active = items.filter(([, mid, sid, parent]) => {
+      const f = quietSliceFields(mid, sid);
+      const pf = quietSliceFields(mid, parent.trim());
+      return f && !quietIsHeld(f) && !quietIsHeld(pf) && qval(f.archived) !== "on";
+    });
+    if (!active.length) return out(false, "skip-debt: every open follow-up (or its parent) is held/run off/parked");
+    reason = "daily:" + active.map(([, , sid]) => sid).sort().join(",");
+    return quietEvery(q, out(true, "", ["skip-debt", "", "", reason].join("|")), QUIET_DAY_MS, "skip-debt reminder under 24h");
+  }
+  if (kind === "followup-stale") {
+    const parent = f ? quietSliceFields(extra.mission, qval(f.follow_up_of)) : null;
+    if (!f || quietIsHeld(f) || quietIsHeld(parent) || qval(f.archived) === "on") return out(false, "follow-up or its parent is held/run off/parked");
+    reason = "stale";
+    return quietOnce(q, out(true, "", dk || undefined));
+  }
+  if (kind === "factory-needs-attention") {
+    const ids = [...(extra.blocked || []), ...(extra.needsYou || [])].map((l) => String(l).split(":")[0].trim()).filter(Boolean);
+    const prev = new Set(Array.isArray(q.digestItems) ? q.digestItems : quietSeedDigest());
+    const fresh = ids.filter((id) => !prev.has(id));
+    q.digestSeen = ids;
+    if (!fresh.length) return out(false, "digest has no new blocked/needs-Den slice");
+    const real = fresh.filter((id) => { const sid = id.split("/").pop(); const sf = quietSliceFields(null, sid); return !quietEscalatedHuman(sf); });
+    if (!real.length) return out(false, "new digest items are already escalated: human");
+    return out(true, "", ["factory-needs-attention", real.sort().join(","), "", "digest"].join("|"));
+  }
+  if (kind === "stall" || kind === "finished-idle") {
+    const idleMs = (Number(extra.minutes) || 0) * 60000;
+    const gate = quietStallGate(mission, idleMs);
+    if (gate) return out(false, gate);
+    reason = kind === "stall" ? "no-seat:" + (extra.phase || "") : "idle:" + [...(extra.workable || []), ...(extra.mergePending || [])].sort().join(",");
+    return quietOnce(q, out(true, "", [kind, slice || mission, "", reason].join("|")));
+  }
+  if (kind === "stuck-unanswered") {
+    if (quietEscalatedHuman(f)) return out(false, "held slice escalated: human");
+    reason = "unanswered";
+    return quietEvery(q, out(true, "", [kind, slice, "", "unanswered"].join("|")), QUIET_HELD_REMINDER_MS, "held-slice reminder under 24h");
+  }
+  if (kind === "stuck") {
+    reason = (f && qval(f.stuck_reason)) || (first.match(/stuck \(([^)]+)\)/) || [])[1] || "";
+    if (/turned back on/.test(first)) reason += ":reapplied";
+    return quietOnce(q, out(true, "", dk ? dk : [kind, slice, "", reason].join("|")));
+  }
+  reason = dk ? dk.split("|").slice(1).join("|") : "";
+  return quietOnce(q, out(true, "", dk || undefined));
+}
+function quietOnce(q, d) {
+  if (q.sent[d.key]) return { ...d, send: false, why: "already sent; state unchanged" };
+  return d;
+}
+function quietEvery(q, d, ms, why) {
+  const rec = q.sent[d.key];
+  if (rec && Date.now() - rec.at < ms) return { ...d, send: false, why };
+  return d;
+}
+function quietSeedDigest() {
+  try {
+    const prev = JSON.parse(readFileSync(REA_WATCH_STATE, "utf8"));
+    return [...(prev.blocked || []), ...(prev.needsYou || [])].map((l) => String(l).split(":")[0].trim()).filter(Boolean);
+  } catch { return []; }
+}
+// Forget stall/idle records once the condition has cleared, so a later new occurrence can alert again.
+function quietReleaseCleared(q) {
+  const home = loadConfig().factoryHome;
+  for (const key of Object.keys(q.sent)) {
+    const [kind, subject] = key.split("|");
+    if (kind === "stall") {
+      const sid = subject.split("/").pop();
+      const f = quietSliceFields(subject.includes("/") ? subject.split("/")[0] : null, sid);
+      if (!f || qval(f.run) !== "on" || sliceHasLiveSeat(TICK_AGENTS, sid, f.agent)) delete q.sent[key];
+    } else if (kind === "finished-idle") {
+      const slices = readMissionSlices(home, subject);
+      const anyRun = slices.some((sl) => sl.fields.run === "on" && sl.fields.hold !== "attempt-cap" && sl.fields.hold !== "stuck");
+      if (anyRun) delete q.sent[key];
+    }
+  }
+}
+
 function alertBot(kind, message, extra) {
   const rec = { at: new Date().toISOString(), kind, message, ...(extra || {}) };
   const persist = !dryRun || simulate;
@@ -309,8 +510,20 @@ function alertBot(kind, message, extra) {
     try { appendFileSync(ALERTS_FILE, JSON.stringify(rec) + "\n", "utf8"); writeFileSync(LATEST_ALERT_FILE, JSON.stringify(rec, null, 2) + "\n", "utf8"); } catch {}
   }
   log("ALERT", kind + ": " + message, extra);
-  if (dryRun && !simulate) return;
   const slice = extra && (extra.slice || extra.mission) || "";
+  const quiet = loadQuiet();
+  quietReleaseCleared(quiet);
+  const decision = quietDecide(kind, message, extra, quiet);
+  if (kind === "factory-needs-attention" && Array.isArray(quiet.digestSeen)) quiet.digestItems = quiet.digestSeen;
+  if (!decision.send) {
+    log("INFO", "quiet: alert suppressed", { kind, why: decision.why, key: decision.key.slice(0, 160) });
+    saveQuiet(quiet);
+    return;
+  }
+  quiet.sent[decision.key] = { at: Date.now(), kind };
+  saveQuiet(quiet);
+  if (dryRun && !simulate) log("INFO", "WOULD SEND webhook alert", { kind, slice: decision.slice, pr: decision.pr, summary: decision.summary });
+  if (dryRun && !simulate) return;
   // Stable key (kind + slice) so a growing "N minutes" message does not defeat dedupe.
   // First occurrence always sends; repeats of the same flagged condition wait OUTBOUND_DEDUPE_MS.
   const key = extra && extra.dedupeKey ? extra.dedupeKey : [kind, slice, extra && extra.dedupeKey === undefined && !["stall", "finished-idle", "watcher-stalled", "watcher-gap"].includes(kind) ? message : ""].join("|");
@@ -321,7 +534,7 @@ function alertBot(kind, message, extra) {
   const title = "QuickPress factory";
   const text = message + (slice ? " (" + slice + ")" : "");
   const viaSupervisor = !!(SUPERVISOR && SUPERVISOR_PRESENT);
-  if (viaSupervisor) sendSupervisor(kind, text);
+  if (viaSupervisor) sendSupervisor(kind, decision.summary, decision);
   // With a reachable supervisor, Den's phone only gets the kinds that mean the chain itself broke.
   if (viaSupervisor && !DIRECT_KINDS.has(kind)) return;
   if (simulate) {
@@ -331,13 +544,14 @@ function alertBot(kind, message, extra) {
   try { if (NTFY_TOPIC) postNtfy(title, text); } catch (e) { log("ERROR", "ntfy send error", { error: String(e).slice(0, 200) }); }
   // The supervisor's own webhook already got this alert (or just failed); don't post it there twice.
   const sameAsSupervisor = SUPERVISOR && SUPERVISOR.via === "webhook" && SUPERVISOR.webhook === BOT_WEBHOOK;
-  try { if (BOT_WEBHOOK && !sameAsSupervisor) postJson(BOT_WEBHOOK, JSON.stringify(rec)); } catch (e) { log("ERROR", "webhook send error", { error: String(e).slice(0, 200) }); }
+  try { if (BOT_WEBHOOK && !sameAsSupervisor) postJson(BOT_WEBHOOK, JSON.stringify({ at: rec.at, source: "factory-watcher", kind, actionable: true, slice: decision.slice || "", pr: decision.pr || "", summary: decision.summary, message: decision.summary })); } catch (e) { log("ERROR", "webhook send error", { error: String(e).slice(0, 200) }); }
   if (!NTFY_TOPIC && !BOT_WEBHOOK) log("INFO", "alert stored locally only (no ntfyTopic or botWebhook configured)");
 }
 
 // One alert to the supervisor: a JSON POST to the Grok bot app's webhook, or a `paseo send` to a Paseo session (which
 // wakes it if closed). Its rules ride along so it always knows its job.
-function sendSupervisor(kind, text) {
+function sendSupervisor(kind, text, decision) {
+  decision = decision || { slice: "", pr: "", summary: String(text || "").split(/\r?\n/)[0] };
   const prompt = "[factory watcher] " + kind + ": " + text + "\n\n" + SUPERVISOR_RULES;
   if (simulate) {
     log("INFO", "SIMULATED supervisor send", { kind, via: SUPERVISOR.via, text: text.slice(0, 200) });
@@ -345,7 +559,8 @@ function sendSupervisor(kind, text) {
   }
   try {
     if (SUPERVISOR.via === "webhook") {
-      const body = { at: new Date().toISOString(), source: "factory-watcher", kind, message: text, rules: SUPERVISOR_RULES, ...(SUPERVISOR.id ? { botId: SUPERVISOR.id } : {}) };
+      // Small payload: one-line summary + slice/PR + kind. The stuck.md report stays on disk for the supervisor to read.
+      const body = { at: new Date().toISOString(), source: "factory-watcher", kind, actionable: true, slice: decision.slice || "", pr: decision.pr || "", summary: decision.summary, message: decision.summary, ...(SUPERVISOR.id ? { botId: SUPERVISOR.id } : {}) };
       if (!postJson(SUPERVISOR.webhook, JSON.stringify(body), String(SUPERVISOR.webhookKey || process.env.PASEO_SUPERVISOR_WEBHOOK_KEY || "").trim())) throw new Error("webhook post failed");
     } else {
       paseo(["send", SUPERVISOR.paseoAgent, prompt, "--no-wait"]);
@@ -564,13 +779,14 @@ function isSafePermission(agent, permit) {
 function ghPrsReady() {
   const r = spawnSync(
     "gh",
-    ["pr", "list", "--repo", "wiscodes-wordpress/QuickPress", "--state", "open", "--json", "number,title,reviewDecision"],
+    ["pr", "list", "--repo", "wiscodes-wordpress/QuickPress", "--state", "open", "--json", "number,title,reviewDecision,author"],
     { encoding: "utf8", timeout: 30_000, windowsHide: true }
   );
   if (r.status !== 0) return [];
   try {
     const rows = JSON.parse(r.stdout || "[]");
-    return rows.filter((pr) => pr.reviewDecision === "APPROVED" || /ready/i.test(pr.title));
+    // Bot PRs (Dependabot, app/*) are never "ready" for the factory. /\bready\b/ so "dom-ready" no longer matches.
+    return rows.filter((pr) => !isBotPr(pr) && (pr.reviewDecision === "APPROVED" || /\bready\b/i.test(pr.title)));
   } catch {
     return [];
   }
@@ -719,9 +935,12 @@ function watchQuickpressRea() {
   let prev = "";
   if (existsSync(REA_WATCH_STATE)) prev = readFileSync(REA_WATCH_STATE, "utf8").trim();
   const line = `${new Date().toISOString()} running=${snapshot.running.join(";") || "—"} blocked=${snapshot.blocked.join(";") || "—"} needs=${snapshot.needsYou.join(";") || "—"}`;
-  if (key === prev) return;
-  appendFileSync(REA_POST_LOG, line + "\n", "utf8");
-  writeFileSync(REA_WATCH_STATE, key, "utf8");
+  const dry = dryRun && !simulate;
+  if (key === prev && !dry) return;
+  if (!dry) {
+    appendFileSync(REA_POST_LOG, line + "\n", "utf8");
+    writeFileSync(REA_WATCH_STATE, key, "utf8");
+  }
   log("INFO", "quickpress-rea digest changed", snapshot);
   if (snapshot.blocked.length || snapshot.needsYou.length) alertBot("factory-needs-attention", "factory digest: blocked or needs Den", snapshot);
 }
@@ -1219,6 +1438,8 @@ async function tick() {
     return;
   }
   if (!Array.isArray(agents)) agents = [];
+  TICK_AGENTS = agents;
+  try { const q = loadQuiet(); if (q.sent["notify|daemon||unreachable"]) { delete q.sent["notify|daemon||unreachable"]; saveQuiet(q); } } catch {}
 
   superviseStuck(agents);
   trackShipProven();
@@ -1274,7 +1495,7 @@ async function tick() {
     log("INFO", "gh pr check skipped");
   }
 
-  if (!dryRun) watchQuickpressRea();
+  watchQuickpressRea();
 
   writeHeartbeat("end");
   log("INFO", "tick end");

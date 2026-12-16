@@ -1,6 +1,6 @@
 import { execFileSync, execSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
@@ -295,6 +295,62 @@ export async function quickpressProofGuard(root: string, slice: FactorySlice, po
 /** Gitignored env files Playwright reads: repo `.env` / `.env.e2e` and `quickpress-builder/.env.e2e` (Den 2026-12-08). */
 const QUICKPRESS_ENV_REL = [".env", ".env.e2e", join("quickpress-builder", ".env.e2e")] as const;
 
+/** Running `wp-env-*-<hash>-cli-1` for this worktree folder name, if Docker has one up. */
+export function resolveQuickpressWorktreeWpCliContainer(
+  worktree: string,
+  exec: typeof execFileSync = execFileSync,
+): string {
+  if (!worktree) return "";
+  const slug = basename(resolve(worktree));
+  if (!slug) return "";
+  try {
+    const out = exec(
+      "docker",
+      ["ps", "--filter", `name=wp-env-${slug}`, "--filter", "status=running", "--format", "{{.Names}}"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+    );
+    const names = out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.endsWith("-cli-1"));
+    return names[0] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+const WP_CLI_ENV_KEY = "E2E_WP_CLI_CONTAINER=";
+
+function writeE2eWpCliContainer(file: string, container: string): void {
+  const lines = (existsSync(file) ? readText(file) : "").split(/\r?\n/);
+  let found = false;
+  const next = lines.map((line) => {
+    if (!line.startsWith(WP_CLI_ENV_KEY)) return line;
+    found = true;
+    return `${WP_CLI_ENV_KEY}${container}`;
+  });
+  if (!found) next.push(`${WP_CLI_ENV_KEY}${container}`);
+  writeFileSync(file, `${next.filter((line, i, arr) => line !== "" || i < arr.length - 1).join("\n")}\n`, "utf8");
+}
+
+/** Point gitignored `.env.e2e` files at this worktree's live wp-env cli container when Docker shows one. */
+export function syncQuickpressWorktreeWpCliContainer(
+  worktree: string,
+  exec: typeof execFileSync = execFileSync,
+): boolean {
+  const container = resolveQuickpressWorktreeWpCliContainer(worktree, exec);
+  if (!container || !worktree || !existsSync(worktree)) return false;
+  let wrote = false;
+  for (const rel of QUICKPRESS_ENV_REL) {
+    if (!rel.endsWith(".env.e2e")) continue;
+    const file = join(worktree, rel);
+    if (!existsSync(file)) continue;
+    writeE2eWpCliContainer(file, container);
+    wrote = true;
+  }
+  return wrote;
+}
+
 export function ensureQuickpressWorktreeEnvFiles(worktree: string, sourceRoot: string): void {
   if (!worktree || !sourceRoot || !existsSync(worktree) || !existsSync(sourceRoot)) return;
   if (resolve(sourceRoot) === resolve(worktree)) return;
@@ -305,6 +361,7 @@ export function ensureQuickpressWorktreeEnvFiles(worktree: string, sourceRoot: s
     mkdirSync(dirname(dest), { recursive: true });
     copyFileSync(src, dest);
   }
+  syncQuickpressWorktreeWpCliContainer(worktree);
 }
 
 /** Idempotent worktree bootstrap: gitignored env from mission repo + follow-up harness paths (factory reads `factory-slices/<id>/state.md`). */
@@ -316,6 +373,7 @@ export function ensureQuickpressWorktreeBootstrap(
 ): void {
   if (!worktree || !existsSync(worktree)) return;
   if (sourceRoot) ensureQuickpressWorktreeEnvFiles(worktree, sourceRoot);
+  else syncQuickpressWorktreeWpCliContainer(worktree);
   mkdirSync(join(worktree, ".harness"), { recursive: true });
   if (!(followUpOf ?? "").trim()) return;
   const isolatedDir = join(worktree, ".harness", "factory-slices", sliceId);

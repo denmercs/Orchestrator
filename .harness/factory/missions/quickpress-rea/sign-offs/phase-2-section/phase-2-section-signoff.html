@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Phase 2 Section parity — sign-off review</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #09090b; color: #f4f4f5; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  nav { position: sticky; top: 0; z-index: 5; background: rgba(9,9,11,.95); border-bottom: 1px solid #27272a; padding: 8px 16px; font-size: 13px; display: flex; gap: 14px; flex-wrap: wrap; }
+  nav a { color: #93c5fd; text-decoration: none; }
+  main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-family: Georgia, serif; font-weight: 500; font-size: 32px; margin: 0 0 6px; }
+  h2 { font-family: Georgia, serif; font-weight: 500; font-size: 24px; margin: 40px 0 10px; border-bottom: 1px solid #27272a; padding-bottom: 6px; }
+  .muted { color: #a1a1aa; }
+  code { background: #18181b; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; margin: 10px 0; }
+  th, td { border: 1px solid #30363d; padding: 7px 9px; text-align: left; vertical-align: top; }
+  th { background: #161b22; color: #8b949e; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid; white-space: nowrap; }
+  .pass { color: #3fb950; border-color: #3fb950; }
+  .partial { color: #d29922; border-color: #d29922; }
+  .gap { color: #f85149; border-color: #f85149; }
+  .verdict { border: 1px solid #d29922; border-left-width: 5px; background: #1c1917; padding: 14px 18px; border-radius: 8px; margin: 18px 0; }
+  .verify { border: 1px solid #38bdf8; border-left-width: 5px; padding: 14px 18px; border-radius: 8px; }
+  video { width: 100%; max-width: 1080px; background: #000; border: 1px solid #30363d; border-radius: 8px; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  figure { margin: 0; }
+  figure img { width: 100%; border: 1px solid #30363d; border-radius: 6px; }
+  figcaption { font-size: 12.5px; color: #a1a1aa; margin-top: 4px; }
+  ul.checks { list-style: none; padding-left: 0; }
+  ul.checks li { margin: 6px 0; }
+  footer { margin-top: 40px; font-size: 12.5px; color: #71717a; }
+</style>
+</head>
+<body>
+<nav>
+  <span class="muted">Phase 2 Section parity</span>
+  <a href="#verdict">Verdict</a><a href="#walkthrough">Walkthrough</a><a href="#checklist">Checklist</a><a href="#runtime">Runtime captures</a><a href="#gaps">Gaps &amp; skipped tests</a><a href="#manager">Manager pack review</a><a href="#verify">Verify</a>
+</nav>
+<main>
+  <header>
+    <h1>Phase 2 Section parity — sign-off review</h1>
+    <p class="muted">QuickPress <code>origin/main</code> @ <code>c3f58e4f</code> (#1191) · Independent verification 2026-12-15, 9:30 PM CT · Quick Builder under Den's sign-off delegation · Format follows <code>/ss-review-handoff</code> (code-handoff HTML + review-handoff-evidence card)</p>
+  </header>
+
+  <section id="verdict" class="verdict">
+    <strong>Verdict: <span class="tag partial">PASS WITH GAPS</span></strong>
+    <p>All seven Phase 2 Section controls (background, border, gradient, shape dividers, transform, custom CSS, attributes) are merged on <code>main</code>, and each has passing story tests. Local CI parity passed for every slice; background's own CI log first failed on a DockedInspector Jest flake and passed on the retry. Browser or runtime evidence exists only for background, gradient and attributes. Border has a passing Playwright run from its slice; shape dividers, transform and custom CSS are proven by unit/RTL tests only. Background attachment and overlay checks are still <code>test.fixme</code>, and the Bricks background-depth gap (G3) is still open.</p>
+  </section>
+
+  <section id="walkthrough">
+    <h2>Video walkthrough</h2>
+    <p><code>phase-2-section-signoff-walkthrough.webm</code> (1 min 54 s). It shows the three runtime captures committed on <code>main</code>, one evidence slide per control, the #1190 Section parity pilot, the skipped tests and open items, and the verdict.</p>
+    <video controls preload="metadata" src="phase-2-section-signoff-walkthrough.webm">Your browser cannot play this video. Open <code>phase-2-section-signoff-walkthrough.webm</code> in the same folder.</video>
+    <p class="muted">This is a slideshow of recorded evidence. It is not a live screen recording of the builder.</p>
+  </section>
+
+  <section id="checklist">
+    <h2>Checklist — Section controls</h2>
+    <table>
+      <tr><th>Control</th><th>Merged code on main</th><th>Story tests</th><th>Local CI parity</th><th>Browser / runtime evidence</th><th>Result</th></tr>
+      <tr><td><strong>Background</strong></td><td>#1173 (merge <code>9c428c67</code>); runtime evidence #1175, #1176</td><td>Playwright <code>grid-002-section-background</code> 1/1; unit 61/61; on main: <code>section-inspector.spec.ts</code> background case</td><td><span class="tag partial">retry</span> <code>ci-local-pr1173-e8634dad.log</code>: CI-PARITY FAIL (DockedInspector.spec.tsx, 4 tests), then the appended maxWorkers=2 builder-Jest retry passed (2546 passed, 1 skipped). #1176 ship CI: PASS</td><td><code>.harness/evidence/run-grid-002-section-background.json</code> <code>ok: true</code> + PNG</td><td><span class="tag partial">pass, gaps</span> No attachment, overlay or video controls; smoke fixmes</td></tr>
+      <tr><td><strong>Border</strong></td><td>#1174 (merge <code>5231eb20</code>)</td><td>Playwright <code>grid-002-section-border</code> 1/1; unit 71/71; on main: <code>section-inspector.spec.ts</code> border case</td><td><code>ci-local-retry6.log</code>: CI-PARITY PASS</td><td>Border runtime JSON was recorded in the slice worktree only; none committed on main</td><td><span class="tag pass">pass</span></td></tr>
+      <tr><td><strong>Gradient</strong></td><td>#1182 split (merge <code>a70b2f6b</code>); runtime follow-up #1187 (merge <code>803576c4</code>)</td><td>Story Jest 92/92; no Playwright spec</td><td><code>ci-local-4eb48c93.log</code> PASS; #1187 <code>ci-local-68468923-manager.log</code> PASS</td><td><code>run-grid-002-section-gradient.json</code> <code>ok: true</code> + PNG; verifier 13/13</td><td><span class="tag partial">pass, gaps</span> Linear gradient only; parent full Playwright failed on the :8888 env (base fail)</td></tr>
+      <tr><td><strong>Shape dividers</strong></td><td>#1184 (merge <code>5afba60d</code>), incl. PHP render + validator</td><td>Story Jest 5 suites / 36 tests</td><td><code>ci-local-d8db7174.log</code>: CI-PARITY PASS</td><td><span class="tag gap">none</span> No Playwright; run-the-app journey <code>ok: false</code> on shared :8888, deferred</td><td><span class="tag partial">pass, unit only</span></td></tr>
+      <tr><td><strong>Transform</strong></td><td>#1185 (merge <code>aad794b5</code>), incl. PHP render</td><td>Story Jest 35 tests</td><td><code>ci-local-1797e247.log</code>: CI-PARITY PASS (PHP step setup-skip on that run)</td><td><span class="tag gap">none</span> Playwright / runtime not run</td><td><span class="tag partial">pass, unit only</span></td></tr>
+      <tr><td><strong>Custom CSS</strong></td><td>#1186 (merge <code>8bb0a4f4</code>)</td><td>Story Jest bundle (blockCustomCss, CssGroupPanel, rail routing, CodeBlockDialog)</td><td><code>ci-local-aba7b2f3.log</code>: CI-PARITY PASS</td><td><span class="tag gap">none</span> Targeted Playwright not run; earlier run-the-app <code>ok: false</code></td><td><span class="tag partial">pass, unit only</span></td></tr>
+      <tr><td><strong>Attributes</strong></td><td>#1188 (merge <code>10f1fda0</code>); runtime follow-up #1189 (merge <code>ebde9c45</code>)</td><td>Story Jest 95/95</td><td><code>ci-local-3118fe88.log</code> PASS; #1189 <code>ci-local-ship-a749e634.log</code> PASS</td><td><code>run-grid-002-section-attributes.json</code> <code>ok: true</code> + PNG (HTML tag &lt;section&gt;)</td><td><span class="tag pass">pass</span> Parent full Playwright failed on env; shipped as split</td></tr>
+      <tr><td>Layout / Typography (earlier in chain)</td><td>#1168, #1171</td><td><code>section-inspector.spec.ts</code> layout + typography cases</td><td>per manager checklist</td><td>—</td><td><span class="tag pass">pass</span></td></tr>
+      <tr><td>Section parity pilot</td><td>#1190 (merge <code>da1bd867</code>), merged after the manager sign-off</td><td>Playwright <code>section-parity.spec.ts</code> 1/1 (G1/G2/G5/G6/G7)</td><td><code>ci-local-manager-merge.log</code>: CI-PARITY PASS</td><td>e2e run</td><td><span class="tag pass">pass</span> G3/G4/G8 open</td></tr>
+    </table>
+    <p class="muted">All listed merge commits were checked as ancestors of <code>origin/main</code>. Runtime JSON <code>sha</code> values (<code>0439ef93</code>, <code>4a68ddab</code>, <code>74ff391f</code>) are also on <code>main</code> history. Their only blocked requests are gravatar avatars.</p>
+  </section>
+
+  <section id="runtime">
+    <h2>Runtime captures on main</h2>
+    <div class="shots">
+      <figure><img src="captures/run-grid-002-section-background.png" alt="Background drawer runtime capture" /><figcaption>Background: left-rail Background drawer (color, image, size, position, repeat). Captured before #1182, so the Linear gradient field still appears here.</figcaption></figure>
+      <figure><img src="captures/run-grid-002-section-gradient.png" alt="Gradient drawer runtime capture" /><figcaption>Gradient: Gradient drawer with the linear gradient set (#1187).</figcaption></figure>
+      <figure><img src="captures/run-grid-002-section-attributes.png" alt="Attributes drawer runtime capture" /><figcaption>Attributes: HTML tag, anchor, classes, custom attributes (#1189).</figcaption></figure>
+    </div>
+  </section>
+
+  <section id="gaps">
+    <h2>Gaps, skipped tests and carry-forward</h2>
+    <table>
+      <tr><th>Item</th><th>Where</th><th>Status</th></tr>
+      <tr><td>Section background attachment; section overlay color and opacity; section typography CSS vars</td><td><code>quickpress-builder/e2e/quick-builder.smoke.spec.ts</code></td><td><span class="tag gap">3 × test.fixme</span> "RRW-E2E-003 follow-up". Background has no attachment or overlay control on main.</td></tr>
+      <tr><td>Unsaved-edit save; section layout save</td><td><code>quick-builder.smoke.spec.ts</code></td><td><span class="tag partial">2 × test.skip</span> qp-native-e2e-post-freeform harness follow-up. Plus 1 conditional skip (empty-post persistence).</td></tr>
+      <tr><td>Bricks background depth: video / gradient / overlay stack (G3)</td><td>scout <code>gap-list.md</code>, <code>section-spec.md</code> "Gradient / overlay"</td><td><span class="tag gap">open</span> QuickPress has color, image and linear gradient only.</td></tr>
+      <tr><td>GreenShift align semantics (G4); import vs editor drift (G8)</td><td>scout <code>gap-list.md</code>; mission.md PAR lane</td><td><span class="tag partial">open</span> Not closed by #1190.</td></tr>
+      <tr><td>No browser/runtime evidence for shape dividers, transform, custom CSS; no committed border runtime capture</td><td>slice proof.md files</td><td><span class="tag partial">evidence gap</span></td></tr>
+      <tr><td>Left icon rail smoke regressions</td><td><code>grid-shell-smoke-e2e-fix</code></td><td><span class="tag partial">hold: stuck, escalated to human</span> Waiting on Den's choice.</td></tr>
+      <tr><td>Full-white canvas</td><td>shell follow-up</td><td><span class="tag partial">deferred, not filed</span></td></tr>
+      <tr><td>E-002 REA unknowns: A1 desktop PNG records, C1 Bricks/GreenShift/QB editor witnesses, D1 HTML diff</td><td>E-002 pack <code>unknowns.json</code></td><td><span class="tag partial">open</span> Bricks/GS builder captures were blocked during the scout.</td></tr>
+      <tr><td>Shared :8888 smoke "base: fail" (<code>grid-002-section-gradient-smoke-root</code>)</td><td><code>backlog/skipped-tests.md</code></td><td><span class="tag partial">env</span> Parent gradient slice keeps its env hold.</td></tr>
+    </table>
+  </section>
+
+  <section id="manager">
+    <h2>Manager sign-off pack — why it was not reused</h2>
+    <ul>
+      <li><code>code-handoff.html</code> links the video but has no checklist in the page. The checklist is a separate Markdown file.</li>
+      <li><code>phase-2-section-signoff.webm</code> is 17 s long. It shows three Phase 1 witness images from Dec 11 (the GreenShift one is a "Box Container" inserter popup) and then scrolls the checklist as raw Markdown text. It does not show any Phase 2 control.</li>
+      <li><code>review-handoff-evidence.md</code> has the human checks and <strong>Accept</strong> already ticked. The skill says agents do not tick human boxes.</li>
+      <li>The pack is pinned to <code>ebde9c45</code> (#1189) and does not include #1190. It cites <code>ci-local-pr1173-e8634dad.log</code> as a background pass, but that log's CI-PARITY result is FAIL before the retry.</li>
+      <li>Its per-PR merge and CI facts otherwise match GitHub and the slice logs. The manager files were left unchanged.</li>
+    </ul>
+  </section>
+
+  <section id="verify">
+    <h2>What to verify — Den</h2>
+    <div class="verify">
+      <ul class="checks">
+        <li>☐ Play the walkthrough video and look at the three runtime captures.</li>
+        <li>☐ Decide whether unit/RTL-only proof is enough for shape dividers, transform and custom CSS, or whether browser/runtime evidence is needed before accepting.</li>
+        <li>☐ Decide whether the background attachment/overlay fixmes and G3 block Section parity or carry forward.</li>
+        <li>☐ Left icon rail smoke fix (<code>grid-shell-smoke-e2e-fix</code>) is still waiting on your choice.</li>
+      </ul>
+      <p><strong>Human verdict</strong> (tick one; not pre-filled):</p>
+      <ul class="checks">
+        <li>☐ Accept — continue to <code>/ss-security-audit</code></li>
+        <li>☐ Block — notes:</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>phase-2-section-signoff.html · evidence: Orchestrator <code>.harness/factory/missions/quickpress-rea/slices/grid-002-section-*</code>, <code>par-section-parity-rea</code> · QuickPress <code>origin/main</code> · next: human Accept, then <code>/ss-security-audit</code></footer>
+</main>
+</body>
+</html>
