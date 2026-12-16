@@ -71,3 +71,22 @@ test("loopAgents passes the cutoff to the transcript: a call later in the cutoff
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("loopAgents keeps a transcript call that has no timestamp, as before the time compare", () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-agents-"));
+  try {
+    const agentsDir = join(root, "agents");
+    const projectsDir = join(root, "projects");
+    mkdirSync(join(agentsDir, "p"), { recursive: true });
+    const rec = { ...loopRecord("n", "2026-10-01T00:00:00Z"), persistence: { sessionId: "sess" } };
+    writeFileSync(join(agentsDir, "p", "n.json"), JSON.stringify(rec));
+    const file = transcriptPath(rec, projectsDir);
+    mkdirSync(dirname(file), { recursive: true });
+    const noStamp = { type: "assistant", message: { id: "nostamp", model: "m", usage: { input_tokens: 1, output_tokens: 1 } } };
+    writeFileSync(file, JSON.stringify(noStamp) + "\n");
+    const [agent] = loopAgents({ agentsDir, projectsDir, repo: "/repo/this", until: CUTOFF });
+    assert.equal(agent.calls.length, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

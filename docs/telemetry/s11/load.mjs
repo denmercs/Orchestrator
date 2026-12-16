@@ -56,7 +56,7 @@ export function transcriptPath(rec, projectsDir = PROJECTS_DIR) {
   return cwd && sessionId ? join(projectsDir, projectSlug(cwd), `${sessionId}.jsonl`) : null;
 }
 
-// True when `stamp` is at or before `cutoff` as times, not strings ("…28.300Z" sorts before "…28Z" but is later).
+// True when `stamp` is at or before `cutoff` as times, not strings ("...28.300Z" sorts before "...28Z" but is later).
 // A stamp that doesn't parse counts as inside, like entriesUntil in agent-memory/report.mjs.
 const atOrBefore = (stamp, cutoff) => {
   const t = Date.parse(stamp);
