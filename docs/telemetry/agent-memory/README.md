@@ -298,22 +298,20 @@ format, the baseline report, the repo analyzer (facts and corrections), the
 three-arm replay runner, the verdict script, and the merge time stamped on
 story files.
 
-**Current verdict:** *no replay data yet* (`verdict.md`). The provisional
-call:
+**Current verdict:** from the replay on this repo (`verdict.md`): 20 complete
+rounds (18 failed, 2 control), capped at $50 of the 166-round corpus, so
+provisional. The null rows left in `results.jsonl` are provider failures
+(the Review never ran), not results. Labels came from the model.
 
-- Phase 2: build facts only.
-- Phase 3: wait.
-- Phase 4: keep corrections-to-checks. The baseline repeat rate is 20%
-  (3 of 15 findings, by keyword guess), under the 25% line.
+- Phase 2: build facts only. Facts caught the same as no memory (18 vs 18)
+  with fewer wrong new findings; no lift, no harm.
+- Phase 3: do not inject `facts+corrections` into Reviews (caught 12 vs 18, 6
+  wrong new). Build the corrections list as a record, not prompt input.
+- Phase 4: keep corrections-to-checks. Corrections repeat 35% of the time in
+  replay memory (over the 25% line); 1 of 30 sampled pairs was a true duplicate.
 
-**Next:** S12, the real replay. It no longer needs a human. The first run
-(20 rounds × 3 arms, $50 cap, 9 rows written) had no judge, so every result is
-`outcome: null`. The judge and the corrections classifier now call Haiku
-through the signed-in Claude Code CLI, so no API key is needed. The rerun
-starts by writing `{"root": "<abs repo>"}` to
-`~/.orchestrator/replay-start.json` (not ⌘K). The cheap model labels
-`new-findings.md` and the dedupe sample through the same CLI, and each file
-records `labeled_by: model`. Then `verdict.mjs` is rerun.
+**Next:** a bigger replay (more cap, or after more controls exist) to reach
+the 20 + 20 minimum. The work-repo replay was skipped for now.
 
 ---
 
@@ -325,7 +323,7 @@ The full picture, including work that may never ship if the data says no.
 
 | Story | What | Status |
 |---|---|---|
-| S12 | Run the replay here and in `lifeway-discipleship` with model labels, rewrite the verdict | ready to rerun |
+| S12 | Run the replay here with model labels, rewrite the verdict | PR open (work repo skipped) |
 | S16 | Date baseline stories by `merged_at` | implementing |
 | S17 | Backfill `merged_at` on stories merged before S15 | todo |
 | S18 | Cut agent transcripts at the baseline cutoff | PR open |
@@ -348,7 +346,7 @@ Open decisions: note eligibility (d1), paths per step (d3), what happens when
 a citation fails (d4), recording loaded notes (d5), defaults (d9). The on
 switch (d8) was settled on 2026-12-11: memory is on automatically.
 
-### Phase 3: Corrections list (gated on S12)
+### Phase 3: Corrections list
 
 - **Capture** mistakes mechanically from Review findings, failed CI checks,
   review rounds, blocked reasons and Plan corrections. The category must be
@@ -373,7 +371,7 @@ Decided 2026-12-11 (no longer open):
 - Cap: 5 candidates per area; the oldest lowest-count candidate is pruned
   first.
 
-### Phase 4: Proof and promotion (gated on S12)
+### Phase 4: Proof and promotion
 
 - **Holdout**: 1 in 4 stories runs without memory; a dashboard card compares
   task success first, then tokens, rounds and CI fixes.

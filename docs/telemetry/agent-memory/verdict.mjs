@@ -1,4 +1,5 @@
 // Offline replay verdict: renders docs/telemetry/agent-memory/verdict.md. Never imported by server/, client/ or shared/.
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -13,7 +14,11 @@ const roundKey = (r) => `${r.initiative}|${r.story}|${r.round}`;
 
 // A round is compared only when all three arms have a row with an outcome and none errored or stopped.
 // Error, stopped and no-outcome rows (the judge gave no matches) come back in leftOut with a reason; their whole round is excluded for every arm.
-export function completeRounds(rows) {
+// A resumed replay appends a retry after an earlier failed row, so only the last row per round and arm counts.
+export function completeRounds(allRows) {
+  const latest = new Map();
+  for (const r of allRows) latest.set(`${roundKey(r)}|${r.arm}`, r);
+  const rows = [...latest.values()];
   const bad = rows.filter((r) => r.error || r.stopped || !r.outcome);
   const badRounds = new Set(bad.map(roundKey));
   const byRound = new Map();
@@ -141,7 +146,8 @@ export function taskSuccess(data) {
     : [];
   if (ok.length === 0) return [...out, "no replay data", "", "n = 0", "", ...left];
   const rounds = new Set(ok.map(roundKey)).size;
-  out.push(`n = ${rounds} rounds replayed. New findings are split by the human's yes/no labels.`, "");
+  const who = (data.findingsLabeledBy ?? "human") === "model" ? "the model's" : "the human's";
+  out.push(`n = ${rounds} rounds replayed. New findings are split by ${who} yes/no labels.`, "");
   out.push("| Arm | Rounds | Caught | Missed | Valid new | Wrong new | Unlabelled | Verdict |", "|---|---|---:|---:|---:|---:|---:|---|");
   const arms = successByArm(data.rows, data.labels);
   const provisional = meetsMinimum(arms) ? "" : " (provisional)";
@@ -271,7 +277,9 @@ export function dedupeAccuracy(data) {
   const out = ["## Dedupe accuracy", ""];
   const d = data.dedupe;
   if (!d || d.sampled === 0) return [...out, "no replay data", "", "n = 0", ""];
-  return [...out, `n = ${d.sampled} sampled pairs; ${d.duplicates} marked as true duplicates (${Math.round((d.duplicates / d.sampled) * 100)}%)`, ""];
+  const who = (data.dedupeLabeledBy ?? "human") === "model" ? "the model's" : "the human's";
+  const pct = Math.round((d.duplicates / d.sampled) * 100);
+  return [...out, `n = ${d.sampled} sampled pairs; ${d.duplicates} marked as true duplicates (${pct}%). Pairs are split by ${who} yes/no labels.`, ""];
 }
 
 export function repeatRate(data) {
@@ -323,6 +331,23 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const runDirOf = (root) => join(root, ".harness", "replay", "run");
 const readText = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
+export function labeledBy(text) {
+  const block = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
+  for (const line of block.split("\n")) {
+    const i = line.indexOf(":");
+    if (i > 0 && line.slice(0, i).trim() === "labeled_by" && line.slice(i + 1).trim() === "model") return "model";
+  }
+  return "human";
+}
+
+const defaultCommonDir = (cwd) => {
+  try {
+    return resolve(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8", cwd }).trim());
+  } catch {
+    return resolve(cwd);
+  }
+};
+
 function readRows(file) {
   const rows = [];
   for (const line of readText(file).split("\n")) {
@@ -370,7 +395,7 @@ function write(file, text, log) {
 // argv: `--root <dir>` (repeatable; default: this repo) and `--dedupe-sample`.
 // Only the repo root's verdict goes to `out` (the committed file); any other root writes solely under its own
 // `.harness/replay/run/`, and stdout says nothing but `wrote <path>`.
-export function main(argv = [], { out = join(dirname(fileURLToPath(import.meta.url)), "verdict.md"), repoRoot = REPO_ROOT, log = console.log } = {}) {
+export function main(argv = [], { out = join(dirname(fileURLToPath(import.meta.url)), "verdict.md"), repoRoot = REPO_ROOT, commonDir = defaultCommonDir, log = console.log } = {}) {
   const roots = [];
   let sample = false;
   for (let i = 0; i < argv.length; i++) {
@@ -378,6 +403,7 @@ export function main(argv = [], { out = join(dirname(fileURLToPath(import.meta.u
     else if (argv[i] === "--dedupe-sample") sample = true;
   }
   if (roots.length === 0) roots.push(resolve(repoRoot));
+  const homeCommon = commonDir(resolve(repoRoot));
   for (const root of roots) {
     const dir = runDirOf(root);
     const memory = readRunMemory(dir);
@@ -391,14 +417,18 @@ export function main(argv = [], { out = join(dirname(fileURLToPath(import.meta.u
       write(file, ["# Dedupe sample", "", "Replace `yes / no` with `yes` if the pair is a true duplicate, `no` if not.", "", ...lines, ""].join("\n"), log);
       continue;
     }
+    const findingsText = readText(join(dir, "new-findings.md"));
+    const dedupeText = readText(join(dir, "dedupe-sample.md"));
     const data = {
       rows: readRows(join(dir, "results.jsonl")),
-      labels: parseLabels(readText(join(dir, "new-findings.md"))),
+      labels: parseLabels(findingsText),
       memory,
       baseline: BASELINE,
-      dedupe: dedupeTally(parseDedupeLabels(readText(join(dir, "dedupe-sample.md")))),
+      dedupe: dedupeTally(parseDedupeLabels(dedupeText)),
+      findingsLabeledBy: labeledBy(findingsText),
+      dedupeLabeledBy: labeledBy(dedupeText),
     };
-    const target = root === resolve(repoRoot) ? out : join(dir, "verdict.md");
+    const target = commonDir(root) === homeCommon ? out : join(dir, "verdict.md");
     write(target, withTail(target, render(data)), log);
   }
 }

@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { main, completeRounds, parseLabels, render, successByArm, labelKey, tokensByArm, dedupeSample, correctionRepeats, decisions, parseDedupeLabels, dedupeTally } from "./verdict.mjs";
+import { join, resolve } from "node:path";
+import { main, completeRounds, parseLabels, render, successByArm, labelKey, tokensByArm, dedupeSample, correctionRepeats, decisions, parseDedupeLabels, dedupeTally, labeledBy } from "./verdict.mjs";
 
 const SECTIONS = ["## Task success", "## Tokens and exploration", "## Dedupe accuracy", "## Repeat rate per area and category", "## Decisions"];
 const row = (story, round, kind, arm, outcome, extra = {}) => ({
@@ -289,6 +289,21 @@ test("decisions: no replay data says the arms cannot be decided", () => {
   assert.ok(lines.some((l) => /n = 0 failed, 0 control/.test(l)));
 });
 
+test("labeledBy: frontmatter labeled_by model vs default human", () => {
+  assert.equal(labeledBy("---\nlabeled_by: model\n---\nbody"), "model");
+  assert.equal(labeledBy("- [x] yes — S1 r1 facts: x"), "human");
+  assert.equal(labeledBy("---\nlabeled_by: human\n---\n"), "human");
+});
+
+test("render: model labels attribute Task success and Dedupe accuracy to the model", () => {
+  const full = render({ rows, labels, memory, baseline, dedupe: { sampled: 4, duplicates: 3 }, findingsLabeledBy: "model", dedupeLabeledBy: "model" });
+  const task = full.slice(full.indexOf("## Task success"), full.indexOf("## Tokens and exploration"));
+  const dedupe = full.slice(full.indexOf("## Dedupe accuracy"), full.indexOf("## Repeat rate"));
+  assert.match(task, /split by the model's yes\/no labels/);
+  assert.match(dedupe, /split by the model's yes\/no labels/);
+  assert.doesNotMatch(task, /human's yes\/no/);
+});
+
 test("render: Dedupe accuracy, Repeat rate and Decisions sections", () => {
   const full = render({ rows, labels, memory, baseline, dedupe: { sampled: 4, duplicates: 3 } });
   assert.deepEqual(full.match(/^## .*/gm), SECTIONS);
@@ -324,6 +339,33 @@ function fixtureRoot(root, { findings = true } = {}) {
   }
 }
 const quiet = () => { const lines = []; return { lines, log: (l) => lines.push(l) }; };
+
+test("main: same git common dir as repoRoot writes out; another repo writes only run/verdict.md", () => {
+  const repo = mk(), worktree = mk(), other = mk(), outFile = join(mk(), "verdict.md");
+  const shared = join(mk(), "shared-git");
+  fixtureRoot(repo);
+  fixtureRoot(worktree);
+  fixtureRoot(other);
+  const commonDir = (cwd) => {
+    const r = resolve(cwd);
+    return r === resolve(repo) || r === resolve(worktree) ? shared : join(resolve(other), ".git");
+  };
+  main(["--root", worktree], { out: outFile, repoRoot: repo, commonDir, log: () => {} });
+  assert.match(readFileSync(outFile, "utf8"), /n = 1 rounds replayed/);
+  assert.ok(!existsSync(join(runDir(worktree), "verdict.md")), "worktree of this repo updates committed out");
+  main(["--root", other], { out: outFile, repoRoot: repo, commonDir, log: () => {} });
+  assert.ok(existsSync(join(runDir(other), "verdict.md")));
+});
+
+test("main: labeled_by model in the run folder appears in the rendered verdict", () => {
+  const repo = mk(), outFile = join(mk(), "verdict.md");
+  fixtureRoot(repo, { findings: false });
+  writeFileSync(join(runDir(repo), "new-findings.md"), "---\nlabeled_by: model\n---\n- [x] yes \u2014 S1 r1 facts: brand new\n");
+  writeFileSync(join(runDir(repo), "dedupe-sample.md"), "---\nlabeled_by: model\n---\n- [x] yes \u2014 corrections/testing/flaky: seen one | seen two\n");
+  main([], { out: outFile, repoRoot: repo, log: () => {} });
+  const text = readFileSync(outFile, "utf8");
+  assert.match(text, /split by the model's yes\/no labels/);
+});
 
 test("main: only the repo root writes the committed file; another root stays under its own run dir", () => {
   const repo = mk(), other = mk(), outFile = join(mk(), "verdict.md");
@@ -466,4 +508,13 @@ test("decisions and render: arm verdicts are provisional under d1's minimum, pla
   const bad = roundsOf(20, 20).map((r) => (r.arm === "facts" ? { ...r, outcome: out([], ["a"]) } : r));
   assert.ok(decisions({ rows: bad, labels: {}, baseline }).includes("facts: does not ship"));
   assert.doesNotMatch(render({ rows: bad, labels: {}, baseline }), /\(provisional\)/);
+});
+
+test("completeRounds: a retried row replaces its earlier failed row for the same round and arm", () => {
+  const first = ["none", "facts", "facts+corrections"].map((a) => row("R1", 1, "failed", a, null, { error: "review ended on marker starting" }));
+  const retry = ["none", "facts", "facts+corrections"].map((a) => row("R1", 1, "failed", a, out(["a"], [])));
+  const stillBad = [row("R2", 1, "failed", "none", out(["a"], [])), row("R2", 1, "failed", "none", null, { error: "late" })];
+  const { complete, leftOut } = completeRounds([...first, ...retry, ...stillBad]);
+  assert.equal(complete.length, 3);
+  assert.deepEqual(leftOut.map((l) => l.story), ["R2"]);
 });

@@ -48,7 +48,7 @@ export function indexAgentRecords(agentsDir = AGENTS_DIR) {
   return byId;
 }
 
-const projectSlug = (cwd) => cwd.replace(/[/.]/g, "-");
+const projectSlug = (cwd) => cwd.replace(/[^a-zA-Z0-9-]/g, "-");
 
 export function transcriptPath(rec, projectsDir = PROJECTS_DIR) {
   const cwd = rec?.cwd ?? null;

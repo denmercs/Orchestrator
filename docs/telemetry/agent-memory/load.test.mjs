@@ -14,6 +14,17 @@ const record = (id, repo) => ({
   config: { model: "m", mcpServers: { x: { env: { SECRET: "hunter2-secret" } } } },
 });
 
+test("transcriptPath slug matches Claude project folders on Windows and Mac cwd", () => {
+  // Corpus joins transcripts by this path; Windows needs : and \\ normalized, Mac keeps leading-dash slug.
+  const win = transcriptPath(
+    { cwd: "C:\\Users\\x\\.paseo\\w", persistence: { sessionId: "s" } },
+    "P",
+  );
+  assert.equal(win, join("P", "C--Users-x--paseo-w", "s.jsonl"));
+  const mac = transcriptPath({ cwd: "/Users/x/.paseo/w", persistence: { sessionId: "s" } }, "P");
+  assert.equal(mac, join("P", "-Users-x--paseo-w", "s.jsonl"));
+});
+
 test("loopAgents keeps this repo's loop agents and copies only whitelisted fields", () => {
   const root = mkdtempSync(join(tmpdir(), "loop-agents-"));
   try {
