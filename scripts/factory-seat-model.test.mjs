@@ -44,7 +44,7 @@ test("spawn-factory-seat: other missions keep the built-in table", () => {
   });
 });
 
-test("spawn-factory-seat: a quickpress-rea seat is refused on a missing file or a model outside the allowed two", () => {
+test("spawn-factory-seat: a quickpress-rea seat is refused on a missing file or a model outside the allowed four", () => {
   withRepo(null, (root) => assert.match(seatModel(root, "quickpress-rea", "reviewer").refused, /has no/));
   withRepo("{ nope", (root) => assert.match(seatModel(root, "quickpress-rea", "reviewer").refused, /not valid JSON/));
   withRepo({ ...PIPELINE, seats: { reviewer: { provider: "cursor/grok-4.7" } } }, (root) =>
@@ -55,5 +55,21 @@ test("spawn-factory-seat: a quickpress-rea seat is refused on a missing file or 
   );
   withRepo({ ...PIPELINE, seats: { reviewer: { provider: "cursor/gemini-4-neon", thinkingOptionId: "high" } } }, (root) =>
     assert.match(seatModel(root, "quickpress-rea", "reviewer").refused, /thinking high/),
+  );
+});
+
+test("spawn-factory-seat: Kiro Opus reviews and Sonnet builds, with no thinking setting passed", () => {
+  const kiro = {
+    steps: { plan: { provider: "kiro/claude-opus-5.5" }, review: { provider: "kiro/claude-opus-5.5" }, implement: { provider: "kiro/claude-sonnet-5.5" } },
+    seats: { reviewer: { provider: "kiro/claude-opus-5.5" } },
+  };
+  withRepo(kiro, (root) => {
+    assert.deepEqual(seatModel(root, "quickpress-rea", "reviewer"), { provider: "kiro/claude-opus-5.5" });
+    for (const seat of ["qa", "builder", "design"]) {
+      assert.deepEqual(seatModel(root, "quickpress-rea", seat), { provider: "kiro/claude-sonnet-5.5" }, seat);
+    }
+  });
+  withRepo({ ...kiro, seats: { reviewer: { provider: "kiro/claude-haiku-5.5" } } }, (root) =>
+    assert.match(seatModel(root, "quickpress-rea", "reviewer").refused, /claude-haiku-5\.5 is not allowed/),
   );
 });

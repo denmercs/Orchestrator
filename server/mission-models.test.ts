@@ -10,6 +10,7 @@ import { runFactoryTick, type TickPaseo } from "./factory-tick";
 import {
   QUICKPRESS_REA_MISSION,
   guardMissionSeat,
+  missionManagerModels,
   missionModelRefusal,
   missionSeatModel,
   missionStepModel,
@@ -302,4 +303,43 @@ test("a quickpress-rea scout's builder seat is refused, with no Grok or Claude f
   }
   assert.equal(created.length, 0);
   assert.match((result as { why: string }).why, /model refused: .*claude-sonnet-5-5 is not allowed/);
+});
+
+// Kiro seats start with permission prompts auto-accepted; Cursor's come from its profiles.
+const AUTO = { auto_accept: true };
+// Den, 2026-12-16: QuickPress work runs on Kiro (Claude Opus thinks, Sonnet builds).
+const KIRO_PIPELINE = {
+  steps: {
+    plan: { provider: "kiro/claude-opus-5.5" },
+    review: { provider: "kiro/claude-opus-5.5" },
+    implement: { provider: "kiro/claude-sonnet-5.5" },
+  },
+  seats: {},
+};
+
+test("a Kiro pipeline: Opus for thinking steps and the reviewer seat, Sonnet for build steps and other seats, auto-accepted prompts, no Cursor settings", () => {
+  const root = factoryRoot(KIRO_PIPELINE);
+  const step = (name: "plan" | "diagnose" | "review" | "implement" | "fix") => missionStepModel(root, QUICKPRESS_REA_MISSION, name, PROFILES);
+  assert.deepEqual(step("plan"), { config: { provider: "kiro/claude-opus-5.5", featureValues: AUTO } });
+  assert.deepEqual(step("diagnose"), { config: { provider: "kiro/claude-opus-5.5", featureValues: AUTO } });
+  assert.deepEqual(step("review"), { config: { provider: "kiro/claude-opus-5.5", featureValues: AUTO } });
+  assert.deepEqual(step("implement"), { config: { provider: "kiro/claude-sonnet-5.5", featureValues: AUTO } });
+  assert.deepEqual(step("fix"), { config: { provider: "kiro/claude-sonnet-5.5", featureValues: AUTO } });
+  assert.deepEqual(missionSeatModel(root, QUICKPRESS_REA_MISSION, "reviewer", PROFILES), { config: { provider: "kiro/claude-opus-5.5", featureValues: AUTO } });
+  assert.deepEqual(missionSeatModel(root, QUICKPRESS_REA_MISSION, "qa", PROFILES), { config: { provider: "kiro/claude-sonnet-5.5", featureValues: AUTO } });
+});
+
+test("the guard allows Kiro's Opus and Sonnet without Cursor's thinking rules, and still refuses other Kiro models", () => {
+  assert.equal(missionModelRefusal({ provider: "kiro/claude-opus-5.5" }), null);
+  assert.equal(missionModelRefusal({ provider: "kiro/claude-sonnet-5.5", modeId: "kiro_default" }), null);
+  assert.match(missionModelRefusal({ provider: "kiro/auto" }) ?? "", /kiro\/auto is not allowed/);
+  assert.match(missionModelRefusal({ provider: "cursor/composer-2.5", thinkingOptionId: "high" }) ?? "", /not medium/);
+});
+
+test("the mission manager: its manager seat, else Plan's model; null for other missions", () => {
+  assert.deepEqual(missionManagerModels(factoryRoot(KIRO_PIPELINE), QUICKPRESS_REA_MISSION), [{ provider: "kiro/claude-opus-5.5" }]);
+  const withSeat = { ...KIRO_PIPELINE, seats: { manager: { provider: "kiro/claude-opus-5.5", modeId: "kiro_default" } } };
+  assert.deepEqual(missionManagerModels(factoryRoot(withSeat), QUICKPRESS_REA_MISSION), [{ provider: "kiro/claude-opus-5.5", modeId: "kiro_default" }]);
+  assert.equal(missionManagerModels(factoryRoot(KIRO_PIPELINE, "other"), "other"), null);
+  assert.equal(missionManagerModels(factoryRoot(null), QUICKPRESS_REA_MISSION), null);
 });

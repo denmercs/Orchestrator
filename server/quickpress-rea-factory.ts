@@ -1,6 +1,6 @@
 import { execFileSync, execSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
@@ -295,6 +295,62 @@ export async function quickpressProofGuard(root: string, slice: FactorySlice, po
 /** Gitignored env files Playwright reads: repo `.env` / `.env.e2e` and `quickpress-builder/.env.e2e` (Den 2026-12-08). */
 const QUICKPRESS_ENV_REL = [".env", ".env.e2e", join("quickpress-builder", ".env.e2e")] as const;
 
+/** Running `wp-env-*-<hash>-cli-1` for this worktree folder name, if Docker has one up. */
+export function resolveQuickpressWorktreeWpCliContainer(
+  worktree: string,
+  exec: typeof execFileSync = execFileSync,
+): string {
+  if (!worktree) return "";
+  const slug = basename(resolve(worktree));
+  if (!slug) return "";
+  try {
+    const out = exec(
+      "docker",
+      ["ps", "--filter", `name=wp-env-${slug}`, "--filter", "status=running", "--format", "{{.Names}}"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+    );
+    const names = out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.endsWith("-cli-1"));
+    return names[0] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+const WP_CLI_ENV_KEY = "E2E_WP_CLI_CONTAINER=";
+
+function writeE2eWpCliContainer(file: string, container: string): void {
+  const lines = (existsSync(file) ? readText(file) : "").split(/\r?\n/);
+  let found = false;
+  const next = lines.map((line) => {
+    if (!line.startsWith(WP_CLI_ENV_KEY)) return line;
+    found = true;
+    return `${WP_CLI_ENV_KEY}${container}`;
+  });
+  if (!found) next.push(`${WP_CLI_ENV_KEY}${container}`);
+  writeFileSync(file, `${next.filter((line, i, arr) => line !== "" || i < arr.length - 1).join("\n")}\n`, "utf8");
+}
+
+/** Point gitignored `.env.e2e` files at this worktree's live wp-env cli container when Docker shows one. */
+export function syncQuickpressWorktreeWpCliContainer(
+  worktree: string,
+  exec: typeof execFileSync = execFileSync,
+): boolean {
+  const container = resolveQuickpressWorktreeWpCliContainer(worktree, exec);
+  if (!container || !worktree || !existsSync(worktree)) return false;
+  let wrote = false;
+  for (const rel of QUICKPRESS_ENV_REL) {
+    if (!rel.endsWith(".env.e2e")) continue;
+    const file = join(worktree, rel);
+    if (!existsSync(file)) continue;
+    writeE2eWpCliContainer(file, container);
+    wrote = true;
+  }
+  return wrote;
+}
+
 export function ensureQuickpressWorktreeEnvFiles(worktree: string, sourceRoot: string): void {
   if (!worktree || !sourceRoot || !existsSync(worktree) || !existsSync(sourceRoot)) return;
   if (resolve(sourceRoot) === resolve(worktree)) return;
@@ -305,6 +361,7 @@ export function ensureQuickpressWorktreeEnvFiles(worktree: string, sourceRoot: s
     mkdirSync(dirname(dest), { recursive: true });
     copyFileSync(src, dest);
   }
+  syncQuickpressWorktreeWpCliContainer(worktree);
 }
 
 /** Idempotent worktree bootstrap: gitignored env from mission repo + follow-up harness paths (factory reads `factory-slices/<id>/state.md`). */
@@ -316,6 +373,7 @@ export function ensureQuickpressWorktreeBootstrap(
 ): void {
   if (!worktree || !existsSync(worktree)) return;
   if (sourceRoot) ensureQuickpressWorktreeEnvFiles(worktree, sourceRoot);
+  else syncQuickpressWorktreeWpCliContainer(worktree);
   mkdirSync(join(worktree, ".harness"), { recursive: true });
   if (!(followUpOf ?? "").trim()) return;
   const isolatedDir = join(worktree, ".harness", "factory-slices", sliceId);
@@ -411,7 +469,7 @@ export const qaE2eLine = (fullAtShip: boolean) =>
 export const FORMAT_LINE =
   "Before you write `build-done`, run the repo's formatter and linter on every file you changed (in `quickpress-builder`: `npx biome check --write <files>`) and commit the result, so the changed-files check passes.";
 export const PACK_RULES_LINE =
-  "Before review the plugin checks the pack agrees with itself: every sign-off check marked pass cites an `ev_*` id (else mark it unknown with an `unk_*`), every cited `unk_*` is in `unknowns.json` and the Open unknowns count matches the ids listed, every cited facts file exists, every cited PNG is listed in `capture-viewports.json` with its real size, no unknown says a field was not written while a facts file stores a value for it, and no ran or pass claim lacks a real tool record behind it. `unknowns.json` (`[]` when none) and, with PNGs cited, `capture-viewports.json` are required, and the Open unknowns row states its count. Every file and key the spec's `## Pack must show` lists must be in the pack with a value, or named by an unknown; the plugin checks that for you, so no per-story pack spec file is needed.";
+  "Before review the plugin checks the pack agrees with itself: every sign-off check marked pass cites an `ev_*` id (else mark it unknown with an `unk_*`), every cited `unk_*` is in `unknowns.json` and the Open unknowns count matches the ids listed, every cited facts file exists, every cited PNG is listed in `capture-viewports.json` with its real size, no unknown says a field was not written while a facts file stores a value for it, and no ran or pass claim lacks a real tool record behind it. `unknowns.json` (`[]` when none) and, with PNGs cited, `capture-viewports.json` are required, and the Open unknowns row states its count. Every file and key the spec's `## Pack must show` lists must be in the pack with a value, or named by an unknown; the plugin checks that for you, so no per-story pack spec file is needed. If the scout proves there is no gap (the spec's close-with-no-product case), write no pack: put a line `no-gap` in proof.md next to `build-done`, and cite the checks and logs that prove it; Review judges that claim.";
 // Capture provenance: the helper ships in the `rea-capture` skill; the pack check enforces the stamps when the mission sets
 // `capture_stamps: on` or the pack already has a capture-manifest.json.
 export const CAPTURE_STAMP_LINE =
@@ -450,6 +508,13 @@ export function quickpressReaUsesBuildSeat(root: string, slice: FactorySlice, st
   // A ship slice with no step yet starts Plan in the loop; only its Implement round moves to the builder seat.
   const step = (storyStep ?? "").trim();
   return step === "rea-scout" || step === "implement";
+}
+
+// A scout that proves there is no gap writes a `no-gap` line in proof.md. It has no evidence pack to check, so the pack
+// check and pack guard skip it and Review judges the no-gap claim from proof.md and logs/.
+export const SCOUT_NO_GAP = "no-gap";
+export function scoutProvesNoGap(proof: string): boolean {
+  return proof.replace(/\r\n/g, "\n").split("\n").some((line) => /^no-gap\b/i.test(line.trim().replace(/^[-*]\s*/, "").replace(/^`|`$/g, "")));
 }
 
 // The evidence pack problems of a scout, checked before its review starts. Empty when the pack passes.

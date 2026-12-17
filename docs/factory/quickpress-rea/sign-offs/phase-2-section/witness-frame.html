@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Witness frame</title>
+  <style>
+    html, body { margin: 0; background: #0d1117; color: #e6edf3; font-family: system-ui, sans-serif; }
+    header { padding: 0.75rem 1rem; font-size: 14px; color: #8b949e; border-bottom: 1px solid #30363d; }
+    main { display: flex; align-items: center; justify-content: center; min-height: calc(100vh - 3rem); padding: 1rem; box-sizing: border-box; }
+    img#shot { max-width: 100%; max-height: 88vh; object-fit: contain; border: 1px solid #30363d; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <header id="label">Witness</header>
+  <main><img id="shot" alt="witness" /></main>
+  <script>
+    const p = new URLSearchParams(location.search);
+    const src = p.get('src');
+    const label = p.get('label') || 'Witness';
+    document.getElementById('label').textContent = label;
+    if (src) document.getElementById('shot').src = decodeURIComponent(src);
+  </script>
+</body>
+</html>

@@ -149,12 +149,23 @@ export function openFindings(worktreeState: string): string {
   return findings.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("- [ ]")).join("\n");
 }
 
+// Whether any open finding blocks. Review tags each line `blocking` or `non-blocking`; an untagged line counts as blocking.
+export function hasBlockingFinding(findings: string): boolean {
+  return findings
+    .split("\n")
+    .map((line) => line.trim().replace(/^[-*]\s*(\[[ xX]\]\s*)?/, ""))
+    .some((line) => line !== "" && !/^non-blocking\b/i.test(line));
+}
+
 // A round ended without passing: a failed test, a review with open findings, or a block. The restart count starts over.
 // `failure` is what failed (the failing checks, the open findings, the block reason): the same failure as the round before
 // (see `sameFailure`) marks the slice `no_progress`, and the gate stops it before another round. The last failure's
 // normalized lines are kept in the slice folder as `fail-last.txt` to compare against.
 export function noteFailedRound(root: string, slice: FactorySlice, kind: "test" | "review" | "block", failure = ""): void {
   if (!missionStuckCaps(root, slice.mission)) return;
+  const scout = slice.state.kind === "scout" || slice.state.kind === "scout-fix";
+  // A scout review whose open findings are all non-blocking did not fail: its fixes still run, but the round is not counted.
+  if (kind === "review" && scout && failure.trim() !== "" && !hasBlockingFinding(failure)) return;
   const fields = fieldsOf(root, slice);
   const lastFile = join(sliceDir(root, slice.mission, slice.id), "fail-last.txt");
   const previous = failureLines(readText(lastFile));
@@ -171,7 +182,7 @@ export function noteFailedRound(root: string, slice: FactorySlice, kind: "test" 
     no_progress: sameFailure(previous, current) || blindRetry ? "on" : null,
     diag_seen: String(diagnoses),
   };
-  if (kind === "review" && (slice.state.kind === "scout" || slice.state.kind === "scout-fix"))
+  if (kind === "review" && scout)
     patch.scout_review_fails = String(count(fields.scout_review_fails) + 1);
   writeFrontmatter(stateFile(root, slice), patch);
   writeFileSync(lastFile, current.join("\n"), "utf8");

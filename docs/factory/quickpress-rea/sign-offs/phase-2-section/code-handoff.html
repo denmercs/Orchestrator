@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Code handoff — Phase 2 Section parity</title>
+		<script src="https://cdn.tailwindcss.com"></script>
+		<style>
+			html { scroll-behavior: smooth; }
+			section[id] { scroll-margin-top: 5rem; }
+			a { color: #93c5fd; }
+			table { border-collapse: collapse; width: 100%; }
+			th, td { border: 1px solid #30363d; padding: 0.5rem 0.75rem; text-align: left; }
+			th { background: #161b22; color: #8b949e; font-size: 0.75rem; }
+		</style>
+	</head>
+	<body class="bg-zinc-950 text-zinc-100 font-sans">
+		<nav class="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur px-4 py-2 text-xs text-zinc-300 flex flex-wrap gap-3">
+			<span class="text-zinc-500">Phase 2 Section</span>
+			<a href="#intent">Intent</a>
+			<a href="#verify" class="text-sky-400 font-medium">Verify</a>
+		</nav>
+		<main class="max-w-5xl mx-auto px-6 py-10 space-y-10">
+			<header>
+				<h1 class="font-serif text-3xl text-zinc-50">Phase 2 Section parity handoff</h1>
+				<p class="text-sm text-zinc-400">QuickPress <code>main</code> @ <code>ebde9c45</code> · Sign-off 2026-12-15 · Quick Builder (Den delegation)</p>
+			</header>
+			<section id="intent">
+				<h2 class="font-serif text-2xl">Intent</h2>
+				<p>Close <strong>GRID Phase 2</strong> for <strong>Section (E-002)</strong> after the control-group factory chain merged through attributes runtime FU <strong>#1189</strong>. This handoff records merged PRs, local CI parity logs, runtime-evidence FUs, and a human walkthrough — not new product code.</p>
+				<p><strong>Checklist:</strong> <code>section-phase-2-control-checklist.md</code> (this folder)</p>
+				<p><strong>Factory report:</strong> <code>sign-off-report.md</code></p>
+				<video controls width="720" src="phase-2-section-signoff.webm">
+					Walkthrough unavailable — open <code>phase-2-section-signoff.webm</code> beside this HTML.
+				</video>
+			</section>
+			<section id="map">
+				<h2 class="font-serif text-2xl">Shipped groups (summary)</h2>
+				<table class="text-sm">
+					<tr><th>Group</th><th>PRs</th></tr>
+					<tr><td>Layout → Attributes</td><td>#1168, #1171, #1173–#1186, #1188–#1189</td></tr>
+					<tr><td>Left icon rail</td><td>#1170</td></tr>
+					<tr><td>Runtime evidence FUs</td><td>Background #1175/#1176, Gradient #1187, Attributes #1189</td></tr>
+				</table>
+			</section>
+			<section id="verify">
+				<h2 class="font-serif text-2xl">Verify</h2>
+				<ul class="list-disc pl-6 space-y-2 text-sm">
+					<li>Play <strong>phase-2-section-signoff.webm</strong></li>
+					<li>Review checklist rows marked <strong>fail</strong> or <strong>partial</strong></li>
+					<li><strong>Accept</strong> recorded in <code>review-handoff-evidence.md</code></li>
+				</ul>
+			</section>
+			<section id="out">
+				<h2 class="font-serif text-2xl">Next</h2>
+				<p>Enable factory slice <code>par-section-parity-rea</code> (PAR section product) — queued by supervisor after this sign-off.</p>
+			</section>
+		</main>
+	</body>
+</html>

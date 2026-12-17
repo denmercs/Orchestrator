@@ -2,10 +2,12 @@ import type { ProviderUsage } from "../shared/plan-usage";
 
 // Claude's plan limit (the 5-hour session or a weekly one), as opposed to a transient rate limit:
 // a failed turn that says this will keep failing until the limit resets, so retrying is pointless.
-const LIMIT = /usage limit|hit your (?:[a-z]+ )?limit|limit reached/i;
+const LIMIT = /usage limit|hit your (?:[a-z]+ )?limit|limit reached|upgrade your plan to continue/i;
 // Claude Code's own notice, which is the whole reply when it stops a turn on the plan limit: either
 // `Claude AI usage limit reached|<epoch>` or `You've hit your [session|weekly|...] limit · resets ...`.
 const NOTICE = /^(?:you[\u2019']ve hit your (?:[a-z]+ )?limit|claude ai usage limit reached)/i;
+// Cursor's notice when its plan has run out (seen 2026-12-16): the whole reply, with no reset time in it.
+const CURSOR_NOTICE = /^upgrade your plan to continue\.?$/i;
 // The notice is short; a longer reply that happens to mention a limit is the agent talking.
 const NOTICE_MAX_CHARS = 200;
 // Used when the message names no reset time.
@@ -37,8 +39,16 @@ export function usageLimitResumeAt(message: string, now: Date): Date | null {
 // limit ("retry limit reached", a summary that mentions the usage limit).
 export function limitNotice(text: string, now: Date): Date | null {
   const trimmed = text.trim();
-  if (trimmed.length > NOTICE_MAX_CHARS || !NOTICE.test(trimmed)) return null;
+  if (trimmed.length > NOTICE_MAX_CHARS || !(NOTICE.test(trimmed) || CURSOR_NOTICE.test(trimmed))) return null;
   return usageLimitResumeAt(trimmed, now);
+}
+
+// Whose plan limit a notice is: Cursor's own wording, else Claude Code's. Null for a reply that isn't a notice.
+export function limitNoticeProvider(text: string): "claude" | "cursor" | null {
+  const trimmed = text.trim();
+  if (trimmed.length > NOTICE_MAX_CHARS) return null;
+  if (CURSOR_NOTICE.test(trimmed)) return "cursor";
+  return NOTICE.test(trimmed) ? "claude" : null;
 }
 
 // A plan window this full (used %) counts as the limit: the next turn would hit it.
