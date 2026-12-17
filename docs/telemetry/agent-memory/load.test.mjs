@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loopAgents } from "../s11/load.mjs";
+import { loopAgents, transcriptPath } from "../s11/load.mjs";
 
 const record = (id, repo) => ({
   id,
@@ -12,6 +12,17 @@ const record = (id, repo) => ({
   createdAt: "2026-10-01T00:00:00Z",
   labels: { "loop-step": "review", "loop-repo": repo, "loop-initiative": "i", "loop-story": "S1", "loop-round": "2" },
   config: { model: "m", mcpServers: { x: { env: { SECRET: "hunter2-secret" } } } },
+});
+
+test("transcriptPath slug matches Claude project folders on Windows and Mac cwd", () => {
+  // Corpus joins transcripts by this path; Windows needs : and \\ normalized, Mac keeps leading-dash slug.
+  const win = transcriptPath(
+    { cwd: "C:\\Users\\x\\.paseo\\w", persistence: { sessionId: "s" } },
+    "P",
+  );
+  assert.equal(win, join("P", "C--Users-x--paseo-w", "s.jsonl"));
+  const mac = transcriptPath({ cwd: "/Users/x/.paseo/w", persistence: { sessionId: "s" } }, "P");
+  assert.equal(mac, join("P", "-Users-x--paseo-w", "s.jsonl"));
 });
 
 test("loopAgents keeps this repo's loop agents and copies only whitelisted fields", () => {
