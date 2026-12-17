@@ -17,6 +17,7 @@ import { httpProbe, preflightFailText, preflightProblems } from "./factory-prefl
 import { buildDoneCount, buildDoneSignal, deltaReviewLines, DIAGNOSIS_LINE } from "./factory-phases";
 import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGate, sameChecks } from "./factory-stuck-cap";
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
+import { scoutProvesNoGap } from "./quickpress-rea-factory";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { checkReaEvidencePack, consistencyProblems } from "./quickpress-rea-pack-check";
 import { CAPTURE_STAMP_LINE, FORMAT_LINE, PACK_GUARD_LINE, PACK_RULES_LINE, REVIEW_STAMP_LINE, TOOL_RECORD_LINE, checkSliceReaPack, isReaScout, quickpressSeatLines } from "./quickpress-rea-factory";
@@ -223,6 +224,26 @@ test("a scout whose pack disagrees with itself goes back to its builder with the
   assert.match(created[0]!.prompt, /fixes only what the last round left open/);
   assert.match(created[0]!.prompt, /B1 is marked pass/);
   assert.equal(fields(stateFile).phase, "build");
+});
+
+test("scoutProvesNoGap reads a no-gap line or bullet, not the words inside a sentence", () => {
+  assert.equal(scoutProvesNoGap("build-done\nno-gap\n"), true);
+  assert.equal(scoutProvesNoGap("- `no-gap`: #1092 covers it\n"), true);
+  assert.equal(scoutProvesNoGap("We found no-gap claims weak.\nbuild-done\n"), false);
+});
+
+test("a scout that proves no gap goes to review without an evidence pack", async () => {
+  const { root, worktree, stateFile } = factory({
+    phase: "test",
+    state: "agent: qa1\nbuild_done_seen: 0",
+    proof: "build-done\nno-gap\n",
+    story: "id: s1\nstep: rea-scout",
+  });
+  put(join(worktree, ".harness", "state.md"), "# S\n\n## Status\ntest-done\n");
+  const { paseo } = ports({ qa1: { status: "idle", attentionReason: "finished" } });
+
+  assert.deepEqual(await runFactoryTick(root, paseo), { kind: "advanced", slice: "s1", phase: "review" });
+  assert.equal(fields(stateFile).failed_rounds, undefined);
 });
 
 test("a scout test-done is processed after the QA agent is cleared so the tick does not respawn another Test seat", async () => {
