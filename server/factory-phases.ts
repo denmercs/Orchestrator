@@ -40,6 +40,7 @@ import {
   quickpressReaReviewGate,
   reaScoutGuard,
   reaScoutPackProblems,
+  scoutProvesNoGap,
 } from "./quickpress-rea-factory";
 import { QUICKPRESS_REA_MISSION } from "./mission-models";
 import { defaultE2ePorts, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
@@ -611,9 +612,11 @@ export async function leaveTest(
   if (marker === TEST_DONE) {
     if (!slice.proof) return { kind: "waiting", slice: id, why: "proof.md is empty" };
     // A scout's pack must agree with itself before a review round is spent on it.
-    const packProblems = scout ? reaScoutPackProblems(root, slice) : [];
+    // A scout that proved no gap has no pack: Review checks that claim instead.
+    const packed = scout && !scoutProvesNoGap(slice.proof);
+    const packProblems = packed ? reaScoutPackProblems(root, slice) : [];
     // Only a pack that otherwise passes is worth the two guard runs.
-    if (scout && !packProblems.length) {
+    if (packed && !packProblems.length) {
       const guard = await reaScoutGuard(root, slice, ports.packGuard);
       if ("waiting" in guard) return { kind: "waiting", slice: id, why: guard.waiting };
       packProblems.push(...guard.problems);
