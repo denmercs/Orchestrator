@@ -13,6 +13,7 @@ import { advancePipeline } from "../pipeline-advance";
 import { factorySeatTurnEnded } from "../factory-slice-stuck";
 import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLoopHost } from "../loop-host-paseo";
 import { permissionEvents } from "../turn-events";
+import { fetchTimeline, withTimeline } from "../turn-timeline";
 
 export type EventsDeps = {
   rpc: RpcDeps;
@@ -69,6 +70,9 @@ export function registerEvents(server: PluginServerContext, { rpc, voice, memory
   });
   const offTurnEnded = server.on("agent.turn_ended", (event, { paseo }) => {
     handles.voice = paseo;
+    // The daemon sends an empty timeline on a turn end, so the watch rows of a replay or loop agent get the agent's own, fetched from Paseo.
+    // The voice helper's telemetry-only turns skip it.
+    const watched = () => withTimeline(event, () => fetchTimeline(paseo, event.agent.id)).then((filled) => contextWatch.onTurnEnded(filled));
     // The Voice helper's own turns are telemetry only: its spend reaches the context card, and nothing
     // else (resume, loop, pipeline) may act on it.
     if (voice.isHelper(event.agent)) {
@@ -81,8 +85,7 @@ export function registerEvents(server: PluginServerContext, { rpc, voice, memory
     if (memoryReplay.pendingAgents().includes(event.agent.id)) {
       handles.replay = paseo;
       connection.rememberPaseo(paseo);
-      void contextWatch
-        .onTurnEnded(event)
+      void watched()
         .catch((error) => console.warn("orchestrator: context watch failed", error))
         .then(() =>
           event.outcome.kind === "completed"
@@ -118,7 +121,7 @@ export function registerEvents(server: PluginServerContext, { rpc, voice, memory
         console.warn("orchestrator: initiative loop failed", error);
       });
     connection.rememberPaseo(paseo);
-    void contextWatch.onTurnEnded(event).catch((error) => {
+    void watched().catch((error) => {
       console.warn("orchestrator: context watch failed", error);
     });
   });
