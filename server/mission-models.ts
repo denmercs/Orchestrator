@@ -100,14 +100,32 @@ function entryConfig(entry: ModelEntry, profiles: AgentProfile[]): AgentCreateCo
       ...(thinkingOptionId ? { thinkingOptionId } : {}),
     };
   }
-  // Den, 2026-12-16: QuickPress seats run unattended, so Kiro seats start with permission prompts auto-accepted (Cursor's
-  // come from its profiles); a prompt nobody answers stalls the slice.
-  if (provider !== "cursor") {
+  if (provider === "kiro") {
+    const thinkingOptionId = entry.thinkingOptionId ?? base.thinkingOptionId;
     return {
       ...base,
       provider: entry.provider,
       ...(entry.modeId ? { modeId: entry.modeId } : {}),
+      ...(thinkingOptionId ? { thinkingOptionId } : {}),
       featureValues: { ...(base.featureValues ?? {}), auto_accept: true },
+    };
+  }
+  if (provider === "claude") {
+    const thinkingOptionId = entry.thinkingOptionId ?? base.thinkingOptionId;
+    return {
+      ...base,
+      provider: entry.provider,
+      modeId: entry.modeId ?? base.modeId ?? "auto",
+      ...(thinkingOptionId ? { thinkingOptionId } : {}),
+    };
+  }
+  if (provider !== "cursor") {
+    const thinkingOptionId = entry.thinkingOptionId ?? base.thinkingOptionId;
+    return {
+      ...base,
+      provider: entry.provider,
+      ...(entry.modeId ? { modeId: entry.modeId } : {}),
+      ...(thinkingOptionId ? { thinkingOptionId } : {}),
     };
   }
   const thinkingOptionId = entry.thinkingOptionId ?? base.thinkingOptionId ?? QUICKPRESS_REA_THINKING;
@@ -162,7 +180,8 @@ export function missionManagerModels(root: string, mission: string | null | unde
   const pipeline = readMissionPipeline(root, mission);
   const entry = pipeline?.seats.manager ?? pipeline?.steps.plan;
   if (!entry) return null;
-  const modeId = entry.modeId ?? (entry.provider.split("/")[0] === "antigravity" ? "full-access" : undefined);
+  const prefix = entry.provider.split("/")[0];
+  const modeId = entry.modeId ?? (prefix === "antigravity" ? "full-access" : prefix === "claude" ? "auto" : undefined);
   return [{ provider: entry.provider, ...(modeId ? { modeId } : {}) }];
 }
 

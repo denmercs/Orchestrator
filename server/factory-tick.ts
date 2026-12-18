@@ -195,8 +195,8 @@ const qaLines = (statusRel: string) => [
   "Run the checks the spec names, and no others. Write what you ran and what it showed in `proof.md` in the slice folder.",
   `Then set \`## Status\` in \`${statusRel}\` in the worktree to \`${TEST_DONE}\` when every check passes. If any fails, set it to \`${TEST_FAILED}\` and put one failing check per line below it, with what you saw. Do not fix the code.`,
   "For each failing check that already exists on the base branch (origin/main), run it once on a clean checkout of the base (`git worktree add <temp folder> origin/main`, never your working tree) and end its failing line with `base: fail` or `base: pass`. When every failing check also fails on base, the plugin holds the slice for its setup instead of spending a round.",
-  "Checks that cannot run on this PC (e.g. `yarn test:php` without WSL): one line ending with `setup-skip` and a short reason — not a story failure.",
-  "For yarn/playwright under PowerShell: trust exit code and the Playwright summary only; ignore `NativeCommandError` stderr noise when exit code is 0.",
+  "Checks that cannot run on this host (e.g. `yarn test:php` on Windows without WSL or when PHP/Composer is missing): one line ending with `setup-skip` and a short reason — not a story failure.",
+  "On Windows under PowerShell, for yarn/playwright: trust exit code and the Playwright summary only; ignore `NativeCommandError` stderr noise when exit code is 0.",
 ];
 
 // A scout sent back to build by a failed test, pack check or review gets what is still open (`fix-list.md` in its slice

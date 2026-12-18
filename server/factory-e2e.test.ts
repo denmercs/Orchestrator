@@ -351,3 +351,29 @@ test("seat lines tier the browser tests: builder runs its own test, QA its area,
   assert.match(shipProvenLines(proven, "qa", true).join("\n"), /plugin runs the full suite on the PR head at ship/);
   assert.match(shipProvenLines(proven, "qa", false).join("\n"), /Run the repo's full browser \(e2e\) suite/);
 });
+
+test("applyFullSuiteReport uses mission repo instead of hard-coded Windows path", async () => {
+  const { applyFullSuiteReport, FULL_BASELINE_BACKLOG_SLICE, FULL_NEW_FAILURES_SLICE } = await import("./factory-e2e-full-schedule");
+  const root = mkdtempSync(join(tmpdir(), "e2e-sched-"));
+  try {
+    const missionDir = join(root, ".harness", "factory", "missions", "quickpress-rea");
+    mkdirSync(missionDir, { recursive: true });
+    writeFileSync(join(missionDir, "mission.md"), "---\nrepo: ~/Studio/QuickPress-wave1-mapper\n---\nOutcome.\n", "utf8");
+    writeFileSync(join(missionDir, "e2e-nightly.json"), JSON.stringify({ failing: ["e2e/old.spec.ts › old"] }), "utf8");
+    applyFullSuiteReport(
+      root,
+      "quickpress-rea",
+      "abcdef1234567890",
+      { failing: ["e2e/old.spec.ts › old", "e2e/new.spec.ts › fresh"] },
+      "2 failed, 10 passed",
+    );
+    const freshState = readFileSync(join(missionDir, "slices", FULL_NEW_FAILURES_SLICE, "state.md"), "utf8");
+    const baseState = readFileSync(join(missionDir, "slices", FULL_BASELINE_BACKLOG_SLICE, "state.md"), "utf8");
+    assert.match(freshState, /^repo: ~\/Studio\/QuickPress-wave1-mapper$/m);
+    assert.match(baseState, /^repo: ~\/Studio\/QuickPress-wave1-mapper$/m);
+    assert.doesNotMatch(freshState, /C:\/Users\/denme/);
+    assert.doesNotMatch(baseState, /C:\/Users\/denme/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

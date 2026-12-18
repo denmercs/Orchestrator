@@ -197,8 +197,11 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
           config: pinned?.config ?? spec.config,
           prompt: [
             spec.prompt,
-            ...(seat === "builder"
-              ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
+            ...(step === "implement"
+              ? [
+                  "When done, commit your work on the slice branch (or let the plugin commit on `implement-done`), set `## Status` to `implement-done` in `.harness/state.md`, and write `build-done` in this slice's `proof.md`.",
+                  UNDO_GUARD,
+                ]
               : []),
             ...(extra.attempt ? refocusLines(outcome, factory.project) : []),
             ...(seat === "builder" && extra.failing ? [DIAGNOSIS_LINE] : []),

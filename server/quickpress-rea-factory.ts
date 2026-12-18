@@ -424,9 +424,9 @@ export function filterQuickpressTestFailures(root: string, slice: FactorySlice, 
 export const WORKTREE_BOOTSTRAP_LINE =
   "Before the first `build-done` on a new worktree, run `yarn install` at the **repo root** and in `quickpress-builder/` so `node_modules` exists (the factory also runs this before Implement when missing).";
 export const PC_PHP_SETUP_SKIP_LINE =
-  "On this PC (no WSL/bash for PHP): do **not** fail the story on `yarn test:php`. Record one QA line like `yarn test:php setup-skip (GitHub CI runs PHP)` — the plugin ignores setup-skip lines.";
+  "If the host cannot run PHP locally (e.g. Windows without WSL/bash or missing PHP/Composer): do **not** fail the story on `yarn test:php`. Record one QA line like `yarn test:php setup-skip (GitHub CI runs PHP)` — the plugin ignores setup-skip lines.";
 export const POWERSHELL_E2E_LINE =
-  "Under PowerShell, yarn/playwright may print `NativeCommandError` on stderr while exiting 0. Judge browser checks **only** by process exit code and the Playwright result block (passed/failed counts), not stderr wrappers.";
+  "On Windows under PowerShell, yarn/playwright may print `NativeCommandError` on stderr while exiting 0. Judge browser checks **only** by process exit code and the Playwright result block (passed/failed counts), not stderr wrappers.";
 export const GITHUB_ACTIONS_BILLING_LINE =
   "GitHub Actions billing/usage failures are **not** story regressions: **never** run Fix CI for red GH checks alone. This mission sets `max_fixes: 0`; ship when **local** `yarn ci:local` parity passes at the PR head (log under slice `logs/`), comment the SHA on the PR, then `gh pr merge --merge --match-head-commit <sha>` (**no** `--admin`).";
 

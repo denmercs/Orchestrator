@@ -57,6 +57,7 @@ test("a repo that is not usable is an error naming where it was set", () => {
 test("~ expands to the home folder", () => {
   assert.notEqual(expandHome("~"), "~");
   assert.equal(expandHome("~/x"), join(expandHome("~"), "x"));
+  assert.equal(expandHome("~\\x"), join(expandHome("~"), "x"));
   assert.equal(expandHome("/abs"), "/abs");
 });
 

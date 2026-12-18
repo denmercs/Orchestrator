@@ -10,7 +10,8 @@ import { frontmatter } from "./harness-layout";
 // its mission's `repo` in mission.md, then the factory root. A set value is an absolute or `~` path to a git repo.
 export type SliceRepo = { ok: true; path: string; source: "slice" | "mission" | "root" } | { ok: false; error: string };
 
-export const expandHome = (path: string) => (path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path);
+export const expandHome = (path: string) =>
+  path === "~" ? homedir() : path.startsWith("~/") || path.startsWith("~\\") ? join(homedir(), path.slice(2)) : path;
 
 // The mission's `repo` frontmatter as written ("" when absent or the mission has no file).
 export function missionRepo(root: string, mission: string): string {

@@ -158,10 +158,21 @@ export async function finishBuildSeat(
   ctx: { title: string },
   session?: SeatAgent | null,
 ): Promise<TickResult | null> {
-  const { id, mission, state } = slice;
+  const { state } = slice;
   if (state.phase !== "build" || !state.worktree || !existsSync(state.worktree)) return null;
   if (!buildDoneSignal(slice, session)) return null;
+  return completeBuildSeat(root, slice, ports, ctx, session);
+}
 
+async function completeBuildSeat(
+  root: string,
+  slice: FactorySlice,
+  ports: TickPaseo,
+  ctx: { title: string },
+  session?: SeatAgent | null,
+): Promise<TickResult | null> {
+  const { id, mission, state } = slice;
+  if (state.phase !== "build" || !state.worktree || !existsSync(state.worktree)) return null;
   const harnessFile = sliceHarnessPath(root, slice);
   const worktreeState = readText(harnessFile);
   const subject = commitSubject(worktreeState, ctx.title);
@@ -268,7 +279,10 @@ export async function stallEmptyBuild(
   if (state.phase !== "build") return null;
   if (buildDoneSignal(slice, undefined)) return null;
   if (!state.build_nudged && ports.send) {
-    await ports.send(agentId, nudgePrompt("Write `build-done` in your slice `proof.md` after you commit on the slice branch, or say the build is done.")).catch(() => undefined);
+    const ask = isReaScout(root, slice)
+      ? "Write `build-done` on its own line in your slice `proof.md` after you commit on the slice branch."
+      : "Write `build-done` on its own line in your slice `proof.md` (or set `## Status` to `implement-done` in `.harness/state.md`) after you commit on the slice branch.";
+    await ports.send(agentId, nudgePrompt(ask)).catch(() => undefined);
     writeSliceState(root, mission, id, { build_nudged: true });
     return { kind: "waiting", slice: id, why: "its builder finished without proof" };
   }
@@ -419,11 +433,29 @@ export async function leaveBuild(
   if (!state.worktree || !existsSync(state.worktree)) return null;
   const meta = state.story && existsSync(state.story) ? frontmatter(readText(state.story)) : {};
   const storyStep = meta.step as LoopStep | undefined;
-  // quickpress-rea scouts and product build rounds use the builder seat + `build-done`, not initiative Implement (no-commit).
+  // quickpress-rea scouts use the builder seat + `build-done`; ship slices in `implement` accept `build-done` or `implement-done`
+  // from `.harness/state.md` so providers omitting `session.lastMessage` still hand off cleanly.
   if (quickpressReaUsesBuildSeat(root, slice, storyStep)) {
     const session = state.agent ? (await ports.agents.ref(state.agent).refresh())?.agent : undefined;
     if (session?.status === "running" || session?.status === "initializing") return null;
-    return finishBuildSeat(root, slice, ports, ctx, session);
+    const built = await finishBuildSeat(root, slice, ports, ctx, session);
+    if (built) return built;
+    if (!isReaScout(root, slice) && storyStep === "implement") {
+      const { text: worktreeState, marker } = sliceBuildMarkerState(root, slice);
+      if (marker === MARKERS.implementBlocked) return block(root, slice, ports, "implement is blocked.");
+      if (marker === MARKERS.implementDone) {
+        const finished = finishedCycles(meta);
+        const after = afterImplement(worktreeState, finished);
+        if (after.kind === "blocked") return block(root, slice, ports, after.reason);
+        if (after.kind === "cycle" && steps) {
+          const cycle = typeof finished !== "number" ? null : readCycles(worktreeState).find((item) => item.number === finished);
+          await (ports.commit ?? commitStory)(state.worktree, commitSubject(worktreeState, cycle?.name ?? ctx.title));
+          return launcher(root, slice, ports, ctx)("implement", Number(meta.round) || 1, { cycle: after.cycle });
+        }
+        return completeBuildSeat(root, slice, ports, ctx, session);
+      }
+    }
+    return null;
   }
   if (!steps || !state.story || !existsSync(state.story)) return null;
   // A story the loop's own session still runs isn't ours yet.

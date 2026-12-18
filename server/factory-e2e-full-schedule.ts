@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { factoryDir, sliceDir } from "./factory-layout";
+import { missionRepo } from "./factory-repo";
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 const normalizeTest = (test: string) => test.replace(/\\/g, "/").replace(/:\d+:\d+(?= ›|$)/, "").replace(/\s+/g, " ").trim();
 
@@ -116,6 +117,7 @@ function ensureNewFailuresSlice(root: string, mission: string, sha: string, fres
   writeFileSync(join(dir, "spec.md"), specBody, "utf8");
   writeFileSync(join(dir, "proof.md"), `full-suite @ ${sha.slice(0, 8)}\n`, "utf8");
   const statePath = join(dir, "state.md");
+  const repo = missionRepo(root, mission);
   writeFileSync(
     statePath,
     `---
@@ -124,8 +126,7 @@ phase: build
 run: on
 round_cap: 3
 attempt_cap: 3
-repo: C:/Users/denme/Studio/wiscodes-QuickPress
-e2e_fix_mode: targeted-only
+${repo ? `repo: ${repo}\n` : ""}e2e_fix_mode: targeted-only
 e2e_confirm: smoke-plus-touched
 auto_merge: ci-green
 full_suite_sha: ${sha}
@@ -148,6 +149,7 @@ function ensureBaselineBacklogSlice(root: string, mission: string, baseline: str
   ].join("\n");
   writeFileSync(join(dir, "spec.md"), specBody, "utf8");
   if (!existsSync(join(dir, "state.md"))) {
+    const repo = missionRepo(root, mission);
     writeFileSync(
       join(dir, "state.md"),
       `---
@@ -156,8 +158,7 @@ phase: backlog
 run: off
 priority: low
 round_cap: 3
-repo: C:/Users/denme/Studio/wiscodes-QuickPress
----
+${repo ? `repo: ${repo}\n` : ""}---
 `,
       "utf8",
     );

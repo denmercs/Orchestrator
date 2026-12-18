@@ -7,6 +7,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { resolvePaseoSpawn } from "./paseo-cli.mjs";
 import { seatModel } from "./factory-seat-model.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -26,12 +27,6 @@ if (!existsSync(metaPath) || !existsSync(promptPath)) {
 
 const meta = JSON.parse(readFileSync(metaPath, "utf8"));
 const prompt = readFileSync(promptPath, "utf8");
-
-const PASEO_EXE = process.env.PASEO_EXE || "C:/Program Files (x86)/Paseo/Paseo.exe";
-const NODE_RUNNER =
-  "C:/Program Files (x86)/Paseo/resources/app.asar.unpacked/dist/daemon/node-entrypoint-runner.js";
-const CLI_ENTRY =
-  "C:/Program Files (x86)/Paseo/resources/app.asar/node_modules/@getpaseo/cli/dist/index.js";
 
 // quickpress-rea seats take their model from the mission's pipeline.json and refuse any other; other missions keep the table.
 const model = seatModel(repoRoot, mission, seat);
@@ -66,12 +61,14 @@ const args = [
   prompt,
 ];
 
-const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", PASEO_NODE_ENV: "production" };
-const result = spawnSync(
-  PASEO_EXE,
-  ["--disable-warning=DEP0040", NODE_RUNNER, "node-script", CLI_ENTRY, ...args],
-  { env, encoding: "utf8", timeout: 120_000, windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
-);
+const invocation = resolvePaseoSpawn(args);
+const result = spawnSync(invocation.command, invocation.args, {
+  env: invocation.env,
+  encoding: "utf8",
+  timeout: 120_000,
+  windowsHide: true,
+  maxBuffer: 10 * 1024 * 1024,
+});
 
 const out = (result.stdout || "").trim();
 let created;

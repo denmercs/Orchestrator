@@ -12,16 +12,22 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { resolvePaseoSpawn } from "./paseo-cli.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-const missionId = process.argv[2];
-if (!missionId) {
-  console.error("Usage: node scripts/spawn-factory-mission-manager.mjs <mission-id>");
+const cliArgs = process.argv.slice(2);
+const missionId = cliArgs[0];
+if (!missionId || missionId.startsWith("--")) {
+  console.error("Usage: node scripts/spawn-factory-mission-manager.mjs <mission-id> [--workspace <wks_id>] [--provider <provider/model>]");
   process.exit(1);
 }
 
-const wsFlag = process.argv.indexOf("--workspace");
-const workspace = wsFlag >= 0 ? process.argv[wsFlag + 1] : undefined;
+const flagValue = (flag) => {
+  const idx = cliArgs.indexOf(flag);
+  return idx >= 0 ? cliArgs[idx + 1] : undefined;
+};
+const workspace = flagValue("--workspace");
+const providerFlag = flagValue("--provider");
 
 const missionFile = join(repoRoot, ".harness", "factory", "missions", missionId, "mission.md");
 if (!existsSync(missionFile)) {
@@ -29,20 +35,56 @@ if (!existsSync(missionFile)) {
   process.exit(1);
 }
 
-const PASEO_EXE = process.env.PASEO_EXE || "C:/Program Files (x86)/Paseo/Paseo.exe";
-const NODE_RUNNER =
-  "C:/Program Files (x86)/Paseo/resources/app.asar.unpacked/dist/daemon/node-entrypoint-runner.js";
-const CLI_ENTRY =
-  "C:/Program Files (x86)/Paseo/resources/app.asar/node_modules/@getpaseo/cli/dist/index.js";
+const bannedManagerModel = (provider) => /sonnet/i.test(provider ?? "");
+
+function resolveManagerModel() {
+  if (providerFlag?.trim()) return { provider: providerFlag.trim() };
+  const pipelineFile = join(repoRoot, ".harness", "factory", "missions", missionId, "pipeline.json");
+  if (existsSync(pipelineFile)) {
+    try {
+      const pipeline = JSON.parse(readFileSync(pipelineFile, "utf8").replace(/^\uFEFF/, ""));
+      const entry = pipeline?.seats?.manager ?? pipeline?.steps?.plan;
+      if (entry?.provider?.trim() && !bannedManagerModel(entry.provider)) {
+        return {
+          provider: entry.provider.trim(),
+          ...(typeof entry.modeId === "string" ? { modeId: entry.modeId } : {}),
+          ...(typeof entry.thinkingOptionId === "string" ? { thinkingOptionId: entry.thinkingOptionId } : {}),
+        };
+      }
+    } catch {
+      // fall through to manager.md
+    }
+  }
+  const managerFile = join(repoRoot, ".harness", "factory", "manager.md");
+  if (existsSync(managerFile)) {
+    const match = /^model:\s*(.+?)\s*$/m.exec(readFileSync(managerFile, "utf8"));
+    const model = match?.[1]?.trim();
+    if (model && !bannedManagerModel(model)) return { provider: model };
+  }
+  return null;
+}
 
 function paseo(args) {
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", PASEO_NODE_ENV: "production" };
-  return spawnSync(
-    PASEO_EXE,
-    ["--disable-warning=DEP0040", NODE_RUNNER, "node-script", CLI_ENTRY, ...args, "--json"],
-    { env, encoding: "utf8", timeout: 120_000, windowsHide: true },
-  );
+  const invocation = resolvePaseoSpawn(args);
+  return spawnSync(invocation.command, invocation.args, {
+    env: invocation.env,
+    encoding: "utf8",
+    timeout: 120_000,
+    windowsHide: true,
+  });
 }
+
+const model = resolveManagerModel();
+if (!model) {
+  console.error(`No non-Sonnet manager model found. Set --provider, pipeline.json (seats.manager/steps.plan), or manager.md model:.`);
+  process.exit(1);
+}
+if (bannedManagerModel(model.provider)) {
+  console.error(`Refused banned Sonnet manager model: ${model.provider}`);
+  process.exit(1);
+}
+const prefix = model.provider.split("/")[0];
+const modeId = model.modeId ?? (prefix === "antigravity" ? "full-access" : prefix === "claude" ? "auto" : undefined);
 
 const args = [
   "run",
@@ -53,7 +95,9 @@ const args = [
   "--title",
   `Factory manager (${missionId})`,
   "--provider",
-  "cursor/claude-sonnet-5-5",
+  model.provider,
+  ...(modeId ? ["--mode", modeId] : []),
+  ...(model.thinkingOptionId ? ["--thinking", model.thinkingOptionId] : []),
   "--env",
   "ORCHESTRATOR_FACTORY_MANAGER=1",
   "--label",
