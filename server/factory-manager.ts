@@ -216,7 +216,11 @@ export function managerModels(model: string, defaults: readonly { provider: stri
   if (!model || bannedManagerModel(model)) return allowed;
   const provider = model.split("/")[0];
   return [
-    provider === "claude" ? { provider: model, modeId: "auto" } : { provider: model },
+    provider === "claude"
+      ? { provider: model, modeId: "auto" }
+      : provider === "antigravity"
+        ? { provider: model, modeId: "full-access" }
+        : { provider: model },
     ...allowed.filter((config) => config.provider !== model && config.provider.split("/")[0] === provider),
   ];
 }
@@ -309,6 +313,7 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
   const recorded = override ?? factory.manager.agent;
   const live = recorded && !replaceSession((await ports.agents.ref(recorded).refresh())?.agent);
   const known = live ? recorded : ((await liveManagerFor(root, ports, override ? mission : undefined)) ?? recorded);
+  const missionModels = override && mission ? missionManagerModels(root, mission) : null;
   const result = await liveOrCreate(
     known,
     {
@@ -318,7 +323,7 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
       labels: override && mission ? { kind: "factory-manager", "factory-mission": mission } : { kind: "factory-manager" },
     },
     ports,
-    managerModels(factory.manager.model, (override && mission ? missionManagerModels(root, mission) : null) ?? REPO_MANAGER_MODELS),
+    missionModels ? managerModels("", missionModels) : managerModels(factory.manager.model, REPO_MANAGER_MODELS),
   );
   const id = result.id;
   if (id !== recorded) {

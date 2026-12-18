@@ -280,6 +280,36 @@ test("ensureManager runs a Claude model from manager.md in auto mode, with no Cu
   assert.deepEqual(created.map((request) => request.config), [{ provider: "claude/claude-opus-5-5", modeId: "auto" }]);
 });
 
+test("ensureManager runs an Antigravity model from manager.md in full-access mode, with no Cursor fallback", async () => {
+  const root = tempRoot(true);
+  withModel(root, "antigravity/gemini-pro-orchestrator-neon");
+  const { paseo, created } = fakePaseo({}, ["antigravity"]);
+  await assert.rejects(ensureManager(root, paseo), /antigravity is unavailable/);
+  assert.deepEqual(created.map((request) => request.config), [
+    { provider: "antigravity/gemini-pro-orchestrator-neon", modeId: "full-access" },
+  ]);
+});
+
+test("ensureManager prefers mission pipeline.json manager model over global manager.md model", async () => {
+  const root = tempRoot(true);
+  withModel(root, "cursor/composer-2.5");
+  const missionDir = join(root, ".harness", "factory", "missions", "quickpress-rea");
+  mkdirSync(missionDir, { recursive: true });
+  writeFileSync(join(missionDir, "mission.md"), "---\nmanager: gone-mgr\n---\n\nOutcome.\n");
+  writeFileSync(
+    join(missionDir, "pipeline.json"),
+    JSON.stringify({
+      steps: { plan: { provider: "antigravity/gemini-4-neon" } },
+      seats: { manager: { provider: "antigravity/gemini-pro-orchestrator-neon" } },
+    }),
+  );
+  const { paseo, created } = fakePaseo();
+  assert.equal(await ensureManager(root, paseo, "quickpress-rea"), "new-1");
+  assert.deepEqual(created.map((request) => request.config), [
+    { provider: "antigravity/gemini-pro-orchestrator-neon", modeId: "full-access" },
+  ]);
+});
+
 test("ensureManager ignores a Sonnet model in manager.md and creates on Composer", async () => {
   const root = tempRoot(true);
   withModel(root, "claude/claude-sonnet-5-5");
