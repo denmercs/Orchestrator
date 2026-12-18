@@ -73,3 +73,35 @@ test("spawn-factory-seat: Kiro Opus reviews and Sonnet builds, with no thinking 
     assert.match(seatModel(root, "quickpress-rea", "reviewer").refused, /claude-haiku-5\.5 is not allowed/),
   );
 });
+
+test("spawn-factory-seat: Antigravity models default to full-access mode and refuse unlisted models", () => {
+  const agy = {
+    steps: {
+      plan: { provider: "antigravity/gemini-4-neon", thinkingOptionId: "medium" },
+      review: { provider: "antigravity/gemini-4-neon", thinkingOptionId: "medium" },
+      implement: { provider: "antigravity/gemini-helium" },
+    },
+    seats: {
+      reviewer: { provider: "antigravity/gemini-4-neon", thinkingOptionId: "medium" },
+      qa: { provider: "antigravity/gemini-pro-orchestrator-neon" },
+    },
+  };
+  withRepo(agy, (root) => {
+    assert.deepEqual(seatModel(root, "quickpress-rea", "reviewer"), {
+      provider: "antigravity/gemini-4-neon",
+      modeId: "full-access",
+      thinkingOptionId: "medium",
+    });
+    assert.deepEqual(seatModel(root, "quickpress-rea", "builder"), {
+      provider: "antigravity/gemini-helium",
+      modeId: "full-access",
+    });
+    assert.deepEqual(seatModel(root, "quickpress-rea", "qa"), {
+      provider: "antigravity/gemini-pro-orchestrator-neon",
+      modeId: "full-access",
+    });
+  });
+  withRepo({ ...agy, seats: { reviewer: { provider: "antigravity/gemini-4-hydrogen" } } }, (root) =>
+    assert.match(seatModel(root, "quickpress-rea", "reviewer").refused, /gemini-4-hydrogen is not allowed/),
+  );
+});

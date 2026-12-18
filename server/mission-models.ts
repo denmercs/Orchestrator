@@ -10,12 +10,19 @@ export const QUICKPRESS_REA_MISSION = "quickpress-rea";
 
 // The models a quickpress-rea seat may start on. Den, 2026-12-16: QuickPress work moves to Kiro (Claude Opus thinks,
 // Sonnet builds) after Cursor's plan ran out; the Cursor pair stays allowed for a pipeline.json that still names it.
-// Cursor models run with medium thinking and fast mode off; Kiro has neither setting.
+// Den, 2026-12-18: equivalent Antigravity models are also allowed, running unattended in `full-access` mode with no
+// Cursor `fast` or Kiro `auto_accept` settings. Cursor models run with medium thinking and fast mode off.
 export const QUICKPRESS_REA_ALLOWED_MODELS = [
   "kiro/claude-opus-5.5",
   "kiro/claude-sonnet-5.5",
   "cursor/gemini-4-neon",
   "cursor/composer-2.5",
+  "antigravity/gemini-4-neon",
+  "antigravity/gemini-4-carbon",
+  "antigravity/gemini-helium",
+  "antigravity/gemini-pro-orchestrator-neon",
+  "antigravity/claude-opus-5-5",
+  "antigravity/claude-sonnet-5-5",
 ] as const;
 export const QUICKPRESS_REA_THINKING = "medium";
 
@@ -82,6 +89,17 @@ function entryConfig(entry: ModelEntry, profiles: AgentProfile[]): AgentCreateCo
   const model = rest.join("/");
   const profile = profiles.find((item) => item.provider === provider && (item.model ?? "") === model);
   const base: AgentCreateConfig = profile ? materializeProfile(profile) : { provider: entry.provider };
+  // Antigravity has no `auto_accept` feature and runs unattended in `full-access` mode. Only set thinkingOptionId when
+  // specified (for example, `gemini-pro-orchestrator-neon` has no thinking options).
+  if (provider === "antigravity") {
+    const thinkingOptionId = entry.thinkingOptionId ?? base.thinkingOptionId;
+    return {
+      ...base,
+      provider: entry.provider,
+      modeId: entry.modeId ?? base.modeId ?? "full-access",
+      ...(thinkingOptionId ? { thinkingOptionId } : {}),
+    };
+  }
   // Den, 2026-12-16: QuickPress seats run unattended, so Kiro seats start with permission prompts auto-accepted (Cursor's
   // come from its profiles); a prompt nobody answers stalls the slice.
   if (provider !== "cursor") {
@@ -143,7 +161,9 @@ export function missionManagerModels(root: string, mission: string | null | unde
   if (!mission || !missionModelsApply(mission)) return null;
   const pipeline = readMissionPipeline(root, mission);
   const entry = pipeline?.seats.manager ?? pipeline?.steps.plan;
-  return entry ? [{ provider: entry.provider, ...(entry.modeId ? { modeId: entry.modeId } : {}) }] : null;
+  if (!entry) return null;
+  const modeId = entry.modeId ?? (entry.provider.split("/")[0] === "antigravity" ? "full-access" : undefined);
+  return [{ provider: entry.provider, ...(modeId ? { modeId } : {}) }];
 }
 
 // A factory seat's model (qa, builder, design, reviewer) on such a mission, or null for any other mission.

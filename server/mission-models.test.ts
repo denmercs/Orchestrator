@@ -343,3 +343,80 @@ test("the mission manager: its manager seat, else Plan's model; null for other m
   assert.equal(missionManagerModels(factoryRoot(KIRO_PIPELINE, "other"), "other"), null);
   assert.equal(missionManagerModels(factoryRoot(null), QUICKPRESS_REA_MISSION), null);
 });
+
+const AGY_PIPELINE = {
+  steps: {
+    plan: { provider: "antigravity/gemini-4-neon", thinkingOptionId: "medium" },
+    diagnose: { provider: "antigravity/gemini-4-neon", thinkingOptionId: "medium" },
+    review: { provider: "antigravity/gemini-4-neon", thinkingOptionId: "medium" },
+    implement: { provider: "antigravity/gemini-helium" },
+    fix: { provider: "antigravity/gemini-helium" },
+  },
+  seats: {
+    manager: { provider: "antigravity/gemini-pro-orchestrator-neon" },
+    reviewer: { provider: "antigravity/gemini-4-neon", thinkingOptionId: "medium" },
+  },
+};
+
+test("an Antigravity pipeline resolves thinking steps to Neon and build steps to Helium in full-access with no auto_accept or fast", () => {
+  const root = factoryRoot(AGY_PIPELINE);
+  const agyNeon = { provider: "antigravity/gemini-4-neon", modeId: "full-access", thinkingOptionId: "medium" };
+  const agyHelium = { provider: "antigravity/gemini-helium", modeId: "full-access" };
+  for (const step of ["plan", "diagnose", "review"] as const) {
+    assert.deepEqual(missionStepModel(root, QUICKPRESS_REA_MISSION, step, PROFILES), { config: agyNeon }, step);
+  }
+  for (const step of ["implement", "fix"] as const) {
+    assert.deepEqual(missionStepModel(root, QUICKPRESS_REA_MISSION, step, PROFILES), { config: agyHelium }, step);
+  }
+  assert.deepEqual(missionSeatModel(root, QUICKPRESS_REA_MISSION, "reviewer", PROFILES), { config: agyNeon });
+  for (const role of ["qa", "builder", "design"]) {
+    assert.deepEqual(missionSeatModel(root, QUICKPRESS_REA_MISSION, role, PROFILES), { config: agyHelium }, role);
+  }
+  assert.equal(configOf(missionStepModel(root, QUICKPRESS_REA_MISSION, "implement", PROFILES)).featureValues, undefined);
+});
+
+test("the guard allows equivalent Antigravity models without injecting thinking, and refuses unlisted Antigravity models", () => {
+  const root = factoryRoot({
+    ...AGY_PIPELINE,
+    steps: { ...AGY_PIPELINE.steps, implement: { provider: "antigravity/gemini-pro-orchestrator-neon" } },
+  });
+  assert.deepEqual(missionStepModel(root, QUICKPRESS_REA_MISSION, "implement", PROFILES), {
+    config: { provider: "antigravity/gemini-pro-orchestrator-neon", modeId: "full-access" },
+  });
+  for (const provider of [
+    "antigravity/gemini-4-neon",
+    "antigravity/gemini-4-carbon",
+    "antigravity/gemini-helium",
+    "antigravity/gemini-pro-orchestrator-neon",
+    "antigravity/claude-opus-5-5",
+    "antigravity/claude-sonnet-5-5",
+  ]) {
+    assert.equal(missionModelRefusal({ provider, modeId: "full-access" }), null, provider);
+  }
+  assert.match(missionModelRefusal({ provider: "antigravity/gemini-4-hydrogen", modeId: "full-access" }) ?? "", /gemini-4-hydrogen is not allowed/);
+  assert.deepEqual(missionManagerModels(factoryRoot(AGY_PIPELINE), QUICKPRESS_REA_MISSION), [
+    { provider: "antigravity/gemini-pro-orchestrator-neon", modeId: "full-access" },
+  ]);
+  const planOnly = { steps: { plan: { provider: "antigravity/gemini-4-neon" } }, seats: {} };
+  assert.deepEqual(missionManagerModels(factoryRoot(planOnly), QUICKPRESS_REA_MISSION), [
+    { provider: "antigravity/gemini-4-neon", modeId: "full-access" },
+  ]);
+});
+
+test("a quickpress-rea tick with an Antigravity pipeline starts Plan on Neon and scout builder on Helium in full-access", async () => {
+  const ship = reaSlice("kind: ship", "build");
+  put(join(ship.root, ".harness", "factory", "missions", QUICKPRESS_REA_MISSION, "pipeline.json"), JSON.stringify(AGY_PIPELINE));
+  withStory(ship, "", "todo");
+  const shipPaseo = fakePaseo();
+  assert.deepEqual(await runFactoryTick(ship.root, shipPaseo.paseo), { kind: "restarted", slice: "s1", agent: "new-1" });
+  assert.equal(shipPaseo.created[0].labels["loop-step"], "plan");
+  assert.deepEqual(shipPaseo.created[0].config, { provider: "antigravity/gemini-4-neon", modeId: "full-access", thinkingOptionId: "medium" });
+
+  const scout = reaSlice("kind: scout", "build");
+  put(join(scout.root, ".harness", "factory", "missions", QUICKPRESS_REA_MISSION, "pipeline.json"), JSON.stringify(AGY_PIPELINE));
+  withStory(scout, "", "todo");
+  const scoutPaseo = fakePaseo();
+  assert.deepEqual(await runFactoryTick(scout.root, scoutPaseo.paseo), { kind: "restarted", slice: "s1", agent: "new-1" });
+  assert.equal(scoutPaseo.created[0].labels.seat, "builder");
+  assert.deepEqual(scoutPaseo.created[0].config, { provider: "antigravity/gemini-helium", modeId: "full-access" });
+});

@@ -51,6 +51,7 @@ const args = [
   meta.seatTitle,
   "--provider",
   provider,
+  ...(model.modeId ? ["--mode", model.modeId] : []),
   ...(model.thinkingOptionId ? ["--thinking", model.thinkingOptionId] : []),
   "--env",
   "PASEO_AUTO_PREVIEW=0",
