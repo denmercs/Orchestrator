@@ -1,4 +1,4 @@
-// size-ceiling: 5015
+// size-ceiling: 5050
 import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -2359,8 +2359,9 @@ test("no story starts while its first step's provider is at its plan limit", asy
 const grokProfile = { id: "grok", name: "Grok", provider: "cursor", model: "grok-4.7" };
 const cursorOpusProfile = { id: "c_opus", name: "Opus", provider: "cursor", model: "claude-opus-5-5" };
 const claudeProfile = { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-4" };
+const agyProfile = { id: "agy", name: "Antigravity Neon", provider: "antigravity", model: "gemini-4-neon" };
 
-test("a product repo still starts Plan on Cursor Opus while Claude is at its plan limit", async () => {
+test("a product repo still starts Plan on Cursor Opus while Claude is at its plan limit when no phase profile is set", async () => {
   const { created, meta } = await startNewStory({
     usage: claudeAt(100),
     profiles: [cursorOpusProfile],
@@ -2373,8 +2374,22 @@ test("a product repo still starts Plan on Cursor Opus while Claude is at its pla
 const withPlanProfile = (profile: string) =>
   DEFAULT_PHASES.map((phase) => (phase.id === "plan" ? { ...phase, profile } : phase));
 
-test("a product repo Plan step uses Cursor Opus even when the pipeline profile is grok", async () => {
-  const { created, meta, reason } = await startNewStory({
+test("a product repo Plan step respects an explicit host pipeline profile (Antigravity or Grok) over Cursor Opus default", async () => {
+  const agyRun = await startNewStory({
+    usage: [...claudeAt(100), ...cursorAt(100)],
+    agentConfig: async () => ({ provider: "claude" }),
+    profiles: [claudeProfile, grokProfile, cursorOpusProfile, agyProfile],
+    pipeline: async () => ({ phases: withPlanProfile("agy"), sources: [] }),
+    packageName: "quickpress",
+  });
+  assert.deepEqual(
+    agyRun.created.map((agent) => [agent.labels["loop-step"], agent.config]),
+    [["plan", { provider: "antigravity/gemini-4-neon" }]],
+  );
+  assert.equal(agyRun.meta.status, "planning");
+  assert.equal(agyRun.meta.paused_for, undefined);
+
+  const grokRun = await startNewStory({
     usage: claudeAt(100),
     agentConfig: async () => ({ provider: "claude" }),
     profiles: [claudeProfile, grokProfile, cursorOpusProfile],
@@ -2382,31 +2397,31 @@ test("a product repo Plan step uses Cursor Opus even when the pipeline profile i
     packageName: "quickpress",
   });
   assert.deepEqual(
-    created.map((agent) => [agent.labels["loop-step"], agent.config]),
-    [["plan", { provider: "cursor/claude-opus-5-5" }]],
+    grokRun.created.map((agent) => [agent.labels["loop-step"], agent.config]),
+    [["plan", { provider: "cursor/grok-4.7" }]],
   );
-  assert.equal(meta.status, "planning");
-  assert.equal(meta.paused_for, undefined);
-  assert.doesNotMatch(reason, /Claude/);
+  assert.equal(grokRun.meta.status, "planning");
+  assert.equal(grokRun.meta.paused_for, undefined);
+  assert.doesNotMatch(grokRun.reason, /Claude/);
 });
 
-test("a product repo ignores repo pipeline grok for Plan and uses Cursor Opus", async () => {
+test("a product repo respects an explicit repo pipeline profile (.orchestrator/pipeline.json) for Plan", async () => {
   const { created, meta } = await startNewStory({
-    usage: claudeAt(100),
+    usage: [...claudeAt(100), ...cursorAt(100)],
     agentConfig: async () => ({ provider: "claude" }),
-    profiles: [claudeProfile, grokProfile, cursorOpusProfile],
-    repoPipeline: { phases: { plan: { profile: "grok" } } },
+    profiles: [claudeProfile, grokProfile, cursorOpusProfile, agyProfile],
+    repoPipeline: { phases: { plan: { profile: "Antigravity Neon" } } },
     packageName: "quickpress",
   });
   assert.deepEqual(
     created.map((agent) => [agent.labels["loop-step"], agent.config]),
-    [["plan", { provider: "cursor/claude-opus-5-5" }]],
+    [["plan", { provider: "antigravity/gemini-4-neon" }]],
   );
   assert.equal(meta.status, "planning");
   assert.equal(meta.paused_for, undefined);
 });
 
-test("a product repo Plan starts on Cursor Opus while Claude is limited, even when the pipeline profile is Claude", async () => {
+test("a product repo Plan with an explicit Claude pipeline profile is gated on Claude's plan limit", async () => {
   const { created, meta, reason } = await startNewStory({
     usage: claudeAt(100),
     agentConfig: async () => ({ provider: "cursor/grok-4.7" }),
@@ -2414,13 +2429,13 @@ test("a product repo Plan starts on Cursor Opus while Claude is limited, even wh
     pipeline: async () => ({ phases: withPlanProfile("opus"), sources: [] }),
     packageName: "quickpress",
   });
-  assert.deepEqual(created.map((agent) => agent.config?.provider), ["cursor/claude-opus-5-5"]);
-  assert.equal(meta.status, "planning");
-  assert.doesNotMatch(reason, /Claude/);
+  assert.deepEqual(created, []);
+  assert.equal(meta.status, "todo");
+  assert.match(reason, /^paused for the Claude limit until \d{1,2}:\d{2}/);
 });
 
-test("a product repo ignores repo pipeline Claude for Plan and starts on Cursor Opus", async () => {
-  const { created, meta } = await startNewStory({
+test("a product repo Plan with an explicit repo pipeline Claude profile wins over host Grok and gates on Claude", async () => {
+  const paused = await startNewStory({
     usage: claudeAt(100),
     agentConfig: async () => ({ provider: "cursor/grok-4.7" }),
     profiles: [claudeProfile, grokProfile, cursorOpusProfile],
@@ -2428,28 +2443,47 @@ test("a product repo ignores repo pipeline Claude for Plan and starts on Cursor 
     repoPipeline: { phases: { plan: { profile: "opus" } } },
     packageName: "quickpress",
   });
-  assert.deepEqual(created.map((agent) => agent.config?.provider), ["cursor/claude-opus-5-5"]);
-  assert.equal(meta.status, "planning");
-});
+  assert.deepEqual(paused.created, []);
+  assert.equal(paused.meta.status, "todo");
+  assert.match(paused.reason, /^paused for the Claude limit until \d{1,2}:\d{2}/);
 
-test("Orchestrator runs Plan on Claude Opus, not the pipeline profile or Cursor: a full Cursor window does not hold it", async () => {
-  const { created } = await startNewStory({
+  const started = await startNewStory({
     usage: cursorAt(100),
-    agentConfig: async () => ({ provider: "claude" }),
+    agentConfig: async () => ({ provider: "cursor/grok-4.7" }),
     profiles: [claudeProfile, grokProfile, cursorOpusProfile],
     pipeline: async () => ({ phases: withPlanProfile("grok"), sources: [] }),
-    packageName: "@denmercs/orchestrator",
+    repoPipeline: { phases: { plan: { profile: "opus" } } },
+    packageName: "quickpress",
   });
-  assert.deepEqual(created.map((agent) => agent.config?.provider), ["claude/claude-opus-4"]);
+  assert.deepEqual(started.created.map((agent) => agent.config?.provider), ["claude/claude-opus-4"]);
+  assert.equal(started.meta.status, "planning");
 });
 
-test("a Plan step on Cursor Opus is paused when Cursor's window is full", async () => {
+test("Orchestrator respects an explicit phase profile and falls back to Claude Opus when unset", async () => {
+  const explicit = await startNewStory({
+    usage: [...claudeAt(100), ...cursorAt(100)],
+    agentConfig: async () => ({ provider: "claude" }),
+    profiles: [claudeProfile, grokProfile, cursorOpusProfile, agyProfile],
+    pipeline: async () => ({ phases: withPlanProfile("agy"), sources: [] }),
+    packageName: "@denmercs/orchestrator",
+  });
+  assert.deepEqual(explicit.created.map((agent) => agent.config?.provider), ["antigravity/gemini-4-neon"]);
+
+  const fallback = await startNewStory({
+    usage: cursorAt(100),
+    agentConfig: async () => ({ provider: "claude" }),
+    profiles: [claudeProfile, grokProfile, cursorOpusProfile, agyProfile],
+    packageName: "@denmercs/orchestrator",
+  });
+  assert.deepEqual(fallback.created.map((agent) => agent.config?.provider), ["claude/claude-opus-4"]);
+});
+
+test("a Plan step on Cursor Opus fallback is paused when Cursor's window is full", async () => {
   const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
   const { created, meta, reason } = await startNewStory({
     usage: [{ providerId: "cursor", status: "available", planLabel: "Pro", windows: [{ id: "five_hour", label: "5h", usedPct: 100, resetsAt }] }],
     agentConfig: async () => ({ provider: "claude" }),
     profiles: [claudeProfile, grokProfile, cursorOpusProfile],
-    pipeline: async () => ({ phases: withPlanProfile("grok"), sources: [] }),
     packageName: "quickpress",
   });
   assert.deepEqual(created, []);

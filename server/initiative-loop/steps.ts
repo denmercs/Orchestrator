@@ -7,7 +7,7 @@ import { causeOf } from "../block-cause";
 import { branchName } from "../../shared/naming";
 import { phaseLabel } from "../../shared/orchestration";
 import { DEFAULT_PHASES, STEP_PHASES, stepSkills } from "../../shared/pipeline";
-import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "../agent-runner";
+import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "../agent-runner";
 import { claudeOnlyStepConfig, isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "../factory-manager";
 import { repoReviewMode, repoSecondReview } from "../repo-pipeline";
 import { secondReviewPaths } from "../second-review";
@@ -70,29 +70,31 @@ export async function stepAgentConfig(
   }
   const piped = await ctx.readPipeline().catch(() => ({ phases: DEFAULT_PHASES, sources: [] }));
   const phases = repoPhases(piped.phases, cwd);
-  let agentConfig = await loadPhaseConfig(
+  const explicitConfig = await loadExplicitPhaseConfig(
     profilesOf(loopHost),
     phases.find((phase) => phase.id === STEP_PHASES[step])?.profile,
-    fallback,
   );
+  let agentConfig = explicitConfig ?? fallback;
   const root = loopRepoRoot(cwd, loopRepo);
-  if (root && usesProductPlanReviewDefaults(root)) {
-    try {
-      agentConfig = withProductPlanReviewStepConfig(
-        true,
-        step,
-        profilesFromConfigGet(await loopHost.readRunnerProfiles()),
-        agentConfig,
-      );
-    } catch {
-      // keep pipeline / loop fallback
+  if (!explicitConfig) {
+    if (root && usesProductPlanReviewDefaults(root)) {
+      try {
+        agentConfig = withProductPlanReviewStepConfig(
+          true,
+          step,
+          profilesFromConfigGet(await loopHost.readRunnerProfiles()),
+          agentConfig,
+        );
+      } catch {
+        // keep pipeline / loop fallback
+      }
     }
-  }
-  if (root && isOrchestratorRepo(root)) {
-    try {
-      agentConfig = await orchestratorStepConfig(step, root, profilesOf(loopHost), agentConfig);
-    } catch {
-      // keep earlier config
+    if (root && isOrchestratorRepo(root)) {
+      try {
+        agentConfig = await orchestratorStepConfig(step, root, profilesOf(loopHost), agentConfig);
+      } catch {
+        // keep earlier config
+      }
     }
   }
   return claudeOnlyStepConfig(step, loopRepo ?? root, slug) ?? agentConfig;

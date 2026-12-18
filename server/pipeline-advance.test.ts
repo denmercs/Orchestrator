@@ -32,7 +32,7 @@ const failedCheck = {
 };
 const ghPr = (state: string, headRefOid = "abc", statusCheckRollup: unknown[] = [], mergeable = "MERGEABLE") =>
   writeFileSync(ghReply, JSON.stringify({ number: 45, url: "https://pr/45", state, headRefOid, statusCheckRollup, mergeable }), "utf8");
-const { advancePipeline, watchPipelinePrs } = await import("./pipeline-advance");
+const { advancePipeline, startStory, watchPipelinePrs } = await import("./pipeline-advance");
 
 type PaseoApi = PluginHandlerContext["paseo"];
 type Agent = { id: string; cwd: string; workspaceId: string; labels: Record<string, string> };
@@ -79,9 +79,16 @@ function fixture(ci: Record<string, unknown> = { pr: 45, url: "https://pr/45", f
   return { cwd, origin, labels };
 }
 
-function fakePaseo(live: Agent[]) {
-  const created: { title: string; labels: Record<string, string>; prompt?: string }[] = [];
+function fakePaseo(
+  live: Agent[],
+  options: { cwd?: string; profiles?: { id: string; name: string; provider: string; model?: string | null; modeId?: string | null }[] } = {},
+) {
+  const created: { title: string; config?: unknown; labels: Record<string, string>; prompt?: string }[] = [];
+  const defaultCwd = options.cwd ?? live[0]?.cwd ?? "";
   const api = {
+    config: {
+      get: async () => ({ daemon: { agentProfiles: options.profiles ?? [] } }),
+    },
     agents: {
       ref: (id: string) => ({
         refresh: async () => {
@@ -93,11 +100,13 @@ function fakePaseo(live: Agent[]) {
     },
     workspaces: {
       ref: (workspaceId: string) => ({
+        directory: defaultCwd || null,
+        refresh: async () => (defaultCwd ? { workspaceDirectory: defaultCwd } : null),
         agents: {
-          create: async (options: { title: string; labels: Record<string, string>; prompt?: string }) => {
+          create: async (spec: { title: string; config?: unknown; labels: Record<string, string>; prompt?: string }) => {
             const id = `n${created.length + 1}`;
-            created.push(options);
-            live.push({ id, cwd: live[0].cwd, workspaceId, labels: options.labels });
+            created.push(spec);
+            live.push({ id, cwd: defaultCwd, workspaceId, labels: spec.labels });
             return { id };
           },
         },
@@ -316,4 +325,105 @@ test("a Story pipeline Implement round for a plan with a Feature card tells the 
   await advancePipeline(api, { agent: { id: "r1", cwd, workspaceId }, outcome: { kind: "completed" } } as never, readConfig, readAgentConfig);
   // Assert
   assert.match(created[0].prompt ?? "", /Feature map: add or update rows in `docs\/feature-map\.md` for `login`/);
+});
+
+const pipelineProfiles = [
+  { id: "p_agy", name: "Antigravity Neon", provider: "antigravity", model: "gemini-4-neon", modeId: "auto" },
+  { id: "p_c_opus", name: "Opus", provider: "cursor", model: "claude-opus-5-5" },
+  { id: "p_grok", name: "Grok", provider: "cursor", model: "grok-4.7" },
+  { id: "p_comp", name: "Composer", provider: "cursor", model: "composer-2.5" },
+];
+
+test("startStory respects explicit Antigravity phase profile from host settings or repo pipeline, and falls back when unset", async () => {
+  // 1. Explicit host profile on product repo wins over Cursor Opus product default.
+  const prod = fixture();
+  writeFileSync(join(prod.cwd, "package.json"), JSON.stringify({ name: "demo-product" }), "utf8");
+  const prodPaseo = fakePaseo([], { cwd: prod.cwd, profiles: pipelineProfiles });
+  const hostWithAgy: PipelineConfig = {
+    ...config,
+    phases: DEFAULT_PHASES.map((phase) => (phase.id === "plan" ? { ...phase, profile: "p_agy" } : phase)),
+  };
+  await startStory(
+    prodPaseo.api,
+    hostWithAgy,
+    { workspaceId: `ws-prod-${randomUUID()}`, key: "ABC-10", title: "Explicit host", url: null },
+    FALLBACK_AGENT_CONFIG,
+  );
+  assert.deepEqual(prodPaseo.created[0].config, { provider: "antigravity/gemini-4-neon", modeId: "auto" });
+
+  // 2. Explicit .orchestrator/pipeline.json profile on Orchestrator repo wins over orchestratorStepConfig.
+  const orch = fixture();
+  writeFileSync(join(orch.cwd, "package.json"), JSON.stringify({ name: "@denmercs/orchestrator" }), "utf8");
+  mkdirSync(join(orch.cwd, ".orchestrator"), { recursive: true });
+  writeFileSync(
+    join(orch.cwd, ".orchestrator", "pipeline.json"),
+    JSON.stringify({ phases: { plan: { profile: "Antigravity Neon" } } }),
+    "utf8",
+  );
+  const orchPaseo = fakePaseo([], { cwd: orch.cwd, profiles: pipelineProfiles });
+  await startStory(
+    orchPaseo.api,
+    config,
+    { workspaceId: `ws-orch-${randomUUID()}`, key: "ABC-11", title: "Explicit repo", url: null },
+    FALLBACK_AGENT_CONFIG,
+  );
+  assert.deepEqual(orchPaseo.created[0].config, { provider: "antigravity/gemini-4-neon", modeId: "auto" });
+
+  // 3. Unset phase profile on product repo falls back to Cursor Opus default.
+  const prodDefault = fixture();
+  writeFileSync(join(prodDefault.cwd, "package.json"), JSON.stringify({ name: "demo-product" }), "utf8");
+  const prodDefaultPaseo = fakePaseo([], { cwd: prodDefault.cwd, profiles: pipelineProfiles });
+  await startStory(
+    prodDefaultPaseo.api,
+    config,
+    { workspaceId: `ws-prod-def-${randomUUID()}`, key: "ABC-12", title: "Default fallback", url: null },
+    FALLBACK_AGENT_CONFIG,
+  );
+  assert.deepEqual(prodDefaultPaseo.created[0].config, { provider: "cursor/claude-opus-5-5" });
+});
+
+test("advancePipeline respects explicit Antigravity profile for Review and falls back to Grok when unset", async () => {
+  // Explicit review profile wins over product Grok default.
+  const explicit = fixture();
+  writeFileSync(join(explicit.cwd, "package.json"), JSON.stringify({ name: "demo-product" }), "utf8");
+  writeFileSync(join(explicit.cwd, "a.ts"), "export const a = 1;\n", "utf8");
+  writeFileSync(join(explicit.cwd, ".harness", "state.md"), "# ABC-20 — Demo\n\n## Status\nimplement-done\nAdd a\n", "utf8");
+  const ws1 = `ws-rev-${randomUUID()}`;
+  const implLabels = { ...explicit.labels, jira: "ABC-20", phase: "implement", round: "1" };
+  const explicitPaseo = fakePaseo([{ id: "i1", cwd: explicit.cwd, workspaceId: ws1, labels: implLabels }], {
+    profiles: pipelineProfiles,
+  });
+  const revAgyConfig: PipelineConfig = {
+    ...config,
+    phases: DEFAULT_PHASES.map((phase) => (phase.id === "review" ? { ...phase, profile: "p_agy" } : phase)),
+  };
+  await advancePipeline(
+    explicitPaseo.api,
+    { agent: { id: "i1", cwd: explicit.cwd, workspaceId: ws1 }, outcome: { kind: "completed" } } as never,
+    async () => revAgyConfig,
+    readAgentConfig,
+  );
+  assert.equal(explicitPaseo.created.length, 1);
+  assert.equal(explicitPaseo.created[0].labels.phase, "review");
+  assert.deepEqual(explicitPaseo.created[0].config, { provider: "antigravity/gemini-4-neon", modeId: "auto" });
+
+  // Unset review profile falls back to product Cursor Grok default.
+  const fallback = fixture();
+  writeFileSync(join(fallback.cwd, "package.json"), JSON.stringify({ name: "demo-product" }), "utf8");
+  writeFileSync(join(fallback.cwd, "b.ts"), "export const b = 1;\n", "utf8");
+  writeFileSync(join(fallback.cwd, ".harness", "state.md"), "# ABC-21 — Demo\n\n## Status\nimplement-done\nAdd b\n", "utf8");
+  const ws2 = `ws-rev-${randomUUID()}`;
+  const implLabels2 = { ...fallback.labels, jira: "ABC-21", phase: "implement", round: "1" };
+  const fallbackPaseo = fakePaseo([{ id: "i2", cwd: fallback.cwd, workspaceId: ws2, labels: implLabels2 }], {
+    profiles: pipelineProfiles,
+  });
+  await advancePipeline(
+    fallbackPaseo.api,
+    { agent: { id: "i2", cwd: fallback.cwd, workspaceId: ws2 }, outcome: { kind: "completed" } } as never,
+    readConfig,
+    readAgentConfig,
+  );
+  assert.equal(fallbackPaseo.created.length, 1);
+  assert.equal(fallbackPaseo.created[0].labels.phase, "review");
+  assert.deepEqual(fallbackPaseo.created[0].config, { provider: "cursor/grok-4.7" });
 });

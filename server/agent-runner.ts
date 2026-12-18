@@ -24,13 +24,12 @@ export async function loadRunnerConfig(paseo: RunnerProfiles, profileId: string)
   }
 }
 
-// A pipeline phase's own profile, or `fallback` (the runner's config) when it names none or none is found.
-export async function loadPhaseConfig(
+// A pipeline phase's explicit profile when it names one that resolves in Paseo, else null.
+export async function loadExplicitPhaseConfig(
   paseo: RunnerProfiles,
   profileId: string | undefined,
-  fallback: AgentCreateConfig,
-): Promise<AgentCreateConfig> {
-  if (!profileId) return fallback;
+): Promise<AgentCreateConfig | null> {
+  if (!profileId?.trim()) return null;
   try {
     const profile = pickProfile(profilesFromConfigGet(await paseo.config.get()), profileId);
     if (profile) return materializeProfile(profile);
@@ -38,7 +37,16 @@ export async function loadPhaseConfig(
   } catch (error) {
     console.warn("orchestrator: unable to read agent profiles", error);
   }
-  return fallback;
+  return null;
+}
+
+// A pipeline phase's own profile, or `fallback` (the runner's config) when it names none or none is found.
+export async function loadPhaseConfig(
+  paseo: RunnerProfiles,
+  profileId: string | undefined,
+  fallback: AgentCreateConfig,
+): Promise<AgentCreateConfig> {
+  return (await loadExplicitPhaseConfig(paseo, profileId)) ?? fallback;
 }
 
 export async function loadStepConfig(

@@ -38,7 +38,7 @@ import { closeIssue } from "./jira";
 import { prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { failureReport, prStatus } from "./pr-checks";
-import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "./agent-runner";
+import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "./agent-runner";
 import { isOrchestratorRepo, orchestratorStepConfig, sliceRepoRoot, usesProductPlanReviewDefaults } from "./factory-manager";
 import type { LoopStep } from "../shared/story-method";
 import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
@@ -395,8 +395,9 @@ async function startPhase(
           ...featureMap,
           reviewMode,
         });
-    let agentConfig = await loadPhaseConfig(paseo, phase.profile, target.agentConfig);
-    if (cwd) {
+    const explicitConfig = await loadExplicitPhaseConfig(paseo, phase.profile);
+    let agentConfig = explicitConfig ?? target.agentConfig;
+    if (!explicitConfig && cwd) {
       const repoRoot = sliceRepoRoot(cwd, cwd);
       if (usesProductPlanReviewDefaults(repoRoot) && (phase.id === "plan" || phase.id === "review")) {
         try {

@@ -486,7 +486,7 @@ async function seatConfigs(
     const { list, runnerProfileId } = await ports.profiles();
     const profile = seatProfile(seat, role, list, runnerProfileId, orchestratorSlice, productDefaults);
     const own = profile ? [materializeProfile(profile)] : [];
-    const provider = orchestratorSlice ? (profile?.provider ?? pickProfile(list, runnerProfileId)?.provider) : "cursor";
+    const provider = profile?.provider ?? (orchestratorSlice ? pickProfile(list, runnerProfileId)?.provider : "cursor");
     const fallbacks = orchestratorSlice ? MANAGER_MODELS : profile ? REPO_SEAT_FALLBACKS : REPO_SEAT_MODELS;
     return [...own, ...fallbacks.filter((config) => !provider || providerOf(config) === provider)];
   } catch {

@@ -16,7 +16,7 @@ import {
   type LoopStep,
   type StoryContext,
 } from "../shared/story-method";
-import { loadPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig, type RunnerProfiles } from "./agent-runner";
+import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig, type RunnerProfiles } from "./agent-runner";
 import {
   claudeOnlyStepConfig,
   isOrchestratorRepo,
@@ -147,33 +147,36 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   });
   const { sources } = piped;
   const phases = repoPhases(piped.phases, worktree);
-  // A repo can give each story phase its own model; the default tier (Opus for Plan and Review, Sonnet for Implement and Fix CI) applies when it doesn't.
+  // A repo or host pipeline can give each story phase its own profile; default Cursor/repo overrides apply only when no explicit phase profile resolves.
   const phaseId = STEP_PHASES[step];
   const fallback = await input.readAgentConfig();
-  let agentConfig = await loadPhaseConfig(api, phase ? phase.profile : phases.find((p) => p.id === phaseId)?.profile, fallback);
+  const explicitConfig = await loadExplicitPhaseConfig(api, phase ? phase.profile : phases.find((p) => p.id === phaseId)?.profile);
+  let agentConfig = explicitConfig ?? fallback;
   const secondProfile = input.second
     ? pickProfile(profilesFromConfigGet(await api.config.get()), input.second.profile)
     : null;
   if (input.second && !secondProfile) throw new Error(`second review profile ${input.second.profile} isn't set up on this host`);
-  const repoRoot = loopRepoRoot(worktree, labels["loop-repo"]);
-  const productDefaults = repoRoot ? usesProductPlanReviewDefaults(repoRoot) : false;
-  if (productDefaults) {
-    try {
-      agentConfig = withProductPlanReviewStepConfig(
-        true,
-        step,
-        profilesFromConfigGet(await api.config.get()),
-        agentConfig,
-      );
-    } catch (error) {
-      console.warn("orchestrator: product plan/review defaults", ctx.id, error);
+  if (!explicitConfig) {
+    const repoRoot = loopRepoRoot(worktree, labels["loop-repo"]);
+    const productDefaults = repoRoot ? usesProductPlanReviewDefaults(repoRoot) : false;
+    if (productDefaults) {
+      try {
+        agentConfig = withProductPlanReviewStepConfig(
+          true,
+          step,
+          profilesFromConfigGet(await api.config.get()),
+          agentConfig,
+        );
+      } catch (error) {
+        console.warn("orchestrator: product plan/review defaults", ctx.id, error);
+      }
     }
-  }
-  if (repoRoot && isOrchestratorRepo(repoRoot)) {
-    try {
-      agentConfig = await orchestratorStepConfig(step, repoRoot, api, agentConfig);
-    } catch (error) {
-      console.warn("orchestrator: loop step models", ctx.id, error);
+    if (repoRoot && isOrchestratorRepo(repoRoot)) {
+      try {
+        agentConfig = await orchestratorStepConfig(step, repoRoot, api, agentConfig);
+      } catch (error) {
+        console.warn("orchestrator: loop step models", ctx.id, error);
+      }
     }
   }
   // An initiative with `models: claude` runs on Claude only, whatever the pipeline or the repo would pick.

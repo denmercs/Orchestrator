@@ -9,7 +9,7 @@ import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { readMarker, type StoryContext } from "../shared/story-method";
 import { frontmatter } from "./harness-layout";
-import { loadPhaseConfig, loadStepConfig } from "./agent-runner";
+import { loadExplicitPhaseConfig, loadPhaseConfig, loadStepConfig } from "./agent-runner";
 import { launchStep } from "./story-steps";
 
 type Spec = { title: string; config: unknown; prompt: string; labels: Record<string, string> };
@@ -134,6 +134,9 @@ test("loadPhaseConfig and loadStepConfig read profiles from a plain { config: { 
   const fallback = { provider: "claude", modeId: "auto" };
 
   // Act and assert: a named profile is found, an unknown one falls back, and a step reads its default.
+  assert.deepEqual(await loadExplicitPhaseConfig(profiles, "fast"), { provider: "claude/haiku" });
+  assert.equal(await loadExplicitPhaseConfig(profiles, undefined), null);
+  assert.equal(await loadExplicitPhaseConfig(profiles, "missing"), null);
   assert.deepEqual(await loadPhaseConfig(profiles, "fast", fallback), { provider: "claude/haiku" });
   assert.deepEqual(await loadPhaseConfig(profiles, "missing", fallback), fallback);
   const step = await loadStepConfig(profiles, DEFAULT_LOOP_CONFIG, "implement", "");
@@ -305,4 +308,120 @@ test("launchStep passes advised to the implement prompt, which then starts with 
   // Assert
   assert.match(prompts[0].split("\n")[0], /Read `## Advisor` in `\.harness\/state\.md` first/);
   assert.doesNotMatch(plain, /## Advisor/);
+});
+
+const stepProfiles = {
+  config: {
+    get: async () => ({
+      daemon: {
+        agentProfiles: [
+          { id: "p_agy", name: "Antigravity Neon", provider: "antigravity", model: "gemini-4-neon", modeId: "auto" },
+          { id: "p_c_opus", name: "Opus", provider: "cursor", model: "claude-opus-5-5" },
+          { id: "p_grok", name: "Grok", provider: "cursor", model: "grok-4.7" },
+          { id: "p_comp", name: "Composer", provider: "cursor", model: "composer-2.5" },
+        ],
+      },
+    }),
+  },
+};
+
+test("launchStep respects explicit Antigravity phase profile over product and Orchestrator defaults", async () => {
+  for (const pkgName of ["demo-product", "@denmercs/orchestrator"]) {
+    const { worktree, storyFile, ctx } = bare();
+    writeFileSync(join(worktree, "package.json"), JSON.stringify({ name: pkgName }), "utf8");
+    const created: Spec[] = [];
+    const phases = DEFAULT_PHASES.map((phase) =>
+      phase.id === "plan" || phase.id === "review" ? { ...phase, profile: "p_agy" } : phase,
+    );
+    await launchStep({
+      api: stepProfiles,
+      storyFile,
+      worktree,
+      ctx,
+      step: "plan",
+      round: 1,
+      labels: { kind: "loop", "loop-step": "plan" },
+      readPipeline: async () => ({ phases, sources: [] }),
+      readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+      create: async (spec) => {
+        created.push(spec);
+        return { id: "a-plan" };
+      },
+    });
+    assert.deepEqual(created[0].config, { provider: "antigravity/gemini-4-neon", modeId: "auto" });
+  }
+});
+
+test("launchStep respects .orchestrator/pipeline.json profile and falls back to defaults when unset or unknown", async () => {
+  // Repo pipeline explicit Antigravity profile wins on Orchestrator repo.
+  const explicit = bare();
+  writeFileSync(join(explicit.worktree, "package.json"), JSON.stringify({ name: "@denmercs/orchestrator" }), "utf8");
+  mkdirSync(join(explicit.worktree, ".orchestrator"), { recursive: true });
+  writeFileSync(
+    join(explicit.worktree, ".orchestrator", "pipeline.json"),
+    JSON.stringify({ phases: { implement: { profile: "Antigravity Neon" } } }),
+    "utf8",
+  );
+  const explicitCreated: Spec[] = [];
+  await launchStep({
+    api: stepProfiles,
+    storyFile: explicit.storyFile,
+    worktree: explicit.worktree,
+    ctx: explicit.ctx,
+    step: "implement",
+    round: 1,
+    labels: { kind: "loop", "loop-step": "implement" },
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    create: async (spec) => {
+      explicitCreated.push(spec);
+      return { id: "a-impl" };
+    },
+  });
+  assert.deepEqual(explicitCreated[0].config, { provider: "antigravity/gemini-4-neon", modeId: "auto" });
+
+  // Unset profile falls back to product Cursor Opus default for Plan.
+  const productUnset = bare();
+  writeFileSync(join(productUnset.worktree, "package.json"), JSON.stringify({ name: "demo-product" }), "utf8");
+  const productCreated: Spec[] = [];
+  await launchStep({
+    api: stepProfiles,
+    storyFile: productUnset.storyFile,
+    worktree: productUnset.worktree,
+    ctx: productUnset.ctx,
+    step: "plan",
+    round: 1,
+    labels: { kind: "loop", "loop-step": "plan" },
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    create: async (spec) => {
+      productCreated.push(spec);
+      return { id: "a-prod" };
+    },
+  });
+  assert.deepEqual(productCreated[0].config, { provider: "cursor/claude-opus-5-5" });
+
+  // Unknown profile on Orchestrator falls back to orchestratorStepConfig (Claude Sonnet for implement).
+  const orchMissing = bare();
+  writeFileSync(join(orchMissing.worktree, "package.json"), JSON.stringify({ name: "@denmercs/orchestrator" }), "utf8");
+  const orchCreated: Spec[] = [];
+  await launchStep({
+    api: stepProfiles,
+    storyFile: orchMissing.storyFile,
+    worktree: orchMissing.worktree,
+    ctx: orchMissing.ctx,
+    step: "implement",
+    round: 1,
+    labels: { kind: "loop", "loop-step": "implement" },
+    readPipeline: async () => ({
+      phases: DEFAULT_PHASES.map((phase) => (phase.id === "implement" ? { ...phase, profile: "missing" } : phase)),
+      sources: [],
+    }),
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    create: async (spec) => {
+      orchCreated.push(spec);
+      return { id: "a-orch" };
+    },
+  });
+  assert.deepEqual(orchCreated[0].config, { provider: "claude/claude-sonnet-5-5", modeId: "auto" });
 });

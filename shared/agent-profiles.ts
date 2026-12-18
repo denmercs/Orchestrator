@@ -182,10 +182,10 @@ export function profileForStep(
   };
 }
 
-// A factory seat's profile: the one its file names (id or name), else its role's tier among the runner provider's
-// profiles (the reviewer is deep, every other role fast). Null when neither resolves: there is no runner fallback, so
-// the caller picks its own. Slices in another repo keep Claude out: a Claude profile in the seat file is ignored and
-// tiers are chosen among Cursor profiles only.
+// A factory seat's profile: the one its file explicitly names (id or name) on any provider, else its fallback default
+// (Cursor repoSeatDefault for non-Orchestrator / product repos, or the role's tier among the runner provider's
+// profiles: the reviewer is deep, every other role fast). Null when neither resolves: there is no runner fallback, so
+// the caller picks its own.
 export function seatProfile(
   seat: Pick<FactorySeat, "profile"> | undefined,
   role: string,
@@ -194,9 +194,9 @@ export function seatProfile(
   orchestratorSlice = true,
   productPlanReviewDefaults = false,
 ) {
-  if (productPlanReviewDefaults && role === "reviewer") return repoSeatDefault(profiles, role);
   const named = seat?.profile ? pickProfile(profiles, seat.profile) : null;
-  if (named && (orchestratorSlice || named.provider !== "claude")) return named;
+  if (named) return named;
+  if (productPlanReviewDefaults && role === "reviewer") return repoSeatDefault(profiles, role);
   if (!orchestratorSlice) return repoSeatDefault(profiles, role);
   const provider = pickProfile(profiles, runnerProfileId)?.provider ?? FALLBACK_AGENT_CONFIG.provider;
   return profileForTier(profiles, role === "reviewer" ? "deep" : "fast", provider);

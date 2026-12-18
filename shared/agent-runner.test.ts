@@ -179,14 +179,21 @@ test("seatProfile: the tier is searched among the runner's provider only", () =>
   assert.equal(seatProfile(seatOf("reviewer"), "reviewer", [kiroOpus, runner], runner.id), null);
 });
 
-test("seatProfile: another repo's slice keeps Claude out of the seat file and tiers", () => {
+test("seatProfile: another repo's slice respects explicit seat profiles on any provider and falls back to Cursor when unset", () => {
   const composer: AgentProfile = { id: "p_comp", name: "Business - Coder", provider: "cursor", model: "composer-2.5" };
   const grokDeep: AgentProfile = { id: "p_grok", name: "Business - Thinker", provider: "cursor", model: "grok-4.7" };
   const grokFast: AgentProfile = { id: "p_fast_grok", name: "Grok fast", provider: "cursor", model: "grok-code-fast" };
-  const cursorProfiles = [composer, grokFast, grokDeep, opus, sonnet, runner];
-  assert.equal(seatProfile(seatOf("builder", sonnet.id), "builder", cursorProfiles, runner.id, false), composer);
-  assert.equal(seatProfile(seatOf("reviewer", opus.id), "reviewer", cursorProfiles, runner.id, false), grokDeep);
-  assert.equal(seatProfile(seatOf("qa", composer.id), "qa", cursorProfiles, runner.id, false), composer);
+  const agy: AgentProfile = { id: "p_agy", name: "Antigravity Neon", provider: "antigravity", model: "gemini-4-neon" };
+  const profiles = [composer, grokFast, grokDeep, agy, opus, sonnet, runner];
+  // Explicit seat.profile wins regardless of provider (Antigravity, Claude, Cursor).
+  assert.equal(seatProfile(seatOf("builder", agy.id), "builder", profiles, runner.id, false), agy);
+  assert.equal(seatProfile(seatOf("builder", sonnet.id), "builder", profiles, runner.id, false), sonnet);
+  assert.equal(seatProfile(seatOf("reviewer", opus.id), "reviewer", profiles, runner.id, false), opus);
+  assert.equal(seatProfile(seatOf("qa", composer.id), "qa", profiles, runner.id, false), composer);
+  // Unset or unknown seat.profile falls back to Cursor repoSeatDefault.
+  assert.equal(seatProfile(seatOf("builder"), "builder", profiles, runner.id, false), composer);
+  assert.equal(seatProfile(seatOf("builder", "missing"), "builder", profiles, runner.id, false), composer);
+  assert.equal(seatProfile(seatOf("reviewer"), "reviewer", profiles, runner.id, false), grokDeep);
 });
 
 test("seatProfile: an Orchestrator slice still honors a Claude profile in the seat file", () => {
@@ -215,12 +222,18 @@ test("withProductPlanReviewStepConfig: pipeline Business - Thinker does not win 
   assert.deepEqual(withProductPlanReviewStepConfig(false, "plan", [grokDeep, cursorOpus], fromPipeline), fromPipeline);
 });
 
-test("seatProfile: product repo reviewer stays on Grok when the seat names Business - Thinker", () => {
+test("seatProfile: product repo reviewer respects explicit profiles and falls back to Grok when unset", () => {
   const composer: AgentProfile = { id: "p_comp", name: "Business - Coder", provider: "cursor", model: "composer-2.5" };
   const grokDeep: AgentProfile = { id: "p_grok", name: "Business - Thinker", provider: "cursor", model: "grok-4.7" };
-  const profiles = [composer, grokDeep, sonnet, runner];
+  const agy: AgentProfile = { id: "p_agy", name: "Antigravity Neon", provider: "antigravity", model: "gemini-4-neon" };
+  const profiles = [composer, grokDeep, agy, opus, sonnet, runner];
+  assert.equal(seatProfile(seatOf("reviewer", agy.id), "reviewer", profiles, runner.id, false, true), agy);
   assert.equal(seatProfile(seatOf("reviewer", grokDeep.id), "reviewer", profiles, runner.id, false, true), grokDeep);
-  assert.equal(seatProfile(seatOf("reviewer", composer.id), "reviewer", profiles, runner.id, false, true), grokDeep);
+  assert.equal(seatProfile(seatOf("reviewer", composer.id), "reviewer", profiles, runner.id, false, true), composer);
+  assert.equal(seatProfile(seatOf("reviewer", opus.id), "reviewer", profiles, runner.id, false, true), opus);
+  // Fallback when unset or unknown still picks Cursor Grok.
+  assert.equal(seatProfile(seatOf("reviewer"), "reviewer", profiles, runner.id, false, true), grokDeep);
+  assert.equal(seatProfile(seatOf("reviewer", "missing"), "reviewer", profiles, runner.id, false, true), grokDeep);
 });
 
 test("seatProfile: gihimo keeps a named Cursor profile on the reviewer seat", () => {

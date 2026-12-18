@@ -1,4 +1,4 @@
-// size-ceiling: 3519
+// size-ceiling: 3550
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -3027,18 +3027,38 @@ test("a seat with no profile of its own follows the runner's provider: a Cursor 
   assert.equal(created.length, 1);
 });
 
-test("a slice in another repo's worktree starts its seat on Cursor even with a Claude runner and seat profile", async () => {
+test("a slice in another repo's worktree falls back to Cursor when unset, and respects explicit non-Cursor seat profiles", async () => {
   const composer: AgentProfile = { id: "p_comp", name: "Business - Coder", provider: "cursor", model: "composer-2.5" };
   const grokDeep: AgentProfile = { id: "p_grok", name: "Business - Thinker", provider: "cursor", model: "grok-4.7" };
-  const { root, worktree } = setup("agent: dead-1", "on", "test");
-  writeFileSync(join(worktree, "package.json"), JSON.stringify({ name: "quickpress" }));
-  seatFile(root, "qa", fast.id);
-  const { paseo, created } = fakePaseo({ "dead-1": { status: "error" } });
-  await runFactoryTick(root, withProfiles(paseo, [composer, grokDeep, deep, fast, runner]));
-  assert.deepEqual(created.map((item) => (item.config as { provider: string }).provider), ["cursor/composer-2.5"]);
+  const agy: AgentProfile = { id: "p_agy", name: "Antigravity Neon", provider: "antigravity", model: "gemini-4-neon" };
+  const profiles = [composer, grokDeep, agy, deep, fast, runner];
+
+  // Unset seat profile falls back to Cursor Composer even with a Claude runner.
+  const unset = setup("agent: dead-1", "on", "test");
+  writeFileSync(join(unset.worktree, "package.json"), JSON.stringify({ name: "quickpress" }));
+  seatFile(unset.root, "qa");
+  const unsetPaseo = fakePaseo({ "dead-1": { status: "error" } });
+  await runFactoryTick(unset.root, withProfiles(unsetPaseo.paseo, profiles));
+  assert.deepEqual(unsetPaseo.created.map((item) => (item.config as { provider: string }).provider), ["cursor/composer-2.5"]);
+
+  // Explicit Antigravity seat profile wins and does not fall back to Cursor.
+  const explicitAgy = setup("agent: dead-1", "on", "test");
+  writeFileSync(join(explicitAgy.worktree, "package.json"), JSON.stringify({ name: "quickpress" }));
+  seatFile(explicitAgy.root, "qa", agy.id);
+  const agyPaseo = fakePaseo({ "dead-1": { status: "error" } });
+  await runFactoryTick(explicitAgy.root, withProfiles(agyPaseo.paseo, profiles));
+  assert.deepEqual(agyPaseo.created.map((item) => (item.config as { provider: string }).provider), ["antigravity/gemini-4-neon"]);
+
+  // Explicit Claude seat profile wins too.
+  const explicitClaude = setup("agent: dead-1", "on", "test");
+  writeFileSync(join(explicitClaude.worktree, "package.json"), JSON.stringify({ name: "quickpress" }));
+  seatFile(explicitClaude.root, "qa", fast.id);
+  const claudePaseo = fakePaseo({ "dead-1": { status: "error" } });
+  await runFactoryTick(explicitClaude.root, withProfiles(claudePaseo.paseo, profiles));
+  assert.deepEqual(claudePaseo.created.map((item) => (item.config as { provider: string }).provider), ["claude/claude-sonnet-5-5"]);
 });
 
-test("a slice in another repo's worktree puts the reviewer on the Cursor deep tier", async () => {
+test("a slice in another repo's worktree puts the reviewer on the Cursor deep tier when unset", async () => {
   const composer: AgentProfile = { id: "p_comp", name: "Business - Coder", provider: "cursor", model: "composer-2.5" };
   const grokDeep: AgentProfile = { id: "p_grok", name: "Business - Thinker", provider: "cursor", model: "grok-4.7" };
   const grokFast: AgentProfile = { id: "p_fast", name: "Grok fast", provider: "cursor", model: "grok-code-fast" };
@@ -3050,15 +3070,24 @@ test("a slice in another repo's worktree puts the reviewer on the Cursor deep ti
   assert.deepEqual(created.map((item) => (item.config as { provider: string }).provider), ["cursor/grok-4.7"]);
 });
 
-test("a product repo reviewer seat stays on Grok when the seat file names Business - Coder", async () => {
+test("a product repo reviewer seat respects an explicit Antigravity or Cursor seat profile", async () => {
   const composer: AgentProfile = { id: "p_comp", name: "Business - Coder", provider: "cursor", model: "composer-2.5" };
   const grokDeep: AgentProfile = { id: "p_grok", name: "Business - Thinker", provider: "cursor", model: "grok-4.7" };
-  const { root, worktree } = setup("agent: dead-1\nseat: reviewer", "on", "review");
-  writeFileSync(join(worktree, "package.json"), JSON.stringify({ name: "quickpress" }));
-  seatFile(root, "reviewer", composer.id);
-  const { paseo, created } = fakePaseo({ "dead-1": { status: "error" } });
-  await runFactoryTick(root, withProfiles(paseo, [composer, grokDeep, deep, fast, runner]));
-  assert.deepEqual(created.map((item) => (item.config as { provider: string }).provider), ["cursor/grok-4.7"]);
+  const agy: AgentProfile = { id: "p_agy", name: "Antigravity Neon", provider: "antigravity", model: "gemini-4-neon" };
+
+  const agyRev = setup("agent: dead-1\nseat: reviewer", "on", "review");
+  writeFileSync(join(agyRev.worktree, "package.json"), JSON.stringify({ name: "quickpress" }));
+  seatFile(agyRev.root, "reviewer", agy.id);
+  const agyPaseo = fakePaseo({ "dead-1": { status: "error" } });
+  await runFactoryTick(agyRev.root, withProfiles(agyPaseo.paseo, [composer, grokDeep, agy, deep, fast, runner]));
+  assert.deepEqual(agyPaseo.created.map((item) => (item.config as { provider: string }).provider), ["antigravity/gemini-4-neon"]);
+
+  const compRev = setup("agent: dead-1\nseat: reviewer", "on", "review");
+  writeFileSync(join(compRev.worktree, "package.json"), JSON.stringify({ name: "quickpress" }));
+  seatFile(compRev.root, "reviewer", composer.id);
+  const compPaseo = fakePaseo({ "dead-1": { status: "error" } });
+  await runFactoryTick(compRev.root, withProfiles(compPaseo.paseo, [composer, grokDeep, agy, deep, fast, runner]));
+  assert.deepEqual(compPaseo.created.map((item) => (item.config as { provider: string }).provider), ["cursor/composer-2.5"]);
 });
 
 test("A: a build slice with another slice's idle agent id gets a fresh builder", async () => {
