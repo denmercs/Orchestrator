@@ -586,8 +586,12 @@ async function scoutBackToBuild(root: string, slice: FactorySlice, ports: TickPa
   const { id, mission, state } = slice;
   const list = open.trim() || "(no detail was given; see `proof.md` and `logs/`)";
   writeFileSync(join(sliceDir(root, mission, id), FIX_LIST), `${list}\n`, "utf8");
+  retireAgent(root, slice, state.agent);
   writeSliceState(root, mission, id, { phase: "build", seat: null, agent: null, idle_since: null, build_nudged: false });
-  if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { step: "rea-scout", status: "rea-scouting", agent: null, failing: JSON.stringify(list) });
+  if (state.story && existsSync(state.story)) {
+    const nextRound = (Number(frontmatter(readText(state.story)).round) || 1) + 1;
+    writeFrontmatter(state.story, { step: "rea-scout", status: "rea-scouting", round: nextRound, agent: null, failing: JSON.stringify(list) });
+  }
   // The last QA verdict belongs to the round that just failed: left in place, the next Test phase would read it at once.
   if (state.worktree && existsSync(state.worktree)) {
     const old = sliceVerdictState(root, slice, [TEST_DONE, TEST_FAILED]);
@@ -595,7 +599,7 @@ async function scoutBackToBuild(root: string, slice: FactorySlice, ports: TickPa
       writeFileSync(old.file, writeMarker(old.text, MARKERS.implementDone), "utf8");
     }
   }
-  writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null });
+  writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { qa_verdict_head: null, verdict: null, qa_nudged: null });
   const stuck = await roundCapGate(root, slice, ports);
   if (stuck) return stuck;
   return { kind: "advanced", slice: id, phase: "build" };

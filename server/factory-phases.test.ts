@@ -8,10 +8,12 @@ import { MARKERS } from "../shared/story-method";
 import { sliceDir } from "./factory-layout";
 import {
   leaveBuild,
+  leaveTest,
   planSteeredForAgent,
   planSteerKey,
   sliceBuildMarkerState,
   stallEmptyBuild,
+  TEST_FAILED,
 } from "./factory-phases";
 import { parseSliceState, type FactorySlice } from "../shared/factory";
 import { frontmatter } from "./harness-layout";
@@ -206,4 +208,49 @@ test("stallEmptyBuild uses file-based completion markers instead of lastMessage 
     if (kind === "ship") assert.match(sent[0], /implement-done/);
     else assert.doesNotMatch(sent[0], /implement-done/);
   }
+});
+
+test("leaveTest retires failed scout QA seat and bumps round when bouncing back to build", async () => {
+  const { root, worktree, dir, slice } = makeQuickpressBuildSlice("scout", TEST_FAILED, "rea-scout");
+  const statePath = join(dir, "state.md");
+  writeFileSync(
+    statePath,
+    readFileSync(statePath, "utf8").replace("agent: b-1", "agent: qa-1\nseat: qa\nphase: test\nqa_nudged: qa-1"),
+  );
+  const testSliceObj: FactorySlice = {
+    ...slice,
+    state: parseSliceState(frontmatter(readFileSync(statePath, "utf8"))),
+  };
+  const ports: TickPaseo = {
+    steps: {
+      api: { config: { get: async () => ({ config: { agentProfiles: [] } }) } } as unknown as NonNullable<TickPaseo["steps"]>["api"],
+      readPipeline: async () => ({ phases: [], sources: [] }),
+      readAgentConfig: async () => ({ provider: "antigravity/gemini-helium" }),
+    },
+    agents: {
+      ref: () => ({ refresh: async () => ({ agent: { status: "idle" } }) }),
+      create: async () => ({ id: "x" }),
+    },
+  };
+  const result = await leaveTest(root, testSliceObj, ports, {
+    id: "s1",
+    title: "s1",
+    body: "Do it.",
+    ticketKey: null,
+    ticketUrl: null,
+    storyFile: slice.state.story,
+    storiesDir: null,
+    phaseLabel: null,
+    phaseTitle: null,
+    architectureFile: null,
+    initiativeTitle: null,
+    initiativeFile: null,
+    branch: "s1",
+    base: "origin/main",
+  });
+  assert.deepEqual(result, { kind: "advanced", slice: "s1", phase: "build" });
+  const updated = frontmatter(readFileSync(statePath, "utf8"));
+  assert.match(updated.retired_agents ?? "", /\bqa-1\b/);
+  assert.equal(updated.qa_nudged, undefined);
+  assert.equal(frontmatter(readFileSync(join(worktree, ".harness", "story.md"), "utf8")).round, "2");
 });
