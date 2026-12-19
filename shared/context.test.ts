@@ -101,10 +101,10 @@ test("meterPolicy picks the step's policy through its phase, else default", () =
   }
 });
 
-test("meterPolicy: a factory manager compacts in place by 300k, by label or by flag, whatever its step", () => {
+test("meterPolicy: a factory manager compacts in place by 100k, by label or by flag, whatever its step", () => {
   const config = DEFAULT_CONTEXT_CONFIG;
   const inPlace = { ...config.default, mode: "compact" };
-  const manager = { step: inPlace, fallback: inPlace, actTokens: 300_000 };
+  const manager = { step: inPlace, fallback: inPlace, actTokens: 100_000 };
   assert.deepEqual(meterPolicy(config, { kind: "factory-manager" }), manager);
   assert.deepEqual(meterPolicy(config, { "loop-step": "plan" }, true), manager);
   assert.equal(meterPolicy(config, {}).actTokens, undefined);

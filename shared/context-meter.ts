@@ -25,7 +25,7 @@ export type MeterPolicy = { step: StepPolicy; fallback: StepPolicy; actTokens?: 
 export const FALLBACK_WINDOW = 200_000;
 
 // A factory manager compacts in place by this many tokens, on any window.
-export const MANAGER_ACT_TOKENS = 300_000;
+export const MANAGER_ACT_TOKENS = 100_000;
 
 // Percent of the window as tokens: the step's of `max`, else the fallback's of 200k, then capped by `actTokens`.
 export function thresholdsFor(policy: MeterPolicy, max: number | null): Thresholds {

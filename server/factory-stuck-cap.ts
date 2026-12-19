@@ -9,7 +9,8 @@ import type { TickPaseo, TickResult } from "./factory-tick";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
-// The round cap and stuck hold. Opt-in per mission: a mission.md with `round_cap` set turns it on.
+// The round cap and stuck hold. On by default with sensible caps (round_cap: 3, respawn_cap: 2, scout_review_cap: 2);
+// set `round_cap: off` (or `0` / `false`) in mission.md to disable, or override individual cap keys.
 //
 // `attempt` counts every seat the tick starts (builder, QA, every stall or crash restart), so it is no measure of tries.
 // This counts what is: a failed round (a test-failed verdict, a review with open findings, or a block), and restarts
@@ -24,6 +25,7 @@ export const STUCK_HOLD = "stuck";
 export type StuckReason = "rounds" | "stalls" | "needs-human" | "no-progress" | "human-capture" | "fails-on-base";
 export type StuckCaps = { rounds: number; respawns: number; scoutReviews: number };
 
+const DEFAULT_ROUND_CAP = 3;
 const DEFAULT_RESPAWN_CAP = 2;
 const DEFAULT_SCOUT_REVIEW_CAP = 2;
 const PROVEN_LINES = 8;
@@ -38,13 +40,13 @@ function cap(value: string | undefined, fallback: number): number {
   return Number.isInteger(n) && n >= 1 ? n : fallback;
 }
 
-// The mission's caps, or null when the mission has no `round_cap` (or `round_cap: off`).
+// The mission's caps (on by default), or null only when `round_cap` is explicitly disabled (`off`, `0`, `false`).
 export function missionStuckCaps(root: string, mission: string): StuckCaps | null {
   const meta = frontmatter(readText(join(factoryDir(root), "missions", mission, "mission.md")));
-  const rounds = Number(meta.round_cap);
-  if (!Number.isInteger(rounds) || rounds < 1) return null;
+  const rawRound = (meta.round_cap ?? "").trim().toLowerCase();
+  if (rawRound === "off" || rawRound === "0" || rawRound === "false") return null;
   return {
-    rounds,
+    rounds: cap(meta.round_cap, DEFAULT_ROUND_CAP),
     respawns: cap(meta.respawn_cap, DEFAULT_RESPAWN_CAP),
     scoutReviews: cap(meta.scout_review_cap, DEFAULT_SCOUT_REVIEW_CAP),
   };

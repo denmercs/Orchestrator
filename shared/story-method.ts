@@ -422,7 +422,7 @@ ${planData(plan)}`;
 
 const STEPS: Record<LoopStep, (extra: StepExtra, jira: boolean) => string> = {
   plan: (_extra, jira) => `## This step: plan the story, then wait for approval
-1. Read the story${jira ? " (the Jira ticket and its acceptance criteria)" : ""}, its phase plan and the code it touches. Use real paths from this checkout.
+1. Read the story${jira ? " (the Jira ticket and its acceptance criteria)" : ""}, its phase plan and the code it touches. Use real paths from this checkout. Keep exploration tight: start from named files, use targeted searches, and stop exploring once you can write the plan instead of running broad repo-wide grepping loops.
 2. Write \`## Plan\` in ${STATE}: the approach in a few lines, then these labelled lines, then how the story's
    acceptance will be checked. Later agents start from this section alone, so use real paths.
    - \`**Files:**\` the paths you expect to change, with \`(new)\` after each new one.
@@ -442,7 +442,7 @@ const STEPS: Record<LoopStep, (extra: StepExtra, jira: boolean) => string> = {
 
   diagnose: () => `## This step: diagnose the bug, then plan the fix
 The bug's Jira ticket is under \`## Bug\` below the story head.
-1. Read the ticket and the code it touches. Reproduce the bug: a failing test where you can, else exact steps.
+1. Read the ticket and the code it touches. Keep exploration tight: start from named files and use targeted searches instead of broad repo-wide grepping loops. Reproduce the bug: a failing test where you can, else exact steps.
 2. Then find the cause. Note what you ruled out on the way.
 3. Write \`## Plan\` in ${STATE}: the cause and the fix in a few lines, then the same labelled lines a plan has
    (\`**Files:**\`, \`**Calls:**\`, \`**Commands:**\`, \`**Out of scope:**\`), then how the fix will be checked.

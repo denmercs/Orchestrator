@@ -143,7 +143,7 @@ When a story gets stuck, do not throw away or re-run the parts that already have
 
 ## Round cap and the stuck hold (preferred)
 
-`attempt` counts every seat the tick starts: the builder, the QA seat, and every restart after a stall or crash. A healthy round already costs about two, so it is not a measure of tries. With `round_cap` in the mission frontmatter the plugin counts what is (`server/factory-stuck-cap.ts`):
+`attempt` counts every seat the tick starts: the builder, the QA seat, and every restart after a stall or crash. A healthy round already costs about two, so it is not a measure of tries. On by default with `round_cap: 3`, `respawn_cap: 2`, and `scout_review_cap: 2` (set `round_cap: off` to disable), the plugin counts what is (`server/factory-stuck-cap.ts`):
 
 - **Failed rounds** (`failed_rounds` in slice state): a `test-failed` verdict, a review with open findings, or a block (which the manager clears to start the next round). The cost-cap block does not count. At `round_cap` (3) failed rounds the next round does not start.
 - **Seat restarts in one round** (`respawns`): a seat that stopped, crashed or ended its turn with no progress and is replaced. After `respawn_cap` (2) restarts in the same round, the slice stops. Repeated stalls are usually the setup (preview site, browser debugging port, a waiting permission prompt), not the code.

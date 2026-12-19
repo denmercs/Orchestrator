@@ -70,17 +70,21 @@ function lines() {
   return { said, ports: { steer: async (line: string) => void said.push(line) } };
 }
 
-test("caps are off unless the mission sets round_cap", () => {
-  const off = setup({ mission: "" });
-  assert.equal(missionStuckCaps(off.root, "m1"), null);
+test("caps are on by default unless mission disables round_cap", () => {
+  const defaulted = setup({ mission: "" });
+  assert.deepEqual(missionStuckCaps(defaulted.root, "m1"), { rounds: 3, respawns: 2, scoutReviews: 2 });
   const disabled = setup({ mission: "round_cap: off" });
   assert.equal(missionStuckCaps(disabled.root, "m1"), null);
+  const disabledZero = setup({ mission: "round_cap: 0" });
+  assert.equal(missionStuckCaps(disabledZero.root, "m1"), null);
+  const disabledFalse = setup({ mission: "round_cap: false" });
+  assert.equal(missionStuckCaps(disabledFalse.root, "m1"), null);
   const on = setup({ mission: "round_cap: 3\nrespawn_cap: 4" });
   assert.deepEqual(missionStuckCaps(on.root, "m1"), { rounds: 3, respawns: 4, scoutReviews: 2 });
 });
 
-test("without caps nothing is counted or held", async () => {
-  const { root, dir, stateFile } = setup({ mission: "" });
+test("when round_cap is explicitly disabled nothing is counted or held", async () => {
+  const { root, dir, stateFile } = setup({ mission: "round_cap: off" });
   for (let i = 0; i < 5; i++) noteFailedRound(root, readSlice(root, dir), "test");
   assert.equal(fields(stateFile).failed_rounds, undefined);
   assert.equal(await roundCapGate(root, readSlice(root, dir), {}), null);
@@ -385,7 +389,7 @@ test("a scout whose spec describes human-only behavior is held up front; capture
 
   const ship = setup({ kind: "ship" });
   assert.equal(humanOnlyReason(ship.root, spec(ship.root, ship.dir, "Capture behavior on hover.")), null, "only scouts are matched by spec");
-  const uncapped = setup({ kind: "scout", mission: "" });
+  const uncapped = setup({ kind: "scout", mission: "round_cap: off" });
   assert.equal(humanOnlyReason(uncapped.root, spec(uncapped.root, uncapped.dir, "Capture behavior on hover.")), null, "only in capped missions");
 });
 

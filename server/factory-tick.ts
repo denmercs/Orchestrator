@@ -214,6 +214,16 @@ const fullAtShip = (home: string) => {
   return Boolean((frontmatter(existsSync(file) ? readFileSync(file, "utf8") : "").e2e_full ?? "").trim().replace(/^off$/, ""));
 };
 
+const MAX_MISSION_PROMPT_CHARS = 1_200;
+const MAX_PROJECT_PROMPT_CHARS = 800;
+const MAX_DESIGN_PROMPT_CHARS = 4_000;
+
+function trimPromptSection(text: string, maxChars: number, refPath: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, maxChars).trimEnd()}\n… (truncated; see \`${refPath}\`)`;
+}
+
 // The prompt a fresh seat agent gets: the shared instructions first (so the provider can cache them), the slice
 // projection last. Refocus is the slice spec, the mission outcome, the project intent and one question.
 export function seatPrompt(seat: string, slice: FactorySlice, mission: string, project: string, home: string): string {
@@ -223,20 +233,23 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
     slice.state.worktree && existsSync(slice.state.worktree)
       ? sliceHarnessStateRel(slice.state.worktree, slice.id, sliceFields)
       : ".harness/state.md";
+  const missionText = trimPromptSection(mission, MAX_MISSION_PROMPT_CHARS, join(home, "..", "..", "mission.md"));
+  const projectText = trimPromptSection(project, MAX_PROJECT_PROMPT_CHARS, join(home, "..", "..", "..", "..", "project.md"));
+  const designText = slice.design ? trimPromptSection(slice.design, MAX_DESIGN_PROMPT_CHARS, join(home, "design.md")) : "";
   return [
     `You are the ${seat} seat of a software factory. The plan is under \`${home}\`; open only your slice's files.`,
     "Do the work for the current phase and stop. If the spec looks wrong, say so in `proof.md` and stop; never edit the spec, `culture.md` or seat notes.",
     "",
     `Slice ${slice.id}, phase ${slice.state.phase}, attempt ${slice.state.attempt}.`,
     `Spec: ${slice.spec}`,
-    `Mission outcome: ${mission}`,
-    `Project intent: ${project}`,
+    `Mission outcome: ${missionText}`,
+    `Project intent: ${projectText}`,
     ...((slice.state.kind === "scout" || slice.state.kind === "scout-fix") && seat === "builder"
       ? [
           "You coordinate factory slices: never write `agent:`, `seat:` or `worktree:` into another slice's `state.md`. Only flip `run` and `phase` and clear `held` when appropriate.",
         ]
       : []),
-    ...(seat === "builder" && slice.design ? [`Design: ${slice.design}`] : []),
+    ...(seat === "builder" && designText ? [`Design: ${designText}`] : []),
     ...(seat === "builder"
       ? ["Commit your work on the slice branch in the worktree before you stop, then write `build-done` in this slice's `proof.md`.", UNDO_GUARD]
       : []),

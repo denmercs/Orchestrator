@@ -2985,6 +2985,18 @@ test("a seat restarted after waiting on a prompt drops the old prompt record", a
   for (const name of ["prompt", "prompt_what", "prompt_since", "prompt_steered"]) assert.equal(field(stateFile, name), undefined);
 });
 
+test("seatPrompt trims oversized mission, project and design sections with file references", () => {
+  const { root } = setup("", "on", "ship");
+  const slice = { ...readFactory(root).missions[0].slices[0], design: "d".repeat(5_000) };
+  const prompt = seatPrompt("builder", slice, "m".repeat(2_000), "p".repeat(1_500), "/f/missions/m1/slices/s1");
+  assert.match(prompt, /truncated; see `\/f\/missions\/m1\/mission\.md`/);
+  assert.match(prompt, /truncated; see `\/f\/project\.md`/);
+  assert.match(prompt, /truncated; see `\/f\/missions\/m1\/slices\/s1\/design\.md`/);
+  assert.ok(!prompt.includes("m".repeat(1_300)));
+  assert.ok(!prompt.includes("p".repeat(900)));
+  assert.ok(!prompt.includes("d".repeat(4_100)));
+});
+
 test("the builder seat's prompt carries the undo guard; other seats' don't", async () => {
   const { root } = setup("", "on", "ship");
   const slice = readFactory(root).missions[0].slices[0];

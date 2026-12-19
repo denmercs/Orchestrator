@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  MANAGER_ACT_TOKENS,
   actStrategy,
   detectCompaction,
   nextWarning,
@@ -238,6 +239,15 @@ test("actStrategy: compact mode with /compact is native", () => {
 test("actStrategy: compact mode without /compact falls back to fresh", () => {
   const reading = readContext(snapshot(150_000, []), THRESHOLDS);
   assert.deepEqual(actStrategy("compact", reading), { strategy: "fresh", fallback: true });
+});
+
+test("MANAGER_ACT_TOKENS caps manager compaction at 100k with amber ordered below red", () => {
+  assert.equal(MANAGER_ACT_TOKENS, 100_000);
+  const step = { warn: 70, act: 85, mode: "compact" as const };
+  const policy = { step, fallback: step, actTokens: MANAGER_ACT_TOKENS };
+  const thresholds = thresholdsFor(policy, 1_000_000);
+  assert.equal(thresholds.red, 100_000);
+  assert.ok(thresholds.amber < thresholds.red);
 });
 
 test("thresholdsFor: actTokens caps red, and warn at the same share of the cap, only when under the window's act", () => {

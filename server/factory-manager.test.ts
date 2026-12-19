@@ -40,6 +40,13 @@ test("applyFactoryManager gives a marked request the manager prompt as its syste
   for (const limit of limits) assert.match(prompt, limit);
 });
 
+test("applyFactoryManager explains event-driven waiting instead of schedule polling", () => {
+  const prompt = applyFactoryManager(marked()).config.systemPrompt ?? "";
+  assert.match(prompt, /notifyOnFinish: true/);
+  assert.match(prompt, /schedule/);
+  assert.match(prompt, /get_agent_status/);
+});
+
 test("applyFactoryManager explains the [system] tag: lines starting with it come from the factory's code, not the human", () => {
   const prompt = applyFactoryManager(marked()).config.systemPrompt ?? "";
   assert.match(prompt, /\[system\]/);
