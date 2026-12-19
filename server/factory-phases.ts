@@ -695,7 +695,9 @@ export async function leaveTest(
   // relaunches Implement with them.
   const stuck = await roundCapGate(root, slice, ports);
   if (stuck) {
-    writeFrontmatter(state.story, { step: "implement", round, failing: JSON.stringify(detail) });
+    retireAgent(root, slice, state.agent);
+    writeSliceState(root, mission, id, { seat: null, agent: null, idle_since: null });
+    writeFrontmatter(state.story, { step: "implement", status: "todo", round, agent: null, failing: JSON.stringify(detail) });
     return stuck;
   }
   return launcher(root, slice, ports, ctx)("implement", round, { failing: detail });
@@ -757,7 +759,9 @@ export async function leaveReview(
     writeSliceState(root, mission, id, { phase: "build" });
     const stuck = await roundCapGate(root, slice, ports);
     if (stuck) {
-      writeFrontmatter(state.story, { step: "implement", round: round + 1 });
+      retireAgent(root, slice, state.agent);
+      writeSliceState(root, mission, id, { seat: null, agent: null, idle_since: null });
+      writeFrontmatter(state.story, { step: "implement", status: "todo", round: round + 1, agent: null });
       return stuck;
     }
     return launch("implement", round + 1);
