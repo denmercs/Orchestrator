@@ -27,6 +27,9 @@ export const FALLBACK_WINDOW = 200_000;
 // A factory manager compacts in place by this many tokens, on any window.
 export const MANAGER_ACT_TOKENS = 100_000;
 
+// Loop steps cap compaction at this many tokens so 1M-window sessions stay bounded (200k-window 85% = 170k is unaffected).
+export const STEP_ACT_TOKENS = 180_000;
+
 // Percent of the window as tokens: the step's of `max`, else the fallback's of 200k, then capped by `actTokens`.
 export function thresholdsFor(policy: MeterPolicy, max: number | null): Thresholds {
   const { warn, act } = max === null ? policy.fallback : policy.step;

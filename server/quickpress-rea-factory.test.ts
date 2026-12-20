@@ -532,12 +532,28 @@ test("ensureQuickpressWorktreeEnvFiles copies gitignored env files from mission 
   const wt = join(root, "wt");
   mkdirSync(join(source, "quickpress-builder"), { recursive: true });
   mkdirSync(wt, { recursive: true });
-  writeFileSync(join(source, "quickpress-builder", ".env.e2e"), "E2E_BASE_URL=http://localhost:8888\n", "utf8");
+  writeFileSync(join(source, "quickpress-builder", ".env.e2e"), "E2E_BASE_URL=http://localhost:8888\nE2E_QB_POST_ID=2\n", "utf8");
   ensureQuickpressWorktreeEnvFiles(wt, source);
   assert.ok(existsSync(join(wt, "quickpress-builder", ".env.e2e")));
   writeFileSync(join(wt, "quickpress-builder", ".env.e2e"), "E2E_BASE_URL=http://127.0.0.1:9\n", "utf8");
   ensureQuickpressWorktreeEnvFiles(wt, source);
-  assert.equal(readFileSync(join(wt, "quickpress-builder", ".env.e2e"), "utf8"), "E2E_BASE_URL=http://127.0.0.1:9\n");
+  assert.equal(readFileSync(join(wt, "quickpress-builder", ".env.e2e"), "utf8"), "E2E_BASE_URL=http://127.0.0.1:9\nE2E_QB_POST_ID=2\n");
+});
+
+test("ensureQuickpressWorktreeEnvFiles syncs missing wp-env plugin dirs without clobbering existing ones", () => {
+  const root = mkdtempSync(join(tmpdir(), "qp-plugins-"));
+  roots.push(root);
+  const source = join(root, "main");
+  const wt = join(root, "wt");
+  mkdirSync(join(source, ".wp-env-data", "plugins", "greenshift"), { recursive: true });
+  mkdirSync(join(source, ".wp-env-data", "plugins", "existing"), { recursive: true });
+  writeFileSync(join(source, ".wp-env-data", "plugins", "greenshift", "index.php"), "<?php // gs\n", "utf8");
+  writeFileSync(join(source, ".wp-env-data", "plugins", "existing", "index.php"), "<?php // src\n", "utf8");
+  mkdirSync(join(wt, ".wp-env-data", "plugins", "existing"), { recursive: true });
+  writeFileSync(join(wt, ".wp-env-data", "plugins", "existing", "index.php"), "<?php // keep\n", "utf8");
+  ensureQuickpressWorktreeEnvFiles(wt, source);
+  assert.equal(readFileSync(join(wt, ".wp-env-data", "plugins", "greenshift", "index.php"), "utf8"), "<?php // gs\n");
+  assert.equal(readFileSync(join(wt, ".wp-env-data", "plugins", "existing", "index.php"), "utf8"), "<?php // keep\n");
 });
 
 test("ensureQuickpressWorktreeMaxFixes writes maxFixes 0 into the product worktree", () => {

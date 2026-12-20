@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   MANAGER_ACT_TOKENS,
+  STEP_ACT_TOKENS,
   actStrategy,
   detectCompaction,
   nextWarning,
@@ -248,6 +249,14 @@ test("MANAGER_ACT_TOKENS caps manager compaction at 100k with amber ordered belo
   const thresholds = thresholdsFor(policy, 1_000_000);
   assert.equal(thresholds.red, 100_000);
   assert.ok(thresholds.amber < thresholds.red);
+});
+
+test("STEP_ACT_TOKENS caps 1M-window loop steps at 180k without changing 200k thresholds", () => {
+  assert.equal(STEP_ACT_TOKENS, 180_000);
+  const step = { warn: 70, act: 85, mode: "compact" as const };
+  const policy = { step, fallback: step, actTokens: STEP_ACT_TOKENS };
+  assert.equal(thresholdsFor(policy, 1_000_000).red, 180_000);
+  assert.deepEqual(thresholdsFor(policy, 200_000), { amber: 140_000, red: 170_000 });
 });
 
 test("thresholdsFor: actTokens caps red, and warn at the same share of the cap, only when under the window's act", () => {

@@ -6,6 +6,7 @@ import {
   contextSettings,
   contextSummaryRpc,
   DEFAULT_CONTEXT_CONFIG,
+  isSupervisorTitle,
   meterPolicy,
   type ContextConfig,
 } from "./context";
@@ -94,20 +95,36 @@ test("meterPolicy picks the step's policy through its phase, else default", () =
     pr: config.default,
   };
   for (const step of LOOP_STEPS) {
-    assert.deepEqual(meterPolicy(config, { "loop-step": step }), { step: expected[step], fallback: config.default });
+    const hasStepPolicy = step !== "verify" && step !== "pr";
+    assert.deepEqual(meterPolicy(config, { "loop-step": step }), {
+      step: expected[step],
+      fallback: config.default,
+      ...(hasStepPolicy ? { actTokens: 180_000 } : {}),
+    });
   }
   for (const labels of [{}, { "loop-step": "mystery" }, { "replay-step": "implement" }] as Record<string, string>[]) {
     assert.deepEqual(meterPolicy(config, labels), { step: config.default, fallback: config.default });
   }
 });
 
-test("meterPolicy: a factory manager compacts in place by 100k, by label or by flag, whatever its step", () => {
+test("meterPolicy: a factory manager or supervisor compacts in place by 100k, by label or by flag, whatever its step", () => {
   const config = DEFAULT_CONTEXT_CONFIG;
   const inPlace = { ...config.default, mode: "compact" };
   const manager = { step: inPlace, fallback: inPlace, actTokens: 100_000 };
   assert.deepEqual(meterPolicy(config, { kind: "factory-manager" }), manager);
+  assert.deepEqual(meterPolicy(config, { kind: "factory-supervisor" }), manager);
+  assert.deepEqual(meterPolicy(config, { role: "supervisor" }), manager);
   assert.deepEqual(meterPolicy(config, { "loop-step": "plan" }, true), manager);
   assert.equal(meterPolicy(config, {}).actTokens, undefined);
+});
+
+test("isSupervisorTitle matches supervisor session titles and ignores coding tasks", () => {
+  assert.equal(isSupervisorTitle("You are the supervisor for quickpress. Can you open up a manager"), true);
+  assert.equal(isSupervisorTitle("[Supervisor] QuickPress"), true);
+  assert.equal(isSupervisorTitle("Supervisor: watch the queue"), true);
+  assert.equal(isSupervisorTitle("QuickPress supervisor for phase 3"), true);
+  assert.equal(isSupervisorTitle("Fix supervisor bug in factory"), false);
+  assert.equal(isSupervisorTitle(null), false);
 });
 
 test("meterPolicy: a custom phase id gets its kind's policy through loop-kind", () => {

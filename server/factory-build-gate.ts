@@ -5,6 +5,8 @@ import { promisify } from "node:util";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { frontmatter } from "./harness-layout";
+import { QUICKPRESS_REA_MISSION } from "./mission-models";
+import { prepareRuntime, readEvidence } from "./runtime-evidence";
 
 // The build gate: code checks a finished build must pass before QA starts, so a seat's word ("I formatted", "I only
 // skipped my own tests") is checked instead of trusted. A failing gate spends no round: the builder gets the list back and
@@ -38,6 +40,25 @@ export function formatCheckCommand(root: string, slice: FactorySlice): string {
   if (own) return own;
   const mission = frontmatter(readText(join(factoryDir(root), "missions", slice.mission, "mission.md"))).format_check ?? "";
   return mission === "off" ? "" : mission;
+}
+
+export function buildGateCheckCommand(root: string, slice: FactorySlice): string {
+  const own = frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md"))).build_gate_check;
+  if (own === "off") return "";
+  if (own) return own;
+  const mission = frontmatter(readText(join(factoryDir(root), "missions", slice.mission, "mission.md"))).build_gate_check ?? "";
+  return mission === "off" ? "" : mission;
+}
+
+export function evidenceGateEnabled(root: string, slice: FactorySlice): boolean {
+  if (slice.state.kind !== "ship") return false;
+  const own = (frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md"))).evidence_gate ?? "").trim().toLowerCase();
+  const mission = (frontmatter(readText(join(factoryDir(root), "missions", slice.mission, "mission.md"))).evidence_gate ?? "").trim().toLowerCase();
+  const setting = own || mission;
+  if (setting === "off" || setting === "false" || setting === "0") return false;
+  if (setting === "on" || setting === "true" || setting === "1") return true;
+  if (slice.state.worktree && existsSync(slice.state.worktree) && readEvidence(slice.state.worktree).length > 0) return true;
+  return slice.mission === QUICKPRESS_REA_MISSION;
 }
 
 // null when the command exits 0, else its last lines of output.
@@ -101,19 +122,39 @@ export async function buildGateProblems(root: string, slice: FactorySlice): Prom
   const worktree = slice.state.worktree;
   const fields = frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")));
   const command = formatCheckCommand(root, slice);
+  const gateCommand = buildGateCheckCommand(root, slice);
   const shipProven = fields.ship_proven === "on";
-  if (!command && !shipProven) return [];
+  const evidenceGate = evidenceGateEnabled(root, slice);
+  if (!command && !gateCommand && !shipProven && !evidenceGate) return [];
   let base = "";
   try {
     base = await mergeBase(worktree);
   } catch (error) {
-    return [`build gate: could not find the merge base with ${BASE_BRANCH}: ${error instanceof Error ? error.message : String(error)}`];
+    if (command || gateCommand || shipProven) {
+      return [`build gate: could not find the merge base with ${BASE_BRANCH}: ${error instanceof Error ? error.message : String(error)}`];
+    }
+    base = await git(worktree, ["rev-parse", "HEAD~1"]).then((out) => out.trim()).catch(() => "");
   }
   const problems: string[] = [];
   if (command) {
     const failed = await runFormatCheck(worktree, command, base);
     if (failed) problems.push(`format check failed (\`${command}\`). Fix it, commit, and write a new \`build-done\`:\n${failed}`);
   }
+  if (gateCommand) {
+    const failed = await runFormatCheck(worktree, gateCommand, base);
+    if (failed) problems.push(`build gate check failed (\`${gateCommand}\`). Fix it, commit, and write a new \`build-done\`:\n${failed}`);
+  }
   if (shipProven) problems.push(...(await shipProvenSkipProblems(worktree, base, fields.follow_up ?? "")));
+  if (evidenceGate && base) {
+    try {
+      const runtime = await prepareRuntime(worktree, "review", { base });
+      if (runtime.evidence?.status === "fail") {
+        problems.push(
+          `runtime evidence check failed (${runtime.evidence.reason ?? "not ok"}). Run \`node .harness/skills/run-the-app/scripts/run-the-app.mjs\` after your final edits/formatting, commit, and write a new \`build-done\`.`,
+        );
+      }
+    } catch {
+    }
+  }
   return problems;
 }

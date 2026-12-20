@@ -1,5 +1,5 @@
 import { execFileSync, execSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
@@ -351,16 +351,53 @@ export function syncQuickpressWorktreeWpCliContainer(
   return wrote;
 }
 
+function backfillEnvKey(srcFile: string, destFile: string, key: string): void {
+  const prefix = `${key}=`;
+  const srcLine = readText(srcFile).split(/\r?\n/).find((line) => line.startsWith(prefix));
+  if (!srcLine) return;
+  const destText = readText(destFile);
+  if (destText.split(/\r?\n/).some((line) => line.startsWith(prefix))) return;
+  const sep = destText && !destText.endsWith("\n") ? "\n" : "";
+  writeFileSync(destFile, `${destText}${sep}${srcLine}\n`, "utf8");
+}
+
+function syncMissingPlugins(sourceRoot: string, worktree: string): void {
+  const srcPlugins = join(sourceRoot, ".wp-env-data", "plugins");
+  if (!existsSync(srcPlugins)) return;
+  const destPlugins = join(worktree, ".wp-env-data", "plugins");
+  let entries;
+  try {
+    entries = readdirSync(srcPlugins, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const dest = join(destPlugins, entry.name);
+    if (existsSync(dest)) continue;
+    try {
+      mkdirSync(destPlugins, { recursive: true });
+      cpSync(join(srcPlugins, entry.name), dest, { recursive: true });
+    } catch {
+    }
+  }
+}
+
 export function ensureQuickpressWorktreeEnvFiles(worktree: string, sourceRoot: string): void {
   if (!worktree || !sourceRoot || !existsSync(worktree) || !existsSync(sourceRoot)) return;
   if (resolve(sourceRoot) === resolve(worktree)) return;
   for (const rel of QUICKPRESS_ENV_REL) {
     const src = join(sourceRoot, rel);
     const dest = join(worktree, rel);
-    if (!existsSync(src) || existsSync(dest)) continue;
-    mkdirSync(dirname(dest), { recursive: true });
-    copyFileSync(src, dest);
+    if (!existsSync(src)) continue;
+    if (!existsSync(dest)) {
+      mkdirSync(dirname(dest), { recursive: true });
+      copyFileSync(src, dest);
+    } else if (rel.endsWith(".env.e2e")) {
+      backfillEnvKey(src, dest, "E2E_QB_POST_ID");
+    }
   }
+  syncMissingPlugins(sourceRoot, worktree);
   syncQuickpressWorktreeWpCliContainer(worktree);
 }
 
@@ -458,7 +495,7 @@ export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip =
 
 // The browser-test tiers. A round runs only what the story touches; the full suite runs once per PR.
 export const BUILDER_E2E_LINE =
-  "Browser tests in a build round: run only this story's own browser test (its spec file, or `-g` with its title) before `build-done`. Never run the full suite in a build round.";
+  "Browser tests in a build round: run only this story's own browser test (its spec file, or `-g` with its title) before `build-done`. Never run the full E2E suite or full `yarn ci:local` in a build round (QA runs them).";
 export const qaE2eLine = (fullAtShip: boolean) =>
   `Browser tests in QA: run this story's browser tests plus the specs for the areas the change touches (the same file prefix: every \`quick-builder.inspector*\` spec for inspector work, \`quick-builder.reference-import-<element>*\` for an import, and so on). ${
     fullAtShip

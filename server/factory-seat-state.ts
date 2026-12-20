@@ -3,11 +3,13 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { FactorySlice } from "../shared/factory";
+import type { ReviewMode } from "../shared/pipeline";
 import { MARKERS, readMarker } from "../shared/story-method";
 import { evidenceCheckOn } from "./factory-evidence";
-import { sliceDir } from "./factory-layout";
+import { factoryDir, sliceDir } from "./factory-layout";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { QUICKPRESS_REA_MISSION } from "./mission-models";
 import type { TickPaseo } from "./factory-tick";
 
 const execFileAsync = promisify(execFile);
@@ -202,10 +204,31 @@ export const short = (sha: string) => sha.slice(0, 8);
 // `qa_verdict_head` in the slice state, written when Test passed).
 export async function qaPassedThisHead(root: string, slice: FactorySlice): Promise<boolean> {
   if (!evidenceCheckOn(root, slice.mission)) return false;
+  return qaVerifiedHead(root, slice);
+}
+
+// Whether QA already recorded `test-done` on the current branch head (independent of `evidence_check`).
+export async function qaVerifiedHead(root: string, slice: FactorySlice): Promise<boolean> {
   const fields = sliceFields(root, slice);
   const recorded = (fields.qa_verdict_head ?? "").trim();
   if ((fields.verdict ?? "").trim() !== TEST_DONE || !recorded) return false;
   return recorded === (await worktreeHead(slice.state.worktree));
+}
+
+// Mission-level `review_mode` override (`light` or `full`), or undefined when unset.
+export function missionReviewMode(root: string, mission: string): ReviewMode | undefined {
+  const raw = (frontmatter(readText(join(factoryDir(root), "missions", mission, "mission.md"))).review_mode ?? "").trim().toLowerCase();
+  if (raw === "light" || raw === "full") return raw;
+  return undefined;
+}
+
+// Whether round-1 Implement runs all open cycles via subagents in one parent session (`subagent_cycles` in mission.md).
+// Defaults to false for quickpress-rea (one fresh agent per cycle) and true for all other missions.
+export function missionSubagentCycles(root: string, mission: string): boolean {
+  const raw = (frontmatter(readText(join(factoryDir(root), "missions", mission, "mission.md"))).subagent_cycles ?? "").trim().toLowerCase();
+  if (raw === "on" || raw === "true" || raw === "1") return true;
+  if (raw === "off" || raw === "false" || raw === "0") return false;
+  return mission !== QUICKPRESS_REA_MISSION;
 }
 
 // A clean review recorded for the branch head now (`review_done_head`, written when a review passed).

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
+import type { ReviewMode } from "../shared/pipeline";
 import type { LoopStep, readCycles } from "../shared/story-method";
 import { profilesFromConfigGet, type AgentProfile } from "../shared/agent-runner";
 import type { TickPaseo, TickResult } from "./factory-tick";
@@ -137,7 +138,7 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
   const factory = readFactory(root);
   const outcome = factory.missions.find((item) => item.id === mission)?.outcome ?? "";
   const spend = sliceSpendKey(slice);
-  return async (step: LoopStep, round: number, extra: { cycle?: ReturnType<typeof readCycles>[number]; cycles?: ReturnType<typeof readCycles>; attempt?: number; failing?: string } = {}) => {
+  return async (step: LoopStep, round: number, extra: { cycle?: ReturnType<typeof readCycles>[number]; cycles?: ReturnType<typeof readCycles>; attempt?: number; failing?: string; reviewMode?: ReviewMode } = {}) => {
     const seat = step === "review" ? "reviewer" : "builder";
     // One step agent per slice: while the slice's seat or the story's agent is still working, nothing new starts. A manager
     // that rewrites the story's step mid-review would otherwise get a second reviewer one tick later, reloading every skill.
@@ -199,7 +200,9 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
             spec.prompt,
             ...(step === "implement"
               ? [
-                  "When done, commit your work on the slice branch (or let the plugin commit on `implement-done`), set `## Status` to `implement-done` in `.harness/state.md`, and write `build-done` in this slice's `proof.md`.",
+                  extra.cycle
+                    ? "When this cycle is done, commit your work on the slice branch (or let the plugin commit on `implement-done`) and set `## Status` to `implement-done` in `.harness/state.md`. Do not write `build-done` in `proof.md` while other cycles remain."
+                    : "When done, commit your work on the slice branch (or let the plugin commit on `implement-done`), set `## Status` to `implement-done` in `.harness/state.md`, and write `build-done` in this slice's `proof.md`.",
                   UNDO_GUARD,
                 ]
               : []),
@@ -216,6 +219,7 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
       cycles: extra.cycles,
       failing: extra.failing,
       attempt: extra.attempt,
+      ...(extra.reviewMode ? { reviewMode: extra.reviewMode } : {}),
     });
     // The agent this one replaces is done with the slice; the spawn guard must not take it back.
     if (state.agent && state.agent !== agent) retireAgent(root, slice, state.agent);

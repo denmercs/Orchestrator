@@ -1132,14 +1132,14 @@ test("onTurnEnded: a factory seat's row names its mission, role and slice; a man
   assert.deepEqual([rows[1]?.story, rows[1]?.mission, rows[1]?.role, rows[1]?.tokens], [null, "m1", "manager", { input: 900, cached: 100, output: 50 }]);
 });
 
-// A session on a 1M window, so a manager's 300k cap sits well under the 75% act.
+// A session on a 1M window, so a manager's 100k cap sits well under the 75% act.
 function wide(used: number, labels: Record<string, string> = {}, commands = ["compact"]): WatchAgent {
   return { ...agent(used, labels, commands), usage: { contextWindowUsedTokens: used, contextWindowMaxTokens: 1_000_000 } };
 }
 
 const MANAGER = { kind: "factory-manager" };
 
-test("manager: a labelled manager over 300k compacts in place, even with fresh mode and the setting off", async () => {
+test("manager: a labelled manager over 100k compacts in place, even with fresh mode and the setting off", async () => {
   const { port, sent, fresh } = fakePort({ m1: wide(310_000, MANAGER) }, false, ALL_HALF);
   await createContextWatch(port).onTurnEnded(turn("m1", [user, reply]));
   await settle();
@@ -1149,8 +1149,8 @@ test("manager: a labelled manager over 300k compacts in place, even with fresh m
   assert.deepEqual(fresh, []);
 });
 
-test("manager: under 300k, and a plain session at 310k of 1M, send nothing", async () => {
-  const { port, sent, fresh } = fakePort({ m1: wide(290_000, MANAGER), p1: wide(310_000) }, true, ALL_COMPACT);
+test("manager: under 100k, and a plain session at 310k of 1M, send nothing", async () => {
+  const { port, sent, fresh } = fakePort({ m1: wide(90_000, MANAGER), p1: wide(310_000) }, true, ALL_COMPACT);
   const watch = createContextWatch(port);
   await watch.onTurnEnded(turn("m1", [user, reply]));
   await watch.onTurnEnded(turn("p1", [user, reply]));
@@ -1180,9 +1180,9 @@ test("manager: never started fresh or archived, by the pill or by a session with
   assert.deepEqual(sent, []);
 });
 
-test("manager: sessions() shows the 300k red line and auto on, whatever the setting", async () => {
-  const { port } = fakePort({ m1: wide(100_000, MANAGER) }, false, ALL_HALF);
+test("manager: sessions() shows the 100k red line and auto on, whatever the setting", async () => {
+  const { port } = fakePort({ m1: wide(90_000, MANAGER) }, false, ALL_HALF);
   const [status] = await createContextWatch(port).sessions(["m1"]);
-  assert.equal(status?.red, 300_000);
+  assert.equal(status?.red, 100_000);
   assert.equal(status?.auto, true);
 });

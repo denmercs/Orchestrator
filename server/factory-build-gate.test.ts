@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
-import { addedLines, formatCheckCommand, runFormatCheck, skipProblems } from "./factory-build-gate";
+import { addedLines, buildGateCheckCommand, buildGateProblems, evidenceGateEnabled, formatCheckCommand, runFormatCheck, skipProblems } from "./factory-build-gate";
 import { sliceDir } from "./factory-layout";
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
 import { frontmatter } from "./harness-layout";
@@ -120,4 +121,71 @@ test("ship-proven skips must carry the follow-up tag and must not skip a test th
   assert.match(problems.join("\n"), /without `TODO\(rib-157-e2e\)`.*group position persists/);
   assert.match(problems.join("\n"), /skips "group position persists", which already exists on the base branch/);
   assert.match(problems.join("\n"), /without `TODO\(rib-157-e2e\)`.*new sticky witness/);
+});
+
+test("buildGateCheckCommand reads mission build_gate_check and lets slice turn it off", () => {
+  const on = factory({ missionMeta: 'build_gate_check: node -e "process.exit(0)"' });
+  const off = factory({ missionMeta: 'build_gate_check: node -e "process.exit(1)"', state: "build_gate_check: off" });
+  const slice = (stateFile: string): FactorySlice => ({ id: "s1", mission: "quickpress-rea", state: parseSliceState(fields(stateFile)), spec: "", design: "", proof: "" });
+  assert.equal(buildGateCheckCommand(on.root, slice(on.stateFile)), 'node -e "process.exit(0)"');
+  assert.equal(buildGateCheckCommand(off.root, slice(off.stateFile)), "");
+});
+
+function gitUiShipSlice(mission = "quickpress-rea", missionMeta = "", stateMeta = "") {
+  const root = mkdtempSync(join(tmpdir(), "gate-ev-"));
+  roots.push(root);
+  const worktree = join(root, "wt");
+  mkdirSync(worktree, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: worktree });
+  execFileSync("git", ["config", "user.email", "t@test"], { cwd: worktree });
+  execFileSync("git", ["config", "user.name", "t"], { cwd: worktree });
+  put(join(worktree, "package.json"), JSON.stringify({ scripts: { start: "node index.js" } }));
+  put(join(worktree, "app.tsx"), "export const a = 1;\n");
+  execFileSync("git", ["add", "."], { cwd: worktree });
+  execFileSync("git", ["commit", "-qm", "base"], { cwd: worktree });
+  execFileSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: worktree });
+  put(join(worktree, "app.tsx"), "export const a = 2;\n");
+  execFileSync("git", ["add", "."], { cwd: worktree });
+  execFileSync("git", ["commit", "-qm", "change"], { cwd: worktree });
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim();
+  const home = join(root, ".harness", "factory");
+  put(join(home, "missions", mission, "mission.md"), `---\n${missionMeta}\n---\nOutcome: ok.\n`);
+  const dir = sliceDir(root, mission, "s1");
+  put(join(dir, "state.md"), `---\nphase: build\nrun: on\nkind: ship\nworktree: ${worktree}\n${stateMeta}\n---\n`);
+  const slice: FactorySlice = { id: "s1", mission, state: parseSliceState(fields(join(dir, "state.md"))), spec: "", design: "", proof: "" };
+  return { root, worktree, head, slice };
+}
+
+test("buildGateProblems runs build_gate_check and fails when it exits non-zero", async () => {
+  const fail = gitUiShipSlice("m1", 'build_gate_check: node -e "console.log(\'boom\'); process.exit(1)"', "evidence_gate: off");
+  const bad = await buildGateProblems(fail.root, fail.slice);
+  assert.equal(bad.length, 1);
+  assert.match(bad[0], /build gate check failed/);
+  assert.match(bad[0], /boom/);
+  const pass = gitUiShipSlice("m1", 'build_gate_check: node -e "process.exit(0)"', "evidence_gate: off");
+  assert.deepEqual(await buildGateProblems(pass.root, pass.slice), []);
+});
+
+test("buildGateProblems catches stale UI runtime evidence and skips when fresh, off, or non-UI", async () => {
+  const stale = gitUiShipSlice("quickpress-rea");
+  put(join(stale.worktree, ".harness", "evidence", "run-s1.json"), JSON.stringify({ sha: "deadbeef", ok: true }));
+  assert.equal(evidenceGateEnabled(stale.root, stale.slice), true);
+  const bad = await buildGateProblems(stale.root, stale.slice);
+  assert.equal(bad.length, 1);
+  assert.match(bad[0], /runtime evidence check failed.*stale/);
+
+  put(join(stale.worktree, ".harness", "evidence", "run-s1.json"), JSON.stringify({ sha: stale.head, ok: true }));
+  assert.deepEqual(await buildGateProblems(stale.root, stale.slice), []);
+
+  const disabled = gitUiShipSlice("quickpress-rea", "", "evidence_gate: off");
+  put(join(disabled.worktree, ".harness", "evidence", "run-s1.json"), JSON.stringify({ sha: "deadbeef", ok: true }));
+  assert.equal(evidenceGateEnabled(disabled.root, disabled.slice), false);
+  assert.deepEqual(await buildGateProblems(disabled.root, disabled.slice), []);
+
+  const nonUi = gitUiShipSlice("quickpress-rea");
+  execFileSync("git", ["reset", "--hard", "origin/main"], { cwd: nonUi.worktree });
+  put(join(nonUi.worktree, "server.ts"), "export const x = 1;\n");
+  execFileSync("git", ["add", "."], { cwd: nonUi.worktree });
+  execFileSync("git", ["commit", "-qm", "non-ui"], { cwd: nonUi.worktree });
+  assert.deepEqual(await buildGateProblems(nonUi.root, nonUi.slice), []);
 });

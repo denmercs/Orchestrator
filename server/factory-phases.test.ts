@@ -8,13 +8,16 @@ import { MARKERS } from "../shared/story-method";
 import { sliceDir } from "./factory-layout";
 import {
   leaveBuild,
+  leaveReview,
   leaveTest,
   planSteeredForAgent,
   planSteerKey,
   sliceBuildMarkerState,
   stallEmptyBuild,
+  TEST_DONE,
   TEST_FAILED,
 } from "./factory-phases";
+import { missionSubagentCycles } from "./factory-seat-state";
 import { parseSliceState, type FactorySlice } from "../shared/factory";
 import { frontmatter } from "./harness-layout";
 import { QUICKPRESS_REA_MISSION } from "./mission-models";
@@ -253,4 +256,138 @@ test("leaveTest retires failed scout QA seat and bumps round when bouncing back 
   assert.match(updated.retired_agents ?? "", /\bqa-1\b/);
   assert.equal(updated.qa_nudged, undefined);
   assert.equal(frontmatter(readFileSync(join(worktree, ".harness", "story.md"), "utf8")).round, "2");
+});
+
+function ctxFor(slice: FactorySlice) {
+  return {
+    id: slice.id,
+    title: slice.id,
+    body: "Do it.",
+    ticketKey: null,
+    ticketUrl: null,
+    storyFile: slice.state.story,
+    storiesDir: null,
+    phaseLabel: null,
+    phaseTitle: null,
+    architectureFile: null,
+    initiativeTitle: null,
+    initiativeFile: null,
+    branch: slice.id,
+    base: "origin/main",
+  };
+}
+
+function writeQpPipeline(root: string) {
+  writeFileSync(
+    join(root, ".harness", "factory", "missions", QUICKPRESS_REA_MISSION, "pipeline.json"),
+    JSON.stringify({
+      steps: {
+        implement: { provider: "antigravity/gemini-helium", modeId: "full-access" },
+        review: { provider: "antigravity/gemini-4-neon", modeId: "full-access" },
+      },
+      seats: {},
+    }),
+  );
+}
+
+test("missionSubagentCycles defaults false for quickpress-rea, true elsewhere, and honors frontmatter", () => {
+  const root = mkdtempSync(join(tmpdir(), "msc-"));
+  roots.push(root);
+  const putMission = (name: string, body: string) => {
+    const dir = join(root, ".harness", "factory", "missions", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "mission.md"), body);
+  };
+  putMission(QUICKPRESS_REA_MISSION, "Outcome: ok.\n");
+  putMission("other", "Outcome: ok.\n");
+  assert.equal(missionSubagentCycles(root, QUICKPRESS_REA_MISSION), false);
+  assert.equal(missionSubagentCycles(root, "other"), true);
+  putMission(QUICKPRESS_REA_MISSION, "---\nsubagent_cycles: on\n---\nOutcome: ok.\n");
+  putMission("other", "---\nsubagent_cycles: off\n---\nOutcome: ok.\n");
+  assert.equal(missionSubagentCycles(root, QUICKPRESS_REA_MISSION), true);
+  assert.equal(missionSubagentCycles(root, "other"), false);
+});
+
+test("quickpress-rea implement-done after cycle 1 advances to cycle 2 even if proof.md contains build-done", async () => {
+  const { root, worktree, dir, slice } = makeQuickpressBuildSlice("ship", MARKERS.implementDone, "implement");
+  writeQpPipeline(root);
+  writeFileSync(
+    join(worktree, ".harness", "story.md"),
+    `---\nstep: implement\nround: 1\ncycle: 1\nstatus: implementing\n---\n`,
+  );
+  writeFileSync(
+    join(worktree, ".harness", "state.md"),
+    `# S\n\n## Status\n${MARKERS.implementDone}\n\n## Cycles\n- [x] Cycle 1 — first\n- [ ] Cycle 2 — second\n`,
+  );
+  writeFileSync(join(dir, "proof.md"), "build-done\n");
+  const commits: string[] = [];
+  const created: { prompt: string; labels: Record<string, string> }[] = [];
+  const ports: TickPaseo = {
+    steps: {
+      api: { config: { get: async () => ({ config: { agentProfiles: [] } }) } } as unknown as NonNullable<TickPaseo["steps"]>["api"],
+      readPipeline: async () => ({ phases: [], sources: [] }),
+      readAgentConfig: async () => ({ provider: "antigravity/gemini-helium" }),
+    },
+    agents: {
+      ref: () => ({ refresh: async () => ({ agent: { status: "idle", lastMessage: null } }) }),
+      create: async (spec) => {
+        created.push({ prompt: spec.prompt, labels: spec.labels ?? {} });
+        return { id: "c-2" };
+      },
+    },
+    commit: async () => {
+      commits.push("cycle-1");
+      return true;
+    },
+    buildGate: async () => [],
+  };
+  const result = await leaveBuild(root, { ...slice, proof: "build-done\n" }, ports, ctxFor(slice));
+  assert.deepEqual(result, { kind: "restarted", slice: "s1", agent: "c-2" });
+  assert.equal(commits.length, 1);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].labels["loop-step"], "implement");
+  assert.doesNotMatch(created[0].prompt, /write `build-done` in this slice's `proof\.md`/);
+  assert.match(created[0].prompt, /Do not write `build-done` in `proof\.md` while other cycles remain/);
+  assert.equal(frontmatter(readFileSync(join(dir, "state.md"), "utf8")).phase, "build");
+});
+
+test("leaveReview uses light review after QA verified current head and honors review_mode: full override", async () => {
+  const { root, worktree, dir, slice } = makeQuickpressBuildSlice("ship", TEST_DONE, "implement");
+  writeQpPipeline(root);
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim();
+  const statePath = join(dir, "state.md");
+  writeFileSync(
+    statePath,
+    readFileSync(statePath, "utf8").replace("phase: build", `phase: review\nverdict: ${TEST_DONE}\nqa_verdict_head: ${head}`).replace("agent: b-1", "agent:"),
+  );
+  const reviewSlice: FactorySlice = { ...slice, state: parseSliceState(frontmatter(readFileSync(statePath, "utf8"))) };
+  const prompts: string[] = [];
+  const ports: TickPaseo = {
+    steps: {
+      api: { config: { get: async () => ({ config: { agentProfiles: [] } }) } } as unknown as NonNullable<TickPaseo["steps"]>["api"],
+      readPipeline: async () => ({ phases: [], sources: [] }),
+      readAgentConfig: async () => ({ provider: "antigravity/gemini-4-neon" }),
+    },
+    agents: {
+      ref: () => ({ refresh: async () => null }),
+      create: async (spec) => {
+        prompts.push(spec.prompt);
+        return { id: `r-${prompts.length}` };
+      },
+    },
+  };
+  await leaveReview(root, reviewSlice, ports, ctxFor(reviewSlice));
+  assert.match(prompts[0], /Do not run the full test suite, full lint or build/);
+
+  // Round 2 light re-review
+  writeFileSync(join(worktree, ".harness", "story.md"), `---\nstep: implement\nround: 2\nstatus: testing\n---\n`);
+  await leaveReview(root, reviewSlice, ports, ctxFor(reviewSlice));
+  assert.match(prompts[1], /check the review fixes and list what is still open/i);
+  assert.match(prompts[1], /Do not run the full test suite, full lint or build/);
+
+  // Explicit review_mode: full overrides back to full review
+  writeFileSync(join(root, ".harness", "factory", "missions", QUICKPRESS_REA_MISSION, "mission.md"), "---\nreview_mode: full\n---\nOutcome: ok.\n");
+  writeFileSync(join(worktree, ".harness", "story.md"), `---\nstep: implement\nround: 1\nstatus: testing\n---\n`);
+  await leaveReview(root, reviewSlice, ports, ctxFor(reviewSlice));
+  assert.doesNotMatch(prompts[2], /Do not run the full test suite, full lint or build/);
 });

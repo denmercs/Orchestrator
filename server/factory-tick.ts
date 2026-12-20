@@ -827,6 +827,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
           seat,
           slice: slice.id,
           mission: slice.mission,
+          "factory-slice": slice.id,
+          "factory-mission": slice.mission,
           "factory-phase": slice.state.phase,
           "loop-round": round,
           "loop-initiative": spend.initiative,

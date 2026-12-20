@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { materializeProfile, pickProfile } from "../shared/agent-profiles";
 import type { TreePhase } from "../shared/loop-tree";
-import { DEFAULT_PHASES, STEP_PHASES, pipelineSettings, reviewRoundSkills, stepSkills, type Phase, type SkillSource } from "../shared/pipeline";
+import { DEFAULT_PHASES, STEP_PHASES, pipelineSettings, reviewRoundSkills, stepSkills, type Phase, type ReviewMode, type SkillSource } from "../shared/pipeline";
 import {
   STEP_LABELS,
   formatSkills,
@@ -118,6 +118,8 @@ export type LaunchInput = {
   second?: { profile: string; paths: string[] };
   // With `second`: a recheck of a PR head (its sha). The story keeps its status and step; only `second_review_recheck` is written.
   recheck?: string;
+  // Review only: override repo reviewMode when set (e.g. light review after QA verified the head).
+  reviewMode?: ReviewMode;
   // The clock for `step_started_at`; tests inject one.
   now?: () => Date;
 };
@@ -184,7 +186,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   // The second Review runs on its own profile, whatever the product, orchestrator or Claude-only rules picked.
   if (secondProfile) agentConfig = materializeProfile(secondProfile);
   // A repo's light Review drops the full-diff review skills after round 1 (shared/pipeline.ts reviewRoundSkills).
-  const reviewMode = step === "review" ? repoReviewMode(worktree) : "full";
+  const reviewMode = step === "review" ? (input.reviewMode ?? repoReviewMode(worktree)) : "full";
   const review = { mode: reviewMode, round };
   const extras = phase ? (step === "review" ? reviewRoundSkills(phase.extras, review.mode, review.round) : phase.extras) : stepSkills(step, phases, review);
   warnings.push(...(await installSkills(worktree, extras, sources).catch((error) => [`skills: ${reason(error)}`])));

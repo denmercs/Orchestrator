@@ -26,11 +26,19 @@ function setup() {
   return root;
 }
 
-test("the factory's managers are listed by agent id, with their mission", () => {
+test("the factory's managers and supervisors are listed by agent id, with their mission", () => {
   // Arrange + Act
-  const roles = factoryAgentRoles(setup());
-  // Assert: the factory-wide manager has no mission; a mission's own manager names it
-  assert.deepEqual(roles, { "top-manager": { role: "manager", mission: null }, "m1-manager": { role: "manager", mission: "m1" } });
+  const root = setup();
+  put(join(factoryDir(root), "manager.md"), "---\nagent: top-manager\nsupervisor: top-supervisor\n---\n");
+  put(join(factoryDir(root), "missions", "m1", "mission.md"), "---\nmanager: m1-manager\nsupervisor: m1-supervisor\n---\nOutcome: x.\n");
+  const roles = factoryAgentRoles(root);
+  // Assert: factory-wide entries have no mission; mission entries name it
+  assert.deepEqual(roles, {
+    "top-manager": { role: "manager", mission: null },
+    "top-supervisor": { role: "supervisor", mission: null },
+    "m1-manager": { role: "manager", mission: "m1" },
+    "m1-supervisor": { role: "supervisor", mission: "m1" },
+  });
 });
 
 test("noting merges into the shared file and keeps other repos' entries; the lookup reads it", () => {

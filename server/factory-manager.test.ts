@@ -43,6 +43,8 @@ test("applyFactoryManager gives a marked request the manager prompt as its syste
 test("applyFactoryManager explains event-driven waiting instead of schedule polling", () => {
   const prompt = applyFactoryManager(marked()).config.systemPrompt ?? "";
   assert.match(prompt, /notifyOnFinish: true/);
+  assert.match(prompt, /notifyOnFinish: false/);
+  assert.match(prompt, /empty acknowledgment replies/i);
   assert.match(prompt, /schedule/);
   assert.match(prompt, /get_agent_status/);
 });

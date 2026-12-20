@@ -1,15 +1,27 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { FACTORY_AGENTS_FILE, type FactoryAgentRole } from "./context-telemetry";
-import { readFactory } from "./factory-layout";
+import { factoryDir, readFactory } from "./factory-layout";
+import { frontmatter } from "./harness-layout";
 
-// The factory's managers by agent id: the factory-wide manager (`manager.md`) and each mission's own (`manager:` in its
-// mission.md). Their sessions carry no seat labels, so without this their turns land in telemetry under no story.
+function readField(file: string, key: string): string {
+  if (!existsSync(file)) return "";
+  return (frontmatter(readFileSync(file, "utf8"))[key] ?? "").trim();
+}
+
+// The factory's managers and supervisors by agent id: from `manager.md` and each mission's `mission.md` (`manager:` and
+// optional `supervisor:`). Their sessions carry no seat labels, so without this their turns land in telemetry under no story.
 export function factoryAgentRoles(root: string): Record<string, FactoryAgentRole> {
   const roles: Record<string, FactoryAgentRole> = {};
   const factory = readFactory(root);
   if (factory.manager.agent) roles[factory.manager.agent] = { role: "manager", mission: null };
-  for (const mission of factory.missions) if (mission.manager) roles[mission.manager] = { role: "manager", mission: mission.id };
+  const topSupervisor = readField(join(factoryDir(root), "manager.md"), "supervisor");
+  if (topSupervisor) roles[topSupervisor] = { role: "supervisor", mission: null };
+  for (const mission of factory.missions) {
+    if (mission.manager) roles[mission.manager] = { role: "manager", mission: mission.id };
+    const missionSupervisor = readField(join(factoryDir(root), "missions", mission.id, "mission.md"), "supervisor");
+    if (missionSupervisor) roles[missionSupervisor] = { role: "supervisor", mission: mission.id };
+  }
   return roles;
 }
 

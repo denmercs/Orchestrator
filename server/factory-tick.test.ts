@@ -1,4 +1,4 @@
-// size-ceiling: 3550
+// size-ceiling: 3560
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -1009,7 +1009,7 @@ test("phase test in state with story step implement starts QA, not another Imple
   if (created.length) assert.equal(created[0].labels.seat, "qa");
 });
 
-test("quickpress-rea auto-approves plan gate when Plan section exists", async () => {
+test("quickpress-rea auto-approves plan gate without waking planner when Plan section exists", async () => {
   const root = mkdtempSync(join(tmpdir(), "tick-qp-"));
   roots.push(root);
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@denmercs/orchestrator" }));
@@ -1018,6 +1018,10 @@ test("quickpress-rea auto-approves plan gate when Plan section exists", async ()
   const home = join(root, ".harness", "factory");
   put(join(home, "project.md"), "Ship.\n");
   put(join(home, "missions", "quickpress-rea", "mission.md"), `Outcome: qp.\nrepo: ${root}\n`);
+  put(
+    join(home, "missions", "quickpress-rea", "pipeline.json"),
+    JSON.stringify({ steps: { implement: { provider: "antigravity/gemini-helium", modeId: "full-access" } }, seats: {} }),
+  );
   const dir = sliceDir(root, "quickpress-rea", "s1");
   put(join(dir, "spec.md"), "Add.\n");
   put(join(dir, "state.md"), `---\nphase: build\nrun: on\nworktree: ${worktree}\nagent: p-1\n---\n`);
@@ -1025,23 +1029,19 @@ test("quickpress-rea auto-approves plan gate when Plan section exists", async ()
   const story = join(root, "story.md");
   put(story, "---\ntitle: Widget\nstep: plan\nround: 1\nagent: p-1\nstatus: planning\n---\n\n");
   writeFileSync(ctx.stateFile, readFileSync(ctx.stateFile, "utf8").replace("---\n", `---\nstory: ${story}\n`));
-  put(
-    join(worktree, ".harness", "state.md"),
-  `## Status\n\n## Plan\n\n1. Do the thing.\n${cycles(false)}`,
-  );
-  const known = { "p-1": { status: "idle" } };
-  const fake = fakePaseo(known);
+  put(join(worktree, ".harness", "state.md"), `## Status\n\n## Plan\n\n1. Do the thing.\n${cycles(false)}`);
+  const fake = fakePaseo({ "p-1": { status: "idle" } });
   const steers: string[] = [];
   const sent: { agent: string; text: string }[] = [];
   fake.paseo.steer = async (line) => void steers.push(line);
-  fake.paseo.send = async (agent, text) => {
-    sent.push({ agent, text });
-    known["p-1"].status = "running";
-  };
-  assert.equal((await runFactoryTick(ctx.root, fake.paseo)).kind, "alive");
+  fake.paseo.send = async (agent, text) => void sent.push({ agent, text });
+  assert.equal((await runFactoryTick(ctx.root, fake.paseo)).kind, "restarted");
   assert.equal(steers.length, 0);
-  assert.deepEqual(sent, [{ agent: "p-1", text: APPROVE_MESSAGE }]);
+  assert.equal(sent.length, 0);
   assert.equal(field(ctx.stateFile, "auto_approved"), "plan");
+  assert.match(field(ctx.stateFile, "retired_agents") ?? "", /\bp-1\b/);
+  assert.equal(fake.created.length, 1);
+  assert.equal(fake.created[0].labels["loop-step"], "implement");
 });
 
 // A slice in `test`, as the build left it: the story still says implementing, with the idle builder's agent on it.

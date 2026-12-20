@@ -11,7 +11,7 @@ import {
   type ContextSnapshot,
   type WarningMemory,
 } from "../shared/context-meter";
-import { meterPolicy, type ContextAction, type ContextConfig, type ContextStatus } from "../shared/context";
+import { isSupervisorTitle, meterPolicy, type ContextAction, type ContextConfig, type ContextStatus } from "../shared/context";
 import { toolOutputChars, type SplitInput, type TimelineItem } from "../shared/context-panel";
 import { exploration, toolCounts, toolSteps, type Explore, type ToolItem, type ToolStep } from "../shared/exploration";
 import { freshCompactor, keepList, nativeCompactor, readStepState, type FreshPort } from "./compactor";
@@ -41,6 +41,8 @@ export type WatchAgent = {
   pendingPermissions: boolean;
   // Whether the session has had a user message (`lastUserMessageAt` is set). Absent when unknown.
   started?: boolean;
+  // Session title from Paseo (optional), used to recognise unlabeled supervisor threads.
+  title?: string | null;
 };
 
 export type WatchPort = {
@@ -154,6 +156,7 @@ export function paseoPort(
         running: refreshed.agent.status === "running",
         pendingPermissions: refreshed.agent.pendingPermissions.length > 0,
         started: refreshed.agent.lastUserMessageAt !== null,
+        title: refreshed.agent.title ?? null,
       };
     },
     async send(agentId, text) {
@@ -185,7 +188,7 @@ export function paseoPort(
 
 // The mission and role keys of a row, only those that are known (rows of non-factory sessions stay as they were).
 export function attribution(labels: Record<string, string>, known: FactoryAgentRole | null): Pick<TelemetryRow, "mission" | "role"> {
-  const mission = labels["factory-mission"] ?? known?.mission ?? null;
+  const mission = labels["factory-mission"] ?? labels.mission ?? known?.mission ?? null;
   const role = labels.seat ?? known?.role ?? null;
   return { ...(mission ? { mission } : {}), ...(role ? { role } : {}) };
 }
@@ -230,6 +233,8 @@ type SessionState = {
   replay?: boolean;
   // The agent's labels as of the last turn end, which pick its step's policy.
   labels?: Record<string, string>;
+  // The agent's title as of the last turn end, used to recognise unlabeled supervisor threads.
+  title?: string | null;
   // The `turnId` of the last turn end handled, so a repeat of it is skipped.
   lastTurnId: string | null;
   // The session's `costUsd` at its last turn end; null when unknown (first sight mid-session).
@@ -339,10 +344,14 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
       console.warn(`orchestrator: context watch save failed: ${cause instanceof Error ? cause.message : String(cause)}`);
     }
   }
-  // A factory manager: labelled as one, or named in the factory's manager list. It compacts in place by
-  // MANAGER_ACT_TOKENS whatever the autoCompact setting, and is never replaced by a fresh session.
-  const isManager = (agentId: string, labels: Record<string, string>) =>
-    labels.kind === "factory-manager" || port.attribute?.(agentId)?.role === "manager";
+  // A factory manager or supervisor: labelled as one, supervisor-titled, or named in the factory's list. It compacts
+  // in place by MANAGER_ACT_TOKENS whatever the autoCompact setting, and is never replaced by a fresh session.
+  const isManager = (agentId: string, labels: Record<string, string>, title?: string | null) => {
+    if (labels.kind === "factory-manager" || labels.kind === "factory-supervisor" || labels.role === "supervisor") return true;
+    if (isSupervisorTitle(title)) return true;
+    const role = port.attribute?.(agentId)?.role;
+    return role === "manager" || role === "supervisor";
+  };
 
   async function startFresh(
     agentId: string,
@@ -350,9 +359,10 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     used: number | null,
     trigger?: "auto",
     fallback?: "fresh",
+    title?: string | null,
   ): Promise<ActResult> {
     // A fresh start archives the old session; a factory manager is never archived, so it only compacts in place.
-    if (isManager(agentId, labels)) return { ok: false, error: MANAGER_STAYS, agentId: null };
+    if (isManager(agentId, labels, title)) return { ok: false, error: MANAGER_STAYS, agentId: null };
     if (handingOver.has(agentId)) return { ok: false, error: "That session is already starting fresh.", agentId: null };
     handingOver.add(agentId);
     try {
@@ -383,7 +393,8 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     const { labels } = agent;
     const rawCycle = labels["loop-cycle"];
     // A factory seat names its mission and slice in labels; a manager has none, so the factory's list names it.
-    const known = labels["factory-mission"] || labels.seat ? null : (port.attribute?.(agentId) ?? null);
+    const baseKnown = labels["factory-mission"] || labels.mission || labels.seat ? null : (port.attribute?.(agentId) ?? null);
+    const known = !labels.seat && !baseKnown?.role && isSupervisorTitle(agent.title) ? { role: "supervisor", mission: baseKnown?.mission ?? null } : baseKnown;
     await port.record({
       at: port.now(),
       agentId,
@@ -395,7 +406,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
       ...extra,
       model: agent.model,
       cycle: rawCycle !== undefined && /^\d+$/.test(rawCycle) ? Number(rawCycle) : null,
-      story: labels["loop-story"] ?? labels["factory-slice"] ?? null,
+      story: labels["loop-story"] ?? labels["factory-slice"] ?? labels.slice ?? null,
       initiative: labels["loop-initiative"] ?? null,
       costUsd: agent.costUsd,
       ...attribution(labels, known),
@@ -417,7 +428,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     if (event.turnId !== null && sessions.get(agentId)?.lastTurnId === event.turnId) return;
     const agent = await port.readAgent(agentId);
     if (!agent) return;
-    const policy = meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels));
+    const policy = meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels, agent.title));
     const reading = readContext(agent, policy);
     const state: SessionState = sessions.get(agentId) ?? {
       provider: event.agent.provider,
@@ -458,6 +469,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     state.reading = reading;
     state.replay = agent.labels["replay-step"] !== undefined;
     state.labels = agent.labels;
+    state.title = agent.title ?? null;
     state.cursor = event.timeline.length;
     state.lastTurnId = event.turnId;
 
@@ -507,7 +519,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     const fire =
       !compaction &&
       shouldAutoCompact(state.memory, reading, {
-        enabled: isManager(agentId, agent.labels) || (await port.autoCompact()),
+        enabled: isManager(agentId, agent.labels, agent.title) || (await port.autoCompact()),
         running: agent.running,
         pendingPermissions: agent.pendingPermissions,
         completed: event.outcome.kind === "completed",
@@ -521,7 +533,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
         // A fresh handoff runs a long turn: start it after the rows are written and don't wait,
         // so status reads aren't held up. startFresh never throws; it returns its failure, which no
         // pill shows here, so log it. The latch stays "sent", so a failing handoff isn't retried every turn.
-        void startFresh(agentId, agent.labels, reading.used, "auto", act.fallback ? "fresh" : undefined).then((result) => {
+        void startFresh(agentId, agent.labels, reading.used, "auto", act.fallback ? "fresh" : undefined, agent.title).then((result) => {
           if (!result.ok) console.warn(`orchestrator: auto-compact of ${agentId} failed: ${result.error}`);
         });
       } else {
@@ -567,12 +579,12 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
           let replay = state?.replay ?? false;
           // A session the watch has a turn end for has had a user message; otherwise take what Paseo says.
           let started: boolean | undefined = reading ? true : undefined;
-          let manager = isManager(agentId, state?.labels ?? {});
+          let manager = isManager(agentId, state?.labels ?? {}, state?.title);
           let policy = meterPolicy(config, state?.labels ?? {}, manager);
           if (!reading) {
             const agent = await port.readAgent(agentId);
             if (!agent) return null;
-            manager = isManager(agentId, agent.labels);
+            manager = isManager(agentId, agent.labels, agent.title);
             policy = meterPolicy(config, agent.labels, manager);
             reading = readContext(agent, policy);
             replay = agent.labels["replay-step"] !== undefined;
@@ -594,7 +606,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
       const agent = await port.readAgent(agentId);
       if (!agent) return null;
       const state = sessions.get(agentId);
-      const reading = state?.reading ?? readContext(agent, meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels)));
+      const reading = state?.reading ?? readContext(agent, meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels, agent.title)));
       return { agentId, reading, labels: agent.labels, split: state?.split ? { ...state.split } : null };
     },
 
@@ -605,10 +617,10 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
       await pruneGone();
       const agent = await port.readAgent(agentId);
       if (!agent) return { ok: false, error: "That session is no longer running.", agentId: null };
-      const reading = readContext(agent, meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels)));
+      const reading = readContext(agent, meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels, agent.title)));
       if (action === "fresh" || (action === "compact" && reading.strategy === "fresh")) {
         const used = reading.used ?? sessions.get(agentId)?.reading?.used ?? null;
-        return startFresh(agentId, agent.labels, used, undefined, action === "compact" ? "fresh" : undefined);
+        return startFresh(agentId, agent.labels, used, undefined, action === "compact" ? "fresh" : undefined, agent.title);
       }
       if (action === "compact") {
         const result = await native.compact(agentId, keepList(agent.labels));
@@ -618,6 +630,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
         provider: "unknown",
         reading,
         labels: agent.labels,
+        title: agent.title ?? null,
         memory: { warned: [], mode: "normal", auto: "armed" },
         cursor: null,
         lastTurnId: null,

@@ -50,10 +50,13 @@ import { infraRetry } from "./factory-infra";
 import { failsOnBaseGate, noteFailedRound, openFindings, roundCapGate } from "./factory-stuck-cap";
 import {
   headSha,
+  missionReviewMode,
+  missionSubagentCycles,
   noteReviewed,
   planSteerKey,
   planSteeredForAgent,
   qaPassedThisHead,
+  qaVerifiedHead,
   readText,
   retireAgent,
   reviewPassedThisHead,
@@ -438,8 +441,6 @@ export async function leaveBuild(
   if (quickpressReaUsesBuildSeat(root, slice, storyStep)) {
     const session = state.agent ? (await ports.agents.ref(state.agent).refresh())?.agent : undefined;
     if (session?.status === "running" || session?.status === "initializing") return null;
-    const built = await finishBuildSeat(root, slice, ports, ctx, session);
-    if (built) return built;
     if (!isReaScout(root, slice) && storyStep === "implement") {
       const { text: worktreeState, marker } = sliceBuildMarkerState(root, slice);
       if (marker === MARKERS.implementBlocked) return block(root, slice, ports, "implement is blocked.");
@@ -455,7 +456,7 @@ export async function leaveBuild(
         return completeBuildSeat(root, slice, ports, ctx, session);
       }
     }
-    return null;
+    return finishBuildSeat(root, slice, ports, ctx, session);
   }
   if (!steps || !state.story || !existsSync(state.story)) return null;
   // A story the loop's own session still runs isn't ours yet.
@@ -477,7 +478,7 @@ export async function leaveBuild(
   const marker = buildMarker.marker;
   // The factory has no `subagentCycles` setting, so it acts as if it were on: round 1 is one parent for the open cycles.
   if (step !== "implement" && (marker === MARKERS.planDone || marker === MARKERS.diagnoseDone)) {
-    return launch("implement", 1, implementStart(worktreeState, 1, true));
+    return launch("implement", 1, implementStart(worktreeState, 1, missionSubagentCycles(root, mission)));
   }
   if (step === "implement" && marker === MARKERS.implementDone) {
     const finished = finishedCycles(meta);
@@ -527,24 +528,20 @@ export async function leaveBuild(
   const steerKey = planAgent ? planSteerKey(planAgent) : "plan@";
   const sharedHarness = state.worktree ? join(state.worktree, ".harness", "state.md") : "";
   const sharedText = sharedHarness && existsSync(sharedHarness) ? readText(sharedHarness) : "";
-  const hasPlanSection =
-    readSection(worktreeState, "Plan").trim().length > 0 ||
-    (sharedText ? readSection(sharedText, "Plan").trim().length > 0 : false);
-
-  const quickpressAuto =
-    mission === QUICKPRESS_REA_MISSION &&
-    planAgent &&
-    ports.send &&
-    (marker === MARKERS.planDone || hasPlanSection);
-
+  const planInOwn = readSection(worktreeState, "Plan").trim().length > 0;
+  const hasPlanSection = planInOwn || (sharedText ? readSection(sharedText, "Plan").trim().length > 0 : false);
+  const quickpressAuto = mission === QUICKPRESS_REA_MISSION && (marker === MARKERS.planDone || hasPlanSection);
   if (quickpressAuto && !autoApprovedPlan) {
-    if (meta.status !== "awaiting-approval" && meta.status !== "planning") {
-      writeFrontmatter(state.story, { status: "awaiting-approval" });
+    const targetFile = planInOwn ? buildMarker.file : sharedHarness;
+    const approvedText = writeMarker(planInOwn ? worktreeState : sharedText, MARKERS.planDone);
+    if (targetFile) writeFileSync(targetFile, approvedText, "utf8");
+    if (buildMarker.file && buildMarker.file !== targetFile && existsSync(buildMarker.file)) {
+      writeFileSync(buildMarker.file, writeMarker(worktreeState, MARKERS.planDone), "utf8");
     }
-    await ports.send!(planAgent, APPROVE_MESSAGE);
     writeSliceState(root, mission, id, { approve: null, auto_approved: "plan" });
     writeFrontmatter(state.story, { status: "planning", auto_approved: "plan" });
-    return { kind: "alive", slice: id, agent: planAgent };
+    if (planAgent) retireAgent(root, slice, planAgent);
+    return launch("implement", 1, implementStart(approvedText, 1, missionSubagentCycles(root, mission)));
   }
 
   const approvedOnce = autoApprovedPlan || planApprovedOnce;
@@ -719,11 +716,12 @@ export async function leaveReview(
   const meta = frontmatter(readText(state.story));
   const launch = launcher(root, slice, ports, ctx);
   const round = Number(meta.round) || 1;
+  const reviewMode = missionReviewMode(root, mission) ?? ((await qaVerifiedHead(root, slice)) ? "light" : undefined);
   // With `evidence_check: on`, a Review about to start again on a head that already passed review is skipped: the slice
   // goes on as after that clean review.
   const passed = async () => ((await reviewPassedThisHead(root, slice)) ? cleanReview(root, slice, ports) : null);
   // Test's QA seat cleared the agent: the story's step is still the builder's, so Review starts fresh.
-  if (meta.step !== "review") return (await passed()) ?? launch("review", round);
+  if (meta.step !== "review") return (await passed()) ?? launch("review", round, { reviewMode });
 
   const session = state.agent ? (await ports.agents.ref(state.agent).refresh())?.agent : undefined;
   if (session?.status === "running" || session?.status === "initializing") return null;
@@ -733,14 +731,14 @@ export async function leaveReview(
   if (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed) {
     const gone = await confirmDead(ports.agents, state.agent, session);
     const ended = gone || session?.status === "idle" || session?.attentionReason === "finished";
-    return ended ? ((await passed()) ?? launch("review", round, { attempt: state.attempt + 1 })) : null;
+    return ended ? ((await passed()) ?? launch("review", round, { attempt: state.attempt + 1, reviewMode })) : null;
   }
   // A review of a head the branch has moved past is not a review of the current one: Review runs again on the current head.
   // Not a restart of a dead step, so no restart is counted.
   const moved = await staleVerdictHead(root, slice);
   if (moved) {
     retireAgent(root, slice, state.agent);
-    const relaunched = await launcher(root, { ...slice, state: { ...state, agent: "" } }, ports, ctx)("review", round);
+    const relaunched = await launcher(root, { ...slice, state: { ...state, agent: "" } }, ports, ctx)("review", round, { reviewMode });
     return relaunched.kind === "restarted"
       ? relaunched
       : { kind: "waiting", slice: id, why: `the review covers ${short(moved.seen)}, but the branch head is ${short(moved.now)}` };

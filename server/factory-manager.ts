@@ -106,6 +106,8 @@ export const MANAGER_PROMPT = [
   `Lines starting with ${SYSTEM_TAG} come from the factory's own code, not the human.`,
   "Event-driven waiting:",
   "- Rely on finish notifications (`notifyOnFinish: true` / wait for wakeup) instead of repeated `schedule` polling loops or `get_agent_status` checks.",
+  "- Pass `notifyOnFinish: false` on status/FYI messages that do not need a reply, to avoid wake-up echo loops.",
+  "- Do not send empty acknowledgment replies (e.g. 'standing by' / 'copy that') when no state changed.",
   "Limits:",
   "- You do not edit product code.",
   "- You do not tell a worker to rewrite `culture.md` or seat notes.",

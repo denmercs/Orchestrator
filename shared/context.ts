@@ -1,6 +1,6 @@
 import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
-import { MANAGER_ACT_TOKENS, type MeterPolicy } from "./context-meter";
+import { MANAGER_ACT_TOKENS, STEP_ACT_TOKENS, type MeterPolicy } from "./context-meter";
 import { LOOP_STEPS, type LoopStep } from "./initiative-loop";
 import { KIND_STEPS, PHASE_KINDS, type PhaseKind } from "./loop-tree";
 import { STEP_PHASES } from "./pipeline";
@@ -62,10 +62,14 @@ const POLICY_KEYS = ["plan", "implement", "review"] as const;
 
 // The policy a session's meter reads: its loop step's (through the drawer phase), else `default`,
 // which is also what a missing window falls back to.
-// A factory manager (`manager`, or a `kind: factory-manager` label) always compacts in place, never fresh (a fresh
-// start archives the session), by MANAGER_ACT_TOKENS at the latest.
+export function isSupervisorTitle(title: string | null | undefined): boolean {
+  return Boolean(title && /^(?:\[?supervisor\]?(?:\b|:|\s)|you are (?:the |a )?supervisor\b|.*\bsupervisor for\b)/i.test(title.trim()));
+}
+
+// A factory manager or supervisor (`manager`, or a `kind: factory-manager` / `kind: factory-supervisor` / `role: supervisor`
+// label) always compacts in place, never fresh (a fresh start archives the session), by MANAGER_ACT_TOKENS at the latest.
 export function meterPolicy(config: ContextConfig, labels: Record<string, string>, manager = false): MeterPolicy {
-  if (manager || labels.kind === "factory-manager") {
+  if (manager || labels.kind === "factory-manager" || labels.kind === "factory-supervisor" || labels.role === "supervisor") {
     const inPlace = { ...config.default, mode: "compact" as const };
     return { step: inPlace, fallback: inPlace, actTokens: MANAGER_ACT_TOKENS };
   }
@@ -76,7 +80,9 @@ export function meterPolicy(config: ContextConfig, labels: Record<string, string
   const step = label !== undefined && (LOOP_STEPS as readonly string[]).includes(label) ? (label as LoopStep) : asKind;
   const phase = step ? STEP_PHASES[step] : null;
   const key = POLICY_KEYS.find((candidate) => candidate === phase);
-  return { step: key ? config[key] : config.default, fallback: config.default };
+  return key
+    ? { step: config[key], fallback: config.default, actTokens: STEP_ACT_TOKENS }
+    : { step: config.default, fallback: config.default };
 }
 
 export const CONTEXT_ACTIONS = ["compact", "fresh", "remind", "ignore", "skip-auto"] as const;
