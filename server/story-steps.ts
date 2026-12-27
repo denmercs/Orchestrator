@@ -18,6 +18,7 @@ import {
 } from "../shared/story-method";
 import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig, type RunnerProfiles } from "./agent-runner";
 import {
+  WISCODES_QUICKPRESS_MISSION,
   claudeOnlyStepConfig,
   isOrchestratorRepo,
   loopRepoRoot,
@@ -152,7 +153,10 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   // A repo or host pipeline can give each story phase its own profile; default Cursor/repo overrides apply only when no explicit phase profile resolves.
   const phaseId = STEP_PHASES[step];
   const fallback = await input.readAgentConfig();
-  const explicitConfig = await loadExplicitPhaseConfig(api, phase ? phase.profile : phases.find((p) => p.id === phaseId)?.profile);
+  const isWiscodesQuickpress = labels["factory-mission"] === WISCODES_QUICKPRESS_MISSION;
+  const explicitConfig = isWiscodesQuickpress
+    ? null
+    : await loadExplicitPhaseConfig(api, phase ? phase.profile : phases.find((p) => p.id === phaseId)?.profile);
   let agentConfig = explicitConfig ?? fallback;
   const secondProfile = input.second
     ? pickProfile(profilesFromConfigGet(await api.config.get()), input.second.profile)
@@ -160,7 +164,8 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   if (input.second && !secondProfile) throw new Error(`second review profile ${input.second.profile} isn't set up on this host`);
   if (!explicitConfig) {
     const repoRoot = loopRepoRoot(worktree, labels["loop-repo"]);
-    const productDefaults = repoRoot ? usesProductPlanReviewDefaults(repoRoot) : false;
+    const productDefaults =
+      repoRoot && usesProductPlanReviewDefaults(repoRoot) && labels["factory-mission"] !== WISCODES_QUICKPRESS_MISSION;
     if (productDefaults) {
       try {
         agentConfig = withProductPlanReviewStepConfig(

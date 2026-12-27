@@ -111,6 +111,34 @@ test("other missions are untouched: no mission model, so their own defaults appl
   }
 });
 
+test("wiscodes-quickpress reads its pipeline.json for steps and seats including qa/builder on gemini-helium", () => {
+  const qpPipeline = {
+    steps: {
+      plan: { provider: "antigravity/claude-opus-5-5", thinkingOptionId: "medium", modeId: "full-access" },
+      diagnose: { provider: "antigravity/gemini-helium", thinkingOptionId: "medium", modeId: "full-access" },
+      review: { provider: "antigravity/gemini-4-neon", thinkingOptionId: "medium", modeId: "full-access" },
+      implement: { provider: "antigravity/gemini-helium", thinkingOptionId: "medium", modeId: "full-access" },
+      fix: { provider: "antigravity/gemini-helium", thinkingOptionId: "medium", modeId: "full-access" },
+    },
+    seats: {
+      manager: { provider: "antigravity/gemini-helium", thinkingOptionId: "medium", modeId: "full-access" },
+      reviewer: { provider: "antigravity/gemini-4-neon", thinkingOptionId: "medium", modeId: "full-access" },
+      builder: { provider: "antigravity/gemini-helium", thinkingOptionId: "medium", modeId: "full-access" },
+      qa: { provider: "antigravity/gemini-helium", thinkingOptionId: "medium", modeId: "full-access" },
+    },
+  };
+  const root = factoryRoot(qpPipeline, "wiscodes-quickpress");
+  assert.equal(configOf(missionStepModel(root, "wiscodes-quickpress", "plan", [])).provider, "antigravity/claude-opus-5-5");
+  for (const step of ["implement", "fix", "diagnose"] as const) {
+    assert.equal(configOf(missionStepModel(root, "wiscodes-quickpress", step, [])).provider, "antigravity/gemini-helium", step);
+  }
+  assert.equal(configOf(missionStepModel(root, "wiscodes-quickpress", "review", [])).provider, "antigravity/gemini-4-neon");
+  for (const role of ["qa", "builder", "manager"] as const) {
+    assert.equal(configOf(missionSeatModel(root, "wiscodes-quickpress", role, [])).provider, "antigravity/gemini-helium", role);
+  }
+  assert.equal(configOf(missionSeatModel(root, "wiscodes-quickpress", "reviewer", [])).provider, "antigravity/gemini-4-neon");
+});
+
 test("quickpress-rea refuses, never falls back, when pipeline.json is missing, broken or names a model outside the allowed two", () => {
   assert.match(String((missionStepModel(factoryRoot(null), QUICKPRESS_REA_MISSION, "plan", PROFILES) as { refused: string }).refused), /no readable/);
   assert.match(String((missionStepModel(factoryRoot("{ nope"), QUICKPRESS_REA_MISSION, "plan", PROFILES) as { refused: string }).refused), /no readable/);

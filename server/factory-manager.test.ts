@@ -12,6 +12,8 @@ import {
   MANAGER_SESSION_MODELS,
   REPO_MANAGER_MODELS,
   hearthplayStepConfig,
+  wiscodesQuickpressStepConfig,
+  WISCODES_QUICKPRESS_MISSION,
   HEARTHPLAY_E4_MISSION,
   isGihimoRepo,
   isOrchestratorRepo,
@@ -191,6 +193,50 @@ test("orchestratorStepConfig: the daemon's Claude deep and fast profiles when it
   assert.deepEqual(await orchestratorStepConfig("review", root, profiles, fallback), opus);
   assert.deepEqual(await orchestratorStepConfig("implement", root, profiles, fallback), sonnet);
   assert.deepEqual(await orchestratorStepConfig("fix", root, profiles, fallback), sonnet);
+});
+
+test("wiscodesQuickpressStepConfig: Opus 5.5 for plan, Gemini 4 Neon for review, Gemini Helium for everything else", async () => {
+  const profiles = {
+    config: {
+      get: async () => ({
+        daemon: {
+          agentProfiles: [
+            { id: "agent_profile_agy_thinker", name: "Antigravity - Thinker", provider: "antigravity", model: "claude-opus-5-5", modeId: "full-access", thinkingOptionId: "medium" },
+            { id: "agent_profile_agy_coder", name: "Antigravity - Coder", provider: "antigravity", model: "claude-sonnet-5-5", modeId: "full-access", thinkingOptionId: "medium" },
+          ],
+        },
+      }),
+    },
+  };
+  const fallback = async () => ({ provider: "antigravity/claude-sonnet-5-5" });
+  assert.deepEqual(await wiscodesQuickpressStepConfig("plan", WISCODES_QUICKPRESS_MISSION, profiles, fallback), {
+    provider: "antigravity/claude-opus-5-5",
+    modeId: "full-access",
+    thinkingOptionId: "medium",
+  });
+  assert.deepEqual(await wiscodesQuickpressStepConfig("implement", WISCODES_QUICKPRESS_MISSION, profiles, fallback), {
+    provider: "antigravity/gemini-helium",
+    modeId: "full-access",
+    thinkingOptionId: "medium",
+  });
+  assert.deepEqual(await wiscodesQuickpressStepConfig("fix", WISCODES_QUICKPRESS_MISSION, profiles, fallback), {
+    provider: "antigravity/gemini-helium",
+    modeId: "full-access",
+    thinkingOptionId: "medium",
+  });
+  assert.deepEqual(await wiscodesQuickpressStepConfig("review", WISCODES_QUICKPRESS_MISSION, profiles, fallback), {
+    provider: "antigravity/gemini-4-neon",
+    modeId: "full-access",
+    thinkingOptionId: "medium",
+  });
+  assert.deepEqual(await wiscodesQuickpressStepConfig("diagnose", WISCODES_QUICKPRESS_MISSION, profiles, fallback), {
+    provider: "antigravity/gemini-helium",
+    modeId: "full-access",
+    thinkingOptionId: "medium",
+  });
+  assert.deepEqual(await wiscodesQuickpressStepConfig("implement", "other-mission", profiles, fallback), {
+    provider: "antigravity/claude-sonnet-5-5",
+  });
 });
 
 test("hearthplayStepConfig: plan on Opus, review on Grok, implement on Composer", async () => {

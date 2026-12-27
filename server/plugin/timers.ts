@@ -6,7 +6,7 @@ import type { registerSlackAndMemory } from "../rpc/slack-memory";
 import type { PipelineConfig } from "../../shared/pipeline";
 import { pipelineSettings } from "../../shared/pipeline";
 import { loadStepConfig } from "../agent-runner";
-import { steerManager, hearthplayStepConfig } from "../factory-manager";
+import { missionFactoryStepConfig, steerManager } from "../factory-manager";
 import { watchPipelinePrs } from "../pipeline-advance";
 import { pollTick } from "../poll-tick";
 import { closeIssue } from "../jira";
@@ -71,7 +71,7 @@ export function startTimers(deps: TimersDeps) {
       api: paseo,
       readPipeline: readLoopPipeline,
       readAgentConfig: async (step, mission) =>
-        hearthplayStepConfig(step, mission, paseo, async () =>
+        missionFactoryStepConfig(step, mission, paseo, async () =>
           loadStepConfig(paseo, await readLoopConfig(), step, await readRunnerProfileId())),
     },
     commit: commitStory,

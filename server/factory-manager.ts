@@ -17,6 +17,45 @@ import { factoryDir, readFactory } from "./factory-layout";
 import { frontmatter, initiativesDir, writeFrontmatter } from "./harness-layout";
 
 export const HEARTHPLAY_E4_MISSION = "hearthplay-e4";
+export const WISCODES_QUICKPRESS_MISSION = "wiscodes-quickpress";
+
+// QuickPress factory: Antigravity Claude Opus 5.5 for Plan, Gemini 4 Neon for Review, Gemini Helium for everything else.
+export async function wiscodesQuickpressStepConfig(
+  step: LoopStep,
+  mission: string | undefined,
+  profilesPort: { config: { get(): Promise<unknown> } },
+  fallback: () => Promise<AgentCreateConfig>,
+): Promise<AgentCreateConfig> {
+  if (mission !== WISCODES_QUICKPRESS_MISSION) return fallback();
+  const target =
+    step === "plan"
+      ? "claude-opus-5-5"
+      : step === "review"
+        ? "gemini-4-neon"
+        : step === "implement" || step === "fix" || step === "diagnose"
+          ? "gemini-helium"
+          : null;
+  if (!target) return fallback();
+  try {
+    const profiles = profilesFromConfigGet(await profilesPort.config.get());
+    const match = profiles.find((item) => item.provider === "antigravity" && item.model === target);
+    if (match) return materializeProfile(match);
+  } catch {
+    // fall through to explicit Antigravity model config
+  }
+  return { provider: `antigravity/${target}`, modeId: "full-access", thinkingOptionId: "medium" };
+}
+
+export async function missionFactoryStepConfig(
+  step: LoopStep,
+  mission: string | undefined,
+  profilesPort: { config: { get(): Promise<unknown> } },
+  fallback: () => Promise<AgentCreateConfig>,
+): Promise<AgentCreateConfig> {
+  return wiscodesQuickpressStepConfig(step, mission, profilesPort, () =>
+    hearthplayStepConfig(step, mission, profilesPort, fallback),
+  );
+}
 
 // Hearthplay factory slices are product repos: Plan on Cursor Opus, Review and Diagnose on Grok, build steps on Composer.
 export async function hearthplayStepConfig(
