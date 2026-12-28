@@ -8,7 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { BoardView } from "../../shared/control-room";
 import { compatFile } from "../compat-score";
 import { registerControlRoom } from "./control-room";
-import { createHandles, createVoiceOut, type RpcDeps } from "./deps";
+import { createHandles, type RpcDeps } from "./deps";
 
 // The Control Room's repo dropdown through the real wiring: Paseo's projects and agents in, GET api/board out.
 
@@ -39,9 +39,6 @@ function deps(state: string, paseo: unknown): RpcDeps {
     readAgentConfig: async () => ({}) as never,
     boardSettings: { read: async () => ({ status: "ready", values: {} }) as never, subscribe: () => () => undefined } as never,
     handles: createHandles(),
-    voiceOut: createVoiceOut(),
-    voiceSetting: { read: async () => ({ status: "loading" }) as never, subscribe: () => () => undefined } as never,
-    voice: {},
     connection: { rememberPaseo: () => undefined, paseo: () => paseo, connected: async () => true } as never,
     contextWatch: {} as never,
     readPolicy: async () => ({}) as never,

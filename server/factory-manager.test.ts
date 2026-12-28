@@ -9,7 +9,6 @@ import {
   managerModels,
   managerTitle,
   FACTORY_MANAGER_ENV,
-  MANAGER_SESSION_MODELS,
   REPO_MANAGER_MODELS,
   hearthplayStepConfig,
   wiscodesQuickpressStepConfig,
@@ -412,7 +411,7 @@ test("a live manager keeps working with no model named", async () => {
 });
 
 test("managerModels drops Sonnet from every list", () => {
-  assert.deepEqual(managerModels("", MANAGER_SESSION_MODELS), [{ provider: "cursor/composer-2.5" }]);
+  assert.deepEqual(managerModels("", [{ provider: "claude/claude-sonnet-5-5", modeId: "auto" }, { provider: "cursor/composer-2.5" }]), [{ provider: "cursor/composer-2.5" }]);
   assert.deepEqual(managerModels("claude/claude-sonnet-5-5", REPO_MANAGER_MODELS), REPO_MANAGER_MODELS);
 });
 

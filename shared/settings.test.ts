@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { budgetSettings, dashboardSettings, mcpSettings, voiceSettings } from "./settings";
+import { budgetSettings, dashboardSettings, mcpSettings } from "./settings";
 
 test("mcp settings default to excluding nothing", () => {
   assert.deepEqual(mcpSettings.schema.parse({}), { mcpExclude: [] });
@@ -53,36 +53,5 @@ test("budget settings keep given values", () => {
   assert.deepEqual(budgetSettings.schema.parse({ dailyBudgetUsd: 40, storyCapUsd: 7.5 }), {
     dailyBudgetUsd: 40,
     storyCapUsd: 7.5,
-  });
-});
-
-test("voice settings are host-scoped at version 1", () => {
-  assert.equal(voiceSettings.id, "voice");
-  assert.equal(voiceSettings.scope, "host");
-  assert.equal(voiceSettings.version, 1);
-});
-
-test("voice settings default to Auto profile, no reference clip, phone audio off, mic on, Claude helper", () => {
-  assert.deepEqual(voiceSettings.schema.parse({}), {
-    profile: "",
-    referenceClip: "",
-    phoneAudio: false,
-    micOff: false,
-    provider: "claude",
-  });
-});
-
-test("voice settings accept the cursor provider and reject any other", () => {
-  assert.equal(voiceSettings.schema.parse({ provider: "cursor" }).provider, "cursor");
-  assert.equal(voiceSettings.schema.safeParse({ provider: "openai" }).success, false);
-});
-
-test("voice settings keep given values", () => {
-  assert.deepEqual(voiceSettings.schema.parse({ profile: "off", referenceClip: "/a.wav", phoneAudio: true, micOff: true, provider: "cursor" }), {
-    profile: "off",
-    referenceClip: "/a.wav",
-    phoneAudio: true,
-    micOff: true,
-    provider: "cursor",
   });
 });

@@ -12,7 +12,6 @@ import {
 import { createAgentInFolder, type FolderAgentPaseo } from "../shared/folder-agent";
 import { missionManagerModels, missionStepModel } from "./mission-models";
 import type { LoopStep } from "../shared/story-method";
-import type { VoiceRequest } from "../shared/voice/voice-session";
 import type { Factory } from "../shared/factory";
 import { factoryDir, readFactory } from "./factory-layout";
 import { frontmatter, initiativesDir, writeFrontmatter } from "./harness-layout";
@@ -166,9 +165,12 @@ export const MANAGER_PROMPT = [
   "- You do not treat another agent's approval as permission to merge.",
 ].join("\n");
 
+// The slice of a plugin agent.create request applyFactoryManager reads and writes (PluginBeforeRequests["agent.create"]).
+type CreateRequest = { config: { provider: string; systemPrompt?: string }; env?: Record<string, string> };
+
 // A request marked with FACTORY_MANAGER_ENV gets the manager prompt appended to its system prompt. Any other request
 // comes back as the same object.
-export function applyFactoryManager<T extends VoiceRequest>(request: T): T {
+export function applyFactoryManager<T extends CreateRequest>(request: T): T {
   if (request.env?.[FACTORY_MANAGER_ENV] !== "1") {
     return request;
   }
@@ -178,20 +180,13 @@ export function applyFactoryManager<T extends VoiceRequest>(request: T): T {
 
 // The models the manager runs on, in order: the create falls through to the next when one fails (provider missing or
 // signed out). The client wants config.provider as "provider/model", like `materializeProfile` builds it. The Claude
-// one runs in auto mode, so the router's default target never stops to ask permission on a voice steer.
+// one runs in auto mode, so it never stops to ask permission on a steer.
 export const MANAGER_MODELS = [
   { provider: "claude/claude-opus-5-5", modeId: "auto" },
   { provider: "cursor/grok-4.7" },
 ];
 
-// The Sulti session's list (Sulti is created when a router has no target, and it is the one the human talks to), so
-// it runs on Sonnet, else Composer, not on the deep model the seats start on. Sonnet runs in auto mode like the list above.
-export const MANAGER_SESSION_MODELS = [
-  { provider: "claude/claude-sonnet-5-5", modeId: "auto" },
-  { provider: "cursor/composer-2.5" },
-];
-
-// Every repo's factory manager runs on Cursor Composer, this repo's included. MANAGER_SESSION_MODELS is Sulti's list only.
+// Every repo's factory manager runs on Cursor Composer, this repo's included.
 export const REPO_MANAGER_MODELS = [{ provider: "cursor/composer-2.5" }];
 
 // A factory manager never runs on Sonnet: not from a default, not from manager.md's `model`, not by adopting a stray one.
@@ -416,13 +411,13 @@ export const replaceSession = (session: { status?: string; archivedAt?: string |
   !session || Boolean(session.archivedAt) || session.status === "error";
 
 // The session id to use for `known`: itself while Paseo has it (a closed one resumes on the next send), else a fresh session made from `spec` on the
-// first of `models` (default MANAGER_SESSION_MODELS) that creates (the create falls through to the next on failure; the last failure is
-// thrown). Shared by the factory manager (`managerModels`) and Sulti. The caller records the id when `created`; a Paseo that doesn't answer throws.
+// first of `models` that creates (the create falls through to the next on failure; the last failure is
+// thrown). The caller records the id when `created`; a Paseo that doesn't answer throws.
 export async function liveOrCreate(
   known: string | undefined,
   spec: { cwd: string; env: Record<string, string>; title: string; labels: Record<string, string> },
   ports: ManagerPaseo,
-  models: readonly { provider: string; modeId?: string }[] = MANAGER_SESSION_MODELS,
+  models: readonly { provider: string; modeId?: string }[],
 ): Promise<{ id: string; created: boolean }> {
   if (known) {
     const session = (await ports.agents.ref(known).refresh())?.agent;

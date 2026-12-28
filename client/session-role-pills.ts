@@ -1,12 +1,8 @@
-import type { PluginButton, PluginButtonMenuEntry, PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
+import type { PluginButton, PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
 import { contextAct, contextSessionsRpc, type ContextAction, type ContextStatus } from "../shared/context";
 import { createContextPillIcon } from "./context-pill-icon";
 import { createRequestSequence, createToastQueue, pillMenu, pillView, usageChanged } from "./context-pill-model";
 import { RECAP_COMMAND, recapPill } from "./recap-pill-model";
-import { speakRepliesSet, speakRepliesState, type SpeakMode } from "../shared/voice/speak-replies";
-import { sultiSessions } from "../shared/voice/voice-loop";
-import type { createVoiceRunner } from "./voice/voice-runner";
-import { canTarget, sessionName, splitSessions, voicePill, voicePillMenu, type VoiceMenuEntry } from "./voice/voice-pill-model";
 
 // Paseo stamps spawned sessions with this label; the protocol package does not export it.
 const PARENT_LABEL = "paseo.parent-agent-id";
@@ -68,8 +64,6 @@ function pillFor(
   };
 }
 
-type VoiceRunner = ReturnType<typeof createVoiceRunner>;
-
 type Pill = { registration: PluginButtonRegistration; workspaceId: string };
 
 // Puts `pillId` on each agent in `buttons` and takes it off every other agent.
@@ -99,9 +93,9 @@ function reconcile(
   }
 }
 
-// Four pills share one agent subscription: the role pill (harness/worker), the context pill
-// (see CONTEXT.md, "Context pill"), the recap pill, and the voice pill (talk to a session, hear its replies).
-export function contributeSessionRolePills(client: PluginClientContext, voice?: VoiceRunner) {
+// Three pills share one agent subscription: the role pill (harness/worker), the context pill
+// (see CONTEXT.md, "Context pill") and the recap pill.
+export function contributeSessionRolePills(client: PluginClientContext) {
   // Composer pills arrived after this plugin's minimum Paseo version; skip on older apps.
   if (typeof client.addComposerPill !== "function") {
     return () => {};
@@ -111,9 +105,6 @@ export function contributeSessionRolePills(client: PluginClientContext, voice?: 
   const rolePills = new Map<string, Pill>();
   const contextPills = new Map<string, Pill>();
   const recapPills = new Map<string, Pill>();
-  const voicePills = new Map<string, Pill>();
-  // Sessions the daemon is speaking for; refreshed on every snapshot, so a daemon restart clears it.
-  const speaking = new Map<string, Exclude<SpeakMode, "off">>();
   const statuses = new Map<string, ContextStatus | null>();
   const toasts = createToastQueue();
   const requests = createRequestSequence();
@@ -123,19 +114,6 @@ export function contributeSessionRolePills(client: PluginClientContext, voice?: 
   let fetchTimer: ReturnType<typeof setTimeout> | undefined;
   let subscription: AgentList["subscription"] | undefined;
   let stopped = false;
-  let lastVoiceMode = voice?.getState().mode;
-  let lastVoiceSession = voice?.getState().session?.id;
-  let lastVoiceMicOn = voice?.getState().micOn;
-  // Pills only need a redraw when the mode, target or mic moves, not on every transcript line.
-  const unsubscribeVoice = voice?.subscribe(() => {
-    const { mode, session, micOn } = voice.getState();
-    if (mode === lastVoiceMode && session?.id === lastVoiceSession && micOn === lastVoiceMicOn) return;
-    lastVoiceMode = mode;
-    lastVoiceSession = session?.id;
-    lastVoiceMicOn = micOn;
-    sync();
-  });
-
   const contextIcon = createContextPillIcon({
     tone: (agentId) => pillView(statuses.get(agentId) ?? null).tone,
     take: toasts.take,
@@ -227,61 +205,8 @@ export function contributeSessionRolePills(client: PluginClientContext, voice?: 
     return { ...view, icon: "History", behavior: { kind: "action", onPress: () => recap(agent.id) } };
   }
 
-  function voiceButton(agent: Agent): PluginButton | null {
-    // Voice's own sessions (Sulti, the Voice helper) can't be a target, so they get no pill.
-    const talk = !!voice && canTarget(agent);
-    // Only a top-level session speaks; a worker's replies belong to its harness.
-    const speak: SpeakMode | null = !parentOf(agent) && canTarget(agent) ? (speaking.get(agent.id) ?? "off") : null;
-    const items = voicePillMenu({ talk, speak });
-    if (items.length === 0) return null;
-    const view = voicePill(agent, talk ? voice.getState() : null, speak ?? "off");
-    return {
-      ...view,
-      icon: "Mic",
-      behavior: { kind: "menu", items: items.map((entry) => menuEntry(agent, entry)) },
-    };
-  }
-
-  function menuEntry(agent: Agent, entry: VoiceMenuEntry): PluginButtonMenuEntry {
-    if (entry.kind === "separator") return entry;
-    const { action } = entry;
-    return {
-      kind: "item",
-      id: entry.id,
-      title: entry.title,
-      ...(entry.icon ? { icon: entry.icon } : {}),
-      behavior: {
-        kind: "action",
-        onPress:
-          action.kind === "talk"
-            ? () => voice?.pick({ id: agent.id, name: sessionName(agent) })
-            : // Paseo toasts a rejection (a missing script), and the pill stays as it was.
-              async () => {
-                await client.rpc(speakRepliesSet, { agentId: agent.id, mode: action.mode });
-                if (action.mode === "off") speaking.delete(agent.id);
-                else speaking.set(agent.id, action.mode);
-                sync();
-              },
-      },
-    };
-  }
-
-  function loadSpeaking() {
-    void client
-      .rpc(speakRepliesState, {})
-      .then(({ modes }) => {
-        if (stopped) return;
-        speaking.clear();
-        for (const [agentId, mode] of Object.entries(modes)) speaking.set(agentId, mode);
-        sync();
-      })
-      .catch(() => {});
-  }
-
   function sync() {
     const live = [...agents.values()].filter(isLive);
-    const { list, blocked } = splitSessions(live);
-    voice?.setSessions(list, blocked, sultiSessions(live));
     const childCounts = new Map<string, number>();
     for (const agent of live) {
       const parentId = parentOf(agent);
@@ -293,7 +218,6 @@ export function contributeSessionRolePills(client: PluginClientContext, voice?: 
     const roleButtons = new Map<string, { workspaceId: string; button: PluginButton }>();
     const contextButtons = new Map<string, { workspaceId: string; button: PluginButton }>();
     const recapButtons = new Map<string, { workspaceId: string; button: PluginButton }>();
-    const voiceButtons = new Map<string, { workspaceId: string; button: PluginButton }>();
     for (const agent of live) {
       if (!agent.workspaceId) {
         continue;
@@ -307,15 +231,10 @@ export function contributeSessionRolePills(client: PluginClientContext, voice?: 
       if (recapPillButton) {
         recapButtons.set(agent.id, { workspaceId: agent.workspaceId, button: recapPillButton });
       }
-      const voicePillButton = voiceButton(agent);
-      if (voicePillButton) {
-        voiceButtons.set(agent.id, { workspaceId: agent.workspaceId, button: voicePillButton });
-      }
     }
     reconcile(client, "session-role", rolePills, roleButtons);
     reconcile(client, "session-context", contextPills, contextButtons);
     reconcile(client, "session-recap", recapPills, recapButtons);
-    reconcile(client, "session-voice", voicePills, voiceButtons);
   }
 
   function replace(entries: AgentList["entries"]) {
@@ -325,7 +244,6 @@ export function contributeSessionRolePills(client: PluginClientContext, voice?: 
     }
     sync();
     fetchStatus(contextPills.keys());
-    loadSpeaking();
   }
 
   void listAgents(client)
@@ -363,14 +281,12 @@ export function contributeSessionRolePills(client: PluginClientContext, voice?: 
     stopped = true;
     clearTimeout(fetchTimer);
     void subscription?.release();
-    unsubscribeVoice?.();
-    for (const pill of [...rolePills.values(), ...contextPills.values(), ...recapPills.values(), ...voicePills.values()]) {
+    for (const pill of [...rolePills.values(), ...contextPills.values(), ...recapPills.values()]) {
       pill.registration.remove();
     }
     rolePills.clear();
     contextPills.clear();
     recapPills.clear();
-    voicePills.clear();
     listeners.clear();
   };
 }

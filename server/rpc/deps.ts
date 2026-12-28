@@ -1,6 +1,6 @@
 import type { PluginHandlerContext, PluginSettings } from "@getpaseo/plugin/server";
 import type { loadRunnerConfig } from "../agent-runner";
-import type { jiraBoardSettings, prodPulseSettings, voiceSettings } from "../../shared/settings";
+import type { jiraBoardSettings, prodPulseSettings } from "../../shared/settings";
 import type { PipelineConfig } from "../../shared/pipeline";
 import type { createMemoryReplay } from "../memory-replay";
 import type { createControlRoomConnection } from "../control-room-connection";
@@ -13,10 +13,6 @@ import type { LoopStep } from "../../shared/story-method";
 import type { RepoTargetsView } from "../../shared/control-room";
 import type { createInitiativeLoop, ReadCost } from "../initiative-loop";
 import type { createLoopTrees } from "../loop-trees";
-import type { VoiceEvent } from "../../shared/voice/voice-loop";
-import type { HubPorts } from "../voice/voice-turns";
-import type { LocalPorts } from "../voice/voice-local";
-import type { SpeakerPorts } from "../voice/voice-speaker";
 import type { Ask } from "../claude-cli";
 import type { CompatRun } from "../compat-score";
 
@@ -24,34 +20,13 @@ import type { CompatRun } from "../compat-score";
 // Area files never build their own settings or loop: they read them from here.
 export type PaseoHandle = PluginHandlerContext["paseo"];
 
-// One mutable holder replacing the four `let …Paseo` variables: every module reads the handle the last event or RPC left.
+// One mutable holder replacing the `let …Paseo` variables: every module reads the handle the last event or RPC left.
 export type Handles = {
   pipeline: PaseoHandle | null;
-  voice: PaseoHandle | null;
-  helper: PaseoHandle | null;
   replay: PaseoHandle | null;
 };
 
-export const createHandles = (): Handles => ({ pipeline: null, voice: null, helper: null, replay: null });
-
-// Late-bound bridge to Voice: the initiative loop is built before voice but publishes through it, and
-// `registerVoice` binds the real implementation, exactly as `publishVoice` is reassigned today.
-export type VoiceOutImpl = {
-  publish(events: VoiceEvent[]): void;
-  nudgeLive(sessionId: string, line: string, detail?: string): boolean;
-};
-export type VoiceOut = VoiceOutImpl & { bind(impl: VoiceOutImpl): void };
-
-export function createVoiceOut(): VoiceOut {
-  let impl: VoiceOutImpl = { publish: () => undefined, nudgeLive: () => false };
-  return {
-    publish: (events) => impl.publish(events),
-    nudgeLive: (sessionId, line, detail) => impl.nudgeLive(sessionId, line, detail),
-    bind: (next) => {
-      impl = next;
-    },
-  };
-}
+export const createHandles = (): Handles => ({ pipeline: null, replay: null });
 
 export type RpcDeps = {
   readPipelineValues: () => Promise<PipelineConfig | null>;
@@ -62,17 +37,6 @@ export type RpcDeps = {
   pulseSettings: PluginSettings<typeof prodPulseSettings.schema>;
   loop: ReturnType<typeof createLoopAdvance>;
   handles: Handles;
-  voiceOut: VoiceOut;
-  voiceSetting: PluginSettings<typeof voiceSettings.schema>;
-  // Where Voice keeps its files and what tests stand in for: the helper folder, the Speaker and local playback workers, the hub timer, the Sulti home.
-  voice: {
-    helperCwd?: string;
-    speakerPorts?: (readClip: () => string | undefined) => SpeakerPorts & { start: () => void; stop: () => void };
-    localPorts?: (render: LocalPorts["render"]) => LocalPorts;
-    defaultReferenceClip?: string;
-    hubPorts?: HubPorts;
-    sultiHome?: string;
-  };
   connection: ReturnType<typeof createControlRoomConnection>;
   contextWatch: ReturnType<typeof createContextWatch>;
   readPolicy: () => Promise<ContextConfig>;

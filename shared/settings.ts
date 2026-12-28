@@ -105,23 +105,3 @@ export const budgetSettings = defineSettings({
     storyCapUsd: z.number().default(5),
   }),
 });
-
-export const voiceSettings = defineSettings({
-  id: "voice",
-  scope: "host",
-  version: 1,
-  schema: z.object({
-    // Profile (id or name) that voice sessions the plugin creates run on. Empty is Auto (the first Claude Sonnet
-    // profile); "off" leaves them on the Paseo default.
-    profile: z.string().default(""),
-    // Reference clip the Speaker clones its voice from; empty uses Kokoro only.
-    referenceClip: z.string().default(""),
-    // On: the phone plays the cloned voice through the Speaker. Off: Sulti speaks in Paseo's voice.
-    phoneAudio: z.boolean().default(false),
-    // On: the hands-free mic adapter stays closed; the drawer's mic toggle persists here.
-    micOff: z.boolean().default(false),
-    // Which provider runs the two voice helper agents (interpret and reply summary); read at the next voice-on.
-    // "cursor" is not tool-free and not supported yet (see CONTEXT.md, Voice helper).
-    provider: z.enum(["claude", "cursor"]).default("claude"),
-  }),
-});

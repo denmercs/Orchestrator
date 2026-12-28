@@ -4,7 +4,6 @@ import { isAbsolute, join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { readMarker, statusSection } from "../shared/story-method";
 import { factoryDir, sliceDir, writeSliceState } from "./factory-layout";
-import { alsoReport } from "./factory-report";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -206,7 +205,7 @@ export function humanOnlyReason(root: string, slice: FactorySlice): string | nul
 
 // A human-only slice is held for the human before any agent round runs, instead of after agents fail at it. The human's
 // `resolve: retry` marks it `capture: done` and agent rounds go on from the captured evidence. Null when it isn't.
-export async function humanCaptureGate(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer" | "report">): Promise<TickResult | null> {
+export async function humanCaptureGate(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer">): Promise<TickResult | null> {
   const why = humanOnlyReason(root, slice);
   if (!why) return null;
   return applyStuck(root, slice, ports, "human-capture", `${why}, so no agent round runs until it is captured.`, new Date(), { capture_hold: "on" });
@@ -222,7 +221,7 @@ export function failsOnBase(failing: string): boolean {
 export async function failsOnBaseGate(
   root: string,
   slice: FactorySlice,
-  ports: Pick<TickPaseo, "steer" | "report">,
+  ports: Pick<TickPaseo, "steer">,
   failing: string,
 ): Promise<TickResult | null> {
   if (!missionStuckCaps(root, slice.mission) || !failsOnBase(failing)) return null;
@@ -230,7 +229,7 @@ export async function failsOnBaseGate(
 }
 
 // Before the next round launches: over a cap, the slice stops instead. Null when it may go on.
-export async function roundCapGate(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer" | "report">): Promise<TickResult | null> {
+export async function roundCapGate(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer">): Promise<TickResult | null> {
   const caps = missionStuckCaps(root, slice.mission);
   if (!caps) return null;
   const fields = fieldsOf(root, slice);
@@ -249,7 +248,7 @@ export async function roundCapGate(root: string, slice: FactorySlice, ports: Pic
 
 // A seat is about to be restarted in the same round (it stalled, crashed or ended its turn with no progress). Over the
 // restart cap the slice stops instead: restarting again rarely fixes what stopped it. Null when the restart may go ahead.
-export async function noteRespawn(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer" | "report">): Promise<TickResult | null> {
+export async function noteRespawn(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer">): Promise<TickResult | null> {
   const caps = missionStuckCaps(root, slice.mission);
   if (!caps) return null;
   const fields = fieldsOf(root, slice);
@@ -278,13 +277,13 @@ export function factorySeatBlocked(root: string, slice: FactorySlice): string | 
   return null;
 }
 
-export async function stuckHoldGate(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer" | "report"> = {}): Promise<TickResult | null> {
+export async function stuckHoldGate(root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer"> = {}): Promise<TickResult | null> {
   const fields = fieldsOf(root, slice);
   if (fields.hold !== STUCK_HOLD) return null;
   const refuse = async (what: string, why: string, next: string) => {
     writeSliceState(root, slice.mission, slice.id, { run: false });
     writeFrontmatter(stateFile(root, slice), { resolve: null, resolved_by: null, escalated: "refused" });
-    await alsoReport(ports, `Slice ${slice.id}: ${what} was refused (${why}). It stays held; see stuck.md. ${next}`, slice.mission);
+    await Promise.resolve().then(() => ports.steer?.(`Slice ${slice.id}: ${what} was refused (${why}). It stays held; see stuck.md. ${next}`, slice.mission)).catch(() => undefined);
     return { kind: "waiting", slice: slice.id, why: `${what} was refused (${why})` } satisfies TickResult;
   };
   if (fields.resolve === "ship-proven") {
@@ -417,7 +416,7 @@ export function stuckReport(slice: FactorySlice, fields: Record<string, string>,
 export async function applyStuck(
   root: string,
   slice: FactorySlice,
-  ports: Pick<TickPaseo, "steer" | "report">,
+  ports: Pick<TickPaseo, "steer">,
   reason: StuckReason,
   detail: string,
   now = new Date(),
@@ -433,7 +432,6 @@ export async function applyStuck(
     : "Do not clear the hold or retry it; move on to the next slice. The supervisor reviews it and the human decides.";
   const line = `Slice ${slice.id} is stuck (${reason}): ${detail} It is held at run: off; see stuck.md in its folder. ${next}`;
   await Promise.resolve().then(() => ports.steer?.(line, slice.mission)).catch(() => undefined);
-  await alsoReport(ports, line, slice.mission).catch(() => undefined);
   return { kind: "waiting", slice: slice.id, why: `it is stuck (${reason})` };
 }
 

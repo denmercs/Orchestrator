@@ -60,18 +60,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Plan usage** · docs/context/context-and-usage.md · How much of each provider's plan is used, one line per provider.
 - **Kiro usage source** · docs/context/context-and-usage.md · The usage source the plugin registers for Kiro, which Paseo does not ship.
 - **Memory** · docs/context/memory.md · What the harness has learned about a repo, as notes in .harness/memory. Names: Frontmatter, Citation, Status, Backlinks, Brief, Repo analyzer.
-- **Voice resume** · docs/context/voice.md · Resuming a spoken reply after Paseo cancels the turn on mic noise.
-- **Voice loop** · docs/context/voice.md · The pure state machine behind the Voice runner and Sulti.
-- **Voice helper** · docs/context/voice.md · A small agent that cleans up what the transcriber heard.
-- **Voice session** · docs/context/voice.md · A Paseo session Sulti creates for you to talk to.
-- **Voice pill** · docs/context/voice.md · The composer pill showing voice state on every targetable session.
-- **Voice runner** · docs/context/voice.md · The app-wide object that carries the Voice loop into the real world.
-- **Mic adapter** · docs/context/voice.md · The hands-free microphone: wake word plus voice activity detection.
-- **Speaker** · docs/context/voice.md · The one server-side voice that speaks every Voice loop line.
-- **Voice event hub** · docs/context/voice.md · The server's single source of turn events (finished, needs you, cost cap, replied).
-- **Sulti (voice router)** · docs/context/voice.md · The voice door on Mac and phone. Names: Sulti session, Legacy jarvis sessions, Wake word model, Accepted spellings and mishearings, Sulti never gets Slack tools.
-- **Ignore me** · docs/context/voice.md · The voice.micOff setting: mic off, what you say is ignored; Unreadable voice settings.
-- **Factory** · docs/context/factory.md · The .harness/factory tree a project's factory runs from. Names: Project, Mission, Filed slice, Slice, Seat, Slice state fields, Slice merge, Slice workspace, Close and archive, Sweep, Phase, Adoption, Plan gate, Runnable slice, Held slice, factoryTick, One owner per story, Slice health, Seat prompt, Seat permission prompt, Manager, Digest, Status reporter, Status steer, Sulti report.
+- **Factory** · docs/context/factory.md · The .harness/factory tree a project's factory runs from. Names: Project, Mission, Filed slice, Slice, Seat, Slice state fields, Slice merge, Slice workspace, Close and archive, Sweep, Phase, Adoption, Plan gate, Runnable slice, Held slice, factoryTick, One owner per story, Slice health, Seat prompt, Seat permission prompt, Manager, Digest, Status reporter, Status steer.
 - **Debrief renderer** · docs/context/debrief-and-motion-brief.md · Writes one offline debrief.html page from a worktree diff and notes; Debrief notes.
 - **Motion brief** · docs/context/debrief-and-motion-brief.md · One paste-ready motion.md explainer. Names: Trimmed diff, Writer, motion.json, Check, Template.
 - **Slack drawer** · docs/context/slack.md · Read-only list of Slack messages that need you, in the Slack panel. Names: Reply, Check, Poller, Store.

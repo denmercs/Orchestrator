@@ -77,7 +77,7 @@ export type FactorySlice = { id: string; mission: string; state: SliceState; spe
 // `repo` is an optional absolute or `~` path to the git repo its slices are built in; empty uses the factory root.
 export type FactoryMission = { id: string; outcome: string; manager: string; model?: string; repo: string; slices: FactorySlice[] };
 export type FactorySeat = { role: string; profile: string; skills: string[]; agent: string; notes: string };
-// The manager file's settings. `model` is the manager session's `provider/model` (empty: MANAGER_SESSION_MODELS), `paths`
+// The manager file's settings. `model` is the manager session's `provider/model` (empty: the manager is refused, see `missingManagerModel`), `paths`
 // the extra folders every slice's seats may work in, and `promptMinutes` how long a seat may wait on a permission prompt
 // before the manager hears it is stalled.
 export type FactoryManager = { agent: string; model: string; paths: string[]; promptMinutes: number };
