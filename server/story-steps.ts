@@ -248,7 +248,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     ? step === "plan"
       ? "\n\nGroup the plan into 2–3 cohesive Implement cycles (instead of 5–6 small ones) to avoid extra cold-start overhead per seat."
       : step === "implement"
-        ? "\n\nIf `http://localhost:8888` `wp-env` is down/unmounted, do **not** set `implement-blocked`: run offline Jest/PHP/typecheck/lint/build, commit the Playwright spec, and write `implement-done` noting live `:8888` E2E is deferred to QA.\nQuickPress pre-review check: avoid HTML double-escaping, keep TS/PHP schema parity, and use `mb_strlen` instead of `strlen` for UTF-8 length checks."
+        ? "\n\nOn the final cycle (when no unticked cycles remain), run `node .harness/skills/run-the-app/scripts/run-the-app.mjs` (booting `yarn epic:preview` if needed) and commit before setting `implement-done`, so the Build Gate passes without spawning an extra Implement seat. If `http://localhost:8888` cannot be reached after retrying, do **not** set `implement-blocked`: run offline Jest/PHP/typecheck/lint/build, commit the Playwright spec, and write `implement-done` noting live `:8888` E2E is deferred to QA.\nQuickPress pre-review check: avoid HTML double-escaping, keep TS/PHP schema parity, and use `mb_strlen` instead of `strlen` for UTF-8 length checks."
         : ""
     : "";
   const fullPrompt = `${prompt}${quickpressNote}`;

@@ -9,7 +9,7 @@ import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { launchStep } from "./story-steps";
 import { quickpressSeatLines } from "./quickpress-rea-factory";
-import { guardMissionSeat, missionModelsApply, missionStepModel, type MissionModel } from "./mission-models";
+import { guardMissionSeat, missionModelsApply, missionStepModel, WISCODES_QUICKPRESS_MISSION, type MissionModel } from "./mission-models";
 import { setupGate } from "./factory-preflight";
 import { e2eBusyFor, missionE2e } from "./factory-e2e";
 import { noteRespawn, shipProvenLines } from "./factory-stuck-cap";
@@ -193,9 +193,15 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
       },
       readPipeline: steps.readPipeline,
       readAgentConfig: () => steps.readAgentConfig(step, mission),
-      create: (spec) =>
-        startSeat(slice, ports, {
-          config: pinned?.config ?? spec.config,
+      create: (spec) => {
+        // Honor the wiscodes-quickpress Review r2 step-down from Neon to Helium over pipeline.json's pinned reviewer model.
+        const reviewR2Helium =
+          mission === WISCODES_QUICKPRESS_MISSION &&
+          step === "review" &&
+          round >= 2 &&
+          spec.config.provider === "antigravity/gemini-helium";
+        return startSeat(slice, ports, {
+          config: reviewR2Helium ? spec.config : (pinned?.config ?? spec.config),
           prompt: [
             spec.prompt,
             ...(step === "implement"
@@ -214,7 +220,8 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
           ].join("\n"),
           title: spec.title,
           labels: spec.labels,
-        }),
+        });
+      },
       cycle: extra.cycle,
       cycles: extra.cycles,
       failing: extra.failing,
