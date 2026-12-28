@@ -69,6 +69,23 @@ test("a closed or archived slice appears in no section, even at ready review or 
   assert.match(text, /## Running\n- m1\/live: phase build\n/);
 });
 
+test("a done slice appears in no section, whatever leftover ready or steered it shows, unless its PR waits on a merge", () => {
+  // Arrange: done slices left at ready blocked and steered plan, a done ship slice with an unmerged PR, a live slice
+  const text = digestOf(
+    setup({
+      stale: "phase: done\nrun: on\nready: blocked\nsteered: plan",
+      planned: "phase: done\nrun: on\nsteered: plan",
+      shipping: "phase: done\nkind: ship\nrun: on\nready: ci\npr: https://x/pr/9",
+      live: "phase: spec\nrun: on\nsteered: plan",
+    }),
+  );
+  // Assert: only the unmerged PR and the live plan wait on the human; nothing is blocked
+  assert.doesNotMatch(text, /m1\/stale|m1\/planned/);
+  assert.match(text, /## Blocked\n\(none\)/);
+  assert.match(text, /m1\/shipping: phase done, PR https:\/\/x\/pr\/9 waits on your merge/);
+  assert.match(text, /m1\/live: phase spec, plan awaits your approval/);
+});
+
 test("a merged ship slice no longer waits on you", () => {
   // Arrange + Act: a ship slice whose PR is already merged
   const text = digestOf(setup({ b: "phase: ship\nkind: ship\nrun: on\nready: ci\npr: https://x/pr/7\nmerged: 2026-01-01T00:00:00Z" }));
