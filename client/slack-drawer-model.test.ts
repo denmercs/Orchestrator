@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SlackItem } from "../shared/slack-drawer";
-import { CHIPS, ago, rowText, repliesLabel, splitSections, AVATAR_COLORS, avatarColor, filterItems, initials, isHttps, markSeen, headerSubtitle, refreshLabel, rowMeta, isDarkSurface, countBlue, SLACK_BLUE, rowLinkLabel, unreadCount, whereLine, workspaceName } from "./slack-drawer-model";
+import { CHIPS, ago, rowText, repliesLabel, splitSections, AVATAR_COLORS, avatarColor, filterItems, initials, isHttps, markSeen, headerSubtitle, refreshLabel, rowMeta, isDarkSurface, countBlue, SLACK_BLUE, rowLinkLabel, whereLine, workspaceName } from "./slack-drawer-model";
 
 const item = (kind: SlackItem["kind"]): SlackItem => ({ kind, channelId: "C", channel: "c", from: "A", summary: "s", ts: "1.0", needsReply: true });
 
@@ -78,16 +78,6 @@ test("rowMeta: replies are blue in Needs your reply and muted in Recent; none fo
 });
 
 const at = (ts: string): SlackItem => ({ ...item("dm"), ts });
-
-test("unreadCount counts only items whose key is not in seen", () => {
-  // Arrange: two items, one already seen
-  const items = [at("1.0"), at("2.0"), at("3.0")];
-  const seen = new Set(["C:1.0"]);
-  // Act + Assert
-  assert.equal(unreadCount(items, seen), 2);
-  assert.equal(unreadCount(items, new Set()), 3);
-  assert.equal(unreadCount([], seen), 0);
-});
 
 test("markSeen returns the union of seen and item keys without changing its input", () => {
   const items = [at("1.0"), at("2.0")];
@@ -185,11 +175,6 @@ test("repliesLabel hides 0 and missing, and pluralises", () => {
 test("search also matches the preview", () => {
   const items = [{ ...mk("dm", "Zed", "dm-z", "plain"), preview: "Lunch at NOON?" }];
   assert.deepEqual(froms(filterItems(items, "all", "noon")), ["Zed"]);
-});
-
-test("unreadCount ignores Recent items", () => {
-  const items = [at("1.0"), { ...at("2.0"), needsReply: false }];
-  assert.equal(unreadCount(items, new Set()), 1);
 });
 
 test("isHttps accepts https links only", () => {

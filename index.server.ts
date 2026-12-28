@@ -41,7 +41,7 @@ import { contextSettings, DEFAULT_CONTEXT_CONFIG } from "./shared/context";
 import { DEFAULT_LOOP_CONFIG, initiativeLoopSettings } from "./shared/initiative-loop";
 import { agentRunnerSettings } from "./shared/agent-runner";
 import { type SlackDrawerDeps } from "./server/slack-drawer-poller";
-import { budgetSettings, dashboardSettings, sultiSidebarSettings, voiceSettings, gitSettings, harnessSettings, jiraBoardSettings, mcpSettings, prodPulseSettings, standupSettings } from "./shared/settings";
+import { budgetSettings, dashboardSettings, voiceSettings, gitSettings, harnessSettings, jiraBoardSettings, mcpSettings, prodPulseSettings, standupSettings } from "./shared/settings";
 import { DEFAULT_PHASES, pipelineSettings } from "./shared/pipeline";
 
 type ReplayRunner = ReturnType<typeof createMemoryReplay>;
@@ -85,7 +85,7 @@ export default function contribute(
     hubPorts?: HubPorts;
     // The Slack drawer's CLI runner and key file (tests stand in for `claude` and ~/.orchestrator).
     slackDrawer?: SlackDrawerDeps;
-    // The panel's Rephrase model call (tests stand in for the `claude` CLI).
+    // The Slack reply box's Tighten model call (tests stand in for the `claude` CLI).
     rephraseAsk?: Ask;
   } = {},
 ) {
@@ -96,7 +96,6 @@ export default function contribute(
   const voiceOut = createVoiceOut();
   server.registerSettings(standupSettings);
   server.registerSettings(dashboardSettings);
-  server.registerSettings(sultiSidebarSettings);
   const voiceSetting = server.registerSettings(voiceSettings);
   const budget = server.registerSettings(budgetSettings);
   const runnerSettings = server.registerSettings(agentRunnerSettings);
@@ -265,7 +264,6 @@ export default function contribute(
       defaultReferenceClip: deps.defaultReferenceClip,
       hubPorts: deps.hubPorts,
       sultiHome: deps.sultiHome,
-      rephraseAsk: deps.rephraseAsk,
     },
     connection,
     contextWatch,
@@ -287,7 +285,7 @@ export default function contribute(
     readLoopStepAgentConfig,
     initiativeLoop,
     loopTrees,
-    testHooks: { replay: deps.replay, askUnavailable: deps.askUnavailable, slackDrawer: deps.slackDrawer },
+    testHooks: { replay: deps.replay, askUnavailable: deps.askUnavailable, slackDrawer: deps.slackDrawer, rephraseAsk: deps.rephraseAsk },
   };
   const { createPhase, startLoop, fileForManager } = registerLoop(server, rpcDeps);
   registerSkills(server, rpcDeps);

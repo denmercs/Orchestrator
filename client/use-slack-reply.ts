@@ -1,11 +1,11 @@
-// Slack reply draft for the panel. One draft at a time, in memory only: never written to disk, never sent to Sulti,
+// Slack reply draft for the panel. One draft at a time, in memory only: never written to disk
 // and no Slack call. Its only RPC is the Rephrase one-shot, run through the shared useRephrase.
 // The text and Rephrase state live in useRephrase; the rest of the draft is held here. Every other transition runs in slack-reply-model.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import type { SlackItem } from "../shared/slack-drawer";
-import { sultiRephrase } from "../shared/voice/sulti-strip";
+import { rephraseText } from "../shared/rephrase";
 import {
   clearStaleCopied,
   closeDraft,
@@ -21,11 +21,11 @@ import {
   type ReplyStore,
   viewDraft,
 } from "./slack-reply-model";
-import { IDLE_REPHRASE } from "./voice/sulti-panel-model";
+import { IDLE_REPHRASE } from "./rephrase-model";
 import { useRephrase } from "./use-rephrase";
 
 export function useSlackReply(items: readonly SlackItem[]) {
-  const rephraseRpc = useRpc(sultiRephrase);
+  const rephraseRpc = useRpc(rephraseText);
   const toast = useToast();
   const flow = useRephrase(rephraseRpc);
   const { put, current, cancel, rephraseOrUndo } = flow;

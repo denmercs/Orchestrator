@@ -539,10 +539,10 @@ test("the tray has no 'Review before posting' text and shows the footer", () => 
   assert.ok(tray.includes("REPLY_FOOTER"));
 });
 
-test("use-slack-reply has one useRpc, on sultiRephrase, and no Slack or Sulti RPCs", () => {
+test("use-slack-reply has one useRpc, on rephraseText, and no Slack or Sulti RPCs", () => {
   const source = readFileSync(new URL("./use-slack-reply.ts", import.meta.url), "utf8");
   assert.equal(source.match(/useRpc\(/g)?.length, 1);
-  assert.ok(source.includes("useRpc(sultiRephrase)"));
+  assert.ok(source.includes("useRpc(rephraseText)"));
   for (const banned of ["refreshSlackDrawer", "dismissSlackItem", "getSlackDrawer", "sultiStripSend", "mcp__"]) {
     assert.ok(!source.includes(banned), banned);
   }
@@ -560,12 +560,6 @@ test("use-slack-reply runs the model's functions and the shared Rephrase flow, w
   for (const banned of ["runId", "applyRewrite", "undoRephrase", "startRephrase", "rephraseFailed", "rephraseDraft"]) {
     assert.ok(!source.includes(banned), banned);
   }
-});
-
-test("both the Sulti box and the reply box use the one Rephrase hook", () => {
-  const panel = readFileSync(new URL("./voice/use-sulti-panel.ts", import.meta.url), "utf8");
-  assert.ok(panel.includes("useRephrase(rephraseRpc)"));
-  assert.ok(!/const rephraseFlow\b/.test(panel));
 });
 
 test("the hook toasts a stale copy or open, and the tray disables Copy and Open in Slack while Rephrase runs", () => {
@@ -628,7 +622,7 @@ test("the draft box counts as focused while focus is inside it, and the release 
 // react-native-web drops hitSlop, so on desktop the real padding is the target. The gutter keeps the × slop off the time and text.
 test("ghost buttons get a vertical-only slop that stays inside the meta row's top margin, and the row keeps a 28px right gutter", () => {
   const tray = readFileSync(new URL("./slack-tray.tsx", import.meta.url), "utf8");
-  assert.equal(tray.match(/hitSlop=\{HIT_SLOP_GHOST\}/g)?.length, 2, "Ask Sulti and Reply");
+  assert.equal(tray.match(/hitSlop=\{HIT_SLOP_GHOST\}/g)?.length, 1, "Reply");
   const slop = /const HIT_SLOP_GHOST = \{ top: (\d+), bottom: (\d+), left: 0, right: 0 \};/.exec(tray);
   assert.ok(slop, "no sideways slop, so the two buttons never overlap");
   const [top, bottom] = [Number(slop[1]), Number(slop[2])];

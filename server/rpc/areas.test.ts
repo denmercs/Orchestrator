@@ -110,8 +110,9 @@ test("registerControlRoom registers the context, gate, control action and badge 
   assert.equal((returned as { stop: () => void }).stop(), undefined);
 });
 
-test("registerSlackAndMemory registers the 3 Slack drawer RPCs and the memory replay", () => {
+test("registerSlackAndMemory registers the 3 Slack drawer RPCs, Tighten and the memory replay", () => {
   assert.deepEqual(namesRegisteredBy(registerSlackAndMemory), [
+    "orchestration.rephrase",
     "orchestration.replay.start",
     "orchestration.slack-drawer.dismiss",
     "orchestration.slack-drawer.get",
@@ -202,14 +203,13 @@ const voiceStubs = (helperCwd: string): RpcDeps["voice"] => ({
   hubPorts: { setTimer: () => () => undefined },
 });
 
-test("registerVoice registers the 16 voice and Sulti RPCs and returns what the turn hooks use", () => {
+test("registerVoice registers the 15 voice and Sulti RPCs and returns what the turn hooks use", () => {
   let returned: unknown;
   const names = namesRegisteredBy((server, deps) => {
     returned = registerVoice(server, { ...deps, voice: voiceStubs(scratch("voice-helper-names-")) });
   });
   assert.deepEqual(names, [
     "orchestration.sulti-panel.read",
-    "orchestration.sulti-panel.rephrase",
     "orchestration.sulti-strip.read",
     "orchestration.sulti-strip.send",
     "orchestration.speak-replies.set",

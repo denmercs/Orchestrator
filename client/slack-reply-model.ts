@@ -1,9 +1,9 @@
 // Slack reply draft: logic for the inline Reply box in the Slack tray. The draft lives in panel memory only.
-// Rephrase state goes through the S3 functions in sulti-panel-model.ts, never a copy.
+// Rephrase state goes through the functions in rephrase-model.ts, never a copy.
 // The hook (use-slack-reply.ts) holds the store and wires the real effects; Rephrase runs through the shared useRephrase.
 import { itemKey, type SlackItem } from "../shared/slack-drawer";
 import { isHttps, whereLine } from "./slack-drawer-model";
-import { editText, IDLE_REPHRASE, type RephraseState } from "./voice/sulti-panel-model";
+import { editText, IDLE_REPHRASE, type RephraseState } from "./rephrase-model";
 
 export const REPLY_FOOTER = "Paseo never posts to Slack. Copy and send it yourself.";
 /** How long the Copy button reads "Copied". */

@@ -8,8 +8,6 @@ import { loadDailyVerse } from "../today/bible-verse";
 import { listMyWorkStories } from "../jira";
 import { loadHarnessBoards } from "../harness-board";
 import { askUnavailable, defaultAsk } from "../ask";
-import { claudeCli, CLI_ENV, runClaudeWith } from "../claude-cli";
-import { MODEL } from "../corrections";
 import { factoryRepos } from "../factory-repos";
 import { factoryStatus } from "../factory-status";
 import { isDead } from "../factory-tick";
@@ -29,14 +27,13 @@ import { createMicOffGate } from "./mic-off-gate";
 import { createSultiProvider, type SultiConnection } from "./sulti-provider";
 import { ensureSulti } from "./sulti-session";
 import { createSultiStrip } from "./sulti-strip";
-import { createRephrase, REPHRASE_TIMEOUT_MS } from "./sulti-rephrase";
 import { createSultiRouter, MAC_ROUTER, voiceSessionCreator } from "./sulti-router";
 import { createMorningBrief, fetchWeather } from "../today/morning-brief";
 import { attentionStories } from "../attention-sources";
 import { attentionFor } from "../../shared/attention";
 import { splitSessions, type VoiceEvent } from "../../shared/voice/voice-loop";
 import { speakRepliesSet, speakRepliesState } from "../../shared/voice/speak-replies";
-import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "../../shared/voice/sulti-strip";
+import { sultiPanelRead, sultiStripRead, sultiStripSend } from "../../shared/voice/sulti-strip";
 import {
   transcribeVoice,
   voiceBrief,
@@ -253,9 +250,6 @@ export function registerVoice(server: PluginServerContext, deps: RpcDeps) {
     handles.helper = paseo;
     return strip.messages();
   });
-  // Panel only: a no-tools Haiku call that never touches the Sulti session or the router.
-  const rephrase = createRephrase(deps.voice.rephraseAsk ?? claudeCli(runClaudeWith(CLI_ENV, REPHRASE_TIMEOUT_MS), MODEL));
-  server.handle(sultiRephrase, async (input) => ({ text: await rephrase(input) }));
   server.handle(sultiStripSend, async ({ text }, { paseo }) => {
     handles.helper = paseo;
     return strip.send(text);
