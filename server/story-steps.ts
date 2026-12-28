@@ -190,6 +190,10 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   agentConfig = claudeOnlyStepConfig(step, labels["loop-repo"], labels["loop-initiative"]) ?? agentConfig;
   // The second Review runs on its own profile, whatever the product, orchestrator or Claude-only rules picked.
   if (secondProfile) agentConfig = materializeProfile(secondProfile);
+  // Lean Review r2 on wiscodes-quickpress: step down delta re-review from Neon to Helium (keeps Neon for Review r1).
+  if (isWiscodesQuickpress && step === "review" && round >= 2 && !secondProfile && agentConfig.provider === "antigravity/gemini-4-neon") {
+    agentConfig = { ...agentConfig, provider: "antigravity/gemini-helium" };
+  }
   // A repo's light Review drops the full-diff review skills after round 1 (shared/pipeline.ts reviewRoundSkills).
   const reviewMode = step === "review" ? (input.reviewMode ?? repoReviewMode(worktree)) : "full";
   const review = { mode: reviewMode, round };
@@ -240,12 +244,20 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     ...(reviewMode === "light" ? { light: true } : {}),
     ...(input.second ? { second: { paths: input.second.paths } } : {}),
   });
+  const quickpressNote = isWiscodesQuickpress
+    ? step === "plan"
+      ? "\n\nGroup the plan into 2–3 cohesive Implement cycles (instead of 5–6 small ones) to avoid extra cold-start overhead per seat."
+      : step === "implement"
+        ? "\n\nIf `http://localhost:8888` `wp-env` is down/unmounted, do **not** set `implement-blocked`: run offline Jest/PHP/typecheck/lint/build, commit the Playwright spec, and write `implement-done` noting live `:8888` E2E is deferred to QA.\nQuickPress pre-review check: avoid HTML double-escaping, keep TS/PHP schema parity, and use `mb_strlen` instead of `strlen` for UTF-8 length checks."
+        : ""
+    : "";
+  const fullPrompt = `${prompt}${quickpressNote}`;
   // Story steps work from the story file and the worktree; none of them needs an MCP server.
   const agent = await withMcpScope(worktree, "none", () =>
     input.create({
       title: secondProfile ? `${MARK} ${ctx.id} · Second review · ${secondProfile.name} — ${ctx.title}`.slice(0, 60) : `${MARK} ${ctx.id} · ${label} — ${ctx.title}`.slice(0, 60),
       config: agentConfig,
-      prompt: input.attempt ? `${prompt}\n\n${input.resumeLine ?? RESTART_LINE}` : prompt,
+      prompt: input.attempt ? `${fullPrompt}\n\n${input.resumeLine ?? RESTART_LINE}` : fullPrompt,
       labels,
     }),
   );
