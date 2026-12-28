@@ -1,3 +1,4 @@
+import type { Scenario } from "./debrief-coverage";
 import type { Hunk } from "./debrief-git";
 import { highlightLines, isHighlighted } from "./debrief-highlight";
 
@@ -90,18 +91,20 @@ export type Reader = {
   defs: Record<string, { file: string; line: number }>;
   stops: ReaderStop[];
   notes: ReaderNote[];
+  scenarios: Scenario[];
 };
 
 export type ReaderInput = {
   files: { path: string; status: string; headText?: string; baseText?: string; hunks: Hunk[]; binary?: boolean }[];
   stops: ReaderStop[];
   notes: (ReaderNote & { scenario?: string })[];
+  scenarios?: Scenario[];
 };
 
 // The embedded reader data. Head lines and del lines are highlighted as two separate texts (head and base),
 // so a removed line that opens a comment or string cannot colour the head lines; the names that count as
 // defined come from the head.
-export function buildReader({ files, stops, notes }: ReaderInput): Reader {
+export function buildReader({ files, stops, notes, scenarios = [] }: ReaderInput): Reader {
   const defs = findDefinitions(files.flatMap((f) => (f.headText === undefined ? [] : [{ path: f.path, text: f.headText }])));
   const isDefined = (name: string) => Object.hasOwn(defs, name);
   const keptLines = (path: string) => [...stops, ...notes].filter((x) => x.file === path).map((x) => x.line);
@@ -126,5 +129,6 @@ export function buildReader({ files, stops, notes }: ReaderInput): Reader {
     defs,
     stops: stops.map(({ file, line, why }) => ({ file, line, why })),
     notes: notes.map(({ kind, file, line, text, rejected }) => ({ kind, file, line, text, ...(rejected !== undefined && { rejected }) })),
+    scenarios: [...scenarios].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
   };
 }

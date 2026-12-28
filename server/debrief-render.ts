@@ -1,7 +1,8 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { checkDebriefNotes } from "../shared/debrief-notes";
+import { checkDebriefNotes, checkScenarios, type DebriefCheck } from "../shared/debrief-notes";
 import { changedFiles, diffHunks, fileAt, headInfo, lineCountAt, mergeBase, resolveCommit } from "./debrief-git";
+import { recordScenarios } from "./debrief-coverage";
 import { driftReport } from "./debrief-drift";
 import { pairExpectations, readExpectations } from "./debrief-expectations";
 import { debriefPage } from "./debrief-page";
@@ -63,12 +64,16 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
   const from = await mergeBase(worktree, base, headSha);
   if (!from) problems.push(`base: ${base} has no common history with head`);
   const changed = from ? await changedFiles(worktree, from, headSha) : [];
+  // Scenarios need a base to know which files changed; their problems come after the notes problems.
+  const recorded = from ? await recordScenarios({ worktree, head: headSha, changed }) : { scenarios: [], problems: [] };
+  const { scenarios } = recorded;
   // Notes may only point at files this PR changed; with no merge base, any file at head will do.
   const pointable = from ? new Set(changed.filter((file) => file.status !== "D").map((file) => file.path)) : null;
 
   const files = new Map<string, number | undefined>();
   const read = await readNotes(notesFile);
   let notes = null;
+  let origin: DebriefCheck["origin"] | undefined;
   if (read.problem) problems.push(read.problem);
   else {
     const names = new Set<string>();
@@ -83,10 +88,20 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
     const checked = checkDebriefNotes(read.raw, (file) => files.get(file));
     problems.push(...checked.problems);
     notes = checked.notes;
+    origin = checked.origin;
+  }
+  problems.push(...recorded.problems);
+  // With nothing recorded the references pass through; the one scenarios line already says why.
+  let stripped: number[] = [];
+  if (notes && scenarios.length > 0) {
+    const scenarioCheck = checkScenarios(notes, scenarios.map((scenario) => scenario.name), origin);
+    problems.push(...scenarioCheck.problems);
+    notes = scenarioCheck.notes;
+    stripped = scenarioCheck.stripped;
   }
 
   // The code reader needs a base to diff against. A NUL byte in either side marks the file binary.
-  let reader: Reader = { files: [], defs: {}, stops: [], notes: [] };
+  let reader: Reader = { files: [], defs: {}, stops: [], notes: [], scenarios: [] };
   if (from) {
     const readerFiles = [];
     for (const { path, status } of changed) {
@@ -96,10 +111,10 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
       const hunks = status !== "A" && status !== "D" && !binary ? await diffHunks(worktree, from, headSha, path) : [];
       readerFiles.push({ path, status, headText, baseText, hunks, binary });
     }
-    reader = buildReader({ files: readerFiles, stops: notes?.stops ?? [], notes: notes?.notes ?? [] });
+    reader = buildReader({ files: readerFiles, stops: notes?.stops ?? [], notes: notes?.notes ?? [], scenarios });
   }
 
-  const paired = pairExpectations(await readExpectations(worktree), notes?.built ?? []);
+  const paired = pairExpectations(await readExpectations(worktree), notes?.built ?? [], stripped);
   problems.push(...paired.problems);
   const page = debriefPage({
     summary: notes?.summary ?? null,

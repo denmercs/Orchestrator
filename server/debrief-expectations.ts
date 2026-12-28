@@ -23,10 +23,10 @@ export async function readExpectations(cwd: string): Promise<string[] | null> {
     .filter(Boolean);
 }
 
-export function pairExpectations(lines: string[] | null, built: Built[]): { report: ExpectationsReport; problems: string[] } {
+export function pairExpectations(lines: string[] | null, built: Built[], stripped: number[] = []): { report: ExpectationsReport; problems: string[] } {
   const problems: string[] = [];
   built.forEach((row, i) => {
-    if (row.match === "differs" && !row.scenario) problems.push(`built[${i}]: differs but names no scenario`);
+    if (row.match === "differs" && !row.scenario && !stripped.includes(i)) problems.push(`built[${i}]: differs but names no scenario`);
   });
   if (!lines) return { report: { saved: false, rows: [] }, problems };
   const rows: ExpectationRow[] = [];

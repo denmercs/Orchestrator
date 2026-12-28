@@ -69,6 +69,7 @@ h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
 .row.del { background: #450a0a; }
 .view-final .row.del, .view-final .deleted-msg ~ .row, .view-diff .deleted-msg { display: none; }
 .view-diff .row.add { background: #052e16; }
+.row.ran .ln::before { content: "\\25B6 "; color: #86efac; }
 .row.current { outline: 1px solid #38bdf8; }
 .scope-changes .row[data-gap]:not(.open) { display: none; }
 .scope-full .gap, .gap.open { display: none; }
@@ -112,7 +113,9 @@ copy?.addEventListener("click", async () => {
 });
 // The code reader: the markup is all server-side, so this only toggles classes and hidden.
 const path = document.getElementById("path");
-const defs = JSON.parse(document.getElementById("debrief-data").textContent).reader?.defs ?? {};
+const data = JSON.parse(document.getElementById("debrief-data").textContent);
+const defs = data.reader?.defs ?? {};
+const scenarios = data.reader?.scenarios ?? [];
 const files = [...path.querySelectorAll(".file")];
 const stops = [...path.querySelectorAll(".stop")];
 const symNote = document.getElementById("sym-note");
@@ -136,6 +139,15 @@ const show = (name, line) => {
   row.classList.add("current");
   row.scrollIntoView({ block: "center" });
 };
+// Picking a scenario marks the rows it ran, in every file it touched; "No scenario" only clears.
+document.getElementById("scenario")?.addEventListener("change", (e) => {
+  path.querySelectorAll(".row.ran").forEach((r) => r.classList.remove("ran"));
+  const lines = scenarios.find((s) => s.name === e.target.value)?.lines ?? {};
+  for (const name of Object.keys(lines)) {
+    const file = files.find((f) => f.dataset.file === name);
+    lines[name].forEach((n) => file?.querySelector('.row[data-line="' + n + '"]')?.classList.add("ran"));
+  }
+});
 const go = (i) => {
   if (!stops.length) return;
   at = (i + stops.length) % stops.length;
@@ -280,9 +292,14 @@ function pathSection(reader: Reader | null | undefined): string {
   const stops = reader.stops.map(
     (s) => `<li><button type="button" class="stop" data-file="${esc(s.file)}" data-line="${s.line}">${esc(s.file)}:${s.line} ${esc(s.why)}</button></li>`,
   );
+  const picker = reader.scenarios.length
+    ? `<select id="scenario" aria-label="Scenario"><option value="">No scenario</option>${reader.scenarios
+        .map((s) => `<option value="${esc(s.name)}">${esc(s.name)} — ${s.passed ? "passed" : "failed"}</option>`)
+        .join("")}</select>`
+    : "";
   return `<section id="path" class="scope-changes view-final"><h2>Read the code</h2>
 <div class="bar">${button("scope", "changes", "Changes only", true)}${button("scope", "full", "Full file", false)}${button("view", "final", "Final", true)}${button("view", "diff", "Diff", false)}
-<button type="button" id="prev"${hide}>Prev</button><button type="button" id="next"${hide}>Next</button></div>
+<button type="button" id="prev"${hide}>Prev</button><button type="button" id="next"${hide}>Next</button>${picker}</div>
 <div class="reader"><div><ul class="tree">${tree.join("")}</ul><ol class="stops">${stops.join("")}</ol></div>
 <div><div class="strip">${tabs.join("")}</div><p id="sym-note" class="soon" hidden></p>
 ${reader.files.map((f, i) => fileView(f, reader.notes, i > 0)).join("\n")}</div></div>
