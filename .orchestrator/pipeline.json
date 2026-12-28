@@ -1,4 +1,9 @@
 {
+  "phases": {
+    "plan": { "profile": "agent_profile_mv62cxua_1myb8b54xot" },
+    "implement": { "profile": "agent_profile_mv62ji27_pdjuvr0fn9e" },
+    "review": { "profile": "agent_profile_mv62cxua_1myb8b54xot" }
+  },
   "autoMerge": true,
   "reviewMode": "light",
   "verify": { "commands": ["npm run typecheck", "npm test"] },
