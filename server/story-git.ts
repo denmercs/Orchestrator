@@ -79,6 +79,23 @@ async function commitsAhead(cwd: string, base: string) {
   return git(cwd, ["rev-list", "--count", `${base}..HEAD`]).then(Number, () => null);
 }
 
+// The paths no story PR may carry: anything under a .harness/ folder, and a debrief's own output
+// (debrief.html, notes.json) inside a debrief/ folder.
+export function forbiddenPaths(paths: string[]) {
+  return paths.filter((path) => {
+    if (/(^|\/)\.harness\//.test(path)) return true;
+    return /(^|\/)debrief\/(.*\/)?(debrief\.html|notes\.json)$/.test(path);
+  });
+}
+
+// Every path any commit on HEAD touched over `base`, so a file added and later deleted still shows (its
+// content would be pushed). When `base` doesn't resolve, the commits no remote has yet.
+async function touchedPaths(cwd: string, base: string) {
+  const range = (await commitsAhead(cwd, base)) === null ? ["HEAD", "--not", "--remotes"] : [`${base}..HEAD`];
+  const out = await git(cwd, ["log", "--format=", "--name-only", ...range]);
+  return [...new Set(out.split("\n").filter(Boolean))];
+}
+
 // Commits leftovers (under `subject` when given), pushes the branch and opens the PR (or keeps the one
 // already open). Returns null, without pushing, when the branch has no commits over its base: the work was
 // already there, and gh refuses a PR with no commits. `unfixed` is the non-blocking review findings still
@@ -95,6 +112,11 @@ export async function openStoryPr(
   await commitStory(cwd, input.subject ?? "Commit remaining changes");
   if ((await commitsAhead(cwd, input.base)) === 0) {
     return null;
+  }
+  const forbidden = forbiddenPaths(await touchedPaths(cwd, input.base));
+  if (forbidden.length) {
+    const more = forbidden.length > 5 ? ` and ${forbidden.length - 5} more` : "";
+    throw new Error(`Refusing to push: ${forbidden.slice(0, 5).join(", ")}${more} touch .harness/ or a debrief file`);
   }
   if (beforePush && !(await beforePush())) throw new PushRefused();
   await git(cwd, ["push", "-u", "origin", input.branch], 120_000);
