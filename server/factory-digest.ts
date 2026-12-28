@@ -6,13 +6,17 @@ import { managerModelsFor, missingManagerModel } from "./factory-manager";
 
 const line = (slice: FactorySlice, why = "") => `- ${slice.mission}/${slice.id}: phase ${slice.state.phase}${why ? `, ${why}` : ""}`;
 const section = (title: string, lines: string[]) => [`## ${title}`, ...(lines.length ? lines : ["(none)"]), ""];
+// A closed, archived or done slice is finished: it neither runs nor waits on anyone, whatever leftover `ready` or `steered`
+// its state.md still shows. A done slice whose PR still waits on a merge is the one exception.
+const finished = (slice: FactorySlice, waiting: Set<FactorySlice>) =>
+  slice.state.close || slice.state.archived || (slice.state.phase === "done" && !waiting.has(slice));
 
 // The factory in a few lines for someone who only wants to know what runs, what is stuck and what waits on them: the project
 // intent, then Running, Blocked and Needs you. It uses no model, no Paseo and no clock, so the same files give the same bytes.
 // `alerts` are extra Needs you lines that aren't about one slice (a manager with no model).
 export function renderDigest(factory: Factory, alerts: string[] = []): string {
-  // A closed or archived slice is finished: it neither runs nor waits on anyone.
-  const slices = factory.missions.flatMap((mission) => mission.slices.map((slice) => ({ slice, mission }))).filter(({ slice }) => !slice.state.close && !slice.state.archived);
+  const waiting = new Set(mergeWatch(factory));
+  const slices = factory.missions.flatMap((mission) => mission.slices.map((slice) => ({ slice, mission }))).filter(({ slice }) => !finished(slice, waiting));
   const blocked: string[] = [];
   const blockedSlices = new Set<FactorySlice>();
   for (const { slice, mission } of slices) {
@@ -26,7 +30,6 @@ export function renderDigest(factory: Factory, alerts: string[] = []): string {
     blocked.push(line(slice, cause));
     blockedSlices.add(slice);
   }
-  const waiting = new Set(mergeWatch(factory));
   const needsWhy = (slice: FactorySlice) => {
     // A stuck slice waits on the supervisor or you (`resolve` in its state.md), whatever else it shows.
     if (slice.state.hold === "stuck") return `stuck${slice.state.stuck_reason ? ` (${slice.state.stuck_reason})` : ""}: see stuck.md`;
@@ -58,7 +61,8 @@ export function writeDigest(root: string): void {
 // One Needs you line per manager that couldn't be created for want of a model, for missions with a slice still open:
 // a mission with its own `manager:` gets its own line, the missions sharing manager.md's one line between them.
 export function managerAlerts(root: string, factory: Factory = readFactory(root)): string[] {
-  const open = factory.missions.filter((mission) => mission.slices.some((slice) => !slice.state.close && !slice.state.archived));
+  const waiting = new Set(mergeWatch(factory));
+  const open = factory.missions.filter((mission) => mission.slices.some((slice) => !finished(slice, waiting)));
   const missing = open.filter((mission) => !managerModelsFor(root, mission.id, factory).length);
   const own = missing.filter((mission) => mission.manager.trim());
   const shared = missing.length > own.length ? [`- manager.md: ${missingManagerModel()}`] : [];
