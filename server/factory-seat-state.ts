@@ -9,7 +9,7 @@ import { evidenceCheckOn } from "./factory-evidence";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { QUICKPRESS_REA_MISSION } from "./mission-models";
+import { missionModelsApply, QUICKPRESS_REA_MISSION } from "./mission-models";
 import type { TickPaseo } from "./factory-tick";
 
 const execFileAsync = promisify(execFile);
@@ -222,13 +222,22 @@ export function missionReviewMode(root: string, mission: string): ReviewMode | u
   return undefined;
 }
 
+// Whether Plan auto-approves once a plan section or `plan-done` exists (`auto_approve_plan` in mission.md).
+// Defaults to true for QuickPress missions (`quickpress-rea`, `wiscodes-quickpress`) and false otherwise.
+export function missionAutoApprovePlan(root: string, mission: string): boolean {
+  const raw = (frontmatter(readText(join(factoryDir(root), "missions", mission, "mission.md"))).auto_approve_plan ?? "").trim().toLowerCase();
+  if (raw === "on" || raw === "true" || raw === "1") return true;
+  if (raw === "off" || raw === "false" || raw === "0") return false;
+  return missionModelsApply(mission);
+}
+
 // Whether round-1 Implement runs all open cycles via subagents in one parent session (`subagent_cycles` in mission.md).
-// Defaults to false for quickpress-rea (one fresh agent per cycle) and true for all other missions.
+// Defaults to false for QuickPress missions (one fresh agent per cycle) and true for all other missions.
 export function missionSubagentCycles(root: string, mission: string): boolean {
   const raw = (frontmatter(readText(join(factoryDir(root), "missions", mission, "mission.md"))).subagent_cycles ?? "").trim().toLowerCase();
   if (raw === "on" || raw === "true" || raw === "1") return true;
   if (raw === "off" || raw === "false" || raw === "0") return false;
-  return mission !== QUICKPRESS_REA_MISSION;
+  return !missionModelsApply(mission);
 }
 
 // A clean review recorded for the branch head now (`review_done_head`, written when a review passed).

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type FactorySlice, TICKET_KEY } from "../shared/factory";
@@ -42,7 +43,7 @@ import {
   reaScoutPackProblems,
   scoutProvesNoGap,
 } from "./quickpress-rea-factory";
-import { QUICKPRESS_REA_MISSION } from "./mission-models";
+import { missionModelsApply, QUICKPRESS_REA_MISSION } from "./mission-models";
 import { defaultE2ePorts, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
 import { buildGateProblems } from "./factory-build-gate";
 import { buildEvidence, evidenceCheckOn, evidenceCommand, evidenceProofLine } from "./factory-evidence";
@@ -50,6 +51,7 @@ import { infraRetry } from "./factory-infra";
 import { failsOnBaseGate, noteFailedRound, openFindings, roundCapGate } from "./factory-stuck-cap";
 import {
   headSha,
+  missionAutoApprovePlan,
   missionReviewMode,
   missionSubagentCycles,
   noteReviewed,
@@ -420,6 +422,34 @@ export async function sliceCostCap(root: string, slice: FactorySlice, ports: Tic
   );
 }
 
+const WP_ENV_DOWN_RE = /\bwp-env\b.*(?:\bdown\b|\bunavailable\b|\bunmounted\b|\bnot running\b|\bunreachable\b)|localhost:8888/i;
+const TEST_OR_DOC_FILE_RE = /(?:^|\/)(?:__tests__|tests?|e2e)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|\.md$/i;
+
+// On QuickPress missions, when Implement only blocked because the shared :8888 wp-env preview is down,
+// hand off to QA instead of aborting the slice into `implement-blocked`.
+function wpEnvOnlyBlock(mission: string, status: string): boolean {
+  if (!missionModelsApply(mission)) return false;
+  return WP_ENV_DOWN_RE.test(status);
+}
+
+// Lean r2: skip spawning a full QA seat when QA already passed `qa_verdict_head` and the r2 diff
+// only touches test/spec/markdown files (no UI, CSS, PHP, or runtime source files changed).
+function canSkipQaOnNonUiR2(root: string, slice: FactorySlice): boolean {
+  const prevHead = (sliceFields(root, slice).qa_verdict_head ?? "").trim();
+  if (!prevHead || !slice.state.worktree) return false;
+  try {
+    const out = execFileSync("git", ["diff", "--name-only", prevHead, "HEAD"], {
+      cwd: slice.state.worktree,
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    const files = out.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith(".harness/"));
+    return files.length > 0 && files.every((file) => TEST_OR_DOC_FILE_RE.test(file));
+  } catch {
+    return false;
+  }
+}
+
 // `build` runs the loop's steps in the slice's worktree: Plan (Diagnose on a diagnose track), then Implement a cycle at a
 // time, committed by the plugin. A step moves on only when its marker is written and the agent's turn has ended. Null
 // when this handle can't launch steps, the story isn't ours, or the agent is mid-turn: the pass falls through to seat
@@ -493,7 +523,20 @@ export async function leaveBuild(
       writeFileSync(join(sliceDir(root, mission, id), FIX_LIST), `${gateList(gate)}\n`, "utf8");
       return launch("implement", round, { failing: gateList(gate), attempt: state.attempt + 1 });
     }
+    // Lean r2: when QA already passed `qa_verdict_head` and the r2 diff only touches tests/specs/docs, skip spawning a full QA seat.
+    if (round >= 2 && canSkipQaOnNonUiR2(root, slice)) {
+      const head = await worktreeHead(state.worktree);
+      writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null, ...(head ? { head } : {}) });
+      writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { verdict: TEST_DONE, qa_verdict_head: head || null });
+      return { kind: "advanced", slice: id, phase: "review" };
+    }
     // The seat that worked build is done; the QA seat gets a fresh agent.
+    writeSliceState(root, mission, id, { phase: "test", seat: null, agent: null });
+    return { kind: "advanced", slice: id, phase: "test" };
+  }
+  if (step === "implement" && marker === MARKERS.implementBlocked && wpEnvOnlyBlock(mission, statusSection(worktreeState))) {
+    await (ports.commit ?? commitStory)(state.worktree, commitSubject(worktreeState, ctx.title));
+    writeFileSync(buildMarker.file, writeMarker(worktreeState, MARKERS.implementDone), "utf8");
     writeSliceState(root, mission, id, { phase: "test", seat: null, agent: null });
     return { kind: "advanced", slice: id, phase: "test" };
   }
@@ -530,7 +573,7 @@ export async function leaveBuild(
   const sharedText = sharedHarness && existsSync(sharedHarness) ? readText(sharedHarness) : "";
   const planInOwn = readSection(worktreeState, "Plan").trim().length > 0;
   const hasPlanSection = planInOwn || (sharedText ? readSection(sharedText, "Plan").trim().length > 0 : false);
-  const quickpressAuto = mission === QUICKPRESS_REA_MISSION && (marker === MARKERS.planDone || hasPlanSection);
+  const quickpressAuto = missionAutoApprovePlan(root, mission) && (marker === MARKERS.planDone || hasPlanSection);
   if (quickpressAuto && !autoApprovedPlan) {
     const targetFile = planInOwn ? buildMarker.file : sharedHarness;
     const approvedText = writeMarker(planInOwn ? worktreeState : sharedText, MARKERS.planDone);

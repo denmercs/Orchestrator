@@ -71,8 +71,13 @@ export function startTimers(deps: TimersDeps) {
       api: paseo,
       readPipeline: readLoopPipeline,
       readAgentConfig: async (step, mission) =>
-        missionFactoryStepConfig(step, mission, paseo, async () =>
-          loadStepConfig(paseo, await readLoopConfig(), step, await readRunnerProfileId())),
+        missionFactoryStepConfig(
+          step,
+          mission,
+          paseo,
+          async () => loadStepConfig(paseo, await readLoopConfig(), step, await readRunnerProfileId()),
+          repo,
+        ),
     },
     commit: commitStory,
     cost: readCost,

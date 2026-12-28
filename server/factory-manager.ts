@@ -10,7 +10,7 @@ import {
   type AgentCreateConfig,
 } from "../shared/agent-runner";
 import { createAgentInFolder, type FolderAgentPaseo } from "../shared/folder-agent";
-import { missionManagerModels } from "./mission-models";
+import { missionManagerModels, missionStepModel } from "./mission-models";
 import type { LoopStep } from "../shared/story-method";
 import type { VoiceRequest } from "../shared/voice/voice-session";
 import { factoryDir, readFactory } from "./factory-layout";
@@ -19,14 +19,26 @@ import { frontmatter, initiativesDir, writeFrontmatter } from "./harness-layout"
 export const HEARTHPLAY_E4_MISSION = "hearthplay-e4";
 export const WISCODES_QUICKPRESS_MISSION = "wiscodes-quickpress";
 
-// QuickPress factory: Antigravity Claude Opus 5.5 for Plan, Gemini 4 Neon for Review, Gemini Helium for everything else.
+// QuickPress factory: honor mission `pipeline.json` when configured; otherwise Antigravity Claude Opus 5.5 for Plan,
+// Gemini 4 Neon for Review, Gemini Helium for everything else.
 export async function wiscodesQuickpressStepConfig(
   step: LoopStep,
   mission: string | undefined,
   profilesPort: { config: { get(): Promise<unknown> } },
   fallback: () => Promise<AgentCreateConfig>,
+  factoryRoot?: string,
 ): Promise<AgentCreateConfig> {
   if (mission !== WISCODES_QUICKPRESS_MISSION) return fallback();
+  let profiles: ReturnType<typeof profilesFromConfigGet> = [];
+  try {
+    profiles = profilesFromConfigGet(await profilesPort.config.get());
+  } catch {
+    // fall through to explicit Antigravity model config
+  }
+  if (factoryRoot) {
+    const configured = missionStepModel(factoryRoot, mission, step, profiles);
+    if (configured && "config" in configured) return configured.config;
+  }
   const target =
     step === "plan"
       ? "claude-opus-5-5"
@@ -36,13 +48,8 @@ export async function wiscodesQuickpressStepConfig(
           ? "gemini-helium"
           : null;
   if (!target) return fallback();
-  try {
-    const profiles = profilesFromConfigGet(await profilesPort.config.get());
-    const match = profiles.find((item) => item.provider === "antigravity" && item.model === target);
-    if (match) return materializeProfile(match);
-  } catch {
-    // fall through to explicit Antigravity model config
-  }
+  const match = profiles.find((item) => item.provider === "antigravity" && item.model === target);
+  if (match) return materializeProfile(match);
   return { provider: `antigravity/${target}`, modeId: "full-access", thinkingOptionId: "medium" };
 }
 
@@ -51,9 +58,14 @@ export async function missionFactoryStepConfig(
   mission: string | undefined,
   profilesPort: { config: { get(): Promise<unknown> } },
   fallback: () => Promise<AgentCreateConfig>,
+  factoryRoot?: string,
 ): Promise<AgentCreateConfig> {
-  return wiscodesQuickpressStepConfig(step, mission, profilesPort, () =>
-    hearthplayStepConfig(step, mission, profilesPort, fallback),
+  return wiscodesQuickpressStepConfig(
+    step,
+    mission,
+    profilesPort,
+    () => hearthplayStepConfig(step, mission, profilesPort, fallback),
+    factoryRoot,
   );
 }
 

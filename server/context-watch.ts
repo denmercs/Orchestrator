@@ -1,5 +1,6 @@
 import type { PluginHandlerContext, PluginTurnOutcome } from "@getpaseo/plugin/server";
 import {
+  MANAGER_ACT_TOKENS,
   actStrategy,
   detectCompaction,
   nextWarning,
@@ -77,6 +78,9 @@ export type LoopHandover = Pick<FreshPort, "handOver"> & {
 
 // The handoff turn gets this long before the fresh compact gives up.
 const HANDOFF_TIMEOUT_MS = 10 * 60_000;
+const MAX_AUTO_COMPACT_RETRIES = 3;
+const AUTO_COMPACT_RETRY_TOKENS = 30_000;
+const MANAGER_ESCALATE_TOKENS = 2 * MANAGER_ACT_TOKENS;
 
 // Why a fresh start on a factory manager is refused.
 export const MANAGER_STAYS = "A factory manager is never archived or replaced; it compacts in place.";
@@ -246,6 +250,11 @@ type SessionState = {
   // count once an edit froze it. null when the watch lost the count (first sight mid-session, or
   // the timeline was replaced), for the agent's life.
   explore: { steps: ToolStep[]; frozen: Explore | null } | null;
+  // Auto-compact retry state so a stopped/failed /compact never permanently locks out a manager/session.
+  autoAttempts?: number;
+  autoSentAtTokens?: number | null;
+  autoCooldownTurns?: number;
+  autoEscalated?: boolean;
 };
 
 // Items this turn end has not seen yet. On first sight (or when the timeline was replaced and
@@ -485,6 +494,34 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
         mode: "normal",
         auto: state.memory.auto === "skipped" ? "skipped" : "armed",
       };
+      state.autoAttempts = 0;
+      state.autoSentAtTokens = null;
+      state.autoCooldownTurns = 0;
+      state.autoEscalated = false;
+    } else if (autoPending.has(agentId)) {
+      // A previous /compact ended without reducing context (e.g. turn.stopped or failed silently):
+      // release the latch with bounded retries instead of locking this session out forever.
+      autoPending.delete(agentId);
+      persist();
+      state.autoAttempts = (state.autoAttempts ?? 0) + 1;
+      if (state.autoAttempts < MAX_AUTO_COMPACT_RETRIES && state.memory.auto === "sent") {
+        state.memory.auto = "armed";
+        state.autoCooldownTurns = 1;
+      }
+    }
+    const manager = isManager(agentId, agent.labels, agent.title);
+    if (
+      manager &&
+      !compaction &&
+      !state.autoEscalated &&
+      (state.autoAttempts ?? 0) >= 2 &&
+      reading.used !== null &&
+      reading.used >= MANAGER_ESCALATE_TOKENS
+    ) {
+      state.autoEscalated = true;
+      console.warn(
+        `orchestrator: manager ${agentId} stayed at ${reading.used} tokens after ${state.autoAttempts} failed auto-compact attempts; manual compact or fresh session needed.`,
+      );
     }
     if (pendingFresh.has(agentId)) {
       const { used, trigger, fallback } = pendingFresh.get(agentId) ?? { used: null };
@@ -513,13 +550,21 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
       state.memory.warned.push(warning.level);
       await record(agentId, state, agent, "warning", { level: warning.level });
     }
+    const cooldown = state.autoCooldownTurns ?? 0;
+    const jumped =
+      state.autoSentAtTokens != null &&
+      reading.used !== null &&
+      reading.used - state.autoSentAtTokens >= AUTO_COMPACT_RETRY_TOKENS;
+    const cooled = cooldown <= 0 || jumped;
+    if (cooldown > 0 && !jumped) state.autoCooldownTurns = cooldown - 1;
     // The turn end that records a compaction re-arms the latch but never fires it: a reading still
     // red right after a compaction would otherwise send /compact on every turn.
     // A loop agent only acts while it still owns its step; that is asked last, for one that would fire.
     const fire =
       !compaction &&
+      cooled &&
       shouldAutoCompact(state.memory, reading, {
-        enabled: isManager(agentId, agent.labels, agent.title) || (await port.autoCompact()),
+        enabled: manager || (await port.autoCompact()),
         running: agent.running,
         pendingPermissions: agent.pendingPermissions,
         completed: event.outcome.kind === "completed",
@@ -528,6 +573,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
       (agent.labels["loop-step"] === undefined || (await port.stepActive(agent.labels, agentId)));
     if (fire) {
       state.memory.auto = "sent";
+      state.autoSentAtTokens = reading.used;
       const act = actStrategy(policy.step.mode, reading);
       if (act.strategy === "fresh") {
         // A fresh handoff runs a long turn: start it after the rows are written and don't wait,
@@ -544,6 +590,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
         } catch (cause) {
           // Nothing was sent, so a later manual compact must not be tagged auto.
           autoPending.delete(agentId);
+          state.memory.auto = "armed";
           throw cause;
         }
       }

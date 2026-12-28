@@ -9,6 +9,7 @@ import { resolveSliceRepo } from "./factory-repo";
 import { toHuman } from "./factory-report";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { readMarker } from "../shared/story-method";
+import { missionModelsApply } from "./mission-models";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
 type QuickpressTickPorts = {
@@ -467,9 +468,17 @@ export const POWERSHELL_E2E_LINE =
 export const GITHUB_ACTIONS_BILLING_LINE =
   "GitHub Actions billing/usage failures are **not** story regressions: **never** run Fix CI for red GH checks alone. This mission sets `max_fixes: 0`; ship when **local** `yarn ci:local` parity passes at the PR head (log under slice `logs/`), comment the SHA on the PR, then `gh pr merge --merge --match-head-commit <sha>` (**no** `--admin`).";
 
+export const QUICKPRESS_PITFALLS_LINE =
+  "QuickPress pre-review check: avoid HTML double-escaping, keep TS/PHP schema parity, and use `mb_strlen` instead of `strlen` for UTF-8 length checks.";
+export const QUICKPRESS_WP_ENV_HANDOFF_LINE =
+  "If `http://localhost:8888` `wp-env` is down/unmounted during Implement, do **not** set `implement-blocked`: run offline Jest/PHP/typecheck/lint/build, commit the Playwright spec, and write `implement-done` noting live `:8888` E2E is deferred to QA.";
+
 export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip = false): string[] {
-  if (slice.mission !== QUICKPRESS_REA_MISSION) return [];
+  if (!missionModelsApply(slice.mission)) return [];
   const ship = slice.state.kind === "ship";
+  if (slice.mission !== QUICKPRESS_REA_MISSION) {
+    return seat === "builder" ? [QUICKPRESS_WP_ENV_HANDOFF_LINE, QUICKPRESS_PITFALLS_LINE] : [];
+  }
   const rib088 = slice.id?.includes("rib-088") ?? false;
   return [
     WORKTREE_BOOTSTRAP_LINE,
@@ -477,7 +486,7 @@ export function quickpressSeatLines(slice: FactorySlice, seat = "", fullAtShip =
     POWERSHELL_E2E_LINE,
     `Never paste command, test or checker output into \`proof.md\`. Save it under \`logs/\` in the slice folder (\`logs/test-<attempt>.log\`, \`logs/checker-<attempt>.log\`) and write one short summary line per attempt in \`proof.md\` that names the log. A proof.md over ${PROOF_MAX_LINES} lines stops the slice.`,
     "The only REA waiver is a `rea_waiver: yes` line with `rea_waiver_reason:` in the slice spec or state, and only Den writes it. Prose about waivers is not one.",
-    ...(seat === "builder" ? [FORMAT_LINE] : []),
+    ...(seat === "builder" ? [FORMAT_LINE, QUICKPRESS_WP_ENV_HANDOFF_LINE, QUICKPRESS_PITFALLS_LINE] : []),
     ...(seat === "builder" && reaScoutSliceKind(slice.state.kind)
       ? [PACK_RULES_LINE, PACK_GUARD_LINE, CAPTURE_STAMP_LINE, TOOL_RECORD_LINE]
       : []),

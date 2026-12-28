@@ -297,6 +297,8 @@ export async function sweep(ctx: LoopContext, loopHost: LoopHost, config: LoopCo
   return advance(ctx, loopHost, config, init, owned);
 }
 
+const warnedMissingInitiatives = new Set<string>();
+
 // One tick: sweep every started initiative, then tell the managers. Resume on a manager pause runs it too.
 export function tick(ctx: LoopContext) {
   const loopHost = ctx.host;
@@ -314,6 +316,15 @@ export function tick(ctx: LoopContext) {
           swept.push(init);
           await sweep(ctx, loopHost, config, init);
         } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (message.includes("is not an initiative")) {
+            const key = `${root}:${slug}`;
+            if (!warnedMissingInitiatives.has(key)) {
+              warnedMissingInitiatives.add(key);
+              console.warn(`orchestrator: skipping stale initiative entry ${root} ${slug}: ${message}`);
+            }
+            continue;
+          }
           console.warn("orchestrator: initiative loop tick", root, slug, error);
         }
       }

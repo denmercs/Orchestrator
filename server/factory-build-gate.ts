@@ -1,11 +1,12 @@
 import { exec, execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { frontmatter } from "./harness-layout";
 import { QUICKPRESS_REA_MISSION } from "./mission-models";
+import { atHead } from "../shared/head-check";
 import { prepareRuntime, readEvidence } from "./runtime-evidence";
 
 // The build gate: code checks a finished build must pass before QA starts, so a seat's word ("I formatted", "I only
@@ -116,6 +117,34 @@ async function shipProvenSkipProblems(worktree: string, base: string, followUp: 
   return skipProblems(added, followUp, onBase);
 }
 
+// Accept pre-commit runtime evidence when `commitStory()` committed the working tree right before this gate:
+// evidence is valid only if it passed on HEAD~1 and its file mtime is >= every non-.harness/ file in HEAD~1..HEAD.
+async function preCommitEvidenceValid(worktree: string): Promise<boolean> {
+  try {
+    const parentSha = (await git(worktree, ["rev-parse", "HEAD~1"])).trim();
+    const parentTree = (await git(worktree, ["rev-parse", "HEAD~1^{tree}"])).trim();
+    if (!parentSha || !parentTree) return false;
+    const files = readEvidence(worktree);
+    const matching = files.filter(
+      (f) => !f.invalid && f.ok === true && f.file && atHead(f, { sha: parentSha, tree: parentTree }, { tree: true }),
+    );
+    if (matching.length === 0) return false;
+    const evidenceDir = join(worktree, ".harness", "evidence");
+    const newestEvidence = Math.max(...matching.map((f) => statSync(join(evidenceDir, f.file!)).mtimeMs));
+    const changed = (await git(worktree, ["diff", "--name-only", "HEAD~1", "HEAD"]))
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith(".harness/"));
+    for (const rel of changed) {
+      const full = join(worktree, rel);
+      if (existsSync(full) && statSync(full).mtimeMs > newestEvidence) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Every problem the finished build has; empty when it may go to QA. A gate that can't run (no git, no base) is reported,
 // not skipped, so a broken setup can't pass it.
 export async function buildGateProblems(root: string, slice: FactorySlice): Promise<string[]> {
@@ -149,9 +178,12 @@ export async function buildGateProblems(root: string, slice: FactorySlice): Prom
     try {
       const runtime = await prepareRuntime(worktree, "review", { base });
       if (runtime.evidence?.status === "fail") {
-        problems.push(
-          `runtime evidence check failed (${runtime.evidence.reason ?? "not ok"}). Run \`node .harness/skills/run-the-app/scripts/run-the-app.mjs\` after your final edits/formatting, commit, and write a new \`build-done\`.`,
-        );
+        const isStale = (runtime.evidence.reason ?? "").includes("runtime evidence is stale");
+        if (!isStale || !(await preCommitEvidenceValid(worktree))) {
+          problems.push(
+            `runtime evidence check failed (${runtime.evidence.reason ?? "not ok"}). Run \`node .harness/skills/run-the-app/scripts/run-the-app.mjs\` after your final edits/formatting, commit, and write a new \`build-done\`.`,
+          );
+        }
       }
     } catch {
     }
