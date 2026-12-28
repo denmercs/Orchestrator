@@ -2,6 +2,8 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkDebriefNotes } from "../shared/debrief-notes";
 import { changedFiles, diffHunks, fileAt, headInfo, lineCountAt, mergeBase, resolveCommit } from "./debrief-git";
+import { driftReport } from "./debrief-drift";
+import { pairExpectations, readExpectations } from "./debrief-expectations";
 import { debriefPage } from "./debrief-page";
 import { buildReader, type Reader } from "./debrief-reader";
 
@@ -97,6 +99,8 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
     reader = buildReader({ files: readerFiles, stops: notes?.stops ?? [], notes: notes?.notes ?? [] });
   }
 
+  const paired = pairExpectations(await readExpectations(worktree), notes?.built ?? []);
+  problems.push(...paired.problems);
   const page = debriefPage({
     summary: notes?.summary ?? null,
     branch: info.branch,
@@ -104,6 +108,8 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
     sha: info.sha,
     date: info.date,
     files: changed,
+    drift: await driftReport(worktree, from, headSha, changed),
+    expectations: paired.report,
     problems,
     notes,
     reader,

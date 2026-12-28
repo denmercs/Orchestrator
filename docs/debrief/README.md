@@ -10,16 +10,18 @@ AI-written code can ship faster than anyone understands it. In Anthropic's 2026 
 
 ## Where it sits
 
+On demand, beside the work, never in its way:
+
 ```
-Plan ──► Implement ──► Review ──pass──► Debrief ──you press Done──► PR ──► CI watch ──► you merge
-                         ▲   │ findings      │
-                         └───┘ fix rounds    └─ starts on its own
+Plan ──► Implement ──► Review ──► PR ──► CI watch ──► you merge
+                                   (unchanged)
+
+any time you want: press Debrief on a slice or story ──► page ──► you read it
 ```
 
-- **Automatic.** Debrief starts by itself when Review is final: where `afterReview` (`shared/story-method.ts`) returns `pr` today, it starts Debrief instead. There's no button, and a repo turns it off with `"debrief": false` in `.orchestrator/pipeline.json` (on by default).
-- **After the last review round, not alongside it.** Fix rounds change the code, so notes written earlier would describe code that no longer exists.
-- **Its own fresh agent.** Review stays a critic. A small Debrief agent writes `notes.json` from the diff, the story's plan and the review findings, and then the script renders the page. Non-blocking findings left unfixed become **Watch** notes on their lines.
-- **Waits for you.** The story waits at `debrief-pending`, with a 🔔 bell entry, until you press Done. Then the plugin opens the PR as before.
+- **On demand only.** You press **Debrief** on a board card or a Factory slice row, or ask the manager for one. Nothing starts it on its own, and the loop, the Story pipeline and the factory never wait for it.
+- **Its own fresh agent.** Review stays a critic. A small Debrief agent writes `notes.json` from the diff, the story's plan and any review findings, and then the script renders the page at the worktree's current head. Non-blocking findings left unfixed become **Watch** notes on their lines.
+- **Ask again to refresh.** A new request re-renders over the old page.
 
 ## The page
 
@@ -27,7 +29,7 @@ Plan ──► Implement ──► Review ──pass──► Debrief ──you 
 2. **Read the code.** A small code reader with a reading path of up to 5 stops, folding, diff view, go to definition, and notes under the lines they're about.
 3. **Expectations.** What you wrote at plan approval, next to what was built, each row linked to the scenario that proves it.
 4. **Drift report.** New dependencies, shared modules, public interface changes and files outside the story's scope.
-5. **Done.** Marks the debrief done, and the plugin opens the PR.
+5. **Done.** Records that you read it, in the understanding record. It changes nothing else.
 
 ## Built by a script
 

@@ -1,7 +1,9 @@
 import type { DebriefNotes } from "../shared/debrief-notes";
 import type { MotionClaim } from "../shared/motion-brief";
+import type { DriftReport, DriftRow } from "./debrief-drift";
 import type { ChangedFile } from "./debrief-git";
 import type { Reader, ReaderFile, ReaderNote } from "./debrief-reader";
+import type { ExpectationsReport } from "./debrief-expectations";
 import type { MotionResult } from "./motion-brief";
 
 // The Debrief page (see CONTEXT.md, "Debrief renderer"): one fixed template, one file, its own CSS,
@@ -14,6 +16,8 @@ export type DebriefPageData = {
   sha: string;
   date: string;
   files: ChangedFile[];
+  drift: DriftReport;
+  expectations: ExpectationsReport;
   problems: string[];
   notes: DebriefNotes | null;
   reader?: Reader | null; // the code reader data; renderDebrief always passes it
@@ -78,6 +82,8 @@ h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
 .c { color: #71717a; font-style: italic; }
 .n { color: #fdba74; }
 .sym.def { text-decoration: underline; cursor: pointer; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: .25rem .5rem; border-bottom: 1px solid #3f3f46; }
 `;
 
 const SCRIPT = `
@@ -172,6 +178,38 @@ const soon = (id: string, title: string) =>
   `<section id="${id}"><h2>${title}</h2><p class="soon">Coming soon.</p></section>`;
 
 const list = (items: string[]) => `<ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul>`;
+
+// One drift row per fixed title; each item links to its changed file's list item.
+const driftRow = (title: string, items: DriftRow | "unknown") =>
+  `<dt>${title}</dt><dd>${
+    items === "unknown"
+      ? `<span class="soon">unknown \u2014 the plan names no paths</span>`
+      : items.length
+      ? list(items.map((i) => `<a href="#file-${esc(i.file)}"><code>${esc(i.file)}</code></a> ${esc(i.detail)}`))
+      : `<span class="soon">none</span>`
+  }</dd>`;
+
+const driftSection = (drift: DriftReport) =>
+  `<section id="drift"><h2>Drift</h2>
+<dl>${driftRow("New dependencies", drift.dependencies)}${driftRow("Shared modules", drift.shared)}${driftRow("Public interface", drift.interface)}${driftRow("Outside story scope", drift.scope)}</dl>
+</section>`;
+
+const expectationsSection = ({ saved, rows }: ExpectationsReport) => {
+  const body = !saved
+    ? `<p class="soon">No expectations were saved at plan approval.</p>`
+    : `<table>
+<tr><th>Expected</th><th>Built</th><th>Scenario</th><th>Verdict</th></tr>
+${rows
+  .map(({ expected, built }) => {
+    const left = expected === null ? "" : esc(expected);
+    return built
+      ? `<tr><td>${left}</td><td>${esc(built.text)}</td><td>${esc(built.scenario ?? "")}</td><td>${built.match}</td></tr>`
+      : `<tr><td>${left}</td><td class="soon">Nothing built for this line</td><td></td><td></td></tr>`;
+  })
+  .join("\n")}
+</table>`;
+  return `<section id="expectations"><h2>Expectations</h2>${body}</section>`;
+};
 
 const claimRow = (title: string, claim: MotionClaim | null) =>
   `<dt>${title}</dt><dd>${
@@ -282,8 +320,8 @@ ${files}
 <section id="problems"><h2>Problems</h2>${problems}</section>
 ${soon("run", "Run")}
 ${pathSection(data.reader)}
-${soon("expectations", "Expectations")}
-${soon("drift", "Drift")}
+${expectationsSection(data.expectations)}
+${driftSection(data.drift)}
 ${data.motion ? motionSection(data.motion) : ""}
 <section id="gate"><h2>Gate</h2><button id="done" type="button">Done</button><span id="done-note"></span></section>
 <script type="application/json" id="debrief-data">${json}</script>
