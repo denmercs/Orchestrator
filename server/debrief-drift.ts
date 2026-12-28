@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { planPaths } from "./plan-paths";
-import { fileAt, importersAt, type ChangedFile } from "./debrief-git";
+import { fileAt, importersAt, SOURCE_EXT, type ChangedFile } from "./debrief-git";
 
 // The Drift section's rows (see CONTEXT.md, "Debrief renderer"): what the diff touched beyond the
 // story. Each row is a list of items; an empty list renders as "none".
@@ -48,11 +48,12 @@ async function sharedModules(cwd: string, head: string, files: ChangedFile[]): P
   return items;
 }
 
-const EXPORT_DECL = /^export\s+(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(?:const\s+enum|function\*?|const|let|var|class|type|interface|enum)\s+([\w$]+)/gm;
+const EXPORT_DECL = /^export\s+(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(?:(?:const\s+enum|const|let|var|class|type|interface|enum)\s+|function(?:\s*\*\s*|\s+))([\w$]+)/gm;
 const EXPORT_LIST = /^export\s+(?:type\s+)?\{([^}]*)\}/gm;
 const EXPORT_DEFAULT = /^export\s+default\b/m;
 
-// Names a module exports; `export { a as b }` exports `b`, `export *` names nothing.
+// Names a module exports; `export { a as b }` exports `b`, `export *` names nothing, and
+// `export default class Foo` reads only as `default`.
 const exportNames = (text: string | undefined): Set<string> => {
   const names = new Set<string>();
   if (text === undefined) return names;
@@ -89,12 +90,12 @@ const NOT_CONFIG = new Set(["package.json", "package-lock.json"]);
 const isConfigJson = (path: string) => path.endsWith(".json") && !NOT_CONFIG.has(posix.basename(path));
 const only = (a: Set<string>, b: Set<string>) => [...a].filter((name) => !b.has(name)).sort();
 
-// Export names added or removed in changed .ts files, and new key paths in changed .json files.
+// Export names added or removed in changed source files, and new key paths in changed .json files.
 async function publicInterface(cwd: string, from: string, head: string, files: ChangedFile[]): Promise<DriftRow> {
   const items: DriftRow = [];
   for (const { path } of files) {
     const [before, after] = [await fileAt(cwd, from, path), await fileAt(cwd, head, path)];
-    if (/\.tsx?$/.test(path)) {
+    if (SOURCE_EXT.test(path)) {
       const [was, now] = [exportNames(before), exportNames(after)];
       const [added, removed] = [only(now, was), only(was, now)];
       if (added.length) items.push({ file: path, detail: `added ${added.join(", ")}` });

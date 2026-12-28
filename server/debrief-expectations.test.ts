@@ -59,35 +59,52 @@ test("each expectation line is shown beside its built row, with the scenario and
 });
 
 test("the pairs are in the embedded data", async () => {
+  // Act
   const { data } = await render("Saves the draft\n", [{ text: "Saves it", match: "match" }]);
+  // Assert
   assert.deepEqual(data.expectations.rows, [{ built: { match: "match", text: "Saves it" }, expected: "Saves the draft" }]);
 });
 
 test("a differs row with no scenario adds a problem line", async () => {
+  // Act: the built row differs and names no scenario.
   const { problems, section } = await render("Saves the draft\n", [{ text: "Saves it late", match: "differs" }]);
+  // Assert: flagged, and still shown.
   assert.ok(problems.some((p) => /differs/.test(p) && /scenario/.test(p)), problems.join("|"));
   assert.ok(section.includes("Saves it late"));
 });
 
 test("an expectation with no built row says nothing was built and adds a problem line", async () => {
+  // Act: two expectations, one built row.
   const { problems, section } = await render("First\nSecond\n", [{ text: "Did first", match: "match" }]);
+  // Assert: the unpaired line says so and is flagged once.
   assert.ok(section.includes("Nothing built for this line"));
   assert.ok(section.includes("Second"));
   assert.equal(problems.filter((p) => /Second/.test(p)).length, 1, problems.join("|"));
 });
 
 test("an extra built row shows with an empty left cell", async () => {
+  // Act: one expectation, two built rows.
   const { section, problems } = await render("Only one\n", [
     { text: "Did one", match: "match" },
     { text: "Did a bonus thing", match: "match" },
   ]);
+  // Assert: the extra row shows with an empty expected cell, not a problem.
   assert.ok(section.includes("Did a bonus thing"));
   assert.ok(section.includes("<td></td>"));
   assert.deepEqual(problems, []);
 });
 
 test("with no expectations file the section says none were saved", async () => {
+  // Act
   const { section, problems } = await render(undefined, [{ text: "Did one", match: "match" }]);
+  // Assert
   assert.ok(section.includes("No expectations were saved at plan approval."));
   assert.deepEqual(problems, []);
+});
+
+test("a differs row with no scenario adds a problem line even when no expectations file was saved", async () => {
+  // Act
+  const { problems } = await render(undefined, [{ text: "Did it late", match: "differs" }]);
+  // Assert
+  assert.ok(problems.some((p) => /differs/.test(p) && /scenario/.test(p)), problems.join("|"));
 });

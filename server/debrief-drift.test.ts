@@ -83,8 +83,10 @@ const renderRepo = async ({ worktree, head }: { worktree: string; head: string }
 const row = (drift: string, title: string) => new RegExp(`<dt>${title}</dt><dd>([^]*?)</dd>`).exec(drift)?.[1];
 
 test("the Drift section lists new dependency names of every kind, linked to the changed package.json", async () => {
+  // Act: feature adds one name to each dependency kind.
   const { html, drift, data } = await render(true);
 
+  // Assert: new names listed and linked, old ones not, the other rows none, the link target exists.
   const deps = row(drift, "New dependencies")!;
   for (const name of ["fresh", "freshDev", "freshPeer"]) assert.ok(deps.includes(name), name);
   for (const name of ["old", "oldDev", "oldPeer"]) assert.ok(!deps.includes(`>${name}<`) && !deps.includes(`${name} `), name);
@@ -97,8 +99,11 @@ test("the Drift section lists new dependency names of every kind, linked to the 
   assert.deepEqual(Object.keys(data.drift).sort(), ["interface", "scope", "shared", "dependencies"].sort());
 });
 
-test("without a dependency change all four Drift rows read none", async () => {
+test("without a dependency change the first three Drift rows read none and scope is unknown", async () => {
+  // Act: feature only edits a.ts, no dependency change.
   const { drift } = await render(false);
+
+  // Assert: nothing to link, scope unknown without a state file.
   for (const title of ROWS.slice(0, 3)) assert.match(row(drift, title)!, /none/i, title);
   assert.match(row(drift, "Outside story scope")!, /unknown/);
   assert.ok(!drift.includes("href="));
@@ -172,6 +177,19 @@ test("Public interface lists all exports of an added file as added and of a dele
   const text = row(drift, "Public interface")!;
   assert.match(text, /href="#file-new\.ts"[^]*added Shape, y<\/li>/);
   assert.match(text, /href="#file-old\.ts"[^]*removed default, p, r, x<\/li>/);
+});
+
+test("Public interface lists exports added to a changed .mjs file and generator exports with a spaced star", async () => {
+  // Arrange: a script and a generator module each gain an export.
+  const base = { "tool.mjs": "export const a = 1;\n", "gen.ts": "export const g = 1;\n" };
+
+  // Act
+  const { drift } = await renderRepo(repoOf(base, { "tool.mjs": "export const a = 1;\nexport function run() {}\n", "gen.ts": "export const g = 1;\nexport function *walk() {}\n" }));
+
+  // Assert
+  const text = row(drift, "Public interface")!;
+  assert.match(text, /href="#file-tool\.mjs"[^]*added run<\/li>/);
+  assert.match(text, /href="#file-gen\.ts"[^]*added walk<\/li>/);
 });
 
 test("Public interface reads none when only function bodies change", async () => {

@@ -24,14 +24,16 @@ export async function readExpectations(cwd: string): Promise<string[] | null> {
 }
 
 export function pairExpectations(lines: string[] | null, built: Built[]): { report: ExpectationsReport; problems: string[] } {
-  if (!lines) return { report: { saved: false, rows: [] }, problems: [] };
   const problems: string[] = [];
+  built.forEach((row, i) => {
+    if (row.match === "differs" && !row.scenario) problems.push(`built[${i}]: differs but names no scenario`);
+  });
+  if (!lines) return { report: { saved: false, rows: [] }, problems };
   const rows: ExpectationRow[] = [];
   for (let i = 0; i < Math.max(lines.length, built.length); i++) {
     const expected = lines[i] ?? null;
     const row = built[i] ?? null;
     if (expected !== null && !row) problems.push(`expectations[${i}]: nothing built for "${expected}"`);
-    if (row?.match === "differs" && !row.scenario) problems.push(`built[${i}]: differs but names no scenario`);
     rows.push({ expected, built: row });
   }
   return { report: { saved: true, rows }, problems };

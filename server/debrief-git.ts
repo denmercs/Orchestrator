@@ -46,7 +46,7 @@ export async function fileAt(cwd: string, ref: string, path: string): Promise<st
   return tryGit(cwd, ["show", `${ref}:${path}`]);
 }
 
-const SOURCE_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+export const SOURCE_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'])(\.{1,2}\/[^"'\n]*)\1/g;
 
 // Source files at `head` (outside `exclude`) whose relative import specifier resolves to `file`:
@@ -55,18 +55,20 @@ export async function importersAt(cwd: string, head: string, file: string, exclu
   const bare = file.replace(SOURCE_EXT, "");
   const stem = posix.basename(bare);
   const out = await tryGit(cwd, ["grep", "-l", "-F", "-e", stem, head, "--", "*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs"]);
-  const found: string[] = [];
-  for (const line of (out ?? "").split("\n")) {
-    const path = line.startsWith(`${head}:`) ? line.slice(head.length + 1) : "";
-    if (!path || path === file || exclude.has(path)) continue;
-    const text = (await fileAt(cwd, head, path)) ?? "";
-    const imports = [...text.matchAll(SPECIFIER)].some((m) => {
-      const target = posix.join(posix.dirname(path), m[2]!).replace(SOURCE_EXT, "");
-      return target === bare || (posix.basename(bare) === "index" && target === posix.dirname(bare));
-    });
-    if (imports) found.push(path);
-  }
-  return found.sort();
+  const paths = (out ?? "")
+    .split("\n")
+    .map((line) => (line.startsWith(`${head}:`) ? line.slice(head.length + 1) : ""))
+    .filter((path) => path && path !== file && !exclude.has(path));
+  const importing = await Promise.all(
+    paths.map(async (path) => {
+      const text = (await fileAt(cwd, head, path)) ?? "";
+      return [...text.matchAll(SPECIFIER)].some((m) => {
+        const target = posix.join(posix.dirname(path), m[2]!).replace(SOURCE_EXT, "");
+        return target === bare || (posix.basename(bare) === "index" && target === posix.dirname(bare));
+      });
+    }),
+  );
+  return paths.filter((_, i) => importing[i]).sort();
 }
 
 export async function lineCountAt(cwd: string, head: string, file: string) {
