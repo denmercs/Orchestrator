@@ -13,6 +13,7 @@ import { createAgentInFolder, type FolderAgentPaseo } from "../shared/folder-age
 import { missionManagerModels, missionStepModel } from "./mission-models";
 import type { LoopStep } from "../shared/story-method";
 import type { VoiceRequest } from "../shared/voice/voice-session";
+import type { Factory } from "../shared/factory";
 import { factoryDir, readFactory } from "./factory-layout";
 import { frontmatter, initiativesDir, writeFrontmatter } from "./harness-layout";
 
@@ -361,6 +362,21 @@ export function ensureManager(root: string, ports: ManagerPaseo, mission?: strin
   return run;
 }
 
+// The models a new manager for root starts on (for `mission`, when it has its own `manager:`): its pipeline.json, else
+// the mission's `model`, else manager.md's. Empty when none names a usable model: the manager is then never created on
+// another provider's default, so a dead Antigravity or Cursor manager isn't silently replaced on a different provider.
+export function managerModelsFor(root: string, mission?: string, factory: Factory = readFactory(root)): { provider: string; modeId?: string }[] {
+  const own = mission ? factory.missions.find((item) => item.id === mission && item.manager.trim()) : undefined;
+  const missionModels = own ? missionManagerModels(root, own.id) : null;
+  if (missionModels) return managerModels("", missionModels);
+  const model = (own?.model?.trim() || factory.manager.model).trim();
+  return model && !bannedManagerModel(model) ? managerModels(model, REPO_MANAGER_MODELS) : [];
+}
+
+// Where to set the model `managerModelsFor` found missing (`mission` when it has its own manager), for the error and the digest.
+export const missingManagerModel = (mission?: string) =>
+  `no model for the factory manager${mission ? ` of ${mission}` : ""}: set \`model: provider/model\` in ${mission ? `missions/${mission}/mission.md or ` : ""}manager.md (Sonnet doesn't count)`;
+
 async function ensure(root: string, ports: ManagerPaseo, mission?: string): Promise<string | null> {
   if (!existsSync(factoryDir(root))) return null;
   const factory = readFactory(root);
@@ -368,8 +384,13 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
   const recorded = override ?? factory.manager.agent;
   const live = recorded && !replaceSession((await ports.agents.ref(recorded).refresh())?.agent);
   const known = live ? recorded : ((await liveManagerFor(root, ports, override ? mission : undefined)) ?? recorded);
-  const missionModels = override && mission ? missionManagerModels(root, mission) : null;
-  const missionModel = (override && mission && factory.missions.find((item) => item.id === mission)?.model?.trim()) || factory.manager.model;
+  const models = managerModelsFor(root, mission, factory);
+  // A live manager needs no model; a new one with none named is refused, loudly, rather than started on a default.
+  if (!models.length && (!known || replaceSession((await ports.agents.ref(known).refresh())?.agent))) {
+    const message = `orchestrator: refused to start a manager in ${root}: ${missingManagerModel(override ? mission : undefined)}`;
+    console.warn(message);
+    throw new Error(message);
+  }
   const result = await liveOrCreate(
     known,
     {
@@ -379,7 +400,7 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
       labels: override && mission ? { kind: "factory-manager", "factory-mission": mission } : { kind: "factory-manager" },
     },
     ports,
-    missionModels ? managerModels("", missionModels) : managerModels(missionModel, REPO_MANAGER_MODELS),
+    models,
   );
   const id = result.id;
   if (id !== recorded) {

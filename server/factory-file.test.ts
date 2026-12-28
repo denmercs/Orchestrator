@@ -12,9 +12,12 @@ afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+// A repo whose factory manager.md names a model, so a filed slice's steer can create the manager.
 const tempRoot = () => {
   const root = mkdtempSync(join(tmpdir(), "file-slice-"));
   roots.push(root);
+  mkdirSync(join(root, ".harness", "factory"), { recursive: true });
+  writeFileSync(join(root, ".harness", "factory", "manager.md"), "---\nmodel: cursor/composer-2.5\n---\n");
   return root;
 };
 

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, uti
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { renderDigest, writeDigest } from "./factory-digest";
+import { managerAlerts, renderDigest, writeDigest } from "./factory-digest";
 import { factoryDir, readFactory, sliceDir } from "./factory-layout";
 
 const roots: string[] = [];
@@ -96,11 +96,35 @@ test("an empty factory with only a project shows (none) in every section", () =>
 });
 
 test("writeDigest writes digest.md in the factory dir", () => {
-  // Arrange + Act: write the digest of a factory
+  // Arrange + Act: write the digest of a factory whose manager.md names a model
   const root = setup({ s1: "phase: build\nrun: on" });
+  put(join(factoryDir(root), "manager.md"), "---\nmodel: cursor/composer-2.5\n---\n");
   writeDigest(root);
   // Assert: the file holds exactly what the renderer gives
   assert.equal(readFileSync(join(factoryDir(root), "digest.md"), "utf8"), digestOf(root));
+});
+
+test("a manager with no model to start on is listed under Needs you, once for manager.md and once per mission's own manager", () => {
+  // Arrange: no model in manager.md, m1 sharing it, m2 with its own manager and no model, m3 with its own and a model
+  const root = setup({ s1: "phase: build\nrun: on" });
+  put(join(factoryDir(root), "manager.md"), "---\nagent: repo-mgr\n---\n");
+  for (const [id, head] of [["m2", "manager: m2-mgr"], ["m3", "manager: m3-mgr\nmodel: claude/claude-opus-5-5"]]) {
+    put(join(factoryDir(root), "missions", id, "mission.md"), `---\n${head}\n---\nOutcome.\n`);
+    put(join(sliceDir(root, id, "s1"), "state.md"), "---\nphase: build\n---\n");
+  }
+  // Act
+  writeDigest(root);
+  // Assert: two lines lead Needs you; m3 is fine
+  assert.deepEqual(managerAlerts(root), [
+    "- manager.md: no model for the factory manager: set `model: provider/model` in manager.md (Sonnet doesn't count)",
+    "- m2: no model for the factory manager of m2: set `model: provider/model` in missions/m2/mission.md or manager.md (Sonnet doesn't count)",
+  ]);
+  assert.match(readFileSync(join(factoryDir(root), "digest.md"), "utf8"), /## Needs you\n- manager\.md: no model.*\n- m2: no model/);
+});
+
+test("a mission with every slice closed raises no manager alert", () => {
+  const root = setup({ s1: "phase: done\nclose: on" });
+  assert.deepEqual(managerAlerts(root), []);
 });
 
 test("a repo with no factory gets no file and no directory", () => {
