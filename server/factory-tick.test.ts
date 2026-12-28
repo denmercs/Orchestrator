@@ -1,4 +1,4 @@
-// size-ceiling: 3560
+// size-ceiling: 3562
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -47,6 +47,8 @@ function setup(state: string, run = "on", phase = "build") {
   mkdirSync(worktree);
   const home = join(root, ".harness", "factory");
   put(join(home, "project.md"), "Ship the thing.\n");
+  // A manager with no model is never created, so the fixture names the repo default.
+  put(join(home, "manager.md"), "---\nmodel: cursor/composer-2.5\n---\n");
   put(join(home, "missions", "m1", "mission.md"), "Outcome: one slice lands.\n");
   const dir = sliceDir(root, "m1", "s1");
   put(join(dir, "spec.md"), "Add the widget.\n");

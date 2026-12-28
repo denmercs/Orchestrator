@@ -78,13 +78,15 @@ afterEach(() => {
 
 // A real temp root, a checkout of this repo (by its package name) unless `orchestrator` is false; with `agent` set it
 // also has a factory whose manager.md holds that id.
-function tempRoot(factory: boolean, agent?: string, orchestrator = true) {
+// A factory's manager.md names `model` (default Composer, the repo default; "" for none) and `agent` when given.
+function tempRoot(factory: boolean, agent?: string, orchestrator = true, model = "cursor/composer-2.5") {
   const root = mkdtempSync(join(tmpdir(), "manager-"));
   roots.push(root);
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: orchestrator ? "@denmercs/orchestrator" : "some-other-repo" }));
   if (factory) {
     mkdirSync(join(root, ".harness", "factory"), { recursive: true });
-    if (agent) writeFileSync(join(root, ".harness", "factory", "manager.md"), `---\nagent: ${agent}\n---\n`);
+    const fields = [agent && `agent: ${agent}`, model && `model: ${model}`].filter(Boolean);
+    if (fields.length) writeFileSync(join(root, ".harness", "factory", "manager.md"), `---\n${fields.join("\n")}\n---\n`);
   }
   return root;
 }
@@ -376,12 +378,37 @@ test("ensureManager creates a mission's manager on the mission's own model, not 
   assert.deepEqual(created.map((request) => request.config), [{ provider: "claude/claude-opus-5-5", modeId: "auto" }]);
 });
 
-test("ensureManager ignores a Sonnet model in manager.md and creates on Composer", async () => {
+test("ensureManager refuses a Sonnet model in manager.md rather than falling back to Composer", async () => {
   const root = tempRoot(true);
   withModel(root, "claude/claude-sonnet-5-5");
   const { paseo, created } = fakePaseo();
-  assert.equal(await ensureManager(root, paseo), "new-1");
-  assert.deepEqual(created.map((request) => request.config), REPO_MANAGER_MODELS);
+  await assert.rejects(ensureManager(root, paseo), /no model for the factory manager: set `model: provider\/model` in manager\.md/);
+  assert.equal(created.length, 0);
+});
+
+test("ensureManager refuses to create a manager when no model is named, and says where to set one", async () => {
+  const root = tempRoot(true, "gone", true, "");
+  const { paseo, created } = fakePaseo();
+  await assert.rejects(ensureManager(root, paseo), /refused to start a manager in .*: no model for the factory manager/);
+  assert.equal(created.length, 0);
+  assert.match(managerFile(root), /^agent: gone$/m);
+});
+
+test("a mission's own manager with no model anywhere is refused, naming its mission.md", async () => {
+  const root = tempRoot(true, undefined, true, "");
+  const dir = join(root, ".harness", "factory", "missions", "m1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "mission.md"), "---\nmanager: gone-mgr\n---\n\nOutcome.\n");
+  const { paseo, created } = fakePaseo();
+  await assert.rejects(ensureManager(root, paseo, "m1"), /of m1: set `model: provider\/model` in missions\/m1\/mission\.md or manager\.md/);
+  assert.equal(created.length, 0);
+});
+
+test("a live manager keeps working with no model named", async () => {
+  const root = tempRoot(true, "live-1", true, "");
+  const { paseo, created } = fakePaseo({ "live-1": { status: "idle" } });
+  assert.equal(await ensureManager(root, paseo), "live-1");
+  assert.equal(created.length, 0);
 });
 
 test("managerModels drops Sonnet from every list", () => {
@@ -501,7 +528,7 @@ test("steerManager returns false and sends nothing when the root has no factory"
 });
 
 function missionFactory(root: string, globalAgent: string, missions: Record<string, string | undefined>) {
-  writeFileSync(join(root, ".harness", "factory", "manager.md"), `---\nagent: ${globalAgent}\n---\n`);
+  writeFileSync(join(root, ".harness", "factory", "manager.md"), `---\nagent: ${globalAgent}\nmodel: cursor/composer-2.5\n---\n`);
   for (const [id, manager] of Object.entries(missions)) {
     const dir = join(root, ".harness", "factory", "missions", id);
     mkdirSync(dir, { recursive: true });

@@ -1,4 +1,4 @@
-// size-ceiling: 1793
+// size-ceiling: 1795
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -1505,6 +1505,8 @@ test("the file-initiative and file-slice RPCs write inbox slices in the harness 
   const phase = join(repoRoot, ".harness", "initiatives", "demo", "phases", "1-core");
   mkdirSync(join(phase, "stories"), { recursive: true });
   writeFileSync(join(repoRoot, ".harness", "initiatives", "demo", "initiative.md"), "---\n---\n# Initiative: Demo\n", "utf8");
+  mkdirSync(join(repoRoot, ".harness", "factory"), { recursive: true });
+  writeFileSync(join(repoRoot, ".harness", "factory", "manager.md"), "---\nmodel: cursor/composer-2.5\n---\n", "utf8");
   writeFileSync(join(phase, "stories", "01-first.md"), "---\nstatus: todo\n---\n# First story\n", "utf8");
   const created: string[] = [];
   const sent: string[] = [];

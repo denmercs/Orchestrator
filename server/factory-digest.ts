@@ -2,13 +2,15 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, type FactorySlice, heldBy, mergeWatch, runnableSlices } from "../shared/factory";
 import { factoryDir, readFactory } from "./factory-layout";
+import { managerModelsFor, missingManagerModel } from "./factory-manager";
 
 const line = (slice: FactorySlice, why = "") => `- ${slice.mission}/${slice.id}: phase ${slice.state.phase}${why ? `, ${why}` : ""}`;
 const section = (title: string, lines: string[]) => [`## ${title}`, ...(lines.length ? lines : ["(none)"]), ""];
 
 // The factory in a few lines for someone who only wants to know what runs, what is stuck and what waits on them: the project
 // intent, then Running, Blocked and Needs you. It uses no model, no Paseo and no clock, so the same files give the same bytes.
-export function renderDigest(factory: Factory): string {
+// `alerts` are extra Needs you lines that aren't about one slice (a manager with no model).
+export function renderDigest(factory: Factory, alerts: string[] = []): string {
   // A closed or archived slice is finished: it neither runs nor waits on anyone.
   const slices = factory.missions.flatMap((mission) => mission.slices.map((slice) => ({ slice, mission }))).filter(({ slice }) => !slice.state.close && !slice.state.archived);
   const blocked: string[] = [];
@@ -39,7 +41,7 @@ export function renderDigest(factory: Factory): string {
   const running = runnableSlices(factory)
     .filter((slice) => live.has(slice) && !blockedSlices.has(slice) && !needsWhy(slice))
     .map((slice) => line(slice));
-  const needs = slices.flatMap(({ slice }) => (needsWhy(slice) ? [line(slice, needsWhy(slice))] : []));
+  const needs = [...alerts, ...slices.flatMap(({ slice }) => (needsWhy(slice) ? [line(slice, needsWhy(slice))] : []))];
   return [`Project: ${factory.project}`, "", ...section("Running", running), ...section("Blocked", blocked), ...section("Needs you", needs)].join("\n");
 }
 
@@ -48,7 +50,17 @@ export function writeDigest(root: string): void {
   const factory = readFactory(root);
   if (!factory.project && factory.missions.length === 0) return;
   const file = join(factoryDir(root), "digest.md");
-  const text = renderDigest(factory);
+  const text = renderDigest(factory, managerAlerts(root, factory));
   if (existsSync(file) && readFileSync(file, "utf8") === text) return;
   writeFileSync(file, text);
+}
+
+// One Needs you line per manager that couldn't be created for want of a model, for missions with a slice still open:
+// a mission with its own `manager:` gets its own line, the missions sharing manager.md's one line between them.
+export function managerAlerts(root: string, factory: Factory = readFactory(root)): string[] {
+  const open = factory.missions.filter((mission) => mission.slices.some((slice) => !slice.state.close && !slice.state.archived));
+  const missing = open.filter((mission) => !managerModelsFor(root, mission.id, factory).length);
+  const own = missing.filter((mission) => mission.manager.trim());
+  const shared = missing.length > own.length ? [`- manager.md: ${missingManagerModel()}`] : [];
+  return [...shared, ...own.map((mission) => `- ${mission.id}: ${missingManagerModel(mission.id)}`)];
 }
