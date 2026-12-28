@@ -2953,7 +2953,7 @@ test("the nudge line shows the story's spend against the cap when readCost knows
     fx.nudges[0].line,
     "S1 (Demo story) has reached review round 3, $4.20 of $5 spent; the cap on rounds and spend is near.",
   );
-  // The spend goes to the channel as its own value, so Voice needn't parse it out of the line.
+  // The spend goes to the channel as its own value, so the receiver needn't parse it out of the line.
   assert.equal(fx.nudges[0].spend, "$4.20 of $5");
 });
 
@@ -2966,7 +2966,7 @@ test("a story already nudged is not sent again, and unknown spend passes no spen
   assert.equal(fx.nudges.length, 1);
 });
 
-test("a nudge nobody received stays pending: no round_nudged, and a later tick sends it once Voice is live", async () => {
+test("a nudge nobody received stays pending: no round_nudged, and a later tick sends it once the channel is live", async () => {
   let live = false;
   const fx = nudging(() => live);
   const initiative = fx.make();
@@ -2974,13 +2974,13 @@ test("a nudge nobody received stays pending: no round_nudged, and a later tick s
   assert.equal(fx.nudges.length, 1);
   assert.equal(storyMeta(fx.story).round_nudged, undefined);
 
-  // Voice is still off: the tick tries again on the round 3 agent and records nothing.
+  // The channel is still down: the tick tries again on the round 3 agent and records nothing.
   await initiative.tick();
   assert.equal(fx.nudges.length, 2);
   assert.equal(fx.nudges[1].agentId, "n1");
   assert.equal(storyMeta(fx.story).round_nudged, undefined);
 
-  // Voice comes up: the next tick delivers it and records it, and a further tick stays quiet.
+  // The channel comes up: the next tick delivers it and records it, and a further tick stays quiet.
   live = true;
   await initiative.tick();
   assert.equal(fx.nudges.length, 3);

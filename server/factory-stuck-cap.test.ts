@@ -162,8 +162,8 @@ test("a held slice waits even at run: on; resolve: retry releases it for exactly
 
 test("the supervisor may retry a stalls hold once; a second stall or any other hold needs the human", async () => {
   const { root, dir, stateFile } = setup();
-  const reports: string[] = [];
-  const ports = { steer: async () => undefined, report: async (line: string) => void reports.push(line) };
+  const steers: string[] = [];
+  const ports = { steer: async (line: string) => void steers.push(line) };
   const stallOut = async () => {
     await noteRespawn(root, readSlice(root, dir), ports);
     await noteRespawn(root, readSlice(root, dir), ports);
@@ -183,7 +183,7 @@ test("the supervisor may retry a stalls hold once; a second stall or any other h
   assert.equal(after.run, "off");
   assert.equal(after.escalated, "refused");
   assert.equal(after.resolve, undefined);
-  assert.match(reports.at(-1) ?? "", /supervisor's retry was refused \(it already used its one supervisor retry\)/);
+  assert.match(steers.at(-1) ?? "", /supervisor's retry was refused \(it already used its one supervisor retry\)/);
 
   writeFrontmatter(stateFile, { resolve: "retry", run: "on" });
   assert.equal(await stuckHoldGate(root, readSlice(root, dir), ports), null, "the human may still retry");
@@ -199,8 +199,8 @@ test("factorySeatBlocked refuses escalated and stuck slices another seat", () =>
 
 test("the supervisor may retry a rounds hold once for a targeted fix; needs-human still needs the human", async () => {
   const { root, dir, stateFile } = setup();
-  const reports: string[] = [];
-  const ports = { report: async (line: string) => void reports.push(line) };
+  const steers: string[] = [];
+  const ports = { steer: async (line: string) => void steers.push(line) };
   for (let i = 0; i < 3; i++) noteFailedRound(root, readSlice(root, dir), "test");
   await roundCapGate(root, readSlice(root, dir), ports);
   writeFrontmatter(stateFile, { resolve: "retry", resolved_by: "supervisor", run: "on" });
@@ -212,11 +212,11 @@ test("the supervisor may retry a rounds hold once for a targeted fix; needs-huma
   writeFrontmatter(stateFile, { resolve: "retry", resolved_by: "supervisor", run: "on" });
   assert.equal((await stuckHoldGate(root, readSlice(root, dir), ports))?.kind, "waiting");
   assert.equal(fields(stateFile).escalated, "refused");
-  assert.match(reports.at(-1) ?? "", /it already used its one supervisor retry/);
+  assert.match(steers.at(-1) ?? "", /it already used its one supervisor retry/);
 
   writeFrontmatter(join(dir, "state.md"), { hold: STUCK_HOLD, stuck_reason: "needs-human", resolve: "retry", resolved_by: "supervisor", run: "on", escalated: null });
   assert.equal((await stuckHoldGate(root, readSlice(root, dir), ports))?.kind, "waiting");
-  assert.match(reports.at(-1) ?? "", /a needs-human hold needs the human/);
+  assert.match(steers.at(-1) ?? "", /a needs-human hold needs the human/);
 });
 
 test("the tick leaves a held slice alone, and holds a builder that keeps stopping without progress", async () => {
@@ -322,7 +322,6 @@ test("a capture: human slice is held for the human before any seat starts; the h
   const { root, dir, stateFile } = setup({ kind: "scout", state: "capture: human" });
   const created: string[] = [];
   const said: string[] = [];
-  const reports: string[] = [];
   const paseo: TickPaseo = {
     steps: {
       api: {} as NonNullable<TickPaseo["steps"]>["api"],
@@ -330,7 +329,6 @@ test("a capture: human slice is held for the human before any seat starts; the h
       readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
     },
     steer: async (line) => void said.push(line),
-    report: async (line) => void reports.push(line),
     agents: {
       ref: () => ({ refresh: async () => null }),
       create: async () => {

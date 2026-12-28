@@ -59,8 +59,6 @@ const EXPECTED_RPC_NAMES: string[] = [
   "orchestration.slack-drawer.dismiss",
   "orchestration.slack-drawer.get",
   "orchestration.slack-drawer.refresh",
-  "orchestration.speak-replies.set",
-  "orchestration.speak-replies.state",
   "orchestration.standup.merged",
   "orchestration.standup.todos.list",
   "orchestration.standup.todos.save",
@@ -68,26 +66,8 @@ const EXPECTED_RPC_NAMES: string[] = [
   "orchestration.standup.work",
   "orchestration.start-ticket",
   "orchestration.story.context",
-  "orchestration.sulti-panel.read",
-  "orchestration.sulti-strip.read",
-  "orchestration.sulti-strip.send",
   "orchestration.usage.plan",
-  "orchestration.voice.brief",
-  "orchestration.voice.events",
-  "orchestration.voice.helper.start",
-  "orchestration.voice.helper.stop",
-  "orchestration.voice.helper.switch",
-  "orchestration.voice.interpret",
-  "orchestration.voice.speak",
-  "orchestration.voice.status",
-  "orchestration.voice.transcribe",
-  "orchestration.voice.wake-model",
 ];
-
-const quietSpeaker = (readClip: () => string | undefined) => {
-  const worker = { ready: () => false, render: async () => "" };
-  return { chatterbox: worker, kokoro: worker, readClip, now: Date.now, sleep: async () => undefined, start: () => undefined, stop: () => undefined };
-};
 
 const madeDirs: string[] = [];
 after(() => madeDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -104,17 +84,17 @@ function registeredRpcNames(): string[] {
   });
   const dir = mkdtempSync(join(tmpdir(), "loops-registry-"));
   madeDirs.push(dir);
-  const dispose = contribute(server, { initiativeLoopsFile: join(dir, "initiative-loops.json"), speakerPorts: quietSpeaker });
-  // Release the settings subscriptions, mic-off gate and timers so they do not outlive this call.
+  const dispose = contribute(server, { initiativeLoopsFile: join(dir, "initiative-loops.json") });
+  // Release the settings subscriptions and timers so they do not outlive this call.
   if (typeof dispose === "function") dispose();
   return names;
 }
 
-test("contribute registers exactly the 74 known RPCs, each once", () => {
+test("contribute registers exactly the 59 known RPCs, each once", () => {
   const names = registeredRpcNames();
   const duplicates = names.filter((n, i) => names.indexOf(n) !== i);
   assert.deepEqual(duplicates, [], "registered twice");
-  assert.equal(EXPECTED_RPC_NAMES.length, 74);
+  assert.equal(EXPECTED_RPC_NAMES.length, 59);
   assert.deepEqual([...names].sort(), EXPECTED_RPC_NAMES);
 });
 
@@ -129,7 +109,6 @@ const SPLIT_FILES = [
   "server/rpc/jira.ts",
   "server/rpc/slack-memory.ts",
   "server/today/rpc.ts",
-  "server/voice/rpc.ts",
   "server/plugin/events.ts",
   "server/plugin/timers.ts",
 ];

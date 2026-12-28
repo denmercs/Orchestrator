@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { preflightFailText, preflightProblems, preflightUrls } from "./factory-preflight";
-import { alsoReport } from "./factory-report";
 import type { TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { gh, postCommitStatus } from "./pr-checks";
@@ -261,7 +260,7 @@ export type ShipSuite =
   | { state: "waiting" | "running"; why: string }
   | { state: "passed" | "failed"; why: string; report: string };
 
-type Ports = Pick<TickPaseo, "steer" | "report" | "probe"> & { e2e?: E2ePorts; now?: () => number };
+type Ports = Pick<TickPaseo, "steer" | "probe"> & { e2e?: E2ePorts; now?: () => number };
 
 const short = (sha: string) => sha.slice(0, 8);
 
@@ -315,7 +314,6 @@ export async function shipSuite(root: string, slice: FactorySlice, ports: Ports,
       await e2e.postStatus(worktree, pr.headSha, "error", config.context, why).catch(() => undefined);
       const line = `Slice ${slice.id}: ${why} (PC asleep, plugin restarted, or the run hangs). See logs/${fields.e2e_log}.`;
       await ports.steer?.(line, slice.mission);
-      await alsoReport(ports, line, slice.mission);
       return { state: "failed", why, report: why };
     }
     writeFrontmatter(stateFile, { e2e_reruns: String(reruns + 1), e2e_state: null });
@@ -471,7 +469,6 @@ export async function nightlySuite(root: string, mission: string, repo: string, 
     writeFileSync(file, JSON.stringify({ ...run, state: "done", failing: report.failing ?? summary.failing, summary: why }, null, 2), "utf8");
     const line = applyFullSuiteReport(root, mission, run.sha ?? "", report, why);
     await ports.steer?.(line, mission);
-    await alsoReport(ports, line, mission);
     return line;
   };
 

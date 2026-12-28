@@ -6,7 +6,6 @@ import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-la
 import { sliceRepoRoot } from "./factory-manager";
 import { type PackGuardOutcome, type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
 import { resolveSliceRepo } from "./factory-repo";
-import { toHuman } from "./factory-report";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { readMarker } from "../shared/story-method";
 import { missionModelsApply } from "./mission-models";
@@ -14,7 +13,6 @@ import { frontmatter, writeFrontmatter } from "./harness-layout";
 
 type QuickpressTickPorts = {
   steer?: (line: string, mission?: string) => Promise<unknown>;
-  report?: (line: string, mission?: string) => Promise<unknown>;
   agents: {
     ref(id: string): {
       refresh(): Promise<{ agent: { status?: string } } | null>;
@@ -152,7 +150,7 @@ export async function quickpressOnQaTurnEnded(root: string, slice: FactorySlice,
     patch.qa_cap_hold = "on";
     patch.qa_resume = null;
     writeSliceState(root, slice.mission, slice.id, { run: false });
-    await toHuman(ports)?.(
+    await ports.steer?.(
       `QuickPress slice ${slice.id} hit QA fail cap (${streak}/${cap}) on HEAD ${head || "(unknown)"}. \`run: off\` until a new HEAD or \`qa_resume: on\` + \`run: on\` in slice state.`,
       slice.mission,
     );
@@ -203,7 +201,7 @@ export async function quickpressQaSpawnGate(
   if (spawns >= spawnCap) {
     writeSliceState(root, slice.mission, slice.id, { run: false });
     writeFrontmatter(stateFile, { qa_cap_hold: "on" });
-    await toHuman(ports)?.(
+    await ports.steer?.(
       `QuickPress slice ${slice.id} hit the QA spawn cap (${spawns}/${spawnCap} Test seats in this test phase without leaving it). \`run: off\`; check the worktree \`## Status\` marker and proof.md, then set \`qa_resume: on\` + \`run: on\` in slice state.`,
       slice.mission,
     );
@@ -284,7 +282,7 @@ export async function quickpressProofGuard(root: string, slice: FactorySlice, po
   if (!held) {
     writeFrontmatter(stateFile, { hold: PROOF_TOO_LARGE });
     const kb = Math.round(size.bytes / 1024);
-    await toHuman(ports)?.(
+    await ports.steer?.(
       `QuickPress slice ${slice.id} stopped: proof.md is ${kb} KB (limit ${PROOF_MAX_LINES} lines / ${PROOF_MAX_BYTES / 1024} KB), likely pasted output. \`run: off\`, \`hold: ${PROOF_TOO_LARGE}\`. Trim proof.md, then set \`run: on\`.`,
       slice.mission,
     );
@@ -696,7 +694,7 @@ export async function quickpressReaReviewGate(
   );
   writeFrontmatter(stateFile, { rea_pack: "fail", rea_pack_sig: sig, rea_pack_attempt: String(attempt) });
   appendProofLine(root, slice.mission, slice.id, `REA pack check failed (attempt ${attempt}, ${stamp}): ${pack.reasons.length} problem(s); stays in review. See ${log}.`);
-  await toHuman(ports)?.(
+  await ports.steer?.(
     `QuickPress slice ${slice.id} failed the REA evidence pack check (attempt ${attempt}) and was kept in scout/review. Details: ${log} in the slice folder.`,
     slice.mission,
   );

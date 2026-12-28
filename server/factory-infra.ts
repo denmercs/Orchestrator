@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
-import { alsoReport } from "./factory-report";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { classifyFailure, shortError } from "./infra-error";
@@ -52,7 +51,7 @@ export async function infraRetry(
   slice: FactorySlice,
   agentId: string,
   session: Session,
-  ports: Pick<TickPaseo, "send" | "steer" | "report">,
+  ports: Pick<TickPaseo, "send" | "steer">,
   now: number,
 ): Promise<InfraStep | null> {
   if (!infraRetryOn(root, slice.mission) || session?.status !== "error") return null;
@@ -68,7 +67,6 @@ export async function infraRetry(
     const line =
       `Slice ${slice.id}: provider outage, not a stuck slice. ${retries} infra retries in ${slice.state.phase} failed (last: ${reason}). It waits ${INFRA_HOLD_MS / 60_000} minutes, then tries again.`;
     await Promise.resolve(ports.steer?.(line, slice.mission)).catch(() => undefined);
-    await alsoReport(ports, line, slice.mission);
     return { kind: "done", result: { kind: "waiting", slice: slice.id, why: `provider outage after ${retries} infra retries (${reason})` } };
   }
   const after = Date.parse(fields.infra_retry_after ?? "");

@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
-import { alsoReport } from "./factory-report";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
@@ -69,7 +68,7 @@ export async function preflightProblems(urls: string[], probe: Probe = httpProbe
 export async function setupGate(
   root: string,
   slice: FactorySlice,
-  ports: Pick<TickPaseo, "steer" | "report" | "probe">,
+  ports: Pick<TickPaseo, "steer" | "probe">,
 ): Promise<TickResult | null> {
   if (slice.state.phase !== "build" && slice.state.phase !== "test") return null;
   const urls = preflightUrls(root, slice);
@@ -87,7 +86,6 @@ export async function setupGate(
   if (fields.setup_steered !== detail.slice(0, 300)) {
     const line = `Slice ${slice.id} is waiting on its setup, not its code: ${detail}. Get it answering (preview site, browser debugging port); no seat starts and no round is spent until it does.`;
     await ports.steer?.(line, slice.mission);
-    await alsoReport(ports, line, slice.mission);
     patch.setup_steered = detail.slice(0, 300);
   }
   writeFrontmatter(file, patch);

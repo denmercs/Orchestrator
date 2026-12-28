@@ -9,43 +9,9 @@ import { SLACK_PANEL, SlackPanel } from "./client/slack-panel";
 import { attachSkill } from "./shared/pipeline";
 import { INSTALL_LABEL } from "./shared/install";
 import { startMemoryReplay } from "./shared/replay-rpc";
-import { createVoiceEars } from "./client/voice/voice-ears";
-import { createVoiceLink } from "./client/voice/voice-link";
-import { createVoiceMic, createVoiceTranscriber } from "./client/voice/voice-mic";
-import { hasMicApi } from "./client/voice/voice-mic-model";
-import { createVoiceHelperClient } from "./client/voice/voice-helper-client";
-import { createVoicePrefs } from "./client/voice/voice-prefs";
-import { createVoiceRunner } from "./client/voice/voice-runner";
-import { createVoiceSpeaker } from "./client/voice/voice-speaker";
-import { createVoiceLineRenderer, voiceLineSchema } from "./client/voice/voice-line-renderer";
-import { voiceBrief, voiceEvents, voiceStatus } from "./shared/voice/voice-rpc";
-
 const TITLE = INSTALL_LABEL ? `Orchestration (${INSTALL_LABEL})` : "Orchestration";
 
 export default function contribute(client: PluginClientContext) {
-  const voice = createVoiceRunner({
-    link: createVoiceLink(client.paseo),
-    recorder: createVoiceMic(),
-    transcriber: createVoiceTranscriber(client.rpc),
-    helper: createVoiceHelperClient(client.rpc),
-    // Each poll carries the pill's pick, so the server summarises the Mac target's long replies.
-    events: { read: (after) => client.rpc(voiceEvents, { after, target: voice.getState().session?.id, awake: voice.getState().mode !== "asleep" }) },
-    brief: async (text) => (await client.rpc(voiceBrief, { text }))?.spoken ?? null,
-    status: async (text) => (await client.rpc(voiceStatus, { text }))?.spoken ?? null,
-    speaker: createVoiceSpeaker(client.rpc, client.playAudio),
-    ears: createVoiceEars(client.rpc),
-    prefs: createVoicePrefs(client.rpc),
-    hasMic: () => hasMicApi(globalThis.navigator),
-  });
-  // Launch-time: open the mic (unless muted) and start the events poll; the loop stays asleep until a wake word.
-  void voice.start();
-  // Sulti lines for the phone (behind voice.phoneAudio) arrive as timeline items; the renderer speaks each once.
-  const offVoiceLines = client.addTimelineRenderer({
-    kind: "voice-line",
-    version: 1,
-    schema: voiceLineSchema,
-    Component: createVoiceLineRenderer(createVoiceSpeaker(client.rpc, client.playAudio)),
-  });
   client.addSurface("orchestration", OrchestrationDashboard);
   client.addSidebarItem({
     id: "orchestration",
@@ -106,7 +72,7 @@ export default function contribute(client: PluginClientContext) {
     searchPlaceholder: "Search skills",
     search: attachSkill,
   });
-  const offPills = contributeSessionRolePills(client, voice);
+  const offPills = contributeSessionRolePills(client);
   const offControlRoom = contributeControlRoom(client);
   const offThemes = CURSOR_THEMES.map((theme) => client.addTheme(theme));
   // Promote: a slash command and a composer pill that open the same form, which starts a Story on a
@@ -114,9 +80,7 @@ export default function contribute(client: PluginClientContext) {
   const offPromoteScreen = client.addScreen({ id: "promote", title: "Promote to story", Component: PromotePanel });
   const offPromote = contributePromoteEntry(client);
   return async () => {
-    voice.off();
     await Promise.all([
-      offVoiceLines(),
       offAttach(),
       offPills(),
       offControlRoom(),

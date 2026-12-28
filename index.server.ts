@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { createHandles, createVoiceOut, type RpcDeps } from "./server/rpc/deps";
+import { createHandles, type RpcDeps } from "./server/rpc/deps";
 import { registerJira } from "./server/rpc/jira";
 import { registerLoop } from "./server/rpc/loop";
 import { registerSkills } from "./server/rpc/skills";
@@ -7,7 +7,6 @@ import { registerContext } from "./server/rpc/context";
 import { registerControlRoom } from "./server/rpc/control-room";
 import { registerSlackAndMemory } from "./server/rpc/slack-memory";
 import { registerToday } from "./server/today/rpc";
-import { registerVoice } from "./server/voice/rpc";
 import { registerEvents } from "./server/plugin/events";
 import { startTimers } from "./server/plugin/timers";
 import { loadRunnerConfig, loadStepConfig } from "./server/agent-runner";
@@ -30,10 +29,7 @@ import { readTelemetry } from "./server/context-telemetry";
 import { createStoryRecords } from "./server/story-record";
 import { kiroUsageSource } from "./server/kiro-usage";
 import { createMemoryReplay } from "./server/memory-replay";
-import { type LocalPorts } from "./server/voice/voice-local";
-import { type SpeakerPorts } from "./server/voice/voice-speaker";
 import { dirname, join } from "node:path";
-import { type HubPorts } from "./server/voice/voice-turns";
 import { orchestratorStepConfig } from "./server/factory-manager";
 import { namedStories } from "./server/factory-layout";
 import { type Ask } from "./server/claude-cli";
@@ -41,7 +37,7 @@ import { contextSettings, DEFAULT_CONTEXT_CONFIG } from "./shared/context";
 import { DEFAULT_LOOP_CONFIG, initiativeLoopSettings } from "./shared/initiative-loop";
 import { agentRunnerSettings } from "./shared/agent-runner";
 import { type SlackDrawerDeps } from "./server/slack-drawer-poller";
-import { budgetSettings, dashboardSettings, voiceSettings, gitSettings, harnessSettings, jiraBoardSettings, mcpSettings, prodPulseSettings, standupSettings } from "./shared/settings";
+import { budgetSettings, dashboardSettings, gitSettings, harnessSettings, jiraBoardSettings, mcpSettings, prodPulseSettings, standupSettings } from "./shared/settings";
 import { DEFAULT_PHASES, pipelineSettings } from "./shared/pipeline";
 
 type ReplayRunner = ReturnType<typeof createMemoryReplay>;
@@ -57,13 +53,6 @@ export default function contribute(
     loopStart?: { file: string; everyMs: number };
     orbit?: { file: string; everyMs: number };
     factoryTick?: { file: string; everyMs: number };
-    voiceHelperCwd?: string;
-    // The Speaker's workers (tests stand in for the Python ones).
-    speakerPorts?: (readClip: () => string | undefined) => SpeakerPorts & { start: () => void; stop: () => void };
-    // Plays the Speaker's sentences on the Mac for Speak replies and Sulti (tests stand in for afplay and `say`).
-    localPorts?: (render: LocalPorts["render"]) => LocalPorts;
-    // Where the cloned voice's reference clip lives when the voice setting is empty.
-    defaultReferenceClip?: string;
     // Where the per-repo loop trees are stored (tests use a temp file, never ~/.orchestrator).
     loopTreesFile?: string;
     // The initiative loop's registry of started repos (tests use a temp file, never ~/.orchestrator).
@@ -79,10 +68,6 @@ export default function contribute(
     harness?: { repo: string; epic: string };
     // How often the PR poll runs factory tick and the initiative loop (tests use a short interval).
     prPollMs?: number;
-    // Where the Sulti session's folder and id file live (tests use a temp dir, never ~/.orchestrator).
-    sultiHome?: string;
-    // The Voice event hub's timer (tests shorten the 20 s long poll).
-    hubPorts?: HubPorts;
     // The Slack drawer's CLI runner and key file (tests stand in for `claude` and ~/.orchestrator).
     slackDrawer?: SlackDrawerDeps;
     // The Slack reply box's Tighten model call (tests stand in for the `claude` CLI).
@@ -91,12 +76,10 @@ export default function contribute(
 ) {
   // Paseo 0.11.0+ only; on an older host Kiro stays "unavailable" in the stats strip.
   server.registerUsageSource?.(kiroUsageSource());
-  // The four Paseo handles the last event or RPC left, shared by every area; voiceOut is filled in by voice.
+  // The Paseo handles the last event or RPC left, shared by every area.
   const handles = createHandles();
-  const voiceOut = createVoiceOut();
   server.registerSettings(standupSettings);
   server.registerSettings(dashboardSettings);
-  const voiceSetting = server.registerSettings(voiceSettings);
   const budget = server.registerSettings(budgetSettings);
   const runnerSettings = server.registerSettings(agentRunnerSettings);
   const readRunnerProfileId = async () => {
@@ -184,7 +167,7 @@ export default function contribute(
     readLoopPipeline,
     readInitials,
     readCost,
-    (sessionId) => voiceOut.publish([{ type: "notice", kind: "costCap", sessionId }]),
+    undefined,
     // The loop leaves a story to the factory tick when a slice of the harness repo's factory names it.
     async () => {
       const { repo } = await readHarness();
@@ -192,8 +175,7 @@ export default function contribute(
     },
     // A slice agent's labels name its slice; its factory is the harness repo's.
     async () => (await readHarness()).repo ?? null,
-    // The round 3 nudge: said through Voice only while someone is listening, else it stays pending and the loop tries again.
-    (sessionId, line, detail) => voiceOut.nudgeLive(sessionId, line, detail),
+    undefined,
     deps.initiativeLoopsFile,
     // Manager push: what needs the human goes to the repo's factory manager; its record sits beside the registry.
     createManagerPush(deps.initiativeLoopsFile ? join(dirname(deps.initiativeLoopsFile), "manager-push.json") : managerPushFile()),
@@ -255,16 +237,6 @@ export default function contribute(
     pulseSettings,
     loop,
     handles,
-    voiceOut,
-    voiceSetting,
-    voice: {
-      helperCwd: deps.voiceHelperCwd,
-      speakerPorts: deps.speakerPorts,
-      localPorts: deps.localPorts,
-      defaultReferenceClip: deps.defaultReferenceClip,
-      hubPorts: deps.hubPorts,
-      sultiHome: deps.sultiHome,
-    },
     connection,
     contextWatch,
     readPolicy,
@@ -294,14 +266,12 @@ export default function contribute(
   const { stop: stopConsoleServer } = registerControlRoom(server, rpcDeps);
   const { startReplay, memoryReplay, stop: stopSlackAndMemory } = registerSlackAndMemory(server, rpcDeps);
   const offToday = registerToday(server, rpcDeps);
-  const voice = registerVoice(server, rpcDeps);
-  const offEvents = registerEvents(server, { rpc: rpcDeps, voice, memoryReplay, readMcpExclude, sultiHome: deps.sultiHome });
+  const offEvents = registerEvents(server, { rpc: rpcDeps, memoryReplay, readMcpExclude });
   const stopTimers = startTimers({
     rpc: rpcDeps,
     readLoopPipeline,
     loopAreas: { createPhase, startLoop, fileForManager },
     startReplay,
-    sultiHome: deps.sultiHome,
     prPollMs: deps.prPollMs,
     replayStart: deps.replayStart,
     loopStart: deps.loopStart,
@@ -315,6 +285,5 @@ export default function contribute(
     offEvents();
     stopTimers();
     stopSlackAndMemory();
-    voice.stop();
   };
 }

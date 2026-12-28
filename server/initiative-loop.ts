@@ -80,7 +80,7 @@ export function createInitiativeLoop(
   readInitials: () => Promise<string | null> = async () => null,
   // The cost cap: a story at or over it blocks at its turn end. Absent, nothing is capped.
   readCost?: ReadCost,
-  // Told when a story blocks on the cost cap, with the agent whose turn hit it (Voice says so).
+  // Told when a story blocks on the cost cap, with the agent whose turn hit it.
   onCostCap?: (agentId: string) => void,
   // The stories a factory slice names (as `namedStories` gives them), read from the factory the tick
   // reads. Absent, the initiative's own repo is the factory.

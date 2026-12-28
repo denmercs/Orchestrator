@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { contributeSessionRolePills } from "./session-role-pills";
-import { createVoiceRunner } from "./voice/voice-runner";
 
-type Menu = { kind: string; items?: { kind: string; id: string; behavior?: { onPress(): unknown } }[] };
-type Button = { label: string; behavior: Menu };
-type Reg = { id: string; workspaceId: string; agentId: string; label: string; button: Button; removed: boolean };
+type Button = { label: string };
+type Reg = { id: string; workspaceId: string; agentId: string; label: string; removed: boolean };
 type Snapshot = (message: { entries: unknown[] }) => void;
 type Update = (message: unknown) => void;
 
@@ -19,29 +17,11 @@ const agent = (id: string, workspaceId: string, extra: Record<string, unknown> =
   ...extra,
 });
 
-// A fake Paseo client that records composer pills, and a real voice runner over fake mic ports.
+// A fake Paseo client that records composer pills.
 function setup(initial: unknown[]) {
   const regs: Reg[] = [];
   let snapshot: Snapshot = () => {};
   let update: Update = () => {};
-  const micCalls: string[] = [];
-  const rpcCalls: [string, unknown][] = [];
-  const runner = createVoiceRunner({
-    // Real timers that don't keep the test process alive (the runner's 60 s auto-sleep would).
-    clock: {
-      setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
-      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-    },
-    link: { say: async () => {}, interrupt: async () => {} },
-    ears: {
-      open: () => void micCalls.push("open"),
-      close: () => void micCalls.push("close"),
-      setAwake() {},
-      setPaused() {},
-      onEvent() {},
-    },
-    prefs: { read: async () => ({ micOff: false }), write: async () => {} },
-  });
   const client = {
     paseo: {
       agents: {
@@ -57,31 +37,24 @@ function setup(initial: unknown[]) {
         }),
       },
     },
-    rpc: async (rpc: { name: string }, input: unknown) => {
-      rpcCalls.push([rpc.name, input]);
-      return { modes: {}, ok: true };
-    },
+    rpc: async () => [],
     openSurface() {},
     addComposerPill(input: { id: string; workspaceId: string; agentId: string; button: Button }) {
-      const reg: Reg = { id: input.id, workspaceId: input.workspaceId, agentId: input.agentId, label: input.button.label, button: input.button, removed: false };
+      const reg: Reg = { id: input.id, workspaceId: input.workspaceId, agentId: input.agentId, label: input.button.label, removed: false };
       regs.push(reg);
       return {
         update: (button: Button) => {
           reg.label = button.label;
-          reg.button = button;
         },
         remove: () => void (reg.removed = true),
       };
     },
   } as unknown as PluginClientContext;
-  const stop = contributeSessionRolePills(client, runner);
-  const voicePills = () => regs.filter((r) => r.id === "session-voice" && !r.removed);
+  const stop = contributeSessionRolePills(client);
+  const pills = (id: string) => regs.filter((r) => r.id === id && !r.removed);
   return {
-    runner,
-    micCalls,
-    rpcCalls,
     stop,
-    voicePills,
+    pills,
     snapshot: (agents: unknown[]) => snapshot({ entries: agents.map((a) => ({ agent: a })) }),
     upsert: (a: unknown) => update({ type: "agent_update", payload: { kind: "upsert", agent: a } }),
     remove: (agentId: string) => update({ type: "agent_update", payload: { kind: "remove", agentId } }),
@@ -90,97 +63,49 @@ function setup(initial: unknown[]) {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-test("a session gets a Voice pill that shows the runner's current state", async () => {
-  const t = setup([agent("a1", "w1")]);
-  await t.runner.start();
+test("every session in a workspace gets a context pill, and one with no workspace gets none", async () => {
+  const t = setup([agent("a1", "w1"), agent("a2", "w2"), agent("a3", "")]);
   await flush();
-  assert.deepEqual(t.voicePills().map((p) => [p.agentId, p.workspaceId, p.label]), [["a1", "w1", "Voice · asleep"]]);
+  assert.deepEqual(t.pills("session-context").map((p) => [p.agentId, p.workspaceId]), [["a1", "w1"], ["a2", "w2"]]);
   t.stop();
 });
 
-test("a re-delivered session list keeps the pill and does not close the mic", async () => {
+test("a re-delivered session list keeps the same pills", async () => {
   const t = setup([agent("a1", "w1"), agent("a2", "w1")]);
-  await t.runner.start();
   await flush();
-  const before = t.voicePills();
+  const before = t.pills("session-context");
   t.snapshot([agent("a1", "w1"), agent("a2", "w1")]);
-  assert.equal(t.voicePills().length, 2);
-  assert.deepEqual(t.voicePills(), before, "same registrations, none removed or re-added");
-  assert.deepEqual(t.micCalls, ["open"]);
-  assert.equal(t.runner.getState().micOn, true);
+  assert.deepEqual(t.pills("session-context"), before, "same registrations, none removed or re-added");
   t.stop();
 });
 
-test("after navigation the same pill still follows the runner", async () => {
+test("a session that moves workspace gets its pill there", async () => {
   const t = setup([agent("a1", "w1")]);
-  await t.runner.start();
-  await flush();
-  t.snapshot([agent("a1", "w1")]);
-  t.runner.on();
-  assert.equal(t.voicePills()[0]?.label, "Voice · listening");
-  assert.equal(t.voicePills().length, 1);
-  t.stop();
-});
-
-test("a session that moves workspace gets its pill there, still live, with the mic open", async () => {
-  const t = setup([agent("a1", "w1")]);
-  await t.runner.start();
-  t.runner.on();
   await flush();
   t.upsert(agent("a1", "w2"));
-  assert.deepEqual(t.voicePills().map((p) => [p.workspaceId, p.label]), [["w2", "Voice · listening"]]);
-  assert.deepEqual(t.micCalls, ["open"]);
+  assert.deepEqual(t.pills("session-context").map((p) => p.workspaceId), ["w2"]);
   t.stop();
 });
 
-test("Voice's own sessions get no pill, and a removed session loses only its own", async () => {
-  const t = setup([agent("a1", "w1"), agent("a2", "w1"), agent("j1", "w1", { provider: "sulti" }), agent("j0", "w1", { provider: "jarvis" })]);
-  await t.runner.start();
-  await flush();
-  assert.deepEqual(t.voicePills().map((p) => p.agentId).sort(), ["a1", "a2"]);
-  t.remove("a1");
-  assert.deepEqual(t.voicePills().map((p) => p.agentId), ["a2"]);
-  t.stop();
-});
-
-test("stopping removes every pill and stops following the runner", async () => {
-  const t = setup([agent("a1", "w1")]);
-  await t.runner.start();
-  await flush();
-  const reg = t.voicePills()[0];
-  t.stop();
-  assert.equal(t.voicePills().length, 0);
-  t.runner.on();
-  assert.equal(reg?.label, "Voice · asleep");
-});
-
-// Presses the menu item `id` on `agentId`'s voice pill.
-async function press(t: ReturnType<typeof setup>, agentId: string, id: string) {
-  const pill = t.voicePills().find((p) => p.agentId === agentId);
-  const item = pill?.button.behavior.items?.find((entry) => entry.id === id);
-  assert.ok(item?.behavior, `no ${id} item on ${agentId}`);
-  await item.behavior.onPress();
-}
-
-test("the voice pill's menu talks to the session and switches how its replies are spoken", async () => {
+test("a removed session loses only its own pills", async () => {
   const t = setup([agent("a1", "w1"), agent("a2", "w1")]);
-  await t.runner.start();
   await flush();
-  await press(t, "a1", "talk");
-  assert.equal(t.runner.getState().session?.id, "a1");
-  await press(t, "a2", "talk");
-  assert.equal(t.runner.getState().session?.id, "a2", "a second pick replaces the first");
-  await press(t, "a1", "speak-medium");
-  assert.deepEqual(t.rpcCalls.at(-1), ["orchestration.speak-replies.set", { agentId: "a1", mode: "medium" }]);
-  assert.equal(t.voicePills().find((p) => p.agentId === "a1")?.label, "Voice · asleep · speak medium");
+  t.remove("a1");
+  assert.deepEqual(t.pills("session-context").map((p) => p.agentId), ["a2"]);
   t.stop();
 });
 
-test("a worker's voice pill offers talk only", async () => {
+test("a session that spawned another is tagged Harness, and the spawned one Worker", async () => {
   const t = setup([agent("h1", "w1"), agent("k1", "w1", { labels: { "paseo.parent-agent-id": "h1" } })]);
-  await t.runner.start();
   await flush();
-  const ids = t.voicePills().find((p) => p.agentId === "k1")?.button.behavior.items?.map((entry) => entry.id);
-  assert.deepEqual(ids, ["talk"]);
+  assert.deepEqual(t.pills("session-role").map((p) => [p.agentId, p.label]), [["h1", "Harness · 1"], ["k1", "Worker"]]);
   t.stop();
+});
+
+test("stopping removes every pill", async () => {
+  const t = setup([agent("a1", "w1")]);
+  await flush();
+  assert.equal(t.pills("session-context").length, 1);
+  t.stop();
+  assert.equal(t.pills("session-context").length, 0);
 });

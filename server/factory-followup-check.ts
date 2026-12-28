@@ -5,7 +5,6 @@ import { promisify } from "node:util";
 import type { FactorySlice } from "../shared/factory";
 import { e2eBusyFor } from "./factory-e2e";
 import { factoryDir, sliceDir, writeSliceState } from "./factory-layout";
-import { alsoReport } from "./factory-report";
 import { resolveSliceRepo } from "./factory-repo";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -193,6 +192,5 @@ export async function followupCheckGate(root: string, slice: FactorySlice, ports
   await Promise.resolve()
     .then(() => ports.steer?.(line, mission))
     .catch(() => undefined);
-  await alsoReport(ports, line, mission);
   return { kind: "advanced", slice: id, phase: "done" };
 }

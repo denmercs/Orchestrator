@@ -1,5 +1,3 @@
-import { steerSulti } from "../voice/sulti-session";
-import { neverSulti } from "./never-sulti";
 import type { RpcDeps } from "../rpc/deps";
 import type { registerLoop } from "../rpc/loop";
 import type { registerSlackAndMemory } from "../rpc/slack-memory";
@@ -28,7 +26,6 @@ export type TimersDeps = {
   readLoopPipeline: () => Promise<Pick<PipelineConfig, "phases" | "sources">>;
   loopAreas: Pick<ReturnType<typeof registerLoop>, "createPhase" | "startLoop" | "fileForManager">;
   startReplay: ReturnType<typeof registerSlackAndMemory>["startReplay"];
-  sultiHome?: string;
   // Test knobs: the poll interval and where each start file and its poll live.
   prPollMs?: number;
   replayStart?: { file: string; everyMs: number };
@@ -91,9 +88,7 @@ export function startTimers(deps: TimersDeps) {
     cost: readCost,
     // A seat runs on its file's profile, else its role's tier; the tick falls back to the manager's models without one.
     profiles: async () => ({ list: profilesFromConfigGet(await paseo.config.get()), runnerProfileId: await readRunnerProfileId() }),
-    steer: (line, mission) => steerManager(repo, line, neverSulti(paseo, deps.sultiHome), mission),
-    // A line for the human goes to the Sulti session while it is live; the manager hears only what it must act on.
-    report: (line, mission) => steerSulti(repo, line, paseo, mission, deps.sultiHome),
+    steer: (line, mission) => steerManager(repo, line, paseo, mission),
     // A merged slice closes its Jira ticket the way a merged Story does: the user's setting with the slice's repo override, read even when the Story pipeline is off.
     closeTicket: closeIssue,
     closeOnMerge: async (cwd) => repoPipelineConfig((await readPipelineValues()) ?? pipelineSettings.schema.parse({}), cwd).closeOnMerge,

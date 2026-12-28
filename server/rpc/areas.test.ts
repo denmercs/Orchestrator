@@ -6,14 +6,13 @@ import { after, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { registerContext } from "./context";
 import { registerControlRoom } from "./control-room";
-import { createHandles, createVoiceOut, type RpcDeps } from "./deps";
+import { createHandles, type RpcDeps } from "./deps";
 import { registerJira } from "./jira";
 import { registerLoop } from "./loop";
 import { registerSkills } from "./skills";
 import { getRepoPipelineErrors } from "../../shared/pipeline";
 import { registerSlackAndMemory } from "./slack-memory";
 import { registerToday } from "../today/rpc";
-import { registerVoice } from "../voice/rpc";
 
 // Every folder a test makes is removed when the file ends.
 const madeDirs: string[] = [];
@@ -32,9 +31,6 @@ function namesDeps(): RpcDeps {
     readAgentConfig: async () => ({}) as never,
     boardSettings: { read: async () => ({ status: "ready", values: {} }) as never, subscribe: () => () => undefined } as never,
     handles: createHandles(),
-    voiceOut: createVoiceOut(),
-    voiceSetting: { read: async () => ({ status: "loading" }) as never, subscribe: () => () => undefined } as never,
-    voice: {},
     connection: { rememberPaseo: () => undefined } as never,
     contextWatch: {} as never,
     readPolicy: async () => ({}) as never,
@@ -179,73 +175,8 @@ test("registerLoop registers the 21 initiative, phase, loop-tree, start/stop, fi
   assert.deepEqual(Object.keys(returned as object).sort(), ["createPhase", "fileForManager", "startLoop"]);
 });
 
-test("handles start empty and voiceOut forwards to whatever is bound later", () => {
-  const handles = createHandles();
-  assert.deepEqual(handles, { pipeline: null, voice: null, helper: null, replay: null });
-  const out = createVoiceOut();
-  assert.equal(out.nudgeLive("s", "line"), false);
-  const seen: unknown[] = [];
-  out.bind({ publish: (events) => void seen.push(...events), nudgeLive: () => true });
-  out.publish([{ type: "notice", kind: "costCap", sessionId: "s" }]);
-  assert.equal(seen.length, 1);
-  assert.equal(out.nudgeLive("s", "line"), true);
-});
-
-// Stand-ins so no Python worker or timer starts: the Speaker and local playback do nothing, the hub never times out.
-const quietSpeaker = (readClip: () => string | undefined) => {
-  const worker = { ready: () => false, render: async () => "" };
-  return { chatterbox: worker, kokoro: worker, readClip, now: Date.now, sleep: async () => undefined, start: () => undefined, stop: () => undefined };
-};
-const voiceStubs = (helperCwd: string): RpcDeps["voice"] => ({
-  helperCwd,
-  speakerPorts: quietSpeaker,
-  sultiHome: scratch("sulti-home-"),
-  hubPorts: { setTimer: () => () => undefined },
-});
-
-test("registerVoice registers the 15 voice and Sulti RPCs and returns what the turn hooks use", () => {
-  let returned: unknown;
-  const names = namesRegisteredBy((server, deps) => {
-    returned = registerVoice(server, { ...deps, voice: voiceStubs(scratch("voice-helper-names-")) });
-  });
-  assert.deepEqual(names, [
-    "orchestration.sulti-panel.read",
-    "orchestration.sulti-strip.read",
-    "orchestration.sulti-strip.send",
-    "orchestration.speak-replies.set",
-    "orchestration.speak-replies.state",
-    "orchestration.voice.brief",
-    "orchestration.voice.events",
-    "orchestration.voice.helper.start",
-    "orchestration.voice.helper.stop",
-    "orchestration.voice.helper.switch",
-    "orchestration.voice.interpret",
-    "orchestration.voice.speak",
-    "orchestration.voice.status",
-    "orchestration.voice.transcribe",
-    "orchestration.voice.wake-model",
-  ].sort());
-  assert.deepEqual(Object.keys(returned as object).sort(), ["isHelper", "onTurnEnded", "onTurnStarted", "publishInOrder", "routeTurnEnded", "stop"]);
-  (returned as { stop: () => void }).stop();
-});
-
-test("registerVoice fills voiceOut so a published event reaches the Mac's events poll, and knows its helper by folder", async () => {
-  const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
-  const server = {
-    handle: (rpc: { name: string }, fn: (input: unknown, ctx: unknown) => unknown) => void handlers.set(rpc.name, fn),
-  } as unknown as PluginServerContext;
-  const helperCwd = scratch("voice-helper-bridge-");
-  const deps = { ...namesDeps(), voice: voiceStubs(helperCwd) };
-  const voice = registerVoice(server, deps);
-  // Arrange: registerVoice has bound the bridge, but no one is listening for a live nudge, so it counts as not delivered; act: the loop publishes a cost-cap notice through the bridge.
-  assert.equal(deps.voiceOut.nudgeLive("s1", "line"), false);
-  deps.voiceOut.publish([{ type: "notice", kind: "costCap", sessionId: "s1" }]);
-  // Assert: the Mac's long poll reads it from the hub.
-  const polled = (await handlers.get("orchestration.voice.events")!({ after: 0 }, { paseo: {} })) as { events: { type: string; kind?: string }[] };
-  assert.deepEqual(polled.events.map((e) => [e.type, e.kind]), [["notice", "costCap"]]);
-  assert.equal(voice.isHelper({ id: "x", cwd: helperCwd }), true);
-  assert.equal(voice.isHelper({ id: "x", cwd: join(tmpdir(), "somewhere-else") }), false);
-  voice.stop();
+test("handles start empty", () => {
+  assert.deepEqual(createHandles(), { pipeline: null, replay: null });
 });
 
 test("the repo-errors handler lists broken pipeline files across the Paseo projects, and answers none when the list fails", async () => {

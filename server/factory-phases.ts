@@ -19,7 +19,6 @@ import {
 } from "../shared/story-method";
 import { ciAction } from "./ci-watch";
 import { sliceDir, writeSliceState } from "./factory-layout";
-import { alsoReport, toHuman } from "./factory-report";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { APPROVE_MESSAGE } from "./gate-actions";
 import { storyCost } from "./context-telemetry";
@@ -243,7 +242,6 @@ export async function finishFromEvidence(
   writeFileSync(proofFile, add(text), "utf8");
   const advanced = await finishBuildSeat(root, { ...slice, proof: add(slice.proof) }, ports, ctx, session);
   if (advanced) {
-    await alsoReport(ports, `Slice ${slice.id}: its build seat stopped without build-done, but the worktree proves it (${verdict.facts.head.slice(0, 7)}, ${verdict.facts.ahead} commits, clean, specs pass). It went on to test with no new seat.`, slice.mission);
     await Promise.resolve(ports.steer?.(`Slice ${slice.id} advanced to test from worktree evidence at ${verdict.facts.head.slice(0, 7)}; no seat was restarted.`, slice.mission)).catch(() => undefined);
   }
   return advanced;
@@ -326,12 +324,12 @@ const storedFailing = (saved: string | undefined) => {
   }
 };
 
-// A slice that cannot go on tells the manager once (and Sulti a copy) and leaves the runnable set (`ready: blocked`), so the next slice can run.
+// A slice that cannot go on tells the manager once and leaves the runnable set (`ready: blocked`), so the next slice can run.
 // The manager clears `ready` in the slice's state.md to put it back. Also the block for a seat that looks stuck at its turn end.
 export async function block(
   root: string,
   slice: FactorySlice,
-  ports: Pick<TickPaseo, "steer" | "report">,
+  ports: Pick<TickPaseo, "steer">,
   why: string,
   how = "Clear `ready` in its state.md once it is sorted out.",
   failedRound = true,
@@ -340,7 +338,6 @@ export async function block(
   if (failedRound) noteFailedRound(root, slice, "block", why);
   const line = `Slice ${slice.id} is blocked: ${why} ${how}`;
   await ports.steer?.(line, slice.mission);
-  await alsoReport(ports, line, slice.mission);
   writeSliceState(root, slice.mission, slice.id, { ready: "blocked" });
   return { kind: "waiting", slice: slice.id, why };
 }
@@ -363,12 +360,12 @@ const sliceSpend = async (slice: FactorySlice, meta: Record<string, string>, cos
   cap: storyCap(meta, await cost.cap()),
 });
 
-// The round 3 nudge for a slice, as one line for the human (Sulti, else the manager). It counts as delivered only when `steer` exists and
+// The round 3 nudge for a slice, as one line to the manager. It counts as delivered only when `steer` exists and
 // resolves to something other than `false` (`steerManager` returns false with no manager); a throw is not delivered.
 // Its line shows the slice's spend against the story's cap when `cost` is wired; the cap is shown here, not enforced.
 async function sliceNudge(slice: FactorySlice, ports: TickPaseo, reviewRound: number): Promise<void> {
   const { cost } = ports;
-  const steer = toHuman(ports);
+  const steer = ports.steer;
   const file = slice.state.story;
   if (!steer || !file) return;
   const meta = frontmatter(readText(file));
@@ -562,7 +559,7 @@ export async function leaveBuild(
   const approvedOnce = autoApprovedPlan || planApprovedOnce;
   if (approvedOnce && marker !== MARKERS.planDone && meta.status === "awaiting-approval") {
     writeSliceState(root, mission, id, { hold: PLAN_MARKER_HOLD });
-    await toHuman(ports)?.(
+    await ports.steer?.(
       `Slice ${id} hit the plan gate again after approval without plan-done; hold: plan-marker.`,
       mission,
     );
@@ -577,7 +574,6 @@ export async function leaveBuild(
     const delivered = steer && (await Promise.resolve().then(() => steer(line, mission)).catch(() => false)) !== false;
     if (delivered) {
       writeSliceState(root, mission, id, { steered: steerKey });
-      await alsoReport(ports, line, mission);
     }
   }
   if (meta.status !== "awaiting-approval") {
@@ -820,11 +816,11 @@ async function cleanReview(root: string, slice: FactorySlice, ports: TickPaseo):
       retireAgent(root, slice, state.agent);
       writeSliceState(root, mission, id, { phase: "done", run: false, ready: "ci", seat: null, agent: null, idle_since: null });
       writeFrontmatter(state.story, { status: "audit-done", step: "rea-scout", agent: null, failing: null });
-      await toHuman(ports)?.(`Slice ${id} passed review: REA scout audit-done at ${head ? short(head) : "an unknown head"}. Start the product slice when ready.`, mission);
+      await ports.steer?.(`Slice ${id} passed review: REA scout audit-done at ${head ? short(head) : "an unknown head"}. Start the product slice when ready.`, mission);
       return { kind: "advanced", slice: id, phase: "done" };
     }
     // The manager hears once: `ready` takes the slice out of the runnable set, so no later pass steers again.
-    await toHuman(ports)?.(`Slice ${id} passed review and is ready for you. Nothing was pushed and no PR was opened.`, mission);
+    await ports.steer?.(`Slice ${id} passed review and is ready for you. Nothing was pushed and no PR was opened.`, mission);
     // The reviewer is done: the slice no longer has a seat at work, so nothing reads it as mid-review.
     retireAgent(root, slice, state.agent);
     writeSliceState(root, mission, id, { ready: "review", seat: null, agent: null, idle_since: null });
@@ -870,7 +866,7 @@ export async function leaveShip(
         ...(missionE2e(root, mission) ? { draft: true } : {}),
       });
       if (!pr) {
-        await toHuman(ports)?.(`Slice ${id} has nothing to ship: its work is already on ${ctx.base}.`, mission);
+        await ports.steer?.(`Slice ${id} has nothing to ship: its work is already on ${ctx.base}.`, mission);
         writeSliceState(root, mission, id, { ready: "ci" });
         return { kind: "waiting", slice: id, why: "it has nothing to ship" };
       }
@@ -920,7 +916,7 @@ export async function leaveShip(
   if (pr.conflicting && pr.state !== "merged" && pr.state !== "closed") {
     const why = `PR #${pr.number} conflicts with its base and needs the branch updated`;
     if (state.ready !== "ci") {
-      await toHuman(ports)?.(`Slice ${id}: ${why}. PR ${pr.url} needs you.`, mission);
+      await ports.steer?.(`Slice ${id}: ${why}. PR ${pr.url} needs you.`, mission);
       writeSliceState(root, mission, id, { ready: "ci" });
     }
     return { kind: "waiting", slice: id, why };
@@ -950,7 +946,7 @@ export async function leaveShip(
   }
   if (action.kind === "skip" || action.kind === "give-up") {
     if (state.ready !== "ci") {
-      await toHuman(ports)?.(`Slice ${id}: ${action.reason}. PR ${pr.url} needs you.`, mission);
+      await ports.steer?.(`Slice ${id}: ${action.reason}. PR ${pr.url} needs you.`, mission);
       writeSliceState(root, mission, id, { ready: "ci" });
     }
     return { kind: "waiting", slice: id, why: action.reason };
@@ -966,13 +962,13 @@ export async function leaveShip(
     if (suite.state === "passed") {
       if (state.ready !== "ci") {
         await (ports.e2e ?? defaultE2ePorts).markReady(cwd, String(pr.number)).catch(() => undefined);
-        await toHuman(ports)?.(`Slice ${id} is ready for you: PR ${pr.url} is open, CI is green and the full browser suite passed locally (${suite.why}). It is not merged.`, mission);
+        await ports.steer?.(`Slice ${id} is ready for you: PR ${pr.url} is open, CI is green and the full browser suite passed locally (${suite.why}). It is not merged.`, mission);
         writeSliceState(root, mission, id, { ready: "ci" });
       }
       return { kind: "waiting", slice: id, why: "CI and the full suite are green and the PR awaits a merge" };
     }
     if (state.ready !== "ci") {
-      await toHuman(ports)?.(`Slice ${id} is ready for you: PR ${pr.url} is open and CI is green. It is not merged.`, mission);
+      await ports.steer?.(`Slice ${id} is ready for you: PR ${pr.url} is open and CI is green. It is not merged.`, mission);
       writeSliceState(root, mission, id, { ready: "ci" });
     }
     return { kind: "waiting", slice: id, why: "CI is green and the PR awaits a merge" };
