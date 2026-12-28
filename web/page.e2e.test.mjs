@@ -618,11 +618,11 @@ test("Set custom cap opens the dialog from the card without posting, focuses the
 
   await page.getByRole("button", { name: "Set custom cap…" }).click();
 
-  // Assert: opened from the card (nothing posted yet), field focused and showing the card's next cap.
+  // Assert: opened from the card (nothing posted yet), field focused (waited for: focus moves after paint) and showing the card's next cap.
   const dialog = page.getByRole("dialog", { name: "Confirm" });
   await dialog.getByText("Cap: $10 → $20").waitFor();
   const field = dialog.getByRole("spinbutton", { name: "New cap in dollars" });
-  assert.equal(await field.evaluate((el) => el === document.activeElement), true);
+  await page.waitForFunction((el) => el === document.activeElement, await field.elementHandle());
   assert.deepEqual(posted, []);
 
   await field.fill("12");

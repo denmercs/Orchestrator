@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
@@ -13,7 +13,7 @@ after(() => {
 
 // A temp repo root holding one fake package whose bin records how it was started.
 const fakeRoot = (manifest: Record<string, unknown>) => {
-  const root = mkdtempSync(join(tmpdir(), "argv-runner-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "argv-runner-")));
   roots.push(root);
   const pkg = join(root, "node_modules", "fakebin");
   mkdirSync(pkg, { recursive: true });
@@ -47,7 +47,7 @@ for (const [label, bin] of [["a string bin", "bin.mjs"], ["a bin map keyed by th
 
 test("a package that is not installed exits non-zero and names the package", () => {
   // Arrange: an empty root.
-  const root = mkdtempSync(join(tmpdir(), "argv-runner-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "argv-runner-")));
   roots.push(root);
   const argvFile = join(root, "argv.json");
   writeFileSync(argvFile, "[]");
