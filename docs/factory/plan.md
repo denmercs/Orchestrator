@@ -13,7 +13,7 @@ Later work should reuse the names in this file. When code adds one of these conc
 - **Manager.** The repo's manager, its representative to Sulti. A model session in that repo's home worktree. It owns the tick and the factory files, writes them, and does not edit product code. It wakes only when the tick or Sulti steers it. The human does not talk to it directly.
 - **Digest.** A small per-repo file, `.harness/factory/digest.md`, that the tick writes and Sulti reads for cross-repo status.
 - **Seat.** A stable role: builder, design, QA, reviewer. The Paseo agent sitting in it is replaceable. The seat file and its notes survive compact, a dead session, and a fresh agent.
-- **Project.** The goal, in `project.md`. One factory per repo, in its home worktree. Sulti spans all repos.
+- **Project.** The goal, in `project.md`. One factory per repo, in its home worktree. Sulti spans all repos. The tick drives the harness repo's factory and each repo listed in its `repos.json` (an array of repo roots, each with its own `.harness/factory/`).
 - **Mission.** An outcome and an ordered set of slices. Merge management lives here.
 - **Slice.** One change. It has a spec, a proof, and a state file. Build, test, and review happen here.
 - **Tick.** The background pass that starts or restarts the seat for the current phase. The manager does not have to remember the sequence.
