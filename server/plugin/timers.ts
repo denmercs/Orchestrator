@@ -10,6 +10,7 @@ import { missionFactoryStepConfig, steerManager } from "../factory-manager";
 import { watchPipelinePrs } from "../pipeline-advance";
 import { pollTick } from "../poll-tick";
 import { closeIssue } from "../jira";
+import { factoryRepos } from "../factory-repos";
 import { runFactoryTick, type TickPaseo } from "../factory-tick";
 import { commitStory } from "../story-git";
 import { noteFactoryAgents } from "../factory-agents";
@@ -53,7 +54,14 @@ export function startTimers(deps: TimersDeps) {
       void readHarness()
         .then(({ repo }) => {
           if (!repo) return;
-          return runFactoryTick(repo, factoryPorts(repo, paseo));
+          // Each factory repo ticks on its own; one failing never stops the others.
+          return Promise.all(
+            factoryRepos(repo).map((root) =>
+              runFactoryTick(root, factoryPorts(root, paseo)).catch((error) => {
+                console.warn("orchestrator: factory tick failed", root, error);
+              }),
+            ),
+          );
         })
         .catch((error) => {
           console.warn("orchestrator: factory tick failed", error);

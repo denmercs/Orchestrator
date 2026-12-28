@@ -262,7 +262,8 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
   ].join("\n");
 }
 
-let running = false;
+// Roots with a tick in flight here: one repo's slow tick must not hold up another repo's.
+const running = new Set<string>();
 
 // Ticks from more than one plugin process (two Paseo daemons, a reload that left the old timer running) share the factory's
 // files: each would start its own seat for the same slice. A lock file in the factory folder lets one tick run at a time. A
@@ -324,11 +325,11 @@ export function acquireTickLock(root: string, now = Date.now()): (() => void) | 
 // prompts in the slice's folders are answered and the rest reported (`answerSeatPrompts`), and so is a story whose loop
 // session is still live: one owner per story. Never throws on a missing factory.
 export async function runFactoryTick(root: string, ports: TickPaseo): Promise<TickResult> {
-  if (running) return { kind: "idle" };
-  running = true;
+  if (running.has(root)) return { kind: "idle" };
+  running.add(root);
   const release = acquireTickLock(root);
   if (!release) {
-    running = false;
+    running.delete(root);
     return { kind: "idle" };
   }
   try {
@@ -340,7 +341,7 @@ export async function runFactoryTick(root: string, ports: TickPaseo): Promise<Ti
     return await pass(root, ports);
   } finally {
     release();
-    running = false;
+    running.delete(root);
   }
 }
 
