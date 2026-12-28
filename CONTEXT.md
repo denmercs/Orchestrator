@@ -53,9 +53,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Phase summary** · docs/context/loop.md · The `## Summary` written into `phase.md` (and `initiative.md` once every phase passed) when acceptance passes: shipped stories and PRs, gap rows changed, spend vs caps, Attention.
 - **Guardrails** · docs/context/loop.md · One org policy file (`~/.orchestrator/guardrails.json`) and the check `guard` runs before a model start, push, Verify command or phone push.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.
-- **Sulti panel** · docs/context/voice.md · The Sulti Explorer workspace panel and its session list.
 - **Tighten** · docs/context/context-and-usage.md · The user-facing name of the rephrase feature (code still says Rephrase).
-- **Sulti sidebar** · docs/context/voice.md · The sidebar header item showing Sulti's latest line on every screen.
 - **Start input** · docs/context/board.md · The Initiatives tab input and the route pill (Jira ticket, URL, free text).
 - **Needs-you queue** · docs/context/board.md · The card at the top of the Initiatives tab listing current gates.
 - **Stats strip** · docs/context/board.md · The five numbers under the needs-you queue. Names: Running, Ready, Needs you, Merged, Spend today, Budget, Cost cap, Extra round, Auto-confirm, Round-3 nudge.
@@ -76,7 +74,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Factory** · docs/context/factory.md · The .harness/factory tree a project's factory runs from. Names: Project, Mission, Filed slice, Slice, Seat, Slice state fields, Slice merge, Slice workspace, Close and archive, Sweep, Phase, Adoption, Plan gate, Runnable slice, Held slice, factoryTick, One owner per story, Slice health, Seat prompt, Seat permission prompt, Manager, Digest, Status reporter, Status steer, Sulti report.
 - **Debrief renderer** · docs/context/debrief-and-motion-brief.md · Writes one offline debrief.html page from a worktree diff and notes; Debrief notes.
 - **Motion brief** · docs/context/debrief-and-motion-brief.md · One paste-ready motion.md explainer. Names: Trimmed diff, Writer, motion.json, Check, Template.
-- **Slack drawer** · docs/context/slack.md · Read-only list of Slack messages that need you, inside the Sulti panel. Names: Reply, Check, Poller, Store.
+- **Slack drawer** · docs/context/slack.md · Read-only list of Slack messages that need you, in the Slack panel. Names: Reply, Check, Poller, Store.
 - **Test orchestrator** · docs/context/test-orchestrator.md · The deterministic module behind "test this". Names: Orchestrator core, Runner adapter, Platform, Mixed unit repo, Spec owner, Not run, Not tested, Runner seam, Maestro adapter, TV targets, Flow key, CLI adapter, MCP adapter, Command table, Coverage info, Scrubber, Test map, Coverage reader, Coverage snapshot, Diff analyzer, Selector and scheduler, Determinism controls, Pinned values, Correlator, Runtime errors, Runtime warning, Results history, Test id, Code hash, Baseline, Flaky, Flake guard, Reporter, Summary, Failure detail, Failure id, Token budget, Platform-only failure, Root cause, Failing function.
 - **Loaded revision** · docs/context/control-room.md · The commit the running plugin was loaded from.
 - **Live** · docs/context/control-room.md · A merged story is live when its merge commit is in the Loaded revision.

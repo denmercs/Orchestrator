@@ -64,7 +64,7 @@ export type RpcDeps = {
   handles: Handles;
   voiceOut: VoiceOut;
   voiceSetting: PluginSettings<typeof voiceSettings.schema>;
-  // Where Voice keeps its files and what tests stand in for: the helper folder, the Speaker and local playback workers, the hub timer, the Sulti home, the Rephrase model call.
+  // Where Voice keeps its files and what tests stand in for: the helper folder, the Speaker and local playback workers, the hub timer, the Sulti home.
   voice: {
     helperCwd?: string;
     speakerPorts?: (readClip: () => string | undefined) => SpeakerPorts & { start: () => void; stop: () => void };
@@ -72,7 +72,6 @@ export type RpcDeps = {
     defaultReferenceClip?: string;
     hubPorts?: HubPorts;
     sultiHome?: string;
-    rephraseAsk?: Ask;
   };
   connection: ReturnType<typeof createControlRoomConnection>;
   contextWatch: ReturnType<typeof createContextWatch>;
@@ -106,5 +105,6 @@ export type RpcDeps = {
     replay?: ReturnType<typeof createMemoryReplay>;
     askUnavailable?: () => Promise<string | null>;
     slackDrawer?: SlackDrawerDeps;
+    rephraseAsk?: Ask;
   };
 };

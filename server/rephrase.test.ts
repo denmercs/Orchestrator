@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { claudeCli, type RunCli } from "../claude-cli";
-import { createRephrase, rephrasePrompt, REPHRASE_SYSTEM, REPHRASE_TIMEOUT_MS } from "./sulti-rephrase";
+import { claudeCli, type RunCli } from "./claude-cli";
+import { createRephrase, rephrasePrompt, REPHRASE_SYSTEM, REPHRASE_TIMEOUT_MS } from "./rephrase";
 
 // A fake `claude` CLI: records the args and the stdin prompt, replies with the JSON envelope the real one prints.
 function fakeCli(result: string) {
@@ -26,8 +26,8 @@ test("rephrase runs Haiku with no tools, no allowed tools and no MCP", async () 
   assert.ok(!args.join(" ").includes("mcp__"));
 });
 
-// The prompt carries the user's text; card context goes in as background that must not be rewritten.
-test("the prompt holds the text, and card context marked not to rewrite", async () => {
+// The prompt carries the user's text; the message being answered goes in as background that must not be rewritten.
+test("the prompt holds the text, and the context marked not to rewrite", async () => {
   const { calls, rephrase } = fakeCli("ok");
   await rephrase({ text: "reply yes pls", context: "Alex asks: can we ship Friday?" });
   const input = calls[0].input;

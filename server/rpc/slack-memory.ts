@@ -3,10 +3,14 @@ import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin
 import type { RpcInput } from "@getpaseo/plugin";
 import { loadStepConfig } from "../agent-runner";
 import { askUnavailable } from "../ask";
+import { claudeCli, CLI_ENV, runClaudeWith } from "../claude-cli";
+import { MODEL } from "../corrections";
 import { createMemoryReplay, DEFAULT_COST_CAP_USD } from "../memory-replay";
 import { readArms, readCorpus, readCostCap, readRunName, realReplayPorts, replayAgentConfig } from "../replay-start";
+import { createRephrase, REPHRASE_TIMEOUT_MS } from "../rephrase";
 import { type Notify, SlackDrawerPoller } from "../slack-drawer-poller";
 import { startMemoryReplay } from "../../shared/replay-rpc";
+import { rephraseText } from "../../shared/rephrase";
 import { dismissSlackItem, getSlackDrawer, refreshSlackDrawer } from "../../shared/slack-drawer";
 import type { RpcDeps } from "./deps";
 
@@ -55,6 +59,9 @@ export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDep
   server.handle(getSlackDrawer, async () => (await slackDrawer.ensureStarted(), slackDrawer.digest()));
   server.handle(refreshSlackDrawer, async () => (await slackDrawer.ensureStarted(), slackDrawer.refresh()));
   server.handle(dismissSlackItem, async ({ key }) => (await slackDrawer.ensureStarted(), slackDrawer.dismiss(key)));
+  // Tighten for a Slack reply draft: a no-tools Haiku call, so it can never post to Slack.
+  const rephrase = createRephrase(testHooks.rephraseAsk ?? claudeCli(runClaudeWith(CLI_ENV, REPHRASE_TIMEOUT_MS), MODEL));
+  server.handle(rephraseText, async (input) => ({ text: await rephrase(input) }));
   server.handle(startMemoryReplay, (input, { paseo }) => startReplay(input, paseo));
   return { startReplay, memoryReplay, stop: () => slackDrawer.stop() };
 }

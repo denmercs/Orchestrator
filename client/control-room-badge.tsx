@@ -5,7 +5,7 @@ import { openExternalUrl, usePaseo, useRpc, useSettings } from "@getpaseo/plugin
 import { copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import { badgeLabel, controlBadge } from "../shared/control-room";
 import { harnessSettings } from "../shared/settings";
-import { SULTI_STRIP_POLL_MS } from "../shared/timing";
+import { CONTROL_ROOM_POLL_MS } from "../shared/timing";
 import { onceOpener, openControlRoom, urlWhenReady } from "./control-room-model";
 
 export const CONTROL_ROOM_SCREEN = "control-room";
@@ -27,7 +27,7 @@ function useBadge() {
   useEffect(() => {
     mounted.current = true;
     void refresh();
-    const timer = setInterval(() => void refresh(), SULTI_STRIP_POLL_MS);
+    const timer = setInterval(() => void refresh(), CONTROL_ROOM_POLL_MS);
     return () => {
       mounted.current = false;
       clearInterval(timer);

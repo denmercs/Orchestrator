@@ -58,11 +58,6 @@ export function refreshLabel(digest: Digest | null, now: number = Date.now()): s
 // Same key as `itemKey` in shared/slack-drawer.ts, inlined so this pure model needs no runtime import of the plugin package.
 const keyOf = (item: Pick<SlackItem, "channelId" | "ts">): string => `${item.channelId}:${item.ts}`;
 
-/** How many needsReply items have a key that is not in `seen`. Recent items never count. */
-export function unreadCount(items: SlackItem[], seen: ReadonlySet<string>): number {
-  return items.filter((item) => item.needsReply && !seen.has(keyOf(item))).length;
-}
-
 /** A new set holding `seen` plus every item's key. The input set is not changed. */
 export function markSeen(seen: ReadonlySet<string>, items: SlackItem[]): Set<string> {
   return new Set([...seen, ...items.map(keyOf)]);

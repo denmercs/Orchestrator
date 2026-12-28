@@ -1,4 +1,4 @@
-// Slack tray: the "Needs your reply" and Recent lists that opens above the Sulti text box.
+// Slack tray: the "Needs your reply" and Recent lists that fill the Slack panel.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
@@ -7,7 +7,7 @@ import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { type SlackItem, itemKey } from "../shared/slack-drawer";
 import { type Chip, CHIPS, ago, avatarColor, countBlue, filterItems, initials, isHttps, rowLinkLabel, rowMeta, rowText, SLACK_BLUE, splitSections, whereLine } from "./slack-drawer-model";
 import { draftKeyForRow, draftPlacement, focusAfterDraft, REPLY_FOOTER, type ReplyDraft, trayEntries } from "./slack-reply-model";
-import { rephraseA11y, rephrasePill } from "./voice/sulti-panel-model";
+import { rephraseA11y, rephrasePill } from "./rephrase-model";
 import type { SlackReplyState } from "./use-slack-reply";
 import type { SlackTrayState } from "./use-slack-tray";
 
@@ -89,10 +89,9 @@ export interface SlackTrayProps {
   theme: Theme;
   tray: SlackTrayState;
   reply: SlackReplyState;
-  onAskSulti: (item: SlackItem) => void;
 }
 
-export function SlackTray({ theme, tray, reply, onAskSulti }: SlackTrayProps) {
+export function SlackTray({ theme, tray, reply }: SlackTrayProps) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const toast = useToast();
   const [chip, setChip] = useState<Chip>("all");
@@ -219,12 +218,6 @@ export function SlackTray({ theme, tray, reply, onAskSulti }: SlackTrayProps) {
               ) : null}
             </View>
             <View style={styles.inline}>
-              <Pressable style={styles.ghost} hitSlop={HIT_SLOP_GHOST} accessibilityRole="button" accessibilityLabel={`Ask Sulti about ${item.from}`} onPress={() => onAskSulti(item)}>
-                <Text style={styles.ghostText}>Ask Sulti</Text>
-              </Pressable>
-              <Text style={styles.ghostText} aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                ·
-              </Text>
               <Pressable style={styles.ghost} hitSlop={HIT_SLOP_GHOST} accessibilityRole="button" accessibilityLabel={`Reply to ${item.from}`} onPress={() => reply.open(item)}>
                 <Text style={styles.ghostText}>Reply</Text>
               </Pressable>

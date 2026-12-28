@@ -1,4 +1,4 @@
-// size-ceiling: 1795
+// size-ceiling: 1796
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -7,7 +7,8 @@ import { speakRepliesSet, speakRepliesState } from "./shared/voice/speak-replies
 import { startMemoryReplay } from "./shared/replay-rpc";
 import { defaultTree } from "./shared/loop-tree";
 import { pipelineSettings } from "./shared/pipeline";
-import { sultiPanelRead, sultiRephrase, sultiStripRead, sultiStripSend } from "./shared/voice/sulti-strip";
+import { rephraseText } from "./shared/rephrase";
+import { sultiPanelRead, sultiStripRead, sultiStripSend } from "./shared/voice/sulti-strip";
 import { voiceEvents, voiceHelperStart, voiceHelperStop, voiceHelperSwitch, voiceInterpret, voiceSpeak, voiceStatus } from "./shared/voice/voice-rpc";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -993,7 +994,7 @@ test("sultiPanelRead returns the Sulti conversation oldest first, without tool c
   }
 });
 
-test("sultiRephrase returns the model's rewrite and never steers the Sulti session", async () => {
+test("Tighten returns the model's rewrite and never steers the Sulti session", async () => {
   const asked: [string, string][] = [];
   const rephraseAsk = async (system: string, prompt: string) => {
     asked.push([system, prompt]);
@@ -1002,7 +1003,7 @@ test("sultiRephrase returns the model's rewrite and never steers the Sulti sessi
   const { handlers, stop } = wired([], true, undefined, undefined, undefined, { rephraseAsk });
   try {
     const sent: [string, string][] = [];
-    const out = await handlers.get(sultiRephrase.name)!({ text: "status??", context: "Alex: ship Friday?" }, { paseo: stripPaseo(sent) });
+    const out = await handlers.get(rephraseText.name)!({ text: "status??", context: "Alex: ship Friday?" }, { paseo: stripPaseo(sent) });
     assert.deepEqual(out, { text: "What is the status?" });
     assert.equal(asked.length, 1);
     assert.ok(asked[0][1].includes("status??") && asked[0][1].includes("Alex: ship Friday?"));

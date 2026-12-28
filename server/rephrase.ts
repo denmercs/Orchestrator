@@ -1,5 +1,5 @@
-// Rephrase for the Sulti panel: one Haiku completion with no tools, MCP servers or session (see `claudeCli`), so it can never reach Slack or Sulti.
-import type { Ask } from "../claude-cli";
+// Tighten for the Slack reply box: one Haiku completion with no tools, MCP servers or session (see `claudeCli`), so it can never reach Slack.
+import type { Ask } from "./claude-cli";
 
 export const REPHRASE_TIMEOUT_MS = 30_000;
 

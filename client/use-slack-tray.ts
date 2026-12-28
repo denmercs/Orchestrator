@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRpc } from "@getpaseo/plugin/client";
 import { type Digest, dismissSlackItem, getSlackDrawer, refreshSlackDrawer } from "../shared/slack-drawer";
-import { headerSubtitle, markSeen, refreshLabel, unreadCount, workspaceName } from "./slack-drawer-model";
+import { headerSubtitle, markSeen, refreshLabel, workspaceName } from "./slack-drawer-model";
 
 const READ_POLL_MS = 60_000;
 
@@ -15,10 +15,8 @@ export function useSlackTray() {
   const [digest, setDigest] = useState<Digest | null>(null);
   const [unreachable, setUnreachable] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [open, setOpen] = useState(false);
-  // Keys that were already seen before the tray was last opened; rows outside it are highlighted as unread.
-  const [seenBefore, setSeenBefore] = useState<ReadonlySet<string>>(seenKeys);
-  const [, bump] = useState(0);
+  // Keys that were already seen when the panel opened; rows outside it are highlighted as unread.
+  const [seenBefore] = useState<ReadonlySet<string>>(seenKeys);
 
   // True when the call worked.
   const load = useCallback(async (call: () => Promise<Digest>): Promise<boolean> => {
@@ -41,16 +39,10 @@ export function useSlackTray() {
 
   const items = digest?.items ?? [];
 
-  const toggle = useCallback(() => {
-    if (!open) {
-      setSeenBefore(seenKeys);
-      seenKeys = markSeen(seenKeys, items);
-    }
-    setOpen(!open);
-    bump((n) => n + 1);
-  }, [open, items]);
-
-  const collapse = useCallback(() => setOpen(false), []);
+  // What the open panel shows counts as seen the next time it opens.
+  useEffect(() => {
+    seenKeys = markSeen(seenKeys, items);
+  }, [items]);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -63,10 +55,6 @@ export function useSlackTray() {
   return {
     digest,
     items,
-    unread: unreadCount(items, open ? seenBefore : seenKeys),
-    open,
-    toggle,
-    collapse,
     seenBefore,
     refresh,
     refreshing: refreshing || digest?.status === "running",

@@ -5,8 +5,7 @@ import { OrchestrationDashboard } from "./client/orchestration-dashboard/dashboa
 import { PromotePanel } from "./client/promote-panel";
 import { contributePromoteEntry } from "./client/promote-entry";
 import { contributeSessionRolePills } from "./client/session-role-pills";
-import { contributeSultiSidebar } from "./client/voice/sulti-sidebar-entry";
-import { SULTI_PANEL, SultiPanel } from "./client/voice/sulti-panel";
+import { SLACK_PANEL, SlackPanel } from "./client/slack-panel";
 import { attachSkill } from "./shared/pipeline";
 import { INSTALL_LABEL } from "./shared/install";
 import { startMemoryReplay } from "./shared/replay-rpc";
@@ -78,23 +77,23 @@ export default function contribute(client: PluginClientContext) {
     },
   });
 
-  // Sulti panel: the Sulti conversation with a text box and Send, in the Explorer (right-hand) pane.
-  const offSultiPanel = client.addWorkspacePanel({
-    id: SULTI_PANEL,
-    title: "Sulti",
-    icon: "MessageSquare",
+  // Slack panel: the messages that need a reply, with a reply box, in the Explorer (right-hand) pane.
+  const offSlackPanel = client.addWorkspacePanel({
+    id: SLACK_PANEL,
+    title: "Slack",
+    icon: "Hash",
     context: "workspace",
     locations: ["explorer"],
-    Component: SultiPanel,
+    Component: SlackPanel,
   });
-  const offSultiCommand = client.addCommandCenterItem({
-    id: "open-sulti-panel",
-    title: "Open Sulti panel",
-    icon: "MessageSquare",
-    keywords: ["sulti", "panel", "chat", "manager"],
+  const offSlackCommand = client.addCommandCenterItem({
+    id: "open-slack-panel",
+    title: "Open Slack panel",
+    icon: "Hash",
+    keywords: ["slack", "panel", "reply", "messages"],
     context: "workspace",
     onSelect({ openPanel }) {
-      openPanel(SULTI_PANEL, { location: "explorer" });
+      openPanel(SLACK_PANEL, { location: "explorer" });
     },
   });
 
@@ -108,7 +107,6 @@ export default function contribute(client: PluginClientContext) {
     search: attachSkill,
   });
   const offPills = contributeSessionRolePills(client, voice);
-  const offSultiSidebar = contributeSultiSidebar(client);
   const offControlRoom = contributeControlRoom(client);
   const offThemes = CURSOR_THEMES.map((theme) => client.addTheme(theme));
   // Promote: a slash command and a composer pill that open the same form, which starts a Story on a
@@ -121,12 +119,11 @@ export default function contribute(client: PluginClientContext) {
       offVoiceLines(),
       offAttach(),
       offPills(),
-      offSultiSidebar(),
       offControlRoom(),
       offPromote(),
       offPromoteScreen(),
-      offSultiPanel(),
-      offSultiCommand(),
+      offSlackPanel(),
+      offSlackCommand(),
       ...offThemes.map((off) => off()),
     ]);
   };

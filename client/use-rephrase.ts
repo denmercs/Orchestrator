@@ -1,8 +1,8 @@
-// The Rephrase flow as a hook, shared by the Sulti text box and the Slack reply box. The run itself is in rephrase-run.ts.
+// The Rephrase flow as a hook, for the Slack reply box. The run itself is in rephrase-run.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@getpaseo/plugin/client/react-native";
 import { createRephraseRun, type RephraseCall } from "./rephrase-run";
-import { editText, IDLE_REPHRASE, type RephraseState } from "./voice/sulti-panel-model";
+import { editText, IDLE_REPHRASE, type RephraseState } from "./rephrase-model";
 
 export function useRephrase(call: RephraseCall) {
   const toast = useToast();
