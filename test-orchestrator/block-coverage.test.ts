@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Session } from "node:inspector";
 import { dirname, join } from "node:path";
@@ -88,7 +88,7 @@ test("hitsOf carries the blocks, and gives none when the ranges are function-onl
 // The Jest setup file loaded outside Jest, driven through its hooks the way jest.test.ts does, against the real fixture under V8.
 test("the Jest coverage setup writes the never-run blocks of the functions a test ran on its dump line", async () => {
   // Arrange: Jest's globals, an env pointing at a dump, and the setup file loaded fresh.
-  const dir = mkdtempSync(join(tmpdir(), "testorch-blocks-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "testorch-blocks-")));
   const dump = join(dir, "coverage.jsonl");
   const hooks: { beforeEach: (() => Promise<void>)[]; afterEach: (() => Promise<void>)[] } = { beforeEach: [], afterEach: [] };
   const globals = globalThis as Record<string, unknown>;
@@ -248,7 +248,7 @@ test("the same unrun arm recorded raw and through typescript.transpileModule's t
     fileName: "ternary.js",
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES5, inlineSourceMap: true, allowJs: true },
   });
-  const dir = mkdtempSync(join(tmpdir(), "block-keys-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "block-keys-")));
   try {
     const transformed = join(dir, "ternary.mjs");
     writeFileSync(transformed, outputText);
@@ -277,7 +277,7 @@ test("a block TypeScript reformats gets the same key and edge flags as the raw r
     { target: ts.ScriptTarget.ES5, inlineSources: true },
     { target: ts.ScriptTarget.ES2022, inlineSources: false },
   ];
-  const dir = mkdtempSync(join(tmpdir(), "block-flags-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "block-flags-")));
   try {
     for (const { target, inlineSources } of cases) {
       const targets: [string, (mod: any) => void, { file: string; name: string; start: number; end: number }[]][] = [
@@ -346,7 +346,7 @@ test("an unrun block that ends in a multi-character token with nothing after it 
   // TypeScript adds a `;` after it, and the map's last entry for the arm is the start of the token, five characters back.
   const ts = (await import("typescript")).default;
   const file = join(root, "tail.js");
-  const dir = mkdtempSync(join(tmpdir(), "block-tail-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "block-tail-")));
   try {
     const { outputText } = ts.transpileModule(readFileSync(file, "utf8"), {
       fileName: "tail.js",

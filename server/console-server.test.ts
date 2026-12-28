@@ -98,6 +98,8 @@ function send(
         path,
         method: opts.method ?? "GET",
         headers: { host: `127.0.0.1:${server.port}`, ...opts.headers },
+        // A fresh socket per request: a pooled keep-alive socket can outlive stop() and end in a hang-up instead of ECONNREFUSED.
+        agent: false,
       },
       (res) => {
         let body = "";
