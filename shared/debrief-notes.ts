@@ -52,7 +52,8 @@ export const DEBRIEF_NOTES_FORMAT = [
   "All paths are relative to the repo root. Every file must be changed in this PR, and every line must exist at the head commit.",
 ].join("\n");
 
-export type DebriefCheck = { notes: DebriefNotes | null; problems: string[] };
+// `origin` holds, for each kept note and built row, its index in the raw notes.json, so later checks can name the entry the reader wrote.
+export type DebriefCheck = { notes: DebriefNotes | null; problems: string[]; origin: { notes: number[]; built: number[] } };
 
 const issue = (error: z.ZodError) => {
   const first = error.issues[0];
@@ -73,11 +74,11 @@ export function checkDebriefNotes(raw: unknown, lineCount: (file: string) => num
       built: z.array(z.unknown()),
     })
     .safeParse(raw);
-  if (!top.success) return { notes: null, problems: [`notes.json: ${issue(top.error)}`] };
+  if (!top.success) return { notes: null, problems: [`notes.json: ${issue(top.error)}`], origin: { notes: [], built: [] } };
 
   const problems: string[] = [];
-  const keep = <T extends { file: string; line: number }>(name: string, schema: z.ZodType<T>, entries: unknown[]) => {
-    const kept: T[] = [];
+  const origin = { notes: [] as number[], built: [] as number[] };
+  const keep = <T extends { file: string; line: number }>(name: string, schema: z.ZodType<T>, entries: unknown[], kept: T[] = [], from?: number[]) => {
     entries.forEach((entry, i) => {
       const parsed = schema.safeParse(entry);
       if (!parsed.success) return void problems.push(`${name}[${i}]: ${issue(parsed.error)}`);
@@ -86,13 +87,17 @@ export function checkDebriefNotes(raw: unknown, lineCount: (file: string) => num
       if (count === undefined) return void problems.push(`${name}[${i}]: ${file} is not changed in this PR`);
       if (line > count) return void problems.push(`${name}[${i}]: ${file} has ${count} lines, not ${line}`);
       kept.push(parsed.data);
+      from?.push(i);
     });
     return kept;
   };
-  const plain = <T>(name: string, schema: z.ZodType<T>, entries: unknown[]) =>
+  const plain = <T>(name: string, schema: z.ZodType<T>, entries: unknown[], from?: number[]) =>
     entries.flatMap((entry, i) => {
       const parsed = schema.safeParse(entry);
-      if (parsed.success) return [parsed.data];
+      if (parsed.success) {
+        from?.push(i);
+        return [parsed.data];
+      }
       problems.push(`${name}[${i}]: ${issue(parsed.error)}`);
       return [];
     });
@@ -107,32 +112,35 @@ export function checkDebriefNotes(raw: unknown, lineCount: (file: string) => num
       version: 1,
       summary: top.data.summary,
       stops: keep("stops", debriefStop, stops),
-      notes: keep("notes", debriefNote, top.data.notes),
+      notes: keep("notes", debriefNote, top.data.notes, [], origin.notes),
       boxes: plain("boxes", debriefBox, top.data.boxes),
-      built: plain("built", debriefBuilt, top.data.built),
+      built: plain("built", debriefBuilt, top.data.built, origin.built),
     },
     problems,
+    origin,
   };
 }
 
 // Checks scenario refs against the test names recorded for this PR. A note naming an unknown scenario is
 // dropped; a built row keeps its place but loses the ref, and its index goes in `stripped` so the
-// "differs but names no scenario" line isn't added on top. Boxes pass through unchecked.
+// "differs but names no scenario" line isn't added on top. `origin` maps kept entries back to their place in
+// notes.json for the problem lines. Boxes pass through unchecked.
 export function checkScenarios(
   notes: DebriefNotes,
   names: Iterable<string>,
+  origin?: DebriefCheck["origin"],
 ): { notes: DebriefNotes; problems: string[]; stripped: number[] } {
   const known = new Set(names);
   const problems: string[] = [];
   const stripped: number[] = [];
   const kept = notes.notes.filter((note, i) => {
     if (!note.scenario || known.has(note.scenario)) return true;
-    problems.push(`notes[${i}]: scenario "${note.scenario}" is not a test in this PR`);
+    problems.push(`notes[${origin?.notes[i] ?? i}]: scenario "${note.scenario}" is not a test in this PR`);
     return false;
   });
   const built = notes.built.map((row, i) => {
     if (!row.scenario || known.has(row.scenario)) return row;
-    problems.push(`built[${i}]: scenario "${row.scenario}" is not a test in this PR, so the row names no scenario`);
+    problems.push(`built[${origin?.built[i] ?? i}]: scenario "${row.scenario}" is not a test in this PR, so the row names no scenario`);
     stripped.push(i);
     const { scenario: _gone, ...rest } = row;
     return rest;

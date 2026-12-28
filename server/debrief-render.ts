@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { checkDebriefNotes, checkScenarios } from "../shared/debrief-notes";
+import { checkDebriefNotes, checkScenarios, type DebriefCheck } from "../shared/debrief-notes";
 import { changedFiles, diffHunks, fileAt, headInfo, lineCountAt, mergeBase, resolveCommit } from "./debrief-git";
 import { recordScenarios } from "./debrief-coverage";
 import { driftReport } from "./debrief-drift";
@@ -73,6 +73,7 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
   const files = new Map<string, number | undefined>();
   const read = await readNotes(notesFile);
   let notes = null;
+  let origin: DebriefCheck["origin"] | undefined;
   if (read.problem) problems.push(read.problem);
   else {
     const names = new Set<string>();
@@ -87,12 +88,13 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
     const checked = checkDebriefNotes(read.raw, (file) => files.get(file));
     problems.push(...checked.problems);
     notes = checked.notes;
+    origin = checked.origin;
   }
   problems.push(...recorded.problems);
   // With nothing recorded the references pass through; the one scenarios line already says why.
   let stripped: number[] = [];
   if (notes && scenarios.length > 0) {
-    const scenarioCheck = checkScenarios(notes, scenarios.map((scenario) => scenario.name));
+    const scenarioCheck = checkScenarios(notes, scenarios.map((scenario) => scenario.name), origin);
     problems.push(...scenarioCheck.problems);
     notes = scenarioCheck.notes;
     stripped = scenarioCheck.stripped;

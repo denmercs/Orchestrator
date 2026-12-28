@@ -128,3 +128,21 @@ test("checkScenarios leaves boxes and clean notes untouched", () => {
   assert.deepEqual(result.problems, []);
   assert.deepEqual(result.stripped, []);
 });
+
+test("checkScenarios names entries by their place in notes.json when an earlier entry was dropped", () => {
+  // Arrange: notes[0] and built[0] are invalid, so the unknown-scenario entries sit at index 1 in the file
+  const raw = {
+    ...valid,
+    notes: [{ kind: "note", file: "server/a.ts" }, { kind: "note", file: "server/a.ts", line: 2, text: "Unknown.", scenario: "x" }],
+    built: [{ text: "" }, { text: "Late.", match: "differs", scenario: "gone > test" }],
+  };
+  // Act
+  const checked = checkDebriefNotes(raw, lines);
+  const result = checkScenarios(checked.notes as DebriefNotes, [], checked.origin);
+  // Assert
+  assert.deepEqual(result.problems, [
+    'notes[1]: scenario "x" is not a test in this PR',
+    'built[1]: scenario "gone > test" is not a test in this PR, so the row names no scenario',
+  ]);
+  assert.deepEqual(result.stripped, [0]);
+});

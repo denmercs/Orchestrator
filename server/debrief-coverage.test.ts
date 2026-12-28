@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -221,9 +221,10 @@ test("recordScenarios runs nothing when the worktree is not at the head commit",
 });
 
 test("recordScenarios keeps a finished scenario when another one times out, with one problem line", async () => {
+  // Sleeps only in a recorded run (NODE_V8_COVERAGE is set), so the listing run finishes in time.
   const slow =
     'import { describe, test } from "node:test";\ndescribe("pick", () => {\n  test("a", () => {});\n' +
-    '  test("slow", async () => { await new Promise((resolve) => setTimeout(resolve, 2000)); });\n});\n';
+    '  test("slow", async () => { if (process.env.NODE_V8_COVERAGE) await new Promise((resolve) => setTimeout(resolve, 2000)); });\n});\n';
   const { dir, head } = committed({ "src/slow.test.mjs": slow });
   const result = await recordScenarios({ worktree: dir, head, changed: added("src/pick.mjs", "src/slow.test.mjs"), timeoutMs: 500 });
   assert.deepEqual(result.scenarios.map((scenario) => scenario.name), ["pick > a"]);
@@ -246,4 +247,34 @@ test("pickTests sorts by name, keeps the first file for a repeated name, and cap
     "scenarios: 10 tests found, kept the first 8",
   ]);
   assert.deepEqual(pickTests([{ file: "f", name: "x" }]), { tests: [{ file: "f", name: "x" }], problems: [] });
+});
+
+test("recordScenarios passes its timeout to the listing run, so a file that hangs there gives one problem line", async () => {
+  // Arrange: every run of this file sleeps past the timeout, the listing run included
+  const hang =
+    'import { test } from "node:test";\n' + 'test("hang", async () => { await new Promise((resolve) => setTimeout(resolve, 3000)); });\n';
+  const { dir, head } = committed({ "src/hang.test.mjs": hang });
+  // Act
+  const result = await recordScenarios({ worktree: dir, head, changed: added("src/pick.mjs", "src/hang.test.mjs"), timeoutMs: 500 });
+  // Assert
+  assert.deepEqual(result, { scenarios: [], problems: ["scenarios: could not list the tests in src/hang.test.mjs"] });
+});
+
+test("listTests gives one problem line when the npm test script names a file, since node then ignores our reporter flags", async () => {
+  // Arrange: flags placed after a positional file are taken as more files, so no events are logged
+  const dir = pickRepo();
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "t", private: true, scripts: { test: "node --test src/other.test.mjs" } }));
+  writeFileSync(join(dir, "src/other.test.mjs"), 'import { test } from "node:test";\ntest("elsewhere", () => {});\n');
+  // Act / Assert
+  assert.deepEqual(await listTests(dir, "src/pick.test.mjs"), { names: [], problem: "scenarios: could not list the tests in src/pick.test.mjs" });
+});
+
+test("recordScenarios gives one problem line when a changed file has uncommitted edits", async () => {
+  // Arrange: pick.mjs is edited after the head commit, so its line numbers would no longer match head
+  const { dir, head } = committed({ "src/two.test.mjs": TWO });
+  writeFileSync(join(dir, "src/pick.mjs"), "// new first line\n" + readFileSync(join(dir, "src/pick.mjs"), "utf8"));
+  // Act
+  const result = await recordScenarios({ worktree: dir, head, changed: added("src/pick.mjs", "src/two.test.mjs") });
+  // Assert
+  assert.deepEqual(result, { scenarios: [], problems: ["scenarios: a changed file has uncommitted edits, so none were recorded"] });
 });

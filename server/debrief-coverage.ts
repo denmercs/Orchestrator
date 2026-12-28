@@ -1,4 +1,7 @@
-import { spawn } from "node:child_process";
+// Scenario recording for a Debrief (see CONTEXT.md, "Debrief renderer"): which changed files are
+// node:test files, and later which lines each of their tests runs.
+
+import { execFile, spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,9 +28,6 @@ const run = (command: string, args: string[], options: { cwd: string; env: NodeJ
       resolve(killed);
     });
   });
-
-// Scenario recording for a Debrief (see CONTEXT.md, "Debrief renderer"): which changed files are
-// node:test files, and later which lines each of their tests runs.
 
 const NODE_TEST = /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)(["'])node:test\1/;
 
@@ -217,6 +217,12 @@ export function pickTests(found: { file: string; name: string }[]): { tests: { f
   return { tests, problems };
 }
 
+// Whether any of `paths` differs from the index or HEAD in `worktree`.
+const isDirty = (worktree: string, paths: string[]) =>
+  new Promise<boolean>((resolve) => {
+    execFile("git", ["status", "--porcelain", "--", ...paths], { cwd: worktree }, (error, stdout) => resolve(!error && stdout.trim() !== ""));
+  });
+
 // Records one scenario per leaf test of the changed node:test files, run alone in `worktree` (which must be at
 // `head`). Anything that cannot be recorded becomes a problem line instead of a scenario.
 export async function recordScenarios(options: {
@@ -231,24 +237,25 @@ export async function recordScenarios(options: {
   if ((await resolveCommit(worktree, "HEAD")) !== head) {
     return { scenarios: [], problems: ["scenarios: the worktree is not at the head commit, so none were recorded"] };
   }
+  // Lines are mapped from the working tree but shown from `head`, so a changed file edited since would shift them.
+  const paths = changed.filter((file) => file.status !== "D").map((file) => file.path);
+  if (await isDirty(worktree, paths)) {
+    return { scenarios: [], problems: ["scenarios: a changed file has uncommitted edits, so none were recorded"] };
+  }
   const problems: string[] = [];
   const found: { file: string; name: string }[] = [];
   for (const file of files) {
-    const { names, problem } = await listTests(worktree, file);
+    const { names, problem } = await listTests(worktree, file, timeoutMs);
     if (problem) problems.push(problem);
     for (const name of names) found.push({ file, name });
   }
   const picked = pickTests(found);
   problems.push(...picked.problems);
-  const paths = changed.filter((file) => file.status !== "D").map((file) => file.path);
   const scenarios: Scenario[] = [];
   for (const { file, name } of picked.tests) {
     const result = await runTest(worktree, file, name, paths, timeoutMs);
     if ("problem" in result) problems.push(result.problem);
-    else {
-      const lines = Object.fromEntries(Object.entries(result.lines).map(([path, nums]) => [path, [...nums].sort((x, y) => x - y)]));
-      scenarios.push({ name, file, passed: result.passed, lines });
-    }
+    else scenarios.push({ name, file, passed: result.passed, lines: result.lines });
   }
   return { scenarios, problems };
 }
