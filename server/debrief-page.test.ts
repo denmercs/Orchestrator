@@ -30,13 +30,13 @@ test("the page shows the header, the changed files and the problems", () => {
   assert.ok(!html.replace(/<script[^]*?<\/script>/g, "").includes("0123456789abcdef"), "only the short sha is shown");
 });
 
-test("the page has the five section anchors, with coming soon on the first four", () => {
+test("the page has the five section anchors, with coming soon on run, expectations and drift", () => {
   const html = debriefPage(data);
   for (const id of ["run", "path", "expectations", "drift", "gate"]) {
     assert.ok(html.includes(`id="${id}"`), id);
     assert.ok(html.includes(`href="#${id}"`), `nav ${id}`);
   }
-  assert.equal(html.match(/coming soon/gi)?.length, 4);
+  assert.equal(html.match(/coming soon/gi)?.length, 3);
 });
 
 test("the Done button posts to the relative url done and falls back to the board", () => {
@@ -101,7 +101,7 @@ test("the Motion brief section shows the text to copy, its path, the cut files a
   for (const text of ["/out/motion.md", "yarn.lock", "generated", "scenes[2] (Old): decision cites no added line", "Raise the strip.", "zIndex: 1000", "A portal.", "&lt;Overlay portal /&gt;", "None shown in the diff."]) {
     assert.ok(html.includes(text), text);
   }
-  assert.equal(html.match(/coming soon/gi)?.length, 4);
+  assert.equal(html.match(/coming soon/gi)?.length, 3);
   assert.doesNotMatch(html, /https?:|\bsrc=|<link/i);
 });
 
@@ -116,4 +116,98 @@ test("a motion brief that wasn't written says so and still lists its problems", 
   assert.ok(html.includes("No motion brief was written."));
   assert.ok(html.includes("No architectural decision in this diff."));
   assert.ok(!html.includes('id="copy-motion"'));
+});
+
+const rows = (start: number, count: number) =>
+  Array.from({ length: count }, (_, i) => ({ n: start + i, o: start + i, s: "same" as const, h: `<span class="n">${start + i}</span>` }));
+const reader: NonNullable<DebriefPageData["reader"]> = {
+  files: [
+    {
+      path: "server/a.ts",
+      status: "M",
+      lang: "ts",
+      lines: [
+        ...rows(1, 3),
+        { n: null, o: 4, s: "del", h: "const old = 1;" },
+        { n: 4, o: null, s: "add", h: `<span class="k">const</span> <span class="sym def" data-sym="fresh">fresh</span> = 2;` },
+        ...rows(5, 2),
+      ],
+      gaps: [{ from: 0, to: 1 }],
+    },
+    { path: "server/gone.ts", status: "D", lang: "ts", lines: [{ n: null, o: 1, s: "del", h: "gone();" }], gaps: [] },
+    { path: "assets/logo.png", status: "A", lang: "plain", binary: true, lines: [], gaps: [] },
+  ],
+  defs: { fresh: { file: "server/a.ts", line: 4 } },
+  stops: [{ file: "server/a.ts", line: 4, why: "Start here: the new constant." }],
+  notes: [
+    { kind: "decision", file: "server/a.ts", line: 4, text: "Keep it a constant.", rejected: "A setting, nobody changes it." },
+    { kind: "watch", file: "server/a.ts", line: 5, text: "Check the caller." },
+    { kind: "note", file: "server/a.ts", line: 6, text: "Plain aside." },
+  ],
+};
+
+test("the Path section is the code reader: tree, tabs, toggles, Prev and Next, one container per changed file", () => {
+  const html = debriefPage({ ...data, reader });
+  const path = /<section id="path"[^]*?<\/section>/.exec(html)![0];
+  assert.doesNotMatch(path, /coming soon/i);
+  for (const text of ["Changes only", "Full file", "Final", "Diff", "Prev", "Next", "Start here: the new constant."]) {
+    assert.ok(path.includes(text), text);
+  }
+  assert.doesNotMatch(path, /id="prev"[^>]*hidden/);
+  // tree: a status letter beside each path
+  assert.match(path, /<span class="status">D<\/span>server\/gone\.ts/);
+  // one container per file, only the first open
+  const containers = path.match(/<div class="file"[^>]* id="file-[^"]*"[^>]*>/g)!;
+  assert.equal(containers.length, 3);
+  assert.ok(containers[0]!.includes('id="file-server/a.ts"') && !containers[0]!.includes("hidden"));
+  assert.ok(containers.slice(1).every((c) => c.includes("hidden")));
+  assert.equal(path.match(/class="tab/g)?.length, 3);
+});
+
+test("the reader renders each line with its number and html, folds as buttons, and notes under their lines", () => {
+  const html = debriefPage({ ...data, reader });
+  assert.match(html, /<div class="row add" data-line="4"><span class="ln">4<\/span><code><span class="k">const<\/span> <span class="sym def" data-sym="fresh">fresh<\/span> = 2;<\/code><\/div>/);
+  assert.match(html, /<div class="row del"[^>]*><span class="ln"><\/span><code>const old = 1;<\/code><\/div>/);
+  assert.match(html, /<button type="button" class="gap" data-gap="0" data-from="0" data-to="1">2 unchanged lines<\/button>/);
+  assert.equal(html.match(/class="row same" data-gap="0"/g)?.length, 2, "the folded rows carry the gap id");
+  // each note follows its line and carries its label; the decision shows what was rejected
+  assert.match(html, /data-line="4">[^]*?<div class="note decision"><b>Decision<\/b> Keep it a constant\.<p class="rejected">Instead: A setting, nobody changes it\.<\/p><\/div>/);
+  assert.match(html, /<div class="note watch"><b>Watch<\/b> Check the caller\./);
+  assert.match(html, /<div class="note note-plain"><b>Note<\/b> Plain aside\./);
+  assert.ok(html.indexOf("Keep it a constant.") < html.indexOf('data-line="5"'));
+});
+
+test("deleted and binary files say so instead of showing code", () => {
+  const html = debriefPage({ ...data, reader });
+  assert.ok(html.includes("Deleted in this PR."));
+  assert.ok(html.includes("Binary file, not shown."));
+  assert.equal(html.match(/Deleted in this PR\./g)?.length, 1, "only the deleted file says it");
+});
+
+test("with no stops Prev and Next are hidden; with no reader the section says there is nothing to read", () => {
+  const quiet = debriefPage({ ...data, reader: { ...reader, stops: [] } });
+  assert.match(quiet, /id="prev"[^>]*hidden/);
+  assert.match(quiet, /id="next"[^>]*hidden/);
+  for (const empty of [null, undefined]) {
+    const html = debriefPage({ ...data, reader: empty });
+    assert.ok(html.includes("No changed files to read."));
+    assert.equal(html.match(/coming soon/gi)?.length, 3);
+  }
+});
+
+test("the reader script handles j and k, hashchange links to a file, and names that are not changed", () => {
+  const script = /<script>([^]*?)<\/script>/.exec(debriefPage({ ...data, reader }))![1]!;
+  assert.match(script, /addEventListener\("keydown"/);
+  assert.ok(script.includes('"j"') && script.includes('"k"'));
+  assert.ok(script.includes('addEventListener("hashchange"'));
+  assert.ok(script.includes("not changed in this PR"));
+});
+
+test("a path with markup in it is escaped in the reader, and the page stays offline", () => {
+  const nasty = { ...reader, files: [{ ...reader.files[0]!, path: 'a"><img>.ts' }] };
+  const html = debriefPage({ ...data, reader: nasty });
+  assert.ok(!html.includes("<img>"));
+  assert.ok(html.includes('id="file-a&quot;&gt;&lt;img&gt;.ts"'));
+  assert.doesNotMatch(html, /https?:|\bsrc=|<link/i);
+  assert.equal(debriefPage({ ...data, reader }), debriefPage({ ...data, reader }));
 });

@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { changedFiles, headInfo, lineCountAt, mergeBase, resolveCommit } from "./debrief-git";
+import { changedFiles, diffHunks, fileAt, headInfo, lineCountAt, mergeBase, resolveCommit } from "./debrief-git";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -82,4 +82,28 @@ test("a head that is also a file name in the worktree still resolves", async () 
   assert.equal(info.sha, head);
   assert.equal(info.branch, "feature");
   assert.equal((await changedFiles(dir, base, "feature")).length, 3);
+});
+
+test("fileAt gives the file's text at the ref, undefined when it is not there", async () => {
+  const { dir, base, head } = repo();
+  assert.equal(await fileAt(dir, head, "keep.ts"), "one\ntwo\n");
+  assert.equal(await fileAt(dir, base, "keep.ts"), "one\n");
+  assert.equal(await fileAt(dir, head, "gone.ts"), undefined);
+});
+
+test("diffHunks gives -U0 hunks with the removed lines, and none when nothing changed", async () => {
+  const { dir, base, head } = repo();
+  assert.deepEqual(await diffHunks(dir, base, head, "keep.ts"), [
+    { oldStart: 1, oldLines: 0, newStart: 2, newLines: 1, removed: [] },
+  ]);
+  writeFileSync(join(dir, "keep.ts"), "uno\ntwo\nthree\n");
+  git(dir, "commit", "-q", "-am", "more");
+  assert.deepEqual(await diffHunks(dir, head, "HEAD", "keep.ts"), [
+    { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, removed: ["one"] },
+    { oldStart: 2, oldLines: 0, newStart: 3, newLines: 1, removed: [] },
+  ]);
+  assert.deepEqual(await diffHunks(dir, base, head, "new.ts"), [
+    { oldStart: 0, oldLines: 0, newStart: 1, newLines: 3, removed: [] },
+  ]);
+  assert.deepEqual(await diffHunks(dir, head, head, "keep.ts"), []);
 });

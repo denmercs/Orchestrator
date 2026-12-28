@@ -1,6 +1,7 @@
 import type { DebriefNotes } from "../shared/debrief-notes";
 import type { MotionClaim } from "../shared/motion-brief";
 import type { ChangedFile } from "./debrief-git";
+import type { Reader, ReaderFile, ReaderNote } from "./debrief-reader";
 import type { MotionResult } from "./motion-brief";
 
 // The Debrief page (see CONTEXT.md, "Debrief renderer"): one fixed template, one file, its own CSS,
@@ -15,6 +16,7 @@ export type DebriefPageData = {
   files: ChangedFile[];
   problems: string[];
   notes: DebriefNotes | null;
+  reader?: Reader | null; // the code reader data; renderDebrief always passes it
   motion?: MotionResult | null; // the Motion brief section shows only when given
 };
 
@@ -48,6 +50,34 @@ button { background: #0369a1; color: #fff; border: 0; border-radius: .375rem; pa
 #done-note, #copy-note { margin-left: 1rem; }
 textarea { width: 100%; height: 16rem; margin-top: .5rem; background: #27272a; color: inherit; border: 1px solid #3f3f46; font: 13px/1.4 ui-monospace, monospace; }
 h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
+#path { max-width: 80rem; }
+.bar { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .5rem; }
+.bar button, .tab, .tree-file, .gap, .stop { background: #27272a; color: inherit; border: 1px solid #3f3f46; padding: .15rem .6rem; }
+.bar button.on, .tab.on { background: #0369a1; }
+.reader { display: grid; grid-template-columns: 16rem 1fr; gap: 1rem; }
+.tree { list-style: none; margin: 0; padding: 0; }
+.tree-file { display: block; width: 100%; text-align: left; font: 12px ui-monospace, monospace; }
+.stops { margin: .5rem 0 0; padding-left: 1.25rem; font-size: 13px; }
+.stop { border: 0; background: none; color: #38bdf8; text-align: left; padding: 0; }
+.row { display: flex; font: 13px/1.5 ui-monospace, monospace; white-space: pre; }
+.row code { font: inherit; }
+.ln { flex: none; width: 3rem; text-align: right; padding-right: .75rem; color: #71717a; }
+.row.del { background: #450a0a; }
+.view-final .row.del, .view-final .deleted-msg ~ .row, .view-diff .deleted-msg { display: none; }
+.view-diff .row.add { background: #052e16; }
+.row.current { outline: 1px solid #38bdf8; }
+.scope-changes .row[data-gap]:not(.open) { display: none; }
+.scope-full .gap, .gap.open { display: none; }
+.gap { display: block; width: 100%; color: #a1a1aa; font: 12px ui-monospace, monospace; }
+.note { margin: .25rem 0 .25rem 3.75rem; padding: .25rem .5rem; border-left: 3px solid #a1a1aa; background: #27272a; }
+.note.decision { border-color: #38bdf8; }
+.note.watch { border-color: #fbbf24; }
+.note p { margin: .25rem 0 0; color: #a1a1aa; }
+.k { color: #c084fc; }
+.s { color: #86efac; }
+.c { color: #71717a; font-style: italic; }
+.n { color: #fdba74; }
+.sym.def { text-decoration: underline; cursor: pointer; }
 `;
 
 const SCRIPT = `
@@ -74,6 +104,66 @@ copy?.addEventListener("click", async () => {
   }
   document.getElementById("copy-note").textContent = "Copied.";
 });
+// The code reader: the markup is all server-side, so this only toggles classes and hidden.
+const path = document.getElementById("path");
+const defs = JSON.parse(document.getElementById("debrief-data").textContent).reader?.defs ?? {};
+const files = [...path.querySelectorAll(".file")];
+const stops = [...path.querySelectorAll(".stop")];
+const symNote = document.getElementById("sym-note");
+let at = -1;
+const open = (file) => {
+  files.forEach((f) => (f.hidden = f.dataset.file !== file));
+  path.querySelectorAll(".tab").forEach((t) => {
+    if (t.dataset.file === file) t.hidden = false;
+    t.classList.toggle("on", t.dataset.file === file);
+  });
+};
+const expand = (file, gap) => file.querySelectorAll('[data-gap="' + gap + '"]').forEach((e) => e.classList.add("open"));
+const show = (name, line) => {
+  open(name);
+  const file = files.find((f) => f.dataset.file === name);
+  const row = file?.querySelector('[data-line="' + line + '"]');
+  if (!row) return;
+  if (row.dataset.gap) expand(file, row.dataset.gap);
+  path.querySelectorAll(".row.current").forEach((r) => r.classList.remove("current"));
+  row.classList.add("current");
+  row.scrollIntoView({ block: "center" });
+};
+const go = (i) => {
+  if (!stops.length) return;
+  at = (i + stops.length) % stops.length;
+  show(stops[at].dataset.file, stops[at].dataset.line);
+};
+const fromHash = () => {
+  const hit = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (hit?.classList.contains("file")) open(hit.dataset.file);
+};
+path.addEventListener("click", (e) => {
+  const on = (selector) => e.target.closest(selector);
+  const toggle = on("[data-scope], [data-view]");
+  if (toggle) {
+    const kind = toggle.dataset.scope ? "scope" : "view";
+    path.className = path.className.replace(new RegExp(kind + "-\\w+"), kind + "-" + toggle.dataset[kind]);
+    path.querySelectorAll("[data-" + kind + "]").forEach((b) => b.classList.toggle("on", b === toggle));
+  } else if (on(".tree-file, .tab")) open(on(".tree-file, .tab").dataset.file);
+  else if (on(".gap")) expand(on(".file"), on(".gap").dataset.gap);
+  else if (on("#prev")) go(at - 1);
+  else if (on("#next")) go(at + 1);
+  else if (on(".stop")) go(stops.indexOf(on(".stop")));
+  else if (on(".sym")) {
+    const name = on(".sym").dataset.sym;
+    symNote.hidden = !!defs[name];
+    symNote.textContent = name + " is not changed in this PR.";
+    if (defs[name]) show(defs[name].file, defs[name].line);
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("textarea, input")) return;
+  if (e.key === "j") go(at + 1);
+  if (e.key === "k") go(at - 1);
+});
+window.addEventListener("hashchange", fromHash);
+fromHash();
 `;
 
 const soon = (id: string, title: string) =>
@@ -108,6 +198,57 @@ ${problems}${cut}${scenes.join("\n")}
 </section>`;
 }
 
+const NOTE_LABEL: Record<string, string> = { decision: "Decision", watch: "Watch", note: "Note" };
+
+const noteRow = (n: ReaderNote) =>
+  `<div class="note ${n.kind === "note" ? "note-plain" : esc(n.kind)}"><b>${esc(NOTE_LABEL[n.kind] ?? n.kind)}</b> ${esc(n.text)}${
+    n.rejected ? `<p class="rejected">Instead: ${esc(n.rejected)}</p>` : ""
+  }</div>`;
+
+function fileView(file: ReaderFile, notes: ReaderNote[], hidden: boolean): string {
+  const gapAt = new Map(file.gaps.map((g, i) => [g.from, { ...g, i }]));
+  const gapOf = (index: number) => file.gaps.findIndex((g) => index >= g.from && index <= g.to);
+  const body = file.binary
+    ? `<p class="soon">Binary file, not shown.</p>`
+    : (file.status === "D" ? `<p class="deleted-msg soon">Deleted in this PR.</p>` : "") +
+      file.lines
+        .map((line, index) => {
+          const gap = gapAt.get(index);
+          const g = gapOf(index);
+          const fold = gap
+            ? `<button type="button" class="gap" data-gap="${gap.i}" data-from="${gap.from}" data-to="${gap.to}">${gap.to - gap.from + 1} unchanged lines</button>`
+            : "";
+          const row = `<div class="row ${line.s}"${g >= 0 ? ` data-gap="${g}"` : ""}${line.n === null ? "" : ` data-line="${line.n}"`}><span class="ln">${line.n ?? ""}</span><code>${line.h}</code></div>`;
+          const under = line.n === null ? "" : notes.filter((n) => n.file === file.path && n.line === line.n).map(noteRow).join("");
+          return fold + row + under;
+        })
+        .join("\n");
+  return `<div class="file" data-file="${esc(file.path)}" id="file-${esc(file.path)}"${hidden ? " hidden" : ""}>${body}</div>`;
+}
+
+function pathSection(reader: Reader | null | undefined): string {
+  if (!reader?.files.length) return `<section id="path"><h2>Read the code</h2><p class="soon">No changed files to read.</p></section>`;
+  const hide = reader.stops.length ? "" : " hidden";
+  const button = (attr: string, value: string, label: string, on: boolean) =>
+    `<button type="button" data-${attr}="${value}"${on ? ' class="on"' : ""}>${label}</button>`;
+  const tree = reader.files.map(
+    (f) => `<li><button type="button" class="tree-file" data-file="${esc(f.path)}"><span class="status">${esc(f.status)}</span>${esc(f.path)}</button></li>`,
+  );
+  const tabs = reader.files.map(
+    (f, i) => `<button type="button" class="tab${i ? "" : " on"}" data-file="${esc(f.path)}"${i ? " hidden" : ""}>${esc(f.path)}</button>`,
+  );
+  const stops = reader.stops.map(
+    (s) => `<li><button type="button" class="stop" data-file="${esc(s.file)}" data-line="${s.line}">${esc(s.file)}:${s.line} ${esc(s.why)}</button></li>`,
+  );
+  return `<section id="path" class="scope-changes view-final"><h2>Read the code</h2>
+<div class="bar">${button("scope", "changes", "Changes only", true)}${button("scope", "full", "Full file", false)}${button("view", "final", "Final", true)}${button("view", "diff", "Diff", false)}
+<button type="button" id="prev"${hide}>Prev</button><button type="button" id="next"${hide}>Next</button></div>
+<div class="reader"><div><ul class="tree">${tree.join("")}</ul><ol class="stops">${stops.join("")}</ol></div>
+<div><div class="strip">${tabs.join("")}</div><p id="sym-note" class="soon" hidden></p>
+${reader.files.map((f, i) => fileView(f, reader.notes, i > 0)).join("\n")}</div></div>
+</section>`;
+}
+
 export function debriefPage(data: DebriefPageData): string {
   const json = JSON.stringify(sorted(data)).replace(/</g, "\\u003c");
   const files = data.files.length
@@ -138,7 +279,7 @@ ${files}
 </ul></section>
 <section id="problems"><h2>Problems</h2>${problems}</section>
 ${soon("run", "Run")}
-${soon("path", "Path")}
+${pathSection(data.reader)}
 ${soon("expectations", "Expectations")}
 ${soon("drift", "Drift")}
 ${data.motion ? motionSection(data.motion) : ""}

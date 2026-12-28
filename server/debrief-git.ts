@@ -51,3 +51,23 @@ export async function lineCountAt(cwd: string, head: string, file: string) {
 export async function diffSince(cwd: string, base: string, head: string) {
   return tryGit(cwd, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", `${base}...${head}`, "--"]);
 }
+
+// The file's text at `ref`, or undefined when it is not there.
+export async function fileAt(cwd: string, ref: string, path: string): Promise<string | undefined> {
+  return tryGit(cwd, ["show", `${ref}:${path}`]);
+}
+
+export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; removed: string[] };
+
+// One file's `-U0` hunks between two commits; a count left out of `@@ -a[,b] +c[,d] @@` means 1.
+export async function diffHunks(cwd: string, from: string, head: string, path: string): Promise<Hunk[]> {
+  const out = await git(cwd, ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", `${from}..${head}`, "--", path]);
+  const hunks: Hunk[] = [];
+  for (const line of out.split("\n")) {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (m) {
+      hunks.push({ oldStart: +m[1]!, oldLines: m[2] === undefined ? 1 : +m[2], newStart: +m[3]!, newLines: m[4] === undefined ? 1 : +m[4], removed: [] });
+    } else if (hunks.length && line.startsWith("-")) hunks[hunks.length - 1]!.removed.push(line.slice(1));
+  }
+  return hunks;
+}

@@ -43,7 +43,7 @@ export const DEBRIEF_NOTES_FORMAT = [
   "- boxes: each { id, label, scenario? }. A box id is `<path>#<function>` or `<path>:<line>`.",
   "- scenario: the name of a test that proves the box, written `describe > test`.",
   "- built: each { text, file? }, one line per thing you built.",
-  "All paths are relative to the repo root. Every file and line must exist at the head commit.",
+  "All paths are relative to the repo root. Every file must be changed in this PR, and every line must exist at the head commit.",
 ].join("\n");
 
 export type DebriefCheck = { notes: DebriefNotes | null; problems: string[] };
@@ -55,7 +55,7 @@ const issue = (error: z.ZodError) => {
 
 // Parses the top level loosely, then each entry on its own, so one bad entry is dropped with one
 // problem line and the rest stays. `lineCount` says how long a file is at the head commit, or
-// undefined when it has no such file there. Box ids and scenario names pass through unchecked.
+// undefined when the file isn't changed in this PR (or isn't there). Box ids and scenario names pass through unchecked.
 export function checkDebriefNotes(raw: unknown, lineCount: (file: string) => number | undefined): DebriefCheck {
   const top = z
     .object({
@@ -77,7 +77,7 @@ export function checkDebriefNotes(raw: unknown, lineCount: (file: string) => num
       if (!parsed.success) return void problems.push(`${name}[${i}]: ${issue(parsed.error)}`);
       const { file, line } = parsed.data;
       const count = lineCount(file);
-      if (count === undefined) return void problems.push(`${name}[${i}]: ${file} is not in the head commit`);
+      if (count === undefined) return void problems.push(`${name}[${i}]: ${file} is not changed in this PR`);
       if (line > count) return void problems.push(`${name}[${i}]: ${file} has ${count} lines, not ${line}`);
       kept.push(parsed.data);
     });
