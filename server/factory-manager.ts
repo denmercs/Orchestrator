@@ -369,6 +369,7 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
   const live = recorded && !replaceSession((await ports.agents.ref(recorded).refresh())?.agent);
   const known = live ? recorded : ((await liveManagerFor(root, ports, override ? mission : undefined)) ?? recorded);
   const missionModels = override && mission ? missionManagerModels(root, mission) : null;
+  const missionModel = (override && mission && factory.missions.find((item) => item.id === mission)?.model?.trim()) || factory.manager.model;
   const result = await liveOrCreate(
     known,
     {
@@ -378,7 +379,7 @@ async function ensure(root: string, ports: ManagerPaseo, mission?: string): Prom
       labels: override && mission ? { kind: "factory-manager", "factory-mission": mission } : { kind: "factory-manager" },
     },
     ports,
-    missionModels ? managerModels("", missionModels) : managerModels(factory.manager.model, REPO_MANAGER_MODELS),
+    missionModels ? managerModels("", missionModels) : managerModels(missionModel, REPO_MANAGER_MODELS),
   );
   const id = result.id;
   if (id !== recorded) {

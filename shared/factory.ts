@@ -72,9 +72,10 @@ export type SliceState = {
 };
 
 export type FactorySlice = { id: string; mission: string; state: SliceState; spec: string; design: string; proof: string };
-// `manager` is an optional Paseo agent id for this mission's manager; empty uses `manager.md`.
+// `manager` is an optional Paseo agent id for this mission's manager; empty uses `manager.md`. `model` is the
+// `provider/model` that manager is created on; empty uses `manager.md`'s.
 // `repo` is an optional absolute or `~` path to the git repo its slices are built in; empty uses the factory root.
-export type FactoryMission = { id: string; outcome: string; manager: string; repo: string; slices: FactorySlice[] };
+export type FactoryMission = { id: string; outcome: string; manager: string; model?: string; repo: string; slices: FactorySlice[] };
 export type FactorySeat = { role: string; profile: string; skills: string[]; agent: string; notes: string };
 // The manager file's settings. `model` is the manager session's `provider/model` (empty: MANAGER_SESSION_MODELS), `paths`
 // the extra folders every slice's seats may work in, and `promptMinutes` how long a seat may wait on a permission prompt
