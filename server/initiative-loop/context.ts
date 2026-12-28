@@ -42,11 +42,13 @@ export type LoopContext = {
   started: Set<string>;
   // The turn each running agent was last seen on, and when.
   turnSeen: Map<string, { turnId: string; at: number }>;
+  // Stale initiative entries (`root:slug`) already warned about, so a tick names each once.
+  warnedMissing: Set<string>;
   // One loop action at a time: Start, turn ends and the tick all read and write the same story files.
   serial: <T>(task: () => Promise<T>) => Promise<T>;
 };
 
-type Injected = Omit<LoopContext, "host" | "limits" | "stepProviders" | "started" | "turnSeen" | "serial" | "verify"> & { verify?: VerifyDriver };
+type Injected = Omit<LoopContext, "host" | "limits" | "stepProviders" | "started" | "turnSeen" | "warnedMissing" | "serial" | "verify"> & { verify?: VerifyDriver };
 
 export function createContext(injected: Injected): LoopContext {
   let chain: Promise<unknown> = Promise.resolve();
@@ -63,6 +65,7 @@ export function createContext(injected: Injected): LoopContext {
     stepProviders: new Map(),
     started: new Set(),
     turnSeen: new Map(),
+    warnedMissing: new Set(),
     serial,
   };
 }
