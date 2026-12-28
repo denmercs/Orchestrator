@@ -2,7 +2,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, write
 import { dirname, join, resolve } from "node:path";
 import { type FactoryPhase, type FactorySeat, type FactorySlice, heldBy, mergeWatch } from "../shared/factory";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { type AgentCreateConfig, type AgentProfile, materializeProfile, pickProfile, seatProfile } from "../shared/agent-runner";
+import { type AgentCreateConfig, type AgentProfile, materializeProfile, pickProfile, profileForTier, seatProfile } from "../shared/agent-runner";
 import type { Phase, SkillSource } from "../shared/pipeline";
 import { branchName } from "../shared/naming";
 import type { LoopHost } from "../shared/loop-host";
@@ -124,7 +124,7 @@ export type TickPaseo = {
   steer?: (line: string, mission?: string) => Promise<unknown>;
   // A message to a slice agent's session, for the plan gate's approval.
   send?: (agentId: string, text: string) => Promise<unknown>;
-  // The Paseo agent profiles and the runner's profile id, to resolve a seat's profile. Absent or failing: seats start on MANAGER_MODELS.
+  // The Paseo agent profiles and the runner's profile id, to resolve a seat's profile. Absent or failing: this repo's seats start on MANAGER_MODELS.
   profiles?: () => Promise<{ list: AgentProfile[]; runnerProfileId: string }>;
   // The clock for how long a seat has waited on a permission prompt (`Date.now` when absent).
   now?: () => number;
@@ -480,7 +480,9 @@ const providerOf = (config: AgentCreateConfig) => config.provider.split("/")[0];
 
 // The configs a seat is created on, in order: its own (its file's profile, else its role's tier), then fallbacks. A run
 // stays on one provider, so once the seat's profile (else the runner's) names one, the fallbacks are that provider's only: a
-// Cursor seat never lands on Claude. Slices in another repo stay on Cursor; this repo keeps today's MANAGER_MODELS.
+// Cursor seat never lands on Claude. Slices in another repo stay on Cursor. This repo's slices run on Claude only (Den,
+// 2026-12-28), like its loop steps: a seat file naming another provider's profile (the seat files also serve other repos'
+// slices) is skipped for the role's Claude tier, and MANAGER_MODELS backs it.
 async function seatConfigs(
   seat: FactorySeat | undefined,
   role: string,
@@ -494,11 +496,17 @@ async function seatConfigs(
   if (!ports.profiles) return orchestratorSlice ? [...MANAGER_MODELS] : [...REPO_SEAT_MODELS];
   try {
     const { list, runnerProfileId } = await ports.profiles();
-    const profile = seatProfile(seat, role, list, runnerProfileId, orchestratorSlice, productDefaults);
+    if (orchestratorSlice) {
+      const claude = list.filter((profile) => profile.provider === "claude");
+      const profile =
+        (seat?.profile ? pickProfile(claude, seat.profile) : null) ?? profileForTier(claude, role === "reviewer" ? "deep" : "fast", "claude");
+      return [...(profile ? [materializeProfile(profile)] : []), ...MANAGER_MODELS];
+    }
+    const profile = seatProfile(seat, role, list, runnerProfileId, false, productDefaults);
     const own = profile ? [materializeProfile(profile)] : [];
-    const provider = profile?.provider ?? (orchestratorSlice ? pickProfile(list, runnerProfileId)?.provider : "cursor");
-    const fallbacks = orchestratorSlice ? MANAGER_MODELS : profile ? REPO_SEAT_FALLBACKS : REPO_SEAT_MODELS;
-    return [...own, ...fallbacks.filter((config) => !provider || providerOf(config) === provider)];
+    const provider = profile?.provider ?? "cursor";
+    const fallbacks = profile ? REPO_SEAT_FALLBACKS : REPO_SEAT_MODELS;
+    return [...own, ...fallbacks.filter((config) => providerOf(config) === provider)];
   } catch {
     return orchestratorSlice ? [...MANAGER_MODELS] : [...REPO_SEAT_MODELS];
   }

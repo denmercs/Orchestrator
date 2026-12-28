@@ -2063,7 +2063,7 @@ test("review round 3 nudge: cost rows that fail to load still send the steer, wi
   assert.doesNotMatch(steers[0], /\$/);
 });
 
-// Seat profiles: the seat's file, else its role's tier, else MANAGER_MODELS.
+// Seat profiles on this repo's slices: the seat file's Claude profile, else its role's Claude tier, else MANAGER_MODELS.
 const deep: AgentProfile = { id: "p_deep", name: "Deep", provider: "claude", model: "claude-opus-5-5" };
 const fast: AgentProfile = { id: "p_fast", name: "Fast", provider: "claude", model: "claude-sonnet-5-5" };
 const grok: AgentProfile = { id: "p_grok", name: "Grok", provider: "grok", model: "grok-code" };
@@ -2077,12 +2077,14 @@ const withProfiles = (paseo: TickPaseo, list: AgentProfile[]): TickPaseo => ({
 const seatFile = (root: string, role: string, profile = "") =>
   put(join(root, ".harness", "factory", "seats", `${role}.md`), `---\n${profile ? `profile: ${profile}\n` : ""}---\nNotes.\n`);
 
-test("a seat file's named profile is the profile its agent is created on, on any provider", async () => {
-  const { root } = setup("agent: dead-1", "on", "test");
-  seatFile(root, "qa", grok.id);
-  const { paseo, created } = fakePaseo({ "dead-1": { status: "error" } });
-  await runFactoryTick(root, withProfiles(paseo, [deep, fast, grok, runner]));
-  assert.deepEqual(created.map((item) => item.config), [{ provider: "grok/grok-code" }]);
+test("a seat file's named Claude profile wins; another provider's is skipped for the role's Claude tier", async () => {
+  for (const [named, expected] of [[deep.id, "claude/claude-opus-5-5"], [grok.id, "claude/claude-sonnet-5-5"]]) {
+    const { root } = setup("agent: dead-1", "on", "test");
+    seatFile(root, "qa", named);
+    const { paseo, created } = fakePaseo({ "dead-1": { status: "error" } });
+    await runFactoryTick(root, withProfiles(paseo, [deep, fast, grok, runner]));
+    assert.deepEqual(created.map((item) => item.config), [{ provider: expected }]);
+  }
 });
 
 test("a reviewer with no profile is created on the deep profile, and a QA seat on the fast one", async () => {
@@ -3017,28 +3019,24 @@ test("the reviewer seat's prompt names review-done and review-failed markers", (
   assert.ok(!seatPrompt("qa", slice, "o", "p", "/h").includes("review-done"));
 });
 
-test("a seat on a Cursor profile never falls back to a Claude model", async () => {
+test("another repo's seat on a Cursor profile never falls back to a Claude model", async () => {
   const composer: AgentProfile = { id: "p_comp", name: "Composer", provider: "cursor", model: "composer-2.5" };
-  const { root } = setup("agent: dead-1", "on", "test");
+  const { root, worktree } = setup("agent: dead-1", "on", "test");
+  writeFileSync(join(worktree, "package.json"), JSON.stringify({ name: "quickpress" }));
   seatFile(root, "qa", composer.id);
   const { paseo } = fakePaseo({ "dead-1": { status: "error" } });
   const attempted: string[] = [];
-  paseo.agents.create = async (request) => {
-    attempted.push(request.config.provider);
-    throw new Error("down");
-  };
+  paseo.agents.create = async (request) => (attempted.push(request.config.provider), Promise.reject(new Error("down")));
   await assert.rejects(runFactoryTick(root, withProfiles(paseo, [composer, deep, fast, runner])), /down/);
-  assert.deepEqual(attempted, ["cursor/composer-2.5", ...MANAGER_MODELS.filter((config) => config.provider.startsWith("cursor/")).map((config) => config.provider)]);
-  assert.ok(attempted.every((provider) => provider.startsWith("cursor/")));
+  assert.ok(attempted.length > 0 && attempted.every((provider) => provider.startsWith("cursor/")));
 });
 
-test("a seat with no profile of its own follows the runner's provider: a Cursor runner never falls back to Claude", async () => {
-  const cursorRunner: AgentProfile = { id: "p_cr", name: "Runner", provider: "cursor", model: "composer-2.5" };
+test("this repo's seat stays on Claude even under a Cursor runner", async () => {
   const { root } = setup("agent: dead-1", "on", "test");
   const { paseo, created } = fakePaseo({ "dead-1": { status: "error" } });
-  await runFactoryTick(root, { ...paseo, profiles: async () => ({ list: [cursorRunner, deep], runnerProfileId: cursorRunner.id }) });
-  assert.ok(created.every((item) => (item.config as { provider: string }).provider.startsWith("cursor/")));
-  assert.equal(created.length, 1);
+  const list: AgentProfile[] = [{ id: "p_cr", name: "Runner", provider: "cursor", model: "composer-2.5" }, fast];
+  await runFactoryTick(root, { ...paseo, profiles: async () => ({ list, runnerProfileId: "p_cr" }) });
+  assert.deepEqual(created.map((item) => item.config), [{ provider: "claude/claude-sonnet-5-5" }]);
 });
 
 test("a slice in another repo's worktree falls back to Cursor when unset, and respects explicit non-Cursor seat profiles", async () => {

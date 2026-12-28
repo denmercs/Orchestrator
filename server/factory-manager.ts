@@ -178,13 +178,10 @@ export function applyFactoryManager<T extends CreateRequest>(request: T): T {
   return { ...request, config: { ...request.config, systemPrompt: systemPrompt ? `${systemPrompt}\n\n${MANAGER_PROMPT}` : MANAGER_PROMPT } };
 }
 
-// The models the manager runs on, in order: the create falls through to the next when one fails (provider missing or
-// signed out). The client wants config.provider as "provider/model", like `materializeProfile` builds it. The Claude
-// one runs in auto mode, so it never stops to ask permission on a steer.
-export const MANAGER_MODELS = [
-  { provider: "claude/claude-opus-5-5", modeId: "auto" },
-  { provider: "cursor/grok-4.7" },
-];
+// The Claude model this repo's seats fall back to when their own profile fails or is missing. The client wants
+// config.provider as "provider/model", like `materializeProfile` builds it. It runs in auto mode, so it never stops to
+// ask permission on a steer. Claude only: this repo's runs never land on another provider (Den, 2026-12-28).
+export const MANAGER_MODELS = [{ provider: "claude/claude-opus-5-5", modeId: "auto" }];
 
 // Every repo's factory manager runs on Cursor Composer, this repo's included.
 export const REPO_MANAGER_MODELS = [{ provider: "cursor/composer-2.5" }];
