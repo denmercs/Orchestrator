@@ -365,6 +365,17 @@ test("ensureManager prefers mission pipeline.json manager model over global mana
   ]);
 });
 
+test("ensureManager creates a mission's manager on the mission's own model, not manager.md's", async () => {
+  const root = tempRoot(true);
+  withModel(root, "antigravity/gemini-pro-orchestrator-neon");
+  const missionDir = join(root, ".harness", "factory", "missions", "start-paths");
+  mkdirSync(missionDir, { recursive: true });
+  writeFileSync(join(missionDir, "mission.md"), "---\nmanager: gone-mgr\nmodel: claude/claude-opus-5-5\n---\n\nOutcome.\n");
+  const { paseo, created } = fakePaseo();
+  assert.equal(await ensureManager(root, paseo, "start-paths"), "new-1");
+  assert.deepEqual(created.map((request) => request.config), [{ provider: "claude/claude-opus-5-5", modeId: "auto" }]);
+});
+
 test("ensureManager ignores a Sonnet model in manager.md and creates on Composer", async () => {
   const root = tempRoot(true);
   withModel(root, "claude/claude-sonnet-5-5");

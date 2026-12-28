@@ -29,6 +29,7 @@ function readMission(root: string, id: string): FactoryMission {
   return {
     id,
     manager: fields.manager ?? "",
+    model: fields.model ?? "",
     repo: fields.repo ?? "",
     outcome: body(text),
     slices: dirsIn(join(dir, "slices")).map((slice) => readSlice(root, id, slice)),
