@@ -208,6 +208,36 @@ test("the page embeds the code reader: files in path order with head line number
   assert.deepEqual(reader.notes, body.notes);
 });
 
+test("two renders of the reader repo are byte-identical", async () => {
+  const { worktree, head } = readerRepo();
+  const notesFile = notesIn(tmp("n-"), { ...notes, stops: [{ file: "mod.ts", line: 2, why: "The entry." }], notes: [] });
+  const [a, b] = [join(tmp("out-a-"), "o"), join(tmp("out-b-"), "o")];
+  await renderDebrief({ worktree, base: "main", head, notesFile, outDir: a });
+  await renderDebrief({ worktree, base: "main", head, notesFile, outDir: b });
+  const html = readFileSync(join(a, "debrief.html"), "utf8");
+  assert.ok(readerOf(html).files.length === 4, "the reader is not empty");
+  assert.equal(html, readFileSync(join(b, "debrief.html"), "utf8"));
+});
+
+test("a file that changes type (symlink to file) still shows its changed lines", async () => {
+  const worktree = tmp("debrief-repo-");
+  git(worktree, "init", "-q", "-b", "main");
+  writeFileSync(join(worktree, "target.ts"), "export const a = 1;\n");
+  symlinkSync("target.ts", join(worktree, "link.ts"));
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-q", "-m", "base");
+  git(worktree, "checkout", "-q", "-b", "feature");
+  rmSync(join(worktree, "link.ts"));
+  writeFileSync(join(worktree, "link.ts"), "export const b = 2;\nexport const c = 3;\n");
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-q", "-m", "work");
+  const head = git(worktree, "rev-parse", "HEAD");
+  const { file } = await renderDebrief({ worktree, base: "main", head, notesFile: notesIn(tmp("n-")), outDir: join(tmp("debrief-out-"), "o") });
+  const link = readerOf(readFileSync(file, "utf8")).files.find((f: { path: string }) => f.path === "link.ts");
+  assert.equal(link.status, "T");
+  assert.deepEqual(link.lines.map((l: { s: string }) => l.s), ["del", "add", "add"]);
+});
+
 test("the reader is empty when the base has no shared history", async () => {
   const { worktree, head } = repo();
   const outDir = join(tmp("debrief-out-"), "o");

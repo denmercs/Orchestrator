@@ -102,3 +102,18 @@ test("buildReader sorts files by path and builds lines, gaps, defs, stops and no
   assert.deepEqual(reader.stops, [{ file: "src/mod.ts", line: 20, why: "the end" }]);
   assert.deepEqual(reader.notes, [{ kind: "decision", file: "src/mod.ts", line: 3, text: "why", rejected: "other" }]);
 });
+
+test("a removed line that opens a block comment does not colour the head lines after it", () => {
+  const base = "/* open\nconst a = 1;\n";
+  const head = "const a = 1;\nconst b = 2;\n";
+  const reader = buildReader({
+    files: [{ path: "x.ts", status: "M", headText: head, baseText: base, hunks: [{ oldStart: 1, oldLines: 1, newStart: 0, newLines: 0, removed: ["/* open"] }], binary: false }],
+    stops: [],
+    notes: [],
+  });
+  const lines = reader.files[0]!.lines;
+  assert.equal(lines[0]!.s, "del");
+  assert.match(lines[0]!.h, /class="c"/);
+  for (const line of lines.slice(1)) assert.doesNotMatch(line.h, /class="c"/);
+  assert.match(lines[1]!.h, /class="k">const/);
+});

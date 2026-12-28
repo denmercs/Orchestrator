@@ -211,3 +211,54 @@ test("a path with markup in it is escaped in the reader, and the page stays offl
   assert.doesNotMatch(html, /https?:|\bsrc=|<link/i);
   assert.equal(debriefPage({ ...data, reader }), debriefPage({ ...data, reader }));
 });
+
+// Runs the page script against a tiny fake document: three stops in one file, and a list of the rows scrolled to.
+const runScript = (hash: string) => {
+  const script = /<script>([^]*?)<\/script>/.exec(debriefPage({ ...data, reader }))![1]!;
+  const scrolled: string[] = [];
+  const listeners: Record<string, (e: unknown) => void> = {};
+  const classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
+  const inert = { classList, dataset: {}, addEventListener() {}, textContent: "" };
+  const row = (line: string) => ({ dataset: {}, classList, scrollIntoView: () => scrolled.push(line) });
+  const file = { dataset: { file: "a.ts" }, hidden: false, classList, querySelector: (sel: string) => row(sel), querySelectorAll: () => [] };
+  const stop = (line: string) => ({ dataset: { file: "a.ts", line } });
+  const path = {
+    className: "scope-changes view-final",
+    addEventListener() {},
+    querySelectorAll: (sel: string) => (sel === ".file" ? [file] : sel === ".stop" ? [stop("1"), stop("2"), stop("3")] : []),
+  };
+  const fakeDocument = {
+    getElementById: (id: string) => (id === "path" ? path : id === "debrief-data" ? { textContent: "{}" } : inert),
+    addEventListener: (type: string, fn: (e: unknown) => void) => void (listeners[type] = fn),
+  };
+  new Function("document", "window", "location", script)(fakeDocument, { addEventListener() {} }, { hash });
+  const press = (key: string, mods: object = {}) => listeners.keydown!({ key, target: { closest: () => null }, ...mods });
+  return { scrolled, press };
+};
+
+test("the scope and view toggles swap their own class and leave the other one alone", () => {
+  // Arrange: pull the class-swap helper out of the emitted script, the way the browser receives it
+  const script = /<script>([^]*?)<\/script>/.exec(debriefPage({ ...data, reader }))![1]!;
+  const source = /const swap = [^\n]*/.exec(script)![0]!;
+  const swap = new Function(`${source}; return swap;`)() as (cls: string, kind: string, value: string) => string;
+  // Act and assert
+  const full = swap("scope-changes view-final", "scope", "full");
+  assert.equal(full, "scope-full view-final");
+  assert.equal(swap(full, "view", "diff"), "scope-full view-diff");
+});
+
+test("the first stop is selected on load, unless the page was opened on a file link", () => {
+  assert.deepEqual(runScript("").scrolled, ['[data-line="1"]']);
+  assert.deepEqual(runScript("#file-a.ts").scrolled, []);
+});
+
+test("j and k step through the stops, but not with Ctrl, Meta or Alt held", () => {
+  const { scrolled, press } = runScript("");
+  press("j");
+  press("k");
+  assert.deepEqual(scrolled, ['[data-line="1"]', '[data-line="2"]', '[data-line="1"]']);
+  press("k", { metaKey: true });
+  press("j", { ctrlKey: true });
+  press("j", { altKey: true });
+  assert.equal(scrolled.length, 3, "modified keys are left to the browser");
+});

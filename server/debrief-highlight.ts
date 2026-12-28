@@ -1,5 +1,6 @@
 // highlightLines (see CONTEXT.md, "Debrief renderer"): per-line HTML for the code reader. A small
-// hand-written scanner for TS/JS (no regex literals); any other path comes back escaped and plain.
+// hand-written scanner for TS/JS; any other path comes back escaped and plain. Regex literals are not
+// recognised, so a quote or backtick inside one starts a string (a backtick runs to the end of the file).
 // A span that runs past a line end is closed and reopened on the next line, so every line stands alone.
 
 const HIGHLIGHTED = /\.(?:[cm]?[jt]s|[jt]sx)$/;

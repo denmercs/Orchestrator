@@ -63,11 +63,15 @@ export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLi
 export async function diffHunks(cwd: string, from: string, head: string, path: string): Promise<Hunk[]> {
   const out = await git(cwd, ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", `${from}..${head}`, "--", path]);
   const hunks: Hunk[] = [];
+  let inHunk = false;
   for (const line of out.split("\n")) {
+    // A type change prints two file diffs; the "--- a/x" header of the second is not a removed line.
+    if (line.startsWith("diff --git")) inHunk = false;
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (m) {
+      inHunk = true;
       hunks.push({ oldStart: +m[1]!, oldLines: m[2] === undefined ? 1 : +m[2], newStart: +m[3]!, newLines: m[4] === undefined ? 1 : +m[4], removed: [] });
-    } else if (hunks.length && line.startsWith("-")) hunks[hunks.length - 1]!.removed.push(line.slice(1));
+    } else if (inHunk && line.startsWith("-")) hunks[hunks.length - 1]!.removed.push(line.slice(1));
   }
   return hunks;
 }

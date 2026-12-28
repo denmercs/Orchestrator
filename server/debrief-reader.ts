@@ -98,8 +98,9 @@ export type ReaderInput = {
   notes: (ReaderNote & { scenario?: string })[];
 };
 
-// The embedded reader data. Each file is highlighted as one interleaved text in display order, so a
-// del line is coloured in the context it is shown in; the names that count as defined come from the head.
+// The embedded reader data. Head lines and del lines are highlighted as two separate texts (head and base),
+// so a removed line that opens a comment or string cannot colour the head lines; the names that count as
+// defined come from the head.
 export function buildReader({ files, stops, notes }: ReaderInput): Reader {
   const defs = findDefinitions(files.flatMap((f) => (f.headText === undefined ? [] : [{ path: f.path, text: f.headText }])));
   const isDefined = (name: string) => Object.hasOwn(defs, name);
@@ -110,12 +111,15 @@ export function buildReader({ files, stops, notes }: ReaderInput): Reader {
       const lang = isHighlighted(f.path) ? "ts" : "plain";
       if (f.binary) return { path: f.path, status: f.status, lang, binary: true, lines: [], gaps: [] };
       const merged = mergeLines(f.headText, f.baseText, f.hunks);
-      const html = merged.length ? highlightLines(merged.map((l) => l.text).join("\n"), f.path, isDefined) : [];
+      const headHtml = f.headText === undefined ? [] : highlightLines(f.headText, f.path, isDefined);
+      const baseHtml = f.baseText === undefined ? [] : highlightLines(f.baseText, f.path, isDefined);
+      // Without a base text (added file) there are no del lines; a deleted file's lines all come from the base.
+      const htmlOf = (l: ReaderLine) => (l.s === "del" ? baseHtml[l.o! - 1] : headHtml[l.n! - 1]) ?? highlightLines(l.text, f.path, isDefined)[0]!;
       return {
         path: f.path,
         status: f.status,
         lang,
-        lines: merged.map((l, i) => ({ n: l.n, o: l.o, s: l.s, h: html[i]! })),
+        lines: merged.map((l) => ({ n: l.n, o: l.o, s: l.s, h: htmlOf(l) })),
         gaps: foldGaps(merged, keptLines(f.path)),
       };
     }),

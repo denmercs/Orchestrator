@@ -118,6 +118,7 @@ const open = (file) => {
     t.classList.toggle("on", t.dataset.file === file);
   });
 };
+const swap = (cls, kind, value) => cls.replace(new RegExp(kind + "-[a-z]+"), kind + "-" + value);
 const expand = (file, gap) => file.querySelectorAll('[data-gap="' + gap + '"]').forEach((e) => e.classList.add("open"));
 const show = (name, line) => {
   open(name);
@@ -143,7 +144,7 @@ path.addEventListener("click", (e) => {
   const toggle = on("[data-scope], [data-view]");
   if (toggle) {
     const kind = toggle.dataset.scope ? "scope" : "view";
-    path.className = path.className.replace(new RegExp(kind + "-\\w+"), kind + "-" + toggle.dataset[kind]);
+    path.className = swap(path.className, kind, toggle.dataset[kind]);
     path.querySelectorAll("[data-" + kind + "]").forEach((b) => b.classList.toggle("on", b === toggle));
   } else if (on(".tree-file, .tab")) open(on(".tree-file, .tab").dataset.file);
   else if (on(".gap")) expand(on(".file"), on(".gap").dataset.gap);
@@ -158,12 +159,13 @@ path.addEventListener("click", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest("textarea, input")) return;
+  if (e.target.closest("textarea, input") || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "j") go(at + 1);
   if (e.key === "k") go(at - 1);
 });
 window.addEventListener("hashchange", fromHash);
 fromHash();
+if (!location.hash.startsWith("#file-")) go(0);
 `;
 
 const soon = (id: string, title: string) =>

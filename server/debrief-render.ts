@@ -91,7 +91,7 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
       const headText = status === "D" ? undefined : await fileAt(worktree, headSha, path);
       const baseText = status === "A" ? undefined : await fileAt(worktree, from, path);
       const binary = (headText ?? "").includes("\0") || (baseText ?? "").includes("\0");
-      const hunks = status === "M" && !binary ? await diffHunks(worktree, from, headSha, path) : [];
+      const hunks = status !== "A" && status !== "D" && !binary ? await diffHunks(worktree, from, headSha, path) : [];
       readerFiles.push({ path, status, headText, baseText, hunks, binary });
     }
     reader = buildReader({ files: readerFiles, stops: notes?.stops ?? [], notes: notes?.notes ?? [] });
