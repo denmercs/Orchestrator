@@ -1,10 +1,11 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkDebriefNotes } from "../shared/debrief-notes";
-import { changedFiles, headInfo, lineCountAt, mergeBase, resolveCommit } from "./debrief-git";
+import { changedFiles, diffHunks, fileAt, headInfo, lineCountAt, mergeBase, resolveCommit } from "./debrief-git";
 import { driftReport } from "./debrief-drift";
 import { pairExpectations, readExpectations } from "./debrief-expectations";
 import { debriefPage } from "./debrief-page";
+import { buildReader, type Reader } from "./debrief-reader";
 
 // renderDebrief (see CONTEXT.md, "Debrief renderer"): the Debrief page for one head commit, written
 // outside the repo. It throws only for a caller error (an outDir in the repo, a head that isn't a
@@ -59,6 +60,12 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
   const problems: string[] = [];
   const info = await headInfo(worktree, head);
 
+  const from = await mergeBase(worktree, base, headSha);
+  if (!from) problems.push(`base: ${base} has no common history with head`);
+  const changed = from ? await changedFiles(worktree, from, headSha) : [];
+  // Notes may only point at files this PR changed; with no merge base, any file at head will do.
+  const pointable = from ? new Set(changed.filter((file) => file.status !== "D").map((file) => file.path)) : null;
+
   const files = new Map<string, number | undefined>();
   const read = await readNotes(notesFile);
   let notes = null;
@@ -70,16 +77,28 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
       if (!Array.isArray(list)) continue;
       for (const entry of list) if (typeof entry?.file === "string") names.add(entry.file);
     }
-    for (const name of [...names].sort()) files.set(name, await lineCountAt(worktree, headSha, name));
+    for (const name of [...names].sort()) {
+      if (!pointable || pointable.has(name)) files.set(name, await lineCountAt(worktree, headSha, name));
+    }
     const checked = checkDebriefNotes(read.raw, (file) => files.get(file));
     problems.push(...checked.problems);
     notes = checked.notes;
   }
 
-  const from = await mergeBase(worktree, base, headSha);
-  if (!from) problems.push(`base: ${base} has no common history with head`);
+  // The code reader needs a base to diff against. A NUL byte in either side marks the file binary.
+  let reader: Reader = { files: [], defs: {}, stops: [], notes: [] };
+  if (from) {
+    const readerFiles = [];
+    for (const { path, status } of changed) {
+      const headText = status === "D" ? undefined : await fileAt(worktree, headSha, path);
+      const baseText = status === "A" ? undefined : await fileAt(worktree, from, path);
+      const binary = (headText ?? "").includes("\0") || (baseText ?? "").includes("\0");
+      const hunks = status !== "A" && status !== "D" && !binary ? await diffHunks(worktree, from, headSha, path) : [];
+      readerFiles.push({ path, status, headText, baseText, hunks, binary });
+    }
+    reader = buildReader({ files: readerFiles, stops: notes?.stops ?? [], notes: notes?.notes ?? [] });
+  }
 
-  const changed = from ? await changedFiles(worktree, from, headSha) : [];
   const paired = pairExpectations(await readExpectations(worktree), notes?.built ?? []);
   problems.push(...paired.problems);
   const page = debriefPage({
@@ -93,6 +112,7 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
     expectations: paired.report,
     problems,
     notes,
+    reader,
   });
   await mkdir(outDir, { recursive: true });
   const file = join(outDir, "debrief.html");

@@ -112,6 +112,15 @@ test("a bad entry is dropped with its own line and the rest renders", async () =
   assert.ok(html.includes(problems[0]!) && html.includes(problems[1]!));
 });
 
+test("a stop on an unchanged file and a note past a file's end are problems", async () => {
+  const stop = { file: "a.ts", line: 1, why: "Not touched." };
+  const note = { kind: "note", file: "b.ts", line: 4, text: "Past the end." };
+  const { problems } = await render(notesIn(tmp("n-"), { ...notes, stops: [stop], notes: [note] }));
+  assert.equal(problems.length, 2);
+  assert.match(problems[0]!, /a\.ts is not changed in this PR/);
+  assert.match(problems[1]!, /b\.ts has 3 lines, not 4/);
+});
+
 test("a notes file that exists but can't be read is not reported as missing", async () => {
   const dir = tmp("n-"); // a directory where the file should be: EISDIR
   const { problems } = await render(dir);
@@ -141,4 +150,97 @@ test("the rendered page makes no network requests", async () => {
   assert.doesNotMatch(html, /https?:/);
   assert.doesNotMatch(html, /\bsrc=/);
   assert.doesNotMatch(html, /<link/i);
+});
+
+const readerOf = (html: string) => {
+  const match = /<script type="application\/json" id="debrief-data">([^]*?)<\/script>/.exec(html);
+  assert.ok(match);
+  return JSON.parse(match[1]!).reader;
+};
+
+// main has mod.ts (30 lines) and gone.ts; the branch changes line 15 of mod.ts, adds new.ts and doc.md, deletes gone.ts.
+const readerRepo = () => {
+  const worktree = tmp("debrief-repo-");
+  git(worktree, "init", "-q", "-b", "main");
+  const top = ["export function alpha(): number {", "  return 1;", "}", "export class Beta {}", "export const gamma = 3;", "export type Delta = string;"];
+  const modAt = (limit: number) =>
+    [...top, ...Array.from({ length: 8 }, (_, i) => `// filler ${i + 7}`), `const limit = ${limit};`, ...Array.from({ length: 15 }, (_, i) => `// filler ${i + 16}`)].join("\n") + "\n";
+  writeFileSync(join(worktree, "mod.ts"), modAt(1));
+  writeFileSync(join(worktree, "gone.ts"), "export function removed() {}\n");
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-q", "-m", "base");
+  git(worktree, "checkout", "-q", "-b", "feature");
+  writeFileSync(join(worktree, "mod.ts"), modAt(2));
+  writeFileSync(join(worktree, "new.ts"), "export const fresh = 1;\nfresh;\n");
+  writeFileSync(join(worktree, "doc.md"), "# Title\n");
+  git(worktree, "rm", "-q", "gone.ts");
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-q", "-m", "work");
+  return { worktree, head: git(worktree, "rev-parse", "HEAD") };
+};
+
+test("the page embeds the code reader: files in path order with head line numbers, base del lines, gaps, defs, stops and notes", async () => {
+  const { worktree, head } = readerRepo();
+  const body = {
+    ...notes,
+    stops: [{ file: "mod.ts", line: 2, why: "The entry." }],
+    notes: [{ kind: "note", file: "new.ts", line: 1, text: "Fresh." }],
+  };
+  const outDir = join(tmp("debrief-out-"), "o");
+  const { file, problems } = await renderDebrief({ worktree, base: "main", head, notesFile: notesIn(tmp("n-"), body), outDir });
+  assert.deepEqual(problems, []);
+  const reader = readerOf(readFileSync(file, "utf8"));
+  const files = reader.files as { path: string; status: string; lang: string; lines: { n: number | null; o: number | null; s: string }[]; gaps: unknown[] }[];
+  assert.deepEqual(files.map((f) => [f.path, f.status, f.lang]), [["doc.md", "A", "plain"], ["gone.ts", "D", "ts"], ["mod.ts", "M", "ts"], ["new.ts", "A", "ts"]]);
+  const [doc, gone, mod, added] = files;
+  assert.deepEqual(doc!.lines.map((l) => [l.n, l.o, l.s]), [[1, null, "add"]]);
+  assert.deepEqual(gone!.lines.map((l) => [l.n, l.o, l.s]), [[null, 1, "del"]]);
+  assert.deepEqual(added!.lines.map((l) => l.n), [1, 2]);
+  assert.equal(mod!.lines.length, 31);
+  assert.deepEqual(mod!.lines.slice(13, 17).map((l) => [l.n, l.o, l.s]), [[14, 14, "same"], [null, 15, "del"], [15, null, "add"], [16, 16, "same"]]);
+  assert.deepEqual(mod!.gaps, [{ from: 0, to: 0 }, { from: 2, to: 10 }, { from: 19, to: 30 }]);
+  assert.deepEqual(added!.gaps, []);
+  assert.deepEqual(reader.defs.alpha, { file: "mod.ts", line: 1 });
+  assert.deepEqual(reader.defs.fresh, { file: "new.ts", line: 1 });
+  assert.deepEqual([reader.defs.Beta.line, reader.defs.gamma.line, reader.defs.Delta.line, reader.defs.limit.line], [4, 5, 6, 15]);
+  assert.ok(!("removed" in reader.defs), "a deleted file defines nothing");
+  assert.deepEqual(reader.stops, body.stops);
+  assert.deepEqual(reader.notes, body.notes);
+});
+
+test("two renders of the reader repo are byte-identical", async () => {
+  const { worktree, head } = readerRepo();
+  const notesFile = notesIn(tmp("n-"), { ...notes, stops: [{ file: "mod.ts", line: 2, why: "The entry." }], notes: [] });
+  const [a, b] = [join(tmp("out-a-"), "o"), join(tmp("out-b-"), "o")];
+  await renderDebrief({ worktree, base: "main", head, notesFile, outDir: a });
+  await renderDebrief({ worktree, base: "main", head, notesFile, outDir: b });
+  const html = readFileSync(join(a, "debrief.html"), "utf8");
+  assert.ok(readerOf(html).files.length === 4, "the reader is not empty");
+  assert.equal(html, readFileSync(join(b, "debrief.html"), "utf8"));
+});
+
+test("a file that changes type (symlink to file) still shows its changed lines", async () => {
+  const worktree = tmp("debrief-repo-");
+  git(worktree, "init", "-q", "-b", "main");
+  writeFileSync(join(worktree, "target.ts"), "export const a = 1;\n");
+  symlinkSync("target.ts", join(worktree, "link.ts"));
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-q", "-m", "base");
+  git(worktree, "checkout", "-q", "-b", "feature");
+  rmSync(join(worktree, "link.ts"));
+  writeFileSync(join(worktree, "link.ts"), "export const b = 2;\nexport const c = 3;\n");
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-q", "-m", "work");
+  const head = git(worktree, "rev-parse", "HEAD");
+  const { file } = await renderDebrief({ worktree, base: "main", head, notesFile: notesIn(tmp("n-")), outDir: join(tmp("debrief-out-"), "o") });
+  const link = readerOf(readFileSync(file, "utf8")).files.find((f: { path: string }) => f.path === "link.ts");
+  assert.equal(link.status, "T");
+  assert.deepEqual(link.lines.map((l: { s: string }) => l.s), ["del", "add", "add"]);
+});
+
+test("the reader is empty when the base has no shared history", async () => {
+  const { worktree, head } = repo();
+  const outDir = join(tmp("debrief-out-"), "o");
+  const { file } = await renderDebrief({ worktree, base: "no-such-ref", head, notesFile: notesIn(tmp("n-")), outDir });
+  assert.deepEqual(readerOf(readFileSync(file, "utf8")), { defs: {}, files: [], notes: [], stops: [] });
 });
