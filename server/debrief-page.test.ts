@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Scenario } from "./debrief-coverage";
 import { debriefPage, type DebriefPageData } from "./debrief-page";
 
 const data: DebriefPageData = {
@@ -141,6 +142,7 @@ const reader: NonNullable<DebriefPageData["reader"]> = {
   ],
   defs: { fresh: { file: "server/a.ts", line: 4 } },
   stops: [{ file: "server/a.ts", line: 4, why: "Start here: the new constant." }],
+  scenarios: [],
   notes: [
     { kind: "decision", file: "server/a.ts", line: 4, text: "Keep it a constant.", rejected: "A setting, nobody changes it." },
     { kind: "watch", file: "server/a.ts", line: 5, text: "Check the caller." },
@@ -263,4 +265,72 @@ test("j and k step through the stops, but not with Ctrl, Meta or Alt held", () =
   press("j", { ctrlKey: true });
   press("j", { altKey: true });
   assert.equal(scrolled.length, 3, "modified keys are left to the browser");
+});
+
+const scenarios: Scenario[] = [
+  { name: "pick > a", file: "src/pick.test.ts", passed: true, lines: { "server/a.ts": [1, 4] } },
+  { name: "pick > <b>", file: "src/pick.test.ts", passed: false, lines: { "server/a.ts": [5], "server/other.ts": [2] } },
+];
+
+test("the picker lists each scenario with passed or failed, and the data holds their line sets", () => {
+  const html = debriefPage({ ...data, reader: { ...reader, scenarios } });
+  const picker = /<select id="scenario"[^>]*>([^]*?)<\/select>/.exec(html)![1]!;
+  assert.deepEqual(picker.match(/<option[^>]*>[^<]*<\/option>/g), [
+    '<option value="">No scenario</option>',
+    '<option value="pick &gt; a">pick &gt; a — passed</option>',
+    '<option value="pick &gt; &lt;b&gt;">pick &gt; &lt;b&gt; — failed</option>',
+  ]);
+  assert.deepEqual(embedded(html).reader.scenarios, scenarios);
+});
+
+test("with no scenarios the page has no picker", () => {
+  assert.ok(!debriefPage({ ...data, reader }).includes('id="scenario"'));
+});
+
+// Runs the page script against a fake document with rows 1..6 in a.ts and 1..3 in other.ts, and returns the rows marked ran.
+const pickScenario = (...picks: string[]) => {
+  const script = /<script>([^]*?)<\/script>/.exec(debriefPage({ ...data, reader: { ...reader, scenarios } }))![1]!;
+  const ran = new Set<string>();
+  const makeRow = (file: string, line: string) => {
+    const id = `${file}:${line}`;
+    const only = (fn: () => void) => (cls: string) => cls === "ran" && fn();
+    return { dataset: {}, classList: { add: only(() => ran.add(id)), remove: only(() => ran.delete(id)), toggle() {}, contains: () => ran.has(id) } };
+  };
+  const rowsOf = (file: string, count: number) => Array.from({ length: count }, (_, i) => makeRow(file, String(i + 1)));
+  const fileOf = (file: string, count: number) => {
+    const list = rowsOf(file, count);
+    return {
+      dataset: { file },
+      querySelector: (sel: string) => list[Number(/data-line="(\d+)"/.exec(sel)![1]) - 1],
+      querySelectorAll: () => list,
+    };
+  };
+  const files = [fileOf("server/a.ts", 6), fileOf("server/other.ts", 3)];
+  const allRows = () => files.flatMap((f) => f.querySelectorAll());
+  const inert = { classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, dataset: {}, addEventListener() {}, textContent: "" };
+  let change: (e: unknown) => void = () => {};
+  const path = {
+    className: "scope-changes view-final",
+    addEventListener() {},
+    querySelectorAll: (sel: string) => (sel === ".file" ? files : sel === ".row.ran" ? allRows().filter((r) => r.classList.contains()) : []),
+  };
+  const picker = { addEventListener: (_: string, fn: (e: unknown) => void) => void (change = fn) };
+  const fakeDocument = {
+    getElementById: (id: string) =>
+      id === "path" ? path : id === "scenario" ? picker : id === "debrief-data" ? { textContent: JSON.stringify({ reader: { scenarios } }) } : inert,
+    addEventListener() {},
+  };
+  new Function("document", "window", "location", script)(fakeDocument, { addEventListener() {} }, { hash: "" });
+  const results = picks.map((value) => {
+    change({ target: { value } });
+    return [...ran].sort();
+  });
+  return results;
+};
+
+test("picking a scenario marks its lines ran in each file, and switching or clearing removes the old marks", () => {
+  const [first, second, none] = pickScenario("pick > a", "pick > <b>", "");
+  assert.deepEqual(first, ["server/a.ts:1", "server/a.ts:4"]);
+  assert.deepEqual(second, ["server/a.ts:5", "server/other.ts:2"]);
+  assert.deepEqual(none, []);
 });

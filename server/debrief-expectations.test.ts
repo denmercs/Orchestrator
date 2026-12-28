@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { pairExpectations } from "./debrief-expectations";
 import { renderDebrief } from "./debrief-render";
 
 const dirs: string[] = [];
@@ -20,6 +21,9 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
 type Built = { text: string; match: "match" | "differs"; scenario?: string };
+
+// This repo has no node:test file, so every render carries this one line.
+const NO_SCENARIOS = "scenarios: no node:test file in this PR, so none were recorded";
 
 // A repo with one commit; `expectations` is the text of .harness/debrief/expectations.md, absent when undefined.
 // The file is read from disk, so it is written after the commit and never part of the diff.
@@ -55,7 +59,7 @@ test("each expectation line is shown beside its built row, with the scenario and
   }
   assert.ok(!section.includes("- Saves") && !section.includes("2. Warns"), "markers are stripped");
   assert.ok(!section.includes("Coming soon"));
-  assert.deepEqual(problems, []);
+  assert.deepEqual(problems, [NO_SCENARIOS]);
 });
 
 test("the pairs are in the embedded data", async () => {
@@ -91,7 +95,7 @@ test("an extra built row shows with an empty left cell", async () => {
   // Assert: the extra row shows with an empty expected cell, not a problem.
   assert.ok(section.includes("Did a bonus thing"));
   assert.ok(section.includes("<td></td>"));
-  assert.deepEqual(problems, []);
+  assert.deepEqual(problems, [NO_SCENARIOS]);
 });
 
 test("with no expectations file the section says none were saved", async () => {
@@ -99,7 +103,7 @@ test("with no expectations file the section says none were saved", async () => {
   const { section, problems } = await render(undefined, [{ text: "Did one", match: "match" }]);
   // Assert
   assert.ok(section.includes("No expectations were saved at plan approval."));
-  assert.deepEqual(problems, []);
+  assert.deepEqual(problems, [NO_SCENARIOS]);
 });
 
 test("a differs row with no scenario adds a problem line even when no expectations file was saved", async () => {
@@ -107,4 +111,16 @@ test("a differs row with no scenario adds a problem line even when no expectatio
   const { problems } = await render(undefined, [{ text: "Did it late", match: "differs" }]);
   // Assert
   assert.ok(problems.some((p) => /differs/.test(p) && /scenario/.test(p)), problems.join("|"));
+});
+
+test("pairExpectations skips the no-scenario line for a stripped differs row but keeps it for another", () => {
+  // Arrange: both rows differ and name no scenario; the first had its ref stripped earlier
+  const built: Built[] = [
+    { text: "Stripped", match: "differs" },
+    { text: "Bare", match: "differs" },
+  ];
+  // Act
+  const { problems } = pairExpectations(null, built, [0]);
+  // Assert
+  assert.deepEqual(problems, ["built[1]: differs but names no scenario"]);
 });

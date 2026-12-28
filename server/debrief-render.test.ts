@@ -34,6 +34,9 @@ const repo = () => {
   return { worktree, head: git(worktree, "rev-parse", "HEAD") };
 };
 
+// The one line a repo with no node:test file gets.
+const NO_SCENARIOS = "scenarios: no node:test file in this PR, so none were recorded";
+
 const notes = {
   version: 1,
   summary: "Adds b.",
@@ -48,11 +51,11 @@ const notesIn = (dir: string, body: unknown = notes) => {
   return file;
 };
 
-test("renderDebrief writes debrief.html into a new nested outDir and returns it with no problems", async () => {
+test("renderDebrief writes debrief.html into a new nested outDir and returns it with only the no-scenarios line", async () => {
   const { worktree, head } = repo();
   const outDir = join(tmp("debrief-out-"), "deep", "er");
   const result = await renderDebrief({ worktree, base: "main", head, notesFile: notesIn(tmp("n-")), outDir });
-  assert.deepEqual(result, { file: join(outDir, "debrief.html"), problems: [] });
+  assert.deepEqual(result, { file: join(outDir, "debrief.html"), problems: [NO_SCENARIOS] });
   const html = readFileSync(result.file, "utf8");
   for (const text of ["Adds b.", "feature", "main", head.slice(0, 7), "b.ts", 'id="gate"']) assert.ok(html.includes(text), text);
 });
@@ -92,8 +95,9 @@ test("a missing notes file, bad JSON and a schema failure are one problem each, 
     [notesIn(tmp("n-"), { ...notes, version: 2 }), /version/],
   ] as const) {
     const { problems, html } = await render(notesFile);
-    assert.equal(problems.length, 1);
+    assert.equal(problems.length, 2);
     assert.match(problems[0]!, /^notes\.json: /);
+    assert.equal(problems[1], NO_SCENARIOS);
     assert.match(problems[0]!, pattern);
     assert.ok(html.includes(problems[0]!), "the page lists it");
     assert.ok(html.includes("No summary: see problems below."));
@@ -105,9 +109,10 @@ test("a bad entry is dropped with its own line and the rest renders", async () =
   const bad = { kind: "decision", file: "b.ts", line: 1, text: "No rejected." };
   const past = { file: "b.ts", line: 4, why: "Past the end." };
   const { problems, html } = await render(notesIn(tmp("n-"), { ...notes, stops: [...notes.stops, past], notes: [bad, ...notes.notes] }));
-  assert.equal(problems.length, 2);
+  assert.equal(problems.length, 3);
   assert.match(problems[0]!, /^stops\[1\]: /);
   assert.match(problems[1]!, /^notes\[0\]: /);
+  assert.equal(problems[2], NO_SCENARIOS);
   assert.ok(html.includes("Adds b."));
   assert.ok(html.includes(problems[0]!) && html.includes(problems[1]!));
 });
@@ -116,15 +121,16 @@ test("a stop on an unchanged file and a note past a file's end are problems", as
   const stop = { file: "a.ts", line: 1, why: "Not touched." };
   const note = { kind: "note", file: "b.ts", line: 4, text: "Past the end." };
   const { problems } = await render(notesIn(tmp("n-"), { ...notes, stops: [stop], notes: [note] }));
-  assert.equal(problems.length, 2);
+  assert.equal(problems.length, 3);
   assert.match(problems[0]!, /a\.ts is not changed in this PR/);
   assert.match(problems[1]!, /b\.ts has 3 lines, not 4/);
+  assert.equal(problems[2], NO_SCENARIOS);
 });
 
 test("a notes file that exists but can't be read is not reported as missing", async () => {
   const dir = tmp("n-"); // a directory where the file should be: EISDIR
   const { problems } = await render(dir);
-  assert.deepEqual(problems, ["notes.json: couldn't be read"]);
+  assert.deepEqual(problems, ["notes.json: couldn't be read", NO_SCENARIOS]);
 });
 
 test("a base with no shared history is a problem, not a throw", async () => {
@@ -188,7 +194,7 @@ test("the page embeds the code reader: files in path order with head line number
   };
   const outDir = join(tmp("debrief-out-"), "o");
   const { file, problems } = await renderDebrief({ worktree, base: "main", head, notesFile: notesIn(tmp("n-"), body), outDir });
-  assert.deepEqual(problems, []);
+  assert.deepEqual(problems, [NO_SCENARIOS]);
   const reader = readerOf(readFileSync(file, "utf8"));
   const files = reader.files as { path: string; status: string; lang: string; lines: { n: number | null; o: number | null; s: string }[]; gaps: unknown[] }[];
   assert.deepEqual(files.map((f) => [f.path, f.status, f.lang]), [["doc.md", "A", "plain"], ["gone.ts", "D", "ts"], ["mod.ts", "M", "ts"], ["new.ts", "A", "ts"]]);
@@ -242,5 +248,67 @@ test("the reader is empty when the base has no shared history", async () => {
   const { worktree, head } = repo();
   const outDir = join(tmp("debrief-out-"), "o");
   const { file } = await renderDebrief({ worktree, base: "no-such-ref", head, notesFile: notesIn(tmp("n-")), outDir });
-  assert.deepEqual(readerOf(readFileSync(file, "utf8")), { defs: {}, files: [], notes: [], stops: [] });
+  assert.deepEqual(readerOf(readFileSync(file, "utf8")), { defs: {}, files: [], notes: [], scenarios: [], stops: [] });
+});
+
+// main has package.json; the branch adds src/pick.mjs (an if/else) and src/pick.test.mjs (two tests, one per branch).
+const pickRepo = () => {
+  const worktree = tmp("debrief-repo-");
+  git(worktree, "init", "-q", "-b", "main");
+  writeFileSync(join(worktree, "package.json"), JSON.stringify({ name: "pick", private: true, scripts: { test: "node --test" } }));
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-q", "-m", "base");
+  git(worktree, "checkout", "-q", "-b", "feature");
+  mkdirSync(join(worktree, "src"));
+  writeFileSync(
+    join(worktree, "src", "pick.mjs"),
+    ["export function pick(x) {", "  if (x) {", '    return "a";', "  } else {", '    return "b";', "  }", "}", ""].join("\n"),
+  );
+  writeFileSync(
+    join(worktree, "src", "pick.test.mjs"),
+    [
+      'import assert from "node:assert/strict";',
+      'import { describe, test } from "node:test";',
+      'import { pick } from "./pick.mjs";',
+      'describe("pick", () => {',
+      '  test("a", () => assert.equal(pick(true), "a"));',
+      '  test("b", () => assert.equal(pick(false), "b"));',
+      "});",
+      "",
+    ].join("\n"),
+  );
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-q", "-m", "work");
+  return { worktree, head: git(worktree, "rev-parse", "HEAD") };
+};
+const pickNotes = { ...notes, stops: [], notes: [] };
+const renderPick = async (body: unknown) => {
+  const { worktree, head } = pickRepo();
+  const result = await renderDebrief({ worktree, base: "main", head, notesFile: notesIn(tmp("n-"), body), outDir: join(tmp("debrief-out-"), "o") });
+  return { ...result, html: readFileSync(result.file, "utf8") };
+};
+
+test("the changed node:test file's tests become scenarios with their own branch lines, and the page has the picker", async () => {
+  const { problems, html } = await renderPick(pickNotes);
+  assert.deepEqual(problems, []);
+  const scenarios = readerOf(html).scenarios as { name: string; file: string; passed: boolean; lines: Record<string, number[]> }[];
+  assert.deepEqual(scenarios.map((s) => [s.name, s.file, s.passed]), [["pick > a", "src/pick.test.mjs", true], ["pick > b", "src/pick.test.mjs", true]]);
+  const [a, b] = scenarios.map((s) => s.lines["src/pick.mjs"]!);
+  assert.ok(a!.includes(3) && !a!.includes(5), "a ran the if branch only");
+  assert.ok(b!.includes(5) && !b!.includes(3), "b ran the else branch only");
+  assert.ok(html.includes('id="scenario"'), "the page has the picker");
+});
+
+test("a note naming a scenario that is not a test in this PR is dropped with one problem line", async () => {
+  const note = { kind: "note", file: "src/pick.mjs", line: 2, text: "The branch.", scenario: "x" };
+  const kept = { kind: "note", file: "src/pick.mjs", line: 3, text: "Kept.", scenario: "pick > a" };
+  const { problems, html } = await renderPick({ ...pickNotes, notes: [note, kept] });
+  assert.deepEqual(problems, ['notes[0]: scenario "x" is not a test in this PR']);
+  assert.deepEqual((readerOf(html).notes as { text: string }[]).map((n) => n.text), ["Kept."]);
+});
+
+test("a differs row naming an unknown scenario gets that one line and not the no-scenario line", async () => {
+  const row = { text: "Picks.", match: "differs", scenario: "x" };
+  const { problems } = await renderPick({ ...pickNotes, built: [row] });
+  assert.deepEqual(problems, ['built[0]: scenario "x" is not a test in this PR, so the row names no scenario']);
 });

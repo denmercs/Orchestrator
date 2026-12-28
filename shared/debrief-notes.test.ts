@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkDebriefNotes, DEBRIEF_NOTES_FORMAT, debriefNotes } from "./debrief-notes";
+import { checkDebriefNotes, checkScenarios, DEBRIEF_NOTES_FORMAT, debriefNotes, type DebriefNotes } from "./debrief-notes";
 
 const valid = {
   version: 1,
@@ -81,4 +81,50 @@ test("checkDebriefNotes keeps a built row with a verdict and scenario, and drops
   assert.deepEqual(notes?.built, [differs]);
   assert.equal(problems.length, 1);
   assert.match(problems[0]!, /^built\[1\]: /);
+});
+
+test("a note with a scenario still passes checkDebriefNotes and keeps the scenario", () => {
+  // Arrange
+  const note = { kind: "watch", file: "server/a.ts", line: 9, text: "Check this.", scenario: "run > works" };
+  // Act
+  const { notes, problems } = checkDebriefNotes({ ...valid, notes: [note] }, lines);
+  // Assert
+  assert.deepEqual(problems, []);
+  assert.deepEqual(notes?.notes, [note]);
+  assert.ok(DEBRIEF_NOTES_FORMAT.includes("scenario"));
+});
+
+const parsed = (extra: Partial<DebriefNotes>): DebriefNotes => debriefNotes.parse({ ...valid, ...extra });
+
+test("checkScenarios drops a note naming an unknown scenario and strips an unknown built ref, by original index", () => {
+  // Arrange
+  const notes = parsed({
+    notes: [
+      { kind: "note", file: "server/a.ts", line: 1, text: "Known.", scenario: "run > works" },
+      { kind: "note", file: "server/a.ts", line: 2, text: "Unknown.", scenario: "x" },
+      { kind: "watch", file: "server/a.ts", line: 3, text: "None." },
+    ],
+    built: [
+      { text: "Fine.", match: "match", scenario: "run > works" },
+      { text: "Late.", match: "differs", scenario: "gone > test" },
+    ],
+  });
+  // Act
+  const result = checkScenarios(notes, ["run > works"]);
+  // Assert
+  assert.deepEqual(result.notes.notes.map((n) => n.line), [1, 3]);
+  assert.deepEqual(result.notes.built, [notes.built[0], { text: "Late.", match: "differs" }]);
+  assert.deepEqual(result.stripped, [1]);
+  assert.deepEqual(result.problems, [
+    'notes[1]: scenario "x" is not a test in this PR',
+    'built[1]: scenario "gone > test" is not a test in this PR, so the row names no scenario',
+  ]);
+});
+
+test("checkScenarios leaves boxes and clean notes untouched", () => {
+  const notes = parsed({});
+  const result = checkScenarios(notes, []);
+  assert.deepEqual(result.notes, notes);
+  assert.deepEqual(result.problems, []);
+  assert.deepEqual(result.stripped, []);
 });

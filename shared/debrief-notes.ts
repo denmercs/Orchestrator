@@ -8,9 +8,9 @@ const where = { file: z.string().min(1), line: z.number().int().min(1) };
 export const debriefStop = z.object({ ...where, why: z.string().min(1) });
 
 export const debriefNote = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("decision"), ...where, text: z.string().min(1), rejected: z.string().min(1) }),
-  z.object({ kind: z.literal("watch"), ...where, text: z.string().min(1) }),
-  z.object({ kind: z.literal("note"), ...where, text: z.string().min(1) }),
+  z.object({ kind: z.literal("decision"), ...where, text: z.string().min(1), rejected: z.string().min(1), scenario: z.string().min(1).optional() }),
+  z.object({ kind: z.literal("watch"), ...where, text: z.string().min(1), scenario: z.string().min(1).optional() }),
+  z.object({ kind: z.literal("note"), ...where, text: z.string().min(1), scenario: z.string().min(1).optional() }),
 ]);
 
 export const debriefBox = z.object({
@@ -44,7 +44,7 @@ export const DEBRIEF_NOTES_FORMAT = [
   '{ "version": 1, "summary": string, "stops": [...], "notes": [...], "boxes": [...], "built": [...] }',
   "- summary: two or three plain sentences on what changed for the user.",
   "- stops: the places to read first, at most 5, each { file, line, why }.",
-  '- notes: each { kind: "decision" | "watch" | "note", file, line, text }. A decision also needs `rejected`: what you did not do, and why.',
+  '- notes: each { kind: "decision" | "watch" | "note", file, line, text, scenario? }. A decision also needs `rejected`: what you did not do, and why. A note may add `scenario` (`describe > test`): the test that shows it.',
   "- boxes: each { id, label, scenario? }. A box id is `<path>#<function>` or `<path>:<line>`.",
   "- scenario: the name of a test that proves the box, written `describe > test`.",
   '- built: each { text, file?, match, scenario? }, one line per thing you built, in the order of the expectation lines.',
@@ -113,4 +113,29 @@ export function checkDebriefNotes(raw: unknown, lineCount: (file: string) => num
     },
     problems,
   };
+}
+
+// Checks scenario refs against the test names recorded for this PR. A note naming an unknown scenario is
+// dropped; a built row keeps its place but loses the ref, and its index goes in `stripped` so the
+// "differs but names no scenario" line isn't added on top. Boxes pass through unchecked.
+export function checkScenarios(
+  notes: DebriefNotes,
+  names: Iterable<string>,
+): { notes: DebriefNotes; problems: string[]; stripped: number[] } {
+  const known = new Set(names);
+  const problems: string[] = [];
+  const stripped: number[] = [];
+  const kept = notes.notes.filter((note, i) => {
+    if (!note.scenario || known.has(note.scenario)) return true;
+    problems.push(`notes[${i}]: scenario "${note.scenario}" is not a test in this PR`);
+    return false;
+  });
+  const built = notes.built.map((row, i) => {
+    if (!row.scenario || known.has(row.scenario)) return row;
+    problems.push(`built[${i}]: scenario "${row.scenario}" is not a test in this PR, so the row names no scenario`);
+    stripped.push(i);
+    const { scenario: _gone, ...rest } = row;
+    return rest;
+  });
+  return { notes: { ...notes, notes: kept, built }, problems, stripped };
 }

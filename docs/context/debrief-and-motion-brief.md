@@ -8,6 +8,8 @@ Part of the vocabulary; index in CONTEXT.md.
 
 It throws only for a caller error: `outDir` equal to `worktree` or inside it (checked on real paths, through symlinks and the nearest existing ancestor), or a `head` that is not a commit in `worktree`. The page is never written in the repo. Anything wrong with the notes is a problem line instead, and the page still renders: a missing notes file, bad JSON or a top-level schema failure is one `notes.json: …` line, a bad entry is dropped with its own `stops[i]: …` or `notes[i]: …` line, stops past 5 are cut with one line, and a `base` with no shared history gives one `base: …` line and an empty file list.
 
+**Scenario**: a test from the PR's own changed `node:test` files, run alone with V8 coverage, giving the changed lines it ran; `recordScenarios` in `server/debrief-coverage.ts` records them (at most 8, one problem line for anything it cannot record), `renderDebrief` checks notes and `built` rows against their names, and the page's picker marks the lines a scenario ran.
+
 **Debrief notes**: the file the Debrief agent writes, `notes.json`, version 1: `summary`, `stops` (at most 5, each a file and line to read first), `notes` (kind `decision`, `watch` or `note`; a decision needs `rejected`), `boxes` and `built`. Schema, type, `checkDebriefNotes` and `DEBRIEF_NOTES_FORMAT` (the prose Phase 2's Debrief prompt includes verbatim) live in `shared/debrief-notes.ts`, which stays pure. `stops` and `notes` must name a file changed in this PR (not deleted) and a line within it at `head`; box ids and scenario names pass through unchecked until the coverage and graph stories validate them.
 
 ## Motion brief

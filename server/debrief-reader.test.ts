@@ -117,3 +117,14 @@ test("a removed line that opens a block comment does not colour the head lines a
   for (const line of lines.slice(1)) assert.doesNotMatch(line.h, /class="c"/);
   assert.match(lines[1]!.h, /class="k">const/);
 });
+
+test("buildReader passes scenarios through sorted by name without changing the input, and defaults to none", () => {
+  const input = [
+    { name: "b", file: "t.test.ts", passed: false, lines: { "x.ts": [2] } },
+    { name: "a", file: "t.test.ts", passed: true, lines: { "x.ts": [1] } },
+  ];
+  const reader = buildReader({ files: [], stops: [], notes: [], scenarios: input });
+  assert.deepEqual(reader.scenarios.map((s) => s.name), ["a", "b"]);
+  assert.deepEqual(input.map((s) => s.name), ["b", "a"], "the input order is left alone");
+  assert.deepEqual(buildReader({ files: [], stops: [], notes: [] }).scenarios, []);
+});
