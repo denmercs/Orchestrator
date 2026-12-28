@@ -171,7 +171,7 @@ A factory runs on one provider's models: all Cursor or all Claude, never a mix. 
 The code mixes today, and these must change before the rule holds:
 
 - `MANAGER_MODELS` and `MANAGER_SESSION_MODELS` fall back from `claude` to `cursor`. (Since then: other repos' managers run on Cursor Composer 2.5 alone, `model` in `manager.md` overrides the default with same-provider fallbacks only, and a seat falls back only within its profile's provider.)
-- A seat with no profile of the runner's provider falls back to `MANAGER_MODELS`. (Now only to the entries of the runner's provider; with none, the slice waits.)
+- A seat with no profile of the runner's provider falls back to `MANAGER_MODELS`. (Now this repo's seats run on Claude only and `MANAGER_MODELS` is Claude Opus alone; another repo's seats fall back only within their profile's provider.)
 - The one-shot calls (status reporter, correction classifier, replay judge) always use the Claude CLI.
 - The Prod Pulse schedule is pinned to `claude/claude-haiku-4-5`.
 
