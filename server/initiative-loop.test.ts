@@ -1,4 +1,4 @@
-// size-ceiling: 5050
+// size-ceiling: 5070
 import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -3712,6 +3712,22 @@ test("coverage: a snapshot that can't be written warns and leaves the story pr-o
   assert.deepEqual([meta.status, meta.pr, meta.ci], ["pr-open", "45", "pending"]);
   assert.equal(warn.mock.calls.length, 1);
   assert.match(String(warn.mock.calls[0].arguments[0]), /coverage/i);
+});
+
+test("commits that touch .harness block the story", async (t) => {
+  t.after(() => ghPr(null));
+  ghPr("OPEN");
+  const fx = reviewPassed();
+  // A .harness file committed by hand (force past the ignore), which commitStory would never stage.
+  fx.git("add", "-f", ".harness/state.md");
+  fx.git("commit", "-q", "-m", "keep the working file");
+
+  await loop().onTurnEnded(fx.api, completed);
+
+  const meta = storyMeta(fx.story);
+  assert.deepEqual([meta.status, meta.block_kind], ["blocked", "pr"]);
+  assert.match(String(meta.blocked_reason), /^Could not open the PR: Refusing to push: .*\.harness\/state\.md/);
+  assert.equal(fx.git("ls-remote", "--heads", "origin", "feature/s1"), "");
 });
 
 test("a PR that can't be opened blocks the story with kind pr and the reason", async (t) => {

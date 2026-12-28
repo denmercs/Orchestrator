@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { nodeStub } from "../test-support/platform.mjs";
 
@@ -24,7 +24,7 @@ if (cmd === "pr" && sub === "view") {
 } else process.exit(1);
 `,
 );
-const { commitStory, failureText, openStoryPr, uniqueBranch } = await import("./story-git");
+const { commitStory, failureText, forbiddenPaths, openStoryPr, uniqueBranch } = await import("./story-git");
 
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), "story-git-"));
@@ -200,6 +200,102 @@ test("a branch with no commits over its base opens no PR and pushes nothing", as
     assert.equal(await openStoryPr(dir, { id: "S1", title: "Add search", jira: false, branch: "feature/s1", base: "origin/main" }), null);
     assert.deepEqual(created(), []);
     assert.equal(git("ls-remote", "--heads", "origin", "feature/s1"), "");
+  } finally {
+    done();
+  }
+});
+
+test("forbiddenPaths keeps .harness files and debrief files, and drops look-alikes", () => {
+  const forbidden = [".harness/state.md", "pkg/.harness/x", "debrief/notes.json", "a/debrief/b/debrief.html"];
+  const allowed = ["notes.json", "src/debrief.ts", "debriefs/notes.json"];
+  assert.deepEqual(forbiddenPaths([...allowed, ...forbidden]), forbidden);
+});
+
+// Commits `files` on the current branch, forcing past .gitignore the way a stray `git add -f` would.
+function commitFiles(dir: string, git: (...args: string[]) => string, files: string[]) {
+  for (const file of files) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), "x\n");
+  }
+  git("add", "-f", ...files);
+  git("commit", "-q", "-m", "add files");
+}
+
+const prInput = { id: "S1", title: "Add search", jira: false, branch: "feature/s1", base: "origin/main" };
+
+test("a branch whose commits touch .harness/ is refused before any push", async () => {
+  const { dir, git, created, done } = prRepo();
+  try {
+    commitFiles(dir, git, ["search.ts", ".harness/state.md"]);
+    let asked = false;
+    await assert.rejects(
+      openStoryPr(dir, prInput, async () => ((asked = true), true)),
+      /Refusing to push: .*\.harness\/state\.md/,
+    );
+    assert.equal(asked, false);
+    assert.equal(git("ls-remote", "--heads", "origin", "feature/s1"), "");
+    assert.deepEqual(created(), []);
+  } finally {
+    done();
+  }
+});
+
+test("a .harness file with a non-ASCII name is still refused", async () => {
+  const { dir, git, done } = prRepo();
+  try {
+    commitFiles(dir, git, [".harness/café.md"]);
+    await assert.rejects(openStoryPr(dir, prInput), /Refusing to push: \.harness\/café\.md touch/);
+    assert.equal(git("ls-remote", "--heads", "origin", "feature/s1"), "");
+  } finally {
+    done();
+  }
+});
+
+test("a clean branch still pushes and opens its PR", async () => {
+  const { dir, git, created, done } = prRepo();
+  try {
+    commitFiles(dir, git, ["search.ts", "notes.json"]);
+    assert.deepEqual(await openStoryPr(dir, prInput), { number: 7, url: "https://pr/7" });
+    assert.match(git("ls-remote", "--heads", "origin", "feature/s1"), /refs\/heads\/feature\/s1/);
+    assert.equal(created().length, 1);
+  } finally {
+    done();
+  }
+});
+
+test("a debrief file is refused, and the base resolving does not let it through", async () => {
+  const { dir, git, done } = prRepo();
+  try {
+    git("push", "-q", "origin", "HEAD:refs/heads/main");
+    git("fetch", "-q", "origin");
+    commitFiles(dir, git, ["x/debrief/debrief.html"]);
+    await assert.rejects(openStoryPr(dir, prInput), /Refusing to push: x\/debrief\/debrief\.html touch/);
+    assert.equal(git("ls-remote", "--heads", "origin", "feature/s1"), "");
+  } finally {
+    done();
+  }
+});
+
+test("a forbidden file committed and then deleted is still refused", async () => {
+  const { dir, git, done } = prRepo();
+  try {
+    commitFiles(dir, git, ["debrief/notes.json"]);
+    git("rm", "-q", "debrief/notes.json");
+    git("commit", "-q", "-m", "drop it");
+    await assert.rejects(openStoryPr(dir, prInput), /Refusing to push: debrief\/notes\.json/);
+  } finally {
+    done();
+  }
+});
+
+test("the refusal names five paths and counts the rest", async () => {
+  const { dir, git, done } = prRepo();
+  try {
+    commitFiles(dir, git, [1, 2, 3, 4, 5, 6, 7].map((n) => `.harness/f${n}.md`));
+    await assert.rejects(
+      openStoryPr(dir, prInput),
+      (error: Error) => /f1\.md, .*f5\.md and 2 more touch \.harness\/ or a debrief file$/.test(error.message) && !error.message.includes("f6.md"),
+    );
   } finally {
     done();
   }
