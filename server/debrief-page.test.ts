@@ -13,6 +13,8 @@ const data: DebriefPageData = {
     { path: "server/b.ts", status: "M" },
   ],
   problems: ["notes[1]: dropped"],
+  drift: { dependencies: [], shared: [], interface: [], scope: [] },
+  expectations: { saved: false, rows: [] },
   notes: null,
 };
 
@@ -30,13 +32,13 @@ test("the page shows the header, the changed files and the problems", () => {
   assert.ok(!html.replace(/<script[^]*?<\/script>/g, "").includes("0123456789abcdef"), "only the short sha is shown");
 });
 
-test("the page has the five section anchors, with coming soon on the first four", () => {
+test("the page has the five section anchors, with coming soon on Run and Path", () => {
   const html = debriefPage(data);
   for (const id of ["run", "path", "expectations", "drift", "gate"]) {
     assert.ok(html.includes(`id="${id}"`), id);
     assert.ok(html.includes(`href="#${id}"`), `nav ${id}`);
   }
-  assert.equal(html.match(/coming soon/gi)?.length, 4);
+  assert.equal(html.match(/coming soon/gi)?.length, 2);
 });
 
 test("the Done button posts to the relative url done and falls back to the board", () => {
@@ -101,7 +103,7 @@ test("the Motion brief section shows the text to copy, its path, the cut files a
   for (const text of ["/out/motion.md", "yarn.lock", "generated", "scenes[2] (Old): decision cites no added line", "Raise the strip.", "zIndex: 1000", "A portal.", "&lt;Overlay portal /&gt;", "None shown in the diff."]) {
     assert.ok(html.includes(text), text);
   }
-  assert.equal(html.match(/coming soon/gi)?.length, 4);
+  assert.equal(html.match(/coming soon/gi)?.length, 2);
   assert.doesNotMatch(html, /https?:|\bsrc=|<link/i);
 });
 

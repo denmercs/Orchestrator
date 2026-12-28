@@ -2,6 +2,8 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkDebriefNotes } from "../shared/debrief-notes";
 import { changedFiles, headInfo, lineCountAt, mergeBase, resolveCommit } from "./debrief-git";
+import { driftReport } from "./debrief-drift";
+import { pairExpectations, readExpectations } from "./debrief-expectations";
 import { debriefPage } from "./debrief-page";
 
 // renderDebrief (see CONTEXT.md, "Debrief renderer"): the Debrief page for one head commit, written
@@ -77,13 +79,18 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
   const from = await mergeBase(worktree, base, headSha);
   if (!from) problems.push(`base: ${base} has no common history with head`);
 
+  const changed = from ? await changedFiles(worktree, from, headSha) : [];
+  const paired = pairExpectations(await readExpectations(worktree), notes?.built ?? []);
+  problems.push(...paired.problems);
   const page = debriefPage({
     summary: notes?.summary ?? null,
     branch: info.branch,
     base,
     sha: info.sha,
     date: info.date,
-    files: from ? await changedFiles(worktree, from, headSha) : [],
+    files: changed,
+    drift: await driftReport(worktree, from, headSha, changed),
+    expectations: paired.report,
     problems,
     notes,
   });

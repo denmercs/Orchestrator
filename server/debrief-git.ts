@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { posix } from "node:path";
 import { promisify } from "node:util";
 
 // The git reads behind a Debrief (see CONTEXT.md, "Debrief renderer"). Read-only, run in the
@@ -38,6 +39,34 @@ export async function headInfo(cwd: string, head: string) {
   const current = (await tryGit(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]))?.trim();
   const branch = named?.startsWith("refs/heads/") ? named.slice("refs/heads/".length) : current || "detached";
   return { sha, date, branch };
+}
+
+// The file's text at `ref`, undefined when `ref` has no such file.
+export async function fileAt(cwd: string, ref: string, path: string): Promise<string | undefined> {
+  return tryGit(cwd, ["show", `${ref}:${path}`]);
+}
+
+const SOURCE_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'])(\.{1,2}\/[^"'\n]*)\1/g;
+
+// Source files at `head` (outside `exclude`) whose relative import specifier resolves to `file`:
+// git grep narrows to files naming the stem, the specifier check keeps the real importers.
+export async function importersAt(cwd: string, head: string, file: string, exclude: Set<string>): Promise<string[]> {
+  const bare = file.replace(SOURCE_EXT, "");
+  const stem = posix.basename(bare);
+  const out = await tryGit(cwd, ["grep", "-l", "-F", "-e", stem, head, "--", "*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs"]);
+  const found: string[] = [];
+  for (const line of (out ?? "").split("\n")) {
+    const path = line.startsWith(`${head}:`) ? line.slice(head.length + 1) : "";
+    if (!path || path === file || exclude.has(path)) continue;
+    const text = (await fileAt(cwd, head, path)) ?? "";
+    const imports = [...text.matchAll(SPECIFIER)].some((m) => {
+      const target = posix.join(posix.dirname(path), m[2]!).replace(SOURCE_EXT, "");
+      return target === bare || (posix.basename(bare) === "index" && target === posix.dirname(bare));
+    });
+    if (imports) found.push(path);
+  }
+  return found.sort();
 }
 
 export async function lineCountAt(cwd: string, head: string, file: string) {
