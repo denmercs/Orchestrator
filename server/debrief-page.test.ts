@@ -33,13 +33,13 @@ test("the page shows the header, the changed files and the problems", () => {
   assert.ok(!html.replace(/<script[^]*?<\/script>/g, "").includes("0123456789abcdef"), "only the short sha is shown");
 });
 
-test("the page has the five section anchors, with coming soon only on Run", () => {
+test("the page has the five section anchors and no coming soon", () => {
   const html = debriefPage(data);
   for (const id of ["run", "path", "expectations", "drift", "gate"]) {
     assert.ok(html.includes(`id="${id}"`), id);
     assert.ok(html.includes(`href="#${id}"`), `nav ${id}`);
   }
-  assert.equal(html.match(/coming soon/gi)?.length, 1);
+  assert.doesNotMatch(html, /coming soon/i);
 });
 
 test("the Done button posts to the relative url done and falls back to the board", () => {
@@ -104,7 +104,7 @@ test("the Motion brief section shows the text to copy, its path, the cut files a
   for (const text of ["/out/motion.md", "yarn.lock", "generated", "scenes[2] (Old): decision cites no added line", "Raise the strip.", "zIndex: 1000", "A portal.", "&lt;Overlay portal /&gt;", "None shown in the diff."]) {
     assert.ok(html.includes(text), text);
   }
-  assert.equal(html.match(/coming soon/gi)?.length, 1);
+  assert.doesNotMatch(html, /coming soon/i);
   assert.doesNotMatch(html, /https?:|\bsrc=|<link/i);
 });
 
@@ -195,7 +195,7 @@ test("with no stops Prev and Next are hidden; with no reader the section says th
   for (const empty of [null, undefined]) {
     const html = debriefPage({ ...data, reader: empty });
     assert.ok(html.includes("No changed files to read."));
-    assert.equal(html.match(/coming soon/gi)?.length, 1);
+    assert.doesNotMatch(html, /coming soon/i);
   }
 });
 
@@ -333,4 +333,179 @@ test("picking a scenario marks its lines ran in each file, and switching or clea
   assert.deepEqual(first, ["server/a.ts:1", "server/a.ts:4"]);
   assert.deepEqual(second, ["server/a.ts:5", "server/other.ts:2"]);
   assert.deepEqual(none, []);
+});
+
+const graph: NonNullable<DebriefPageData["graph"]> = {
+  boxes: [
+    { id: "server/a.ts#pick", kind: "function", name: "pick", path: "server/a.ts", start: 1, end: 9, changed: 4, layer: 0, x: 10, y: 10, width: 160, height: 40, label: "Pick one", isNew: false, headHtml: '<span class="k">const</span> head', baseHtml: 'base <span class="n">1</span>' },
+    { id: "server/a.ts:3", kind: "branch", name: "if", path: "server/a.ts", start: 3, end: 5, changed: 2, layer: 1, x: 10, y: 90, width: 160, height: 40, label: "if L3", isNew: true, headHtml: "head arm" },
+  ],
+  edges: [{ from: "server/a.ts#pick", to: "server/a.ts:3", kind: "contains" }, { from: "server/a.ts#pick", to: "server/a.ts#pick", kind: "call" }],
+  width: 180,
+  height: 140,
+  reached: { "pick > a": ["server/a.ts:3"] },
+};
+const run = (html: string) => /<section id="run"[^]*?<\/section>/.exec(html)![0];
+const withScenarios = { ...reader, scenarios: [{ name: "pick > a", file: "server/a.test.ts", passed: true, lines: {} }, { name: "pick > <b>", file: "server/a.test.ts", passed: false, lines: {} }] };
+
+test("the Run section draws one box per graph box inside an SVG, with edges, dashed for containment", () => {
+  const section = run(debriefPage({ ...data, reader: withScenarios, graph }));
+  assert.match(section, /<svg[^>]*viewBox="0 0 180 140"/);
+  assert.equal(section.match(/<g class="box/g)?.length, 2);
+  assert.match(section, /<g class="box[^"]*" data-box="server\/a\.ts#pick" data-new="false"[^>]*>[^]*?<rect[^>]*x="10" y="10" width="160" height="40"[^]*?Pick one/);
+  assert.match(section, /<g class="box pill[^"]*" data-box="server\/a\.ts:3" data-new="true"/);
+  assert.ok(!/class="box pill[^"]*" data-box="server\/a\.ts#pick"/.test(section), "only branches are pills");
+  // centres: (90,30) to (90,110); the call edge is solid, the containment edge dashed
+  assert.match(section, /<line class="edge contains"[^>]*x1="90" y1="30" x2="90" y2="110"/);
+  assert.match(section, /<line class="edge call"[^>]*x1="90" y1="30" x2="90" y2="30"/);
+  assert.doesNotMatch(section, /coming soon/i);
+});
+
+test("the Run section has the scenario picker, Reveal, the before toggle, hidden head and base peeks and an Open in reader link", () => {
+  const section = run(debriefPage({ ...data, reader: withScenarios, graph }));
+  assert.match(section, /<select id="run-scenario"[^>]*>[^]*?<option value="pick &gt; a">pick &gt; a<\/option>[^]*?<option value="pick &gt; &lt;b&gt;">/);
+  assert.match(section, /<button[^>]*id="run-reveal"[^>]*>Reveal<\/button>/);
+  assert.match(section, /<button[^>]*id="run-before"[^>]*>before \(main\)<\/button>/);
+  assert.match(section, /<pre class="peek head" data-box="server\/a\.ts#pick" hidden><code><span class="k">const<\/span> head<\/code><\/pre>/);
+  assert.match(section, /<pre class="peek base" data-box="server\/a\.ts#pick" hidden><code>base <span class="n">1<\/span><\/code><\/pre>/);
+  assert.equal(section.match(/class="peek base"/g)?.length, 1, "a new box has no base peek");
+  assert.match(section, /<a class="open-reader" href="#path" data-box="server\/a\.ts:3" data-file="server\/a\.ts" data-line="3" hidden>Open in reader<\/a>/);
+});
+
+test("with no graph the Run section says nothing is drawn; with no scenarios it has no picker and says so", () => {
+  for (const g of [undefined, { ...graph, boxes: [], edges: [] }]) {
+    const section = run(debriefPage({ ...data, reader: withScenarios, graph: g }));
+    assert.ok(section.includes("No changed functions to draw."));
+    assert.doesNotMatch(section, /<svg/);
+  }
+  for (const r of [null, reader]) {
+    const section = run(debriefPage({ ...data, reader: r, graph }));
+    assert.doesNotMatch(section, /id="run-scenario"/);
+    assert.ok(section.includes("No scenarios were recorded."));
+    assert.equal(section.match(/<g class="box/g)?.length, 2, "the graph still draws");
+  }
+});
+
+test("box labels and paths are escaped in the Run section", () => {
+  const nasty = { ...graph, boxes: [{ ...graph.boxes[0]!, id: 'x"><i>', path: 'x"><i>', label: "<script>1</script>" }] , edges: [] };
+  const section = run(debriefPage({ ...data, graph: nasty }));
+  assert.ok(!section.includes("<i>") && !section.includes("<script>"));
+  assert.ok(section.includes("&lt;script&gt;1&lt;/script&gt;"));
+});
+
+// Runs the page script against a fake document holding the Run section: boxes, peeks, a link, the controls and one reader row.
+const runPage = () => {
+  const html = debriefPage({ ...data, reader: withScenarios, graph });
+  const script = /<script>([^]*?)<\/script>/.exec(html)![1]!;
+  const fakeEl = (classes: string[], dataset: Record<string, string> = {}) => {
+    const set = new Set(classes);
+    const el = {
+      dataset,
+      hidden: true,
+      classList: {
+        add: (c: string) => void set.add(c),
+        remove: (c: string) => void set.delete(c),
+        toggle: (c: string, force?: boolean) => void ((force ?? !set.has(c)) ? set.add(c) : set.delete(c)),
+        contains: (c: string) => set.has(c),
+      },
+      closest: (sel: string) => (set.has(sel.slice(1)) ? el : null),
+      addEventListener() {},
+      textContent: "",
+    };
+    return el;
+  };
+  const box = (id: string) => fakeEl(["box"], { box: id });
+  const [fn, arm] = [box("server/a.ts#pick"), box("server/a.ts:3")];
+  const peeks = ["head", "base"].flatMap((kind) => [fn, arm].filter((b) => kind === "head" || b === fn).map((b) => fakeEl(["peek", kind], { box: b.dataset.box })));
+  const links = [fn, arm].map((b) => fakeEl(["open-reader"], { box: b.dataset.box, file: "server/a.ts", line: b === fn ? "1" : "3" }));
+  const click: Record<string, (e: unknown) => void> = {};
+  const controls = Object.fromEntries(["run-scenario", "run-reveal", "run-before"].map((id) => [id, { ...fakeEl([]), value: "", addEventListener: (type: string, fn: (e: unknown) => void) => void (click[`${id}:${type}`] = fn) }]));
+  const section = {
+    ...fakeEl(["run-head"]),
+    querySelectorAll: (sel: string) => (sel === ".box" ? [fn, arm] : sel === ".peek" ? peeks : sel === ".open-reader" ? links : []),
+    addEventListener: (type: string, f: (e: unknown) => void) => void (click[`run:${type}`] = f),
+  };
+  const current = new Set<string>();
+  const scrolled: string[] = [];
+  const row = (line: string) => ({ dataset: {}, classList: { add: (c: string) => c === "current" && current.add(line), remove: (c: string) => c === "current" && current.delete(line), toggle() {}, contains: () => false }, scrollIntoView: () => scrolled.push(line) });
+  const rows = { 1: row("1"), 3: row("3") } as Record<string, ReturnType<typeof row>>;
+  const file = { dataset: { file: "server/a.ts" }, hidden: false, classList: fakeEl([]).classList, querySelector: (sel: string) => rows[/data-line="(\d+)"/.exec(sel)![1]!], querySelectorAll: () => [] };
+  const path = {
+    className: "scope-changes view-final",
+    addEventListener() {},
+    querySelectorAll: (sel: string) => (sel === ".file" ? [file] : sel === ".row.current" ? [...current].map((l) => rows[l]!) : []),
+  };
+  const inert = { classList: fakeEl([]).classList, dataset: {}, addEventListener() {}, textContent: "" };
+  const fakeDocument = {
+    getElementById: (id: string) =>
+      id === "run" ? section : id === "path" ? path : id in controls ? controls[id] : id === "debrief-data" ? { textContent: JSON.stringify({ graph }) } : inert,
+    addEventListener() {},
+  };
+  new Function("document", "window", "location", script)(fakeDocument, { addEventListener() {} }, { hash: "#file-x" });
+  const classesOf = (b: typeof fn) => (["guess", "ran", "wrong", "missed"] as const).filter((c) => b.classList.contains(c));
+  return {
+    fn, arm, peeks, links, section, current, scrolled, classesOf,
+    pickScenario: (value: string) => { controls["run-scenario"]!.value = value; click["run-scenario:change"]!({ target: { value } }); },
+    clickBox: (b: typeof fn) => click["run:click"]!({ target: b }),
+    clickLink: (a: (typeof links)[number]) => click["run:click"]!({ target: a }),
+    reveal: () => click["run-reveal:click"]!({}),
+    before: () => click["run-before:click"]!({}),
+  };
+};
+
+test("guess two boxes, Reveal: reached ones are ran, a wrong guess is wrong, an unguessed reached one is missed, and changing the scenario clears it", () => {
+  // Arrange: "pick > a" reaches only the branch; guess the branch and the function
+  const page = runPage();
+  page.pickScenario("pick > a");
+  // Act
+  page.clickBox(page.fn);
+  page.clickBox(page.arm);
+  assert.deepEqual([page.classesOf(page.fn), page.classesOf(page.arm)], [["guess"], ["guess"]]);
+  page.reveal();
+  // Assert: the function was guessed but did not run; the branch was guessed and ran
+  assert.deepEqual(page.classesOf(page.fn), ["guess", "wrong"]);
+  assert.deepEqual(page.classesOf(page.arm), ["guess", "ran"]);
+  // A reached box nobody guessed is missed
+  page.pickScenario("pick > a");
+  page.clickBox(page.fn);
+  page.reveal();
+  assert.deepEqual([page.classesOf(page.fn), page.classesOf(page.arm)], [["guess", "wrong"], ["ran", "missed"]]);
+  // Changing the scenario clears every mark
+  page.pickScenario("pick > <b>");
+  assert.deepEqual([page.classesOf(page.fn), page.classesOf(page.arm)], [[], []]);
+});
+
+test("a click opens that box's peek and its Open in reader link, even with no scenario picked, and guesses nothing", () => {
+  const page = runPage();
+  page.clickBox(page.arm);
+  assert.deepEqual(page.peeks.filter((p) => !p.hidden).map((p) => [p.dataset.box, p.classList.contains("head")]), [["server/a.ts:3", true]]);
+  assert.deepEqual(page.links.map((a) => a.hidden), [true, false]);
+  assert.deepEqual(page.classesOf(page.arm), []);
+  page.clickBox(page.fn);
+  assert.deepEqual(page.peeks.filter((p) => !p.hidden).map((p) => p.dataset.box), ["server/a.ts#pick"]);
+  assert.deepEqual(page.links.map((a) => a.hidden), [false, true]);
+});
+
+test("before (main) shows base peeks where a box has one, and toggles show-base so new boxes are marked", () => {
+  const page = runPage();
+  page.clickBox(page.fn);
+  page.clickBox(page.arm);
+  page.before();
+  assert.ok(page.section.classList.contains("show-base"));
+  // The branch is new and has no base peek, so it keeps its head peek
+  assert.deepEqual(page.peeks.filter((p) => !p.hidden).map((p) => [p.dataset.box, p.classList.contains("base")]), [["server/a.ts:3", false]]);
+  page.clickBox(page.fn);
+  assert.deepEqual(page.peeks.filter((p) => !p.hidden).map((p) => [p.dataset.box, p.classList.contains("base")]), [["server/a.ts#pick", true]]);
+  page.before();
+  assert.ok(!page.section.classList.contains("show-base"));
+  assert.deepEqual(page.peeks.filter((p) => !p.hidden).map((p) => p.classList.contains("head")), [true]);
+});
+
+test("Open in reader shows the box's first line in the reader, marking the row current", () => {
+  const page = runPage();
+  page.clickLink(page.links[1]!);
+  assert.deepEqual([...page.current], ["3"]);
+  assert.deepEqual(page.scrolled, ["3"]);
+  page.clickLink(page.links[0]!);
+  assert.deepEqual([...page.current], ["1"], "the old current row is cleared");
 });

@@ -2,6 +2,7 @@ import type { DebriefNotes } from "../shared/debrief-notes";
 import type { MotionClaim } from "../shared/motion-brief";
 import type { DriftReport, DriftRow } from "./debrief-drift";
 import type { ChangedFile } from "./debrief-git";
+import type { Graph } from "./debrief-graph";
 import type { Reader, ReaderFile, ReaderNote } from "./debrief-reader";
 import type { ExpectationsReport } from "./debrief-expectations";
 import type { MotionResult } from "./motion-brief";
@@ -21,6 +22,7 @@ export type DebriefPageData = {
   problems: string[];
   notes: DebriefNotes | null;
   reader?: Reader | null; // the code reader data; renderDebrief always passes it
+  graph?: Graph; // the See it run graph; absent when there is no merge base
   motion?: MotionResult | null; // the Motion brief section shows only when given
 };
 
@@ -84,6 +86,20 @@ h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
 .n { color: #fdba74; }
 .sym.def { text-decoration: underline; cursor: pointer; }
 table { border-collapse: collapse; width: 100%; }
+#run svg { max-width: 100%; height: auto; display: block; margin: .5rem 0; }
+.edge { stroke: #71717a; stroke-width: 1.5; }
+.edge.contains { stroke-dasharray: 4 3; }
+.box { cursor: pointer; }
+.box rect { fill: #27272a; stroke: #3f3f46; stroke-width: 1.5; }
+.box text { fill: #e4e4e7; font: 12px ui-monospace, monospace; pointer-events: none; }
+.box.pill rect { fill: #1f2937; }
+.box.guess rect { stroke: #38bdf8; }
+.box.ran rect { fill: #052e16; stroke: #86efac; }
+.box.wrong rect { fill: #450a0a; stroke: #f87171; }
+.box.missed rect { stroke: #fbbf24; stroke-dasharray: 4 3; }
+.show-base .box[data-new="true"] rect { stroke-dasharray: 4 3; stroke: #c084fc; }
+.peek { background: #27272a; padding: .5rem; margin: .5rem 0 0; overflow-x: auto; font: 13px/1.5 ui-monospace, monospace; }
+.open-reader { color: #38bdf8; font-size: 13px; }
 th, td { text-align: left; vertical-align: top; padding: .25rem .5rem; border-bottom: 1px solid #3f3f46; }
 `;
 
@@ -181,13 +197,89 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "j") go(at + 1);
   if (e.key === "k") go(at - 1);
 });
+// See it run: guess which boxes a scenario reaches, then Reveal. Guesses live only in the DOM, as the guess class.
+if (data.graph?.boxes?.length) {
+  const run = document.getElementById("run");
+  const pick = document.getElementById("run-scenario");
+  const boxes = [...run.querySelectorAll(".box")];
+  let peeked = "";
+  const clear = () => {
+    run.classList.remove("revealed");
+    boxes.forEach((b) => ["guess", "ran", "wrong", "missed"].forEach((c) => b.classList.remove(c)));
+  };
+  const showPeek = () => {
+    const base = run.classList.contains("show-base");
+    const both = [...run.querySelectorAll(".peek")].filter((p) => p.dataset.box === peeked);
+    const want = base && both.some((p) => p.classList.contains("base")) ? "base" : "head";
+    run.querySelectorAll(".peek").forEach((p) => (p.hidden = !(p.dataset.box === peeked && p.classList.contains(want))));
+    run.querySelectorAll(".open-reader").forEach((a) => (a.hidden = a.dataset.box !== peeked));
+  };
+  pick?.addEventListener("change", clear);
+  document.getElementById("run-reveal").addEventListener("click", () => {
+    if (!pick?.value) return;
+    const reached = data.graph.reached?.[pick.value] ?? [];
+    run.classList.add("revealed");
+    boxes.forEach((b) => {
+      const ran = reached.includes(b.dataset.box);
+      const guessed = b.classList.contains("guess");
+      b.classList.toggle("ran", ran);
+      b.classList.toggle("wrong", guessed && !ran);
+      b.classList.toggle("missed", ran && !guessed);
+    });
+  });
+  document.getElementById("run-before").addEventListener("click", () => {
+    run.classList.toggle("show-base");
+    showPeek();
+  });
+  run.addEventListener("click", (e) => {
+    const box = e.target.closest(".box");
+    const link = e.target.closest(".open-reader");
+    if (box) {
+      // A guess is open while a scenario is picked and not yet revealed.
+      if (pick?.value && !run.classList.contains("revealed")) box.classList.toggle("guess");
+      peeked = box.dataset.box;
+      showPeek();
+    } else if (link) show(link.dataset.file, link.dataset.line);
+  });
+}
 window.addEventListener("hashchange", fromHash);
 fromHash();
 if (!location.hash.startsWith("#file-")) go(0);
 `;
 
-const soon = (id: string, title: string) =>
-  `<section id="${id}"><h2>${title}</h2><p class="soon">Coming soon.</p></section>`;
+// The See it run section: the graph is drawn here on the server; the script only toggles classes (ran, wrong, missed, guess).
+function runSection(graph: Graph | undefined, reader: Reader | null | undefined): string {
+  if (!graph?.boxes.length) return `<section id="run"><h2>See it run</h2><p class="soon">No changed functions to draw.</p></section>`;
+  const scenarios = reader?.scenarios ?? [];
+  const picker = scenarios.length
+    ? `<select id="run-scenario" aria-label="Scenario"><option value="">No scenario</option>${scenarios
+        .map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`)
+        .join("")}</select>`
+    : `<span class="soon">No scenarios were recorded.</span>`;
+  const centre = new Map(graph.boxes.map((b) => [b.id, { x: b.x + Math.floor(b.width / 2), y: b.y + Math.floor(b.height / 2) }]));
+  const edges = graph.edges.flatMap((e) => {
+    const from = centre.get(e.from);
+    const to = centre.get(e.to);
+    return from && to ? [`<line class="edge ${e.kind}" x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}"/>`] : [];
+  });
+  const boxes = graph.boxes.map(
+    (b) => `<g class="box${b.kind === "branch" ? " pill" : ""}" data-box="${esc(b.id)}" data-new="${b.isNew}" tabindex="0"><rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="${b.kind === "branch" ? Math.floor(b.height / 2) : 6}"/><text x="${b.x + Math.floor(b.width / 2)}" y="${b.y + Math.floor(b.height / 2)}" text-anchor="middle" dominant-baseline="middle">${esc(b.label)}</text></g>`,
+  );
+  const peeks = graph.boxes.map(
+    (b) =>
+      `<pre class="peek head" data-box="${esc(b.id)}" hidden><code>${b.headHtml}</code></pre>` +
+      (b.baseHtml === undefined ? "" : `<pre class="peek base" data-box="${esc(b.id)}" hidden><code>${b.baseHtml}</code></pre>`) +
+      `<a class="open-reader" href="#path" data-box="${esc(b.id)}" data-file="${esc(b.path)}" data-line="${b.start}" hidden>Open in reader</a>`,
+  );
+  return `<section id="run" class="run-head"><h2>See it run</h2>
+<div class="bar">${picker}<button type="button" id="run-reveal">Reveal</button><button type="button" id="run-before">before (main)</button></div>
+<svg id="run-graph" viewBox="0 0 ${graph.width} ${graph.height}" width="${graph.width}" height="${graph.height}" role="img" aria-label="Changed functions and what calls them">
+${edges.join("\n")}
+${boxes.join("\n")}
+</svg>
+<div id="run-peek">${peeks.join("\n")}</div>
+</section>`;
+}
 
 const list = (items: string[]) => `<ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul>`;
 
@@ -335,7 +427,7 @@ export function debriefPage(data: DebriefPageData): string {
 ${files}
 </ul></section>
 <section id="problems"><h2>Problems</h2>${problems}</section>
-${soon("run", "Run")}
+${runSection(data.graph, data.reader)}
 ${pathSection(data.reader)}
 ${expectationsSection(data.expectations)}
 ${driftSection(data.drift)}

@@ -252,7 +252,7 @@ test("the reader is empty when the base has no shared history", async () => {
 });
 
 // main has package.json; the branch adds src/pick.mjs (an if/else) and src/pick.test.mjs (two tests, one per branch).
-const pickRepo = () => {
+const pickRepo = (extra: Record<string, string> = {}) => {
   const worktree = tmp("debrief-repo-");
   git(worktree, "init", "-q", "-b", "main");
   writeFileSync(join(worktree, "package.json"), JSON.stringify({ name: "pick", private: true, scripts: { test: "node --test" } }));
@@ -277,6 +277,7 @@ const pickRepo = () => {
       "",
     ].join("\n"),
   );
+  for (const [name, text] of Object.entries(extra)) writeFileSync(join(worktree, name), text);
   git(worktree, "add", "-A");
   git(worktree, "commit", "-q", "-m", "work");
   return { worktree, head: git(worktree, "rev-parse", "HEAD") };
@@ -311,4 +312,60 @@ test("a differs row naming an unknown scenario gets that one line and not the no
   const row = { text: "Picks.", match: "differs", scenario: "x" };
   const { problems } = await renderPick({ ...pickNotes, built: [row] });
   assert.deepEqual(problems, ['built[0]: scenario "x" is not a test in this PR, so the row names no scenario']);
+});
+
+// pick.mjs plus flow.ts (top calls mid, mid calls leaf, leaf has a ternary) and pad.ts (12 one-line functions, past the cap of 10 boxes).
+const flow = [
+  "export function top(x: number) {", "  const a = mid(x);", "  return a;", "}",
+  "export function mid(x: number) {", "  const b = leaf(x);", "  return b;", "}",
+  "export function leaf(x: number) {", "  return x > 1 ? 2 : 3;", "}", "",
+].join("\n");
+const pad = Array.from({ length: 12 }, (_, i) => `export function p${i}() { return ${i}; }`).join("\n") + "\n";
+const graphOf = (html: string) => JSON.parse(/<script type="application\/json" id="debrief-data">([^]*?)<\/script>/.exec(html)![1]!).graph;
+const renderGraph = async (body: unknown = pickNotes) => {
+  const { worktree, head } = pickRepo({ "src/flow.ts": flow, "src/pad.ts": pad });
+  const run = async () => {
+    const outDir = join(tmp("debrief-out-"), "o");
+    const result = await renderDebrief({ worktree, base: "main", head, notesFile: notesIn(tmp("n-"), body), outDir });
+    return { ...result, html: readFileSync(result.file, "utf8") };
+  };
+  return run;
+};
+
+test("the page embeds the See it run graph: boxes, cap line, edges, and what each scenario reaches", async () => {
+  const run = await renderGraph();
+  const { problems, html } = await run();
+  const graph = graphOf(html);
+  const ids = (graph.boxes as { id: string }[]).map((b) => b.id);
+  assert.deepEqual(ids, [
+    "src/pick.mjs#pick", "src/pick.mjs:2", "src/flow.ts#top", "src/flow.ts#mid", "src/flow.ts#leaf", "src/flow.ts:10",
+    "src/pad.ts#p0", "src/pad.ts#p1", "src/pad.ts#p2", "src/pad.ts#p3",
+  ]);
+  assert.deepEqual(problems, ["graph: 18 boxes found, kept 10"]);
+  const edges = (graph.edges as { from: string; to: string; kind: string }[]).map((e) => `${e.from}>${e.to}:${e.kind}`);
+  assert.ok(edges.includes("src/flow.ts#top>src/flow.ts#mid:call") && edges.includes("src/flow.ts#mid>src/flow.ts#leaf:call"));
+  assert.ok(edges.includes("src/pick.mjs#pick>src/pick.mjs:2:contains"));
+  assert.ok(graph.reached["pick > a"].includes("src/pick.mjs:2"), "a runs the if arm");
+  assert.ok(!graph.reached["pick > b"].includes("src/pick.mjs:2"), "b does not");
+  assert.ok(graph.reached["pick > b"].includes("src/pick.mjs#pick"), "b still runs the function");
+});
+
+test("a graph box label from the notes is used, and an unknown box id is one problem line", async () => {
+  const run = await renderGraph({ ...pickNotes, boxes: [{ id: "src/pick.mjs#pick", label: "The picker" }, { id: "nope#x", label: "Ghost" }] });
+  const { problems, html } = await run();
+  assert.ok(problems.includes("boxes[1]: nope#x is not a box in this graph"));
+  const boxes = graphOf(html).boxes as { id: string; label: string }[];
+  assert.equal(boxes.find((b) => b.id === "src/pick.mjs#pick")!.label, "The picker");
+});
+
+test("two renders of the graph repo are byte-identical", async () => {
+  const run = await renderGraph();
+  assert.equal((await run()).html, (await run()).html);
+});
+
+test("there is no graph, and no graph problem line, when the base has no shared history", async () => {
+  const { worktree, head } = repo();
+  const { file, problems } = await renderDebrief({ worktree, base: "no-such-ref", head, notesFile: notesIn(tmp("n-")), outDir: join(tmp("debrief-out-"), "o") });
+  assert.equal(problems.length, 1);
+  assert.equal(graphOf(readFileSync(file, "utf8")), undefined);
 });
