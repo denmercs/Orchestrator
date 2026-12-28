@@ -231,7 +231,7 @@ if (data.graph?.boxes?.length) {
     run.classList.toggle("show-base");
     showPeek();
   });
-  run.addEventListener("click", (e) => {
+  const activate = (e) => {
     const box = e.target.closest(".box");
     const link = e.target.closest(".open-reader");
     if (box) {
@@ -239,7 +239,18 @@ if (data.graph?.boxes?.length) {
       if (pick?.value && !run.classList.contains("revealed")) box.classList.toggle("guess");
       peeked = box.dataset.box;
       showPeek();
-    } else if (link) show(link.dataset.file, link.dataset.line);
+    } else if (link) {
+      // The link's own jump to #path would scroll back over the row show() just scrolled to.
+      e.preventDefault();
+      show(link.dataset.file, link.dataset.line);
+    }
+  };
+  run.addEventListener("click", activate);
+  run.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.closest(".box")) {
+      e.preventDefault();
+      activate(e);
+    }
   });
 }
 window.addEventListener("hashchange", fromHash);
@@ -263,7 +274,7 @@ function runSection(graph: Graph | undefined, reader: Reader | null | undefined)
     return from && to ? [`<line class="edge ${e.kind}" x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}"/>`] : [];
   });
   const boxes = graph.boxes.map(
-    (b) => `<g class="box${b.kind === "branch" ? " pill" : ""}" data-box="${esc(b.id)}" data-new="${b.isNew}" tabindex="0"><rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="${b.kind === "branch" ? Math.floor(b.height / 2) : 6}"/><text x="${b.x + Math.floor(b.width / 2)}" y="${b.y + Math.floor(b.height / 2)}" text-anchor="middle" dominant-baseline="middle">${esc(b.label)}</text></g>`,
+    (b) => `<g class="box${b.kind === "branch" ? " pill" : ""}" data-box="${esc(b.id)}" data-new="${b.isNew}" tabindex="0" role="button" aria-label="${esc(b.label)}"><rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="${b.kind === "branch" ? Math.floor(b.height / 2) : 6}"/><text x="${b.x + Math.floor(b.width / 2)}" y="${b.y + Math.floor(b.height / 2)}" text-anchor="middle" dominant-baseline="middle">${esc(b.label)}</text></g>`,
   );
   const peeks = graph.boxes.map(
     (b) =>

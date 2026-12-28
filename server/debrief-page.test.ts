@@ -447,7 +447,16 @@ const runPage = () => {
     fn, arm, peeks, links, section, current, scrolled, classesOf,
     pickScenario: (value: string) => { controls["run-scenario"]!.value = value; click["run-scenario:change"]!({ target: { value } }); },
     clickBox: (b: typeof fn) => click["run:click"]!({ target: b }),
-    clickLink: (a: (typeof links)[number]) => click["run:click"]!({ target: a }),
+    clickLink: (a: (typeof links)[number]) => {
+      const event = { target: a, prevented: false, preventDefault() { this.prevented = true; } };
+      click["run:click"]!(event);
+      return event.prevented;
+    },
+    pressKey: (b: typeof fn, key: string) => {
+      const event = { key, target: b, prevented: false, preventDefault() { this.prevented = true; } };
+      click["run:keydown"]!(event);
+      return event.prevented;
+    },
     reveal: () => click["run-reveal:click"]!({}),
     before: () => click["run-before:click"]!({}),
   };
@@ -503,9 +512,21 @@ test("before (main) shows base peeks where a box has one, and toggles show-base 
 
 test("Open in reader shows the box's first line in the reader, marking the row current", () => {
   const page = runPage();
-  page.clickLink(page.links[1]!);
+  assert.equal(page.clickLink(page.links[1]!), true, "the browser's own jump to #path is cancelled");
   assert.deepEqual([...page.current], ["3"]);
   assert.deepEqual(page.scrolled, ["3"]);
   page.clickLink(page.links[0]!);
   assert.deepEqual([...page.current], ["1"], "the old current row is cleared");
+});
+
+test("Enter and Space on a focused box do what a click does, and other keys do nothing", () => {
+  const page = runPage();
+  page.pickScenario("pick > a");
+  assert.equal(page.pressKey(page.arm, "Enter"), true);
+  assert.deepEqual(page.classesOf(page.arm), ["guess"]);
+  assert.deepEqual(page.peeks.filter((p) => !p.hidden).map((p) => p.dataset.box), ["server/a.ts:3"]);
+  page.pressKey(page.fn, " ");
+  assert.deepEqual(page.classesOf(page.fn), ["guess"]);
+  assert.equal(page.pressKey(page.fn, "a"), false);
+  assert.deepEqual(page.classesOf(page.fn), ["guess"]);
 });

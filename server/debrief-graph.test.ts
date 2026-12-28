@@ -86,6 +86,33 @@ test("pickBoxes skips test, non-TS and deleted files, counts every line of an ad
   assert.deepEqual(capped.problems, ["graph: 12 boxes found, kept 10"]);
 });
 
+test("pickBoxes gives a branch to its innermost function only, and keeps one box per id when functions share a name", () => {
+  const text = [
+    "function outer() {", //            1
+    "  const inner = () => {", //       2
+    "    if (a) {", //                  3  belongs to inner
+    "      a = 1;", //                  4
+    "    }", //                         5
+    "  };", //                          6
+    "  return inner();", //             7
+    "}", //                             8
+    "function other() {", //            9
+    "  const inner = () => {", //       10  same name as the first inner
+    "    return 1;", //                 11
+    "  };", //                          12
+    "  return inner();", //             13
+    "}", //                             14
+  ].join("\n");
+  const { boxes } = pickBoxes([{ path: "a.ts", headText: text, hunks: [], status: "A" }]);
+  const ids = boxes.map((box) => box.id);
+
+  assert.equal(new Set(ids).size, ids.length, `ids repeat: ${ids.join(", ")}`);
+  assert.deepEqual(ids.filter((id) => id.includes(":")), ["a.ts:3"]);
+  assert.deepEqual(boxes.filter((box) => box.id === "a.ts#inner").map((box) => box.start), [2]);
+  const edges = graphEdges(boxes, [{ path: "a.ts", headText: text, hunks: [], status: "A" }]);
+  assert.equal(new Set(edges.map((e) => `${e.from}>${e.to}`)).size, edges.length, "an edge repeats");
+});
+
 test("graphEdges links callers to callees and functions to their branches, ignoring calls in strings and comments", () => {
   const text = [
     "function a(x) {", //             1

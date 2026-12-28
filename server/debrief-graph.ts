@@ -113,10 +113,12 @@ const IF_OR_SWITCH = /^\s*(?:\}\s*)?(?:else\s+)?(if|switch)\s*\(/;
 const TERNARY = /(?<!\?)\?(?![.?:])[^:]*:/;
 
 // The `if`, `switch` and ternary boxes inside one function, in line order.
-function branchesOf(masked: string, lineStarts: number[], path: string, func: FuncRange, changedAt: (line: number) => number): Box[] {
+// A line inside a nested function belongs to that function, so it is skipped here.
+function branchesOf(masked: string, lineStarts: number[], path: string, func: FuncRange, nested: FuncRange[], changedAt: (line: number) => number): Box[] {
   const lines = masked.split("\n");
   const out: Box[] = [];
   for (let line = func.start; line <= func.end; line++) {
+    if (nested.some((n) => n.start <= line && line <= n.end)) continue;
     const text = lines[line - 1] ?? "";
     const keyword = IF_OR_SWITCH.exec(text)?.[1];
     if (!keyword && !TERNARY.test(text)) continue;
@@ -152,16 +154,20 @@ export function pickBoxes(files: GraphFile[]): { boxes: Box[]; problems: string[
     const masked = mask(file.headText);
     const lineStarts = [0];
     for (let k = 0; k < masked.length; k++) if (masked[k] === "\n") lineStarts.push(k + 1);
-    for (const func of findFunctions(file.headText)) {
+    const funcs = findFunctions(file.headText);
+    for (const func of funcs) {
       const count = countIn(func.start, func.end);
       if (count === 0) continue;
       const box: Box = { id: `${file.path}#${func.name}`, kind: "function", name: func.name, path: file.path, start: func.start, end: func.end, changed: count };
-      const branches = branchesOf(masked, lineStarts, file.path, func, (line) => countIn(line, line));
+      const nested = funcs.filter((n) => n !== func && func.start <= n.start && n.end <= func.end);
+      const branches = branchesOf(masked, lineStarts, file.path, func, nested, (line) => countIn(line, line));
       ranked.push({ func: box, branches });
     }
   }
   ranked.sort((a, b) => b.func.changed - a.func.changed || (a.func.path < b.func.path ? -1 : a.func.path > b.func.path ? 1 : 0) || a.func.start - b.func.start);
-  const all = ranked.flatMap((r) => [r.func, ...r.branches]);
+  // Same-named functions in one file share an id; the first in rank order keeps it.
+  const seen = new Set<string>();
+  const all = ranked.filter((r) => !seen.has(r.func.id) && !!seen.add(r.func.id)).flatMap((r) => [r.func, ...r.branches]);
   const boxes = all.slice(0, MAX_BOXES);
   const problems = all.length > boxes.length ? [`graph: ${all.length} boxes found, kept ${MAX_BOXES}`] : [];
   return { boxes, problems };
