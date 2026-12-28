@@ -10,6 +10,7 @@ import { loadHarnessBoards } from "../harness-board";
 import { askUnavailable, defaultAsk } from "../ask";
 import { claudeCli, CLI_ENV, runClaudeWith } from "../claude-cli";
 import { MODEL } from "../corrections";
+import { factoryRepos } from "../factory-repos";
 import { factoryStatus } from "../factory-status";
 import { isDead } from "../factory-tick";
 import { turnEvents } from "../turn-events";
@@ -179,11 +180,11 @@ export function registerVoice(server: PluginServerContext, deps: RpcDeps) {
     create: voiceSessionCreator(sultiPaseo),
     // The Sulti session, the default target of a router that has none.
     sulti: async () => ensureSulti(sultiPaseo(), deps.voice.sultiHome),
-    // "Where are we": a cheap one-shot over the factory's files, so the manager isn't woken. Null when there is no factory.
+    // "Where are we": a cheap one-shot over every factory's files, so no manager is woken. Null when there is no factory.
     factoryStatus: async () => {
       const { repo } = await readHarness();
       if (!repo) return null;
-      return factoryStatus([repo], {
+      return factoryStatus(factoryRepos(repo), {
         ask: defaultAsk(),
         unavailable: deps.testHooks.askUnavailable ?? (() => askUnavailable()),
         alive: async (id) => !isDead((await sultiPaseo().agents.ref(id).refresh())?.agent),
