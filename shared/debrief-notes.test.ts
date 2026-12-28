@@ -11,7 +11,7 @@ const valid = {
     { kind: "watch", file: "server/a.ts", line: 9, text: "Check this." },
   ],
   boxes: [{ id: "server/a.ts#run", label: "Run", scenario: "run > works" }],
-  built: [{ text: "Page renderer.", file: "server/a.ts" }],
+  built: [{ text: "Page renderer.", file: "server/a.ts", match: "match" }],
 };
 
 test("debriefNotes accepts a valid version 1 file", () => {
@@ -26,7 +26,7 @@ test("debriefNotes rejects a decision with no rejected, a bad kind and version 2
 });
 
 test("DEBRIEF_NOTES_FORMAT tells the Debrief agent the rules", () => {
-  for (const phrase of ["rejected", "#", "describe > test", "at most 5"]) {
+  for (const phrase of ["rejected", "#", "describe > test", "at most 5", "match"]) {
     assert.ok(DEBRIEF_NOTES_FORMAT.includes(phrase), phrase);
   }
 });
@@ -71,4 +71,14 @@ test("checkDebriefNotes drops a note on a missing line and passes boxes and scen
   assert.deepEqual(notes?.notes, []);
   assert.match(problems[0]!, /^notes\[0\]: /);
   assert.deepEqual(notes?.boxes, valid.boxes);
+});
+
+test("checkDebriefNotes keeps a built row with a verdict and scenario, and drops one with no match", () => {
+  // The verdict is the agent's call and required, so an old-style row is a problem, not a silent "match".
+  const differs = { text: "Slower path.", match: "differs", scenario: "d > t" };
+  const old = { text: "No verdict.", file: "server/a.ts" };
+  const { notes, problems } = checkDebriefNotes({ ...valid, built: [differs, old] }, lines);
+  assert.deepEqual(notes?.built, [differs]);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0]!, /^built\[1\]: /);
 });

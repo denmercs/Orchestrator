@@ -19,7 +19,12 @@ export const debriefBox = z.object({
   scenario: z.string().min(1).optional(),
 });
 
-export const debriefBuilt = z.object({ text: z.string().min(1), file: z.string().min(1).optional() });
+export const debriefBuilt = z.object({
+  text: z.string().min(1),
+  file: z.string().min(1).optional(),
+  match: z.enum(["match", "differs"]),
+  scenario: z.string().min(1).optional(),
+});
 
 export const MAX_STOPS = 5;
 
@@ -42,7 +47,8 @@ export const DEBRIEF_NOTES_FORMAT = [
   '- notes: each { kind: "decision" | "watch" | "note", file, line, text }. A decision also needs `rejected`: what you did not do, and why.',
   "- boxes: each { id, label, scenario? }. A box id is `<path>#<function>` or `<path>:<line>`.",
   "- scenario: the name of a test that proves the box, written `describe > test`.",
-  "- built: each { text, file? }, one line per thing you built.",
+  '- built: each { text, file?, match, scenario? }, one line per thing you built, in the order of the expectation lines.',
+  '- match: "match" when it is what the expectation line said, "differs" when it is not. A "differs" row needs a `scenario` (`describe > test`) naming where the difference shows.',
   "All paths are relative to the repo root. Every file and line must exist at the head commit.",
 ].join("\n");
 
