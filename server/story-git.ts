@@ -89,11 +89,13 @@ export function forbiddenPaths(paths: string[]) {
 }
 
 // Every path any commit on HEAD touched over `base`, so a file added and later deleted still shows (its
-// content would be pushed). When `base` doesn't resolve, the commits no remote has yet.
-async function touchedPaths(cwd: string, base: string) {
-  const range = (await commitsAhead(cwd, base)) === null ? ["HEAD", "--not", "--remotes"] : [`${base}..HEAD`];
-  const out = await git(cwd, ["log", "--format=", "--name-only", ...range]);
-  return [...new Set(out.split("\n").filter(Boolean))];
+// content would be pushed). When `base` doesn't resolve, the commits no remote has yet: that skips commits
+// already on any remote-tracking ref, so a forbidden file pushed earlier by hand isn't caught on a re-push.
+// NUL-separated (-z) so git doesn't quote paths with non-ASCII or special characters.
+async function touchedPaths(cwd: string, base: string, baseResolves: boolean) {
+  const range = baseResolves ? [`${base}..HEAD`] : ["HEAD", "--not", "--remotes"];
+  const out = await git(cwd, ["log", "-z", "--format=", "--name-only", ...range]);
+  return [...new Set(out.split("\0").filter(Boolean))];
 }
 
 // Commits leftovers (under `subject` when given), pushes the branch and opens the PR (or keeps the one
@@ -110,10 +112,11 @@ export async function openStoryPr(
     throw new Error(`Refusing to open a PR from "${input.branch || "no branch"}".`);
   }
   await commitStory(cwd, input.subject ?? "Commit remaining changes");
-  if ((await commitsAhead(cwd, input.base)) === 0) {
+  const ahead = await commitsAhead(cwd, input.base);
+  if (ahead === 0) {
     return null;
   }
-  const forbidden = forbiddenPaths(await touchedPaths(cwd, input.base));
+  const forbidden = forbiddenPaths(await touchedPaths(cwd, input.base, ahead !== null));
   if (forbidden.length) {
     const more = forbidden.length > 5 ? ` and ${forbidden.length - 5} more` : "";
     throw new Error(`Refusing to push: ${forbidden.slice(0, 5).join(", ")}${more} touch .harness/ or a debrief file`);

@@ -240,6 +240,17 @@ test("a branch whose commits touch .harness/ is refused before any push", async 
   }
 });
 
+test("a .harness file with a non-ASCII name is still refused", async () => {
+  const { dir, git, done } = prRepo();
+  try {
+    commitFiles(dir, git, [".harness/café.md"]);
+    await assert.rejects(openStoryPr(dir, prInput), /Refusing to push: \.harness\/café\.md touch/);
+    assert.equal(git("ls-remote", "--heads", "origin", "feature/s1"), "");
+  } finally {
+    done();
+  }
+});
+
 test("a clean branch still pushes and opens its PR", async () => {
   const { dir, git, created, done } = prRepo();
   try {
