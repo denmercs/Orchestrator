@@ -45,7 +45,7 @@ export const DEBRIEF_NOTES_FORMAT = [
   "- summary: two or three plain sentences on what changed for the user.",
   "- stops: the places to read first, at most 5, each { file, line, why }.",
   '- notes: each { kind: "decision" | "watch" | "note", file, line, text, scenario? }. A decision also needs `rejected`: what you did not do, and why. A note may add `scenario` (`describe > test`): the test that shows it.',
-  "- boxes: each { id, label, scenario? }. A box id is `<path>#<function>` or `<path>:<line>`.",
+  "- boxes: each { id, label, scenario? }. A box id must be one the page draws: `<path>#<name>` for a function, `<path>:<line>` for a branch. An unknown id is dropped with a problem.",
   "- scenario: the name of a test that proves the box, written `describe > test`.",
   '- built: each { text, file?, match, scenario? }, one line per thing you built, in the order of the expectation lines.',
   '- match: "match" when it is what the expectation line said, "differs" when it is not. A "differs" row needs a `scenario` (`describe > test`) naming where the difference shows.',
@@ -62,7 +62,7 @@ const issue = (error: z.ZodError) => {
 
 // Parses the top level loosely, then each entry on its own, so one bad entry is dropped with one
 // problem line and the rest stays. `lineCount` says how long a file is at the head commit, or
-// undefined when the file isn't changed in this PR (or isn't there). Box ids and scenario names pass through unchecked.
+// undefined when the file isn't changed in this PR (or isn't there). Scenario names pass through unchecked; box ids are checked later by the graph (`server/debrief-graph.ts`), which drops an id the page does not draw.
 export function checkDebriefNotes(raw: unknown, lineCount: (file: string) => number | undefined): DebriefCheck {
   const top = z
     .object({

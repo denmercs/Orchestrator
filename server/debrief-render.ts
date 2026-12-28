@@ -5,6 +5,7 @@ import { changedFiles, diffHunks, fileAt, headInfo, lineCountAt, mergeBase, reso
 import { recordScenarios } from "./debrief-coverage";
 import { driftReport } from "./debrief-drift";
 import { pairExpectations, readExpectations } from "./debrief-expectations";
+import { buildGraph, type Graph, type GraphFile } from "./debrief-graph";
 import { debriefPage } from "./debrief-page";
 import { buildReader, type Reader } from "./debrief-reader";
 
@@ -102,6 +103,7 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
 
   // The code reader needs a base to diff against. A NUL byte in either side marks the file binary.
   let reader: Reader = { files: [], defs: {}, stops: [], notes: [], scenarios: [] };
+  let graph: Graph | undefined;
   if (from) {
     const readerFiles = [];
     for (const { path, status } of changed) {
@@ -112,6 +114,10 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
       readerFiles.push({ path, status, headText, baseText, hunks, binary });
     }
     reader = buildReader({ files: readerFiles, stops: notes?.stops ?? [], notes: notes?.notes ?? [], scenarios });
+    // The See it run graph reads the same files; with no merge base there is none, and the base line says why.
+    const built = buildGraph(readerFiles.filter((file) => !file.binary && file.headText !== undefined) as GraphFile[], scenarios, notes?.boxes);
+    graph = built.graph;
+    problems.push(...built.problems);
   }
 
   const paired = pairExpectations(await readExpectations(worktree), notes?.built ?? [], stripped);
@@ -128,6 +134,7 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
     problems,
     notes,
     reader,
+    graph,
   });
   await mkdir(outDir, { recursive: true });
   const file = join(outDir, "debrief.html");
