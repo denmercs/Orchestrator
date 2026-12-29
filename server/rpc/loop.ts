@@ -7,7 +7,7 @@ import { deleteInitiative, loadHarnessBoards } from "../harness-board";
 import { startPhaseArchitect } from "../harness-architect";
 import { openPhasePlan, refreshPhasePlan } from "../phase-plan";
 import { createHarnessEpic, listHarness } from "../harness-layout";
-import { startDebrief } from "../debrief";
+import { openDebrief, startDebrief } from "../debrief";
 import { paseoLoopHost } from "../loop-host-paseo";
 import { startLocalTicket, startTicket } from "../ticket-start";
 import { type Filed, fileInitiative, fileSlice } from "../factory-file";
@@ -18,6 +18,7 @@ import { fileInitiativeRpc, fileSliceRpc } from "../../shared/factory-file";
 import { startInitiativeLoop, stopInitiativeLoop } from "../../shared/initiative-loop";
 import {
   createHarnessEpicRpc,
+  debriefOpenRpc,
   debriefStartRpc,
   startTicketRpc,
   deleteEpicInitiative,
@@ -59,6 +60,9 @@ export function registerLoop(server: PluginServerContext, deps: RpcDeps) {
       readConfig: (worktree, repoRoot) => initiativeLoop.reviewConfig(host, worktree, repoRoot),
     });
   });
+  server.handle(debriefOpenRpc, async (input) =>
+    openDebrief(input, { home: homedir(), readFactoryRoot: async () => (await readHarness()).repo || null }),
+  );
   server.handle(listHarnessInitiatives, ({ repos }) => listHarness(repos));
   // New phase, from the Initiatives tab or `/orbit plan`: the phase's files, then its architecture session.
   const createPhase = async (input: RpcInput<typeof createHarnessEpicRpc>, paseo: PluginHandlerContext["paseo"]) => {

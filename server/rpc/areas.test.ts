@@ -150,6 +150,7 @@ test("registerLoop registers the 22 initiative, phase, loop-tree, start/stop, fi
     returned = registerLoop(server, deps);
   });
   assert.deepEqual(names, [
+    "orchestration.debrief.open",
     "orchestration.debrief.start",
     "orchestration.epic-boards",
     "orchestration.epic-delete-initiative",

@@ -5,7 +5,7 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/react-native";
 import type { EpicBoardState, EpicStory } from "../../shared/orchestration";
 import { gateAct } from "../../shared/gates";
-import { debriefStartRpc } from "../../shared/orchestration";
+import { debriefOpenRpc, debriefStartRpc } from "../../shared/orchestration";
 import { SessionLog } from "../session-log";
 import { SessionMap } from "../session-map";
 import { labelOf, toneOf, type Theme } from "../epic-board-model";
@@ -41,6 +41,7 @@ export function StoryDrawerView({
   const prUrl = story.pr && state.repoUrl ? `${state.repoUrl}/pull/${story.pr}` : "";
   const gate = useRpc(gateAct);
   const startDebrief = useRpc(debriefStartRpc);
+  const openDebriefPage = useRpc(debriefOpenRpc);
   const toast = useToast();
   const [retrying, setRetrying] = useState(false);
   const [debriefing, setDebriefing] = useState(false);
@@ -63,6 +64,22 @@ export function StoryDrawerView({
     }
   }
 
+  // Opens the rendered page in Paseo's browser, in the story's workspace; elsewhere in the system browser.
+  async function openDebrief() {
+    if (!story.path) return;
+    try {
+      const result = await openDebriefPage({ path: story.path });
+      if (!result.ok || !result.url) {
+        toast.error(result.error ?? "Could not open the Debrief.");
+        return;
+      }
+      if (navigation?.openBrowser && story.workspace) navigation.openBrowser({ url: result.url, workspaceId: story.workspace });
+      else await openExternalUrl(result.url);
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Could not open the Debrief.");
+    }
+  }
+
   // Ask for a Debrief of this story's worktree; the page is rendered once its agent's turn ends.
   async function debrief() {
     if (debriefing || !story.path) return;
@@ -70,7 +87,7 @@ export function StoryDrawerView({
     try {
       const result = await startDebrief({ path: story.path });
       if (!result.ok) toast.error(result.error ?? "Could not start the Debrief.");
-      else toast.show(`Debrief started; the page will be at ${result.url}`, { variant: "success" });
+      else toast.show(`Debrief started; Open debrief appears here when the page is ready.`, { variant: "success" });
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not start the Debrief.");
     } finally {
@@ -97,7 +114,7 @@ export function StoryDrawerView({
           {story.status === "awaiting-approval" ? (
             <Text style={styles.muted}>The plan is ready. Open its session to ask questions, push back, or approve it.</Text>
           ) : null}
-          {blocked || prUrl || debriefable || (navigation && (story.agent || story.workspace)) ? (
+          {blocked || prUrl || debriefable || story.debrief || (navigation && (story.agent || story.workspace)) ? (
             <View style={styles.actions}>
               {blocked ? (
                 <Button label={retrying ? "Retrying…" : "Retry"} disabled={retrying} styles={styles} onPress={() => void retry()} />
@@ -112,6 +129,7 @@ export function StoryDrawerView({
               {debriefable ? (
                 <Button label={debriefing ? "Starting Debrief…" : "Debrief"} disabled={debriefing} styles={styles} onPress={() => void debrief()} />
               ) : null}
+              {story.debrief && story.path ? <Button label="Open debrief" primary styles={styles} onPress={() => void openDebrief()} /> : null}
               {prUrl ? (
                 <Button
                   label={`Open PR #${story.pr}${story.ci ? ` · CI ${story.ci}` : ""}`}

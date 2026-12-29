@@ -395,6 +395,8 @@ export const epicStory = z.object({
   id: z.string(),
   // The story file's absolute path; the Debrief button names the story to the RPC by it.
   path: z.string().optional(),
+  // True when the story has a rendered debrief page, so the drawer offers Open debrief.
+  debrief: z.boolean().optional(),
   title: z.string(),
   status: z.string(),
   dependsOn: z.array(z.string()),
@@ -475,6 +477,14 @@ export const debriefStartRpc = defineRpc({
   name: "orchestration.debrief.start",
   input: z.object({ slice: z.object({ mission: z.string(), id: z.string() }).optional(), path: z.string().optional() }),
   output: z.object({ ok: z.boolean(), error: z.string().nullable(), agentId: z.string().nullable(), url: z.string().nullable() }),
+});
+
+// The loopback URL of a rendered Debrief page, which the in-app browser opens. Its Done button records that it was read.
+// The URL lives only as long as the plugin process, so ask again when it stops loading. `error` says why there is none.
+export const debriefOpenRpc = defineRpc({
+  name: "orchestration.debrief.open",
+  input: debriefStartRpc.input,
+  output: z.object({ ok: z.boolean(), error: z.string().nullable(), url: z.string().nullable() }),
 });
 
 // Removes the initiative holding the given phase.

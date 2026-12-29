@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { EpicBoardState } from "../shared/orchestration";
+import { hasDebriefPage } from "./debrief";
 import { renderPlanFor } from "./phase-plan";
 import {
   PHASE_FILE,
@@ -46,14 +48,14 @@ function resolvePhase(settings: HarnessSettings) {
   return { root, epicDir };
 }
 
-export async function loadHarnessBoard(settings: HarnessSettings) {
+export async function loadHarnessBoard(settings: HarnessSettings, home = homedir()) {
   if (!settings.repo || !settings.epic) {
     return { repo: "", state: null, error: null };
   }
   try {
     const { root, epicDir } = resolvePhase(settings);
     const meta = frontmatter(readFileSync(join(epicDir, PHASE_FILE), "utf8"));
-    const stories = readStories(epicDir);
+    const stories = readStories(epicDir).map((story) => (story.path ? { ...story, debrief: hasDebriefPage(home, story.path) } : story));
     const ready = stories.find((story) => story.ready);
     const slug = relative(initiativesDir(root), epicDir).split(sep)[0];
     const initiativeDir = join(initiativesDir(root), slug);

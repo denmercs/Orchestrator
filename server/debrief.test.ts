@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
+import { stopPlanServer } from "./plan-server";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import type { LoopHost, StepAgentCreate } from "../shared/loop-host";
 import type { RenderDebriefInput } from "./debrief-render";
-import { debriefDir, debriefTargetFromLabels, debriefTurnEnded, finishDebrief, labelsFor, resolveDebriefTarget, startDebrief } from "./debrief";
+import { debriefDir, debriefTargetFromLabels, hasDebriefPage, openDebrief, debriefTurnEnded, finishDebrief, labelsFor, resolveDebriefTarget, startDebrief } from "./debrief";
 
 const made: string[] = [];
 const scratch = (prefix: string) => {
@@ -16,7 +17,10 @@ const scratch = (prefix: string) => {
   made.push(dir);
   return dir;
 };
-after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+after(() => {
+  stopPlanServer();
+  made.forEach((dir) => rmSync(dir, { recursive: true, force: true }));
+});
 
 const write = (file: string, text: string) => {
   mkdirSync(join(file, ".."), { recursive: true });
@@ -248,4 +252,60 @@ test("the turn-end decision renders a debrief session and ignores any other", as
   assert.equal(await debriefTurnEnded({ id: "agent-9", labels: { kind: "loop" } }, deps), null);
   assert.equal(await debriefTurnEnded(null, deps), null);
   assert.equal(calls.length, 1);
+});
+
+// A rendered debrief for the fixture's story: its page and the record `debriefRead` needs.
+function rendered() {
+  const { repo, storyPath } = fixture();
+  const home = scratch("debrief-home-");
+  const dir = debriefDir(home, "orch", "debrief-S1");
+  write(join(dir, "debrief.html"), "<html><body>read me</body></html>");
+  write(join(dir, "debrief.json"), JSON.stringify({ target: { path: storyPath }, head: "abc1234" }));
+  return { home, dir, repo, storyPath, deps: { home, readFactoryRoot: async () => repo } };
+}
+
+const filesIn = (dir: string) => readdirSync(dir).sort().map((name) => `${name}:${readFileSync(join(dir, name), "utf8")}`);
+
+test("a story can't be opened before a render, and gets an http URL after one", async () => {
+  const { storyPath, deps, home } = rendered();
+  const fresh = { home: scratch("debrief-empty-"), readFactoryRoot: deps.readFactoryRoot };
+
+  const before = await openDebrief({ path: storyPath }, fresh);
+  const after = await openDebrief({ path: storyPath }, deps);
+
+  assert.equal(before.ok, false);
+  assert.equal(before.url, null);
+  assert.match(before.error ?? "", /debrief/i);
+  assert.equal(after.ok, true);
+  assert.match(after.url ?? "", /^http:\/\/127\.0\.0\.1:\d+\/debrief\/[a-f0-9]{48}\/$/);
+  assert.equal(hasDebriefPage(home, storyPath), true);
+  assert.equal(hasDebriefPage(fresh.home, storyPath), false);
+});
+
+test("posting done on the opened page appends one understanding line, twice still one, and changes nothing else", async () => {
+  const { home, dir, storyPath, deps } = rendered();
+  const opened = await openDebrief({ path: storyPath }, deps);
+  const folder = filesIn(dir);
+
+  const first = await fetch(`${opened.url}done`, { method: "POST" });
+  const second = await fetch(`${opened.url}done`, { method: "POST" });
+
+  const lines = readFileSync(join(home, ".orchestrator", "understanding", "orch", "debriefs.md"), "utf8")
+    .split("\n")
+    .filter((line) => line.startsWith("- debrief-S1 abc1234 "));
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(lines.length, 1);
+  assert.deepEqual(filesIn(dir), folder);
+});
+
+test("posting done on a page whose record has no head is 409 and writes nothing", async () => {
+  const { home, dir, storyPath, deps } = rendered();
+  write(join(dir, "debrief.json"), JSON.stringify({ target: { path: storyPath } }));
+  const opened = await openDebrief({ path: storyPath }, deps);
+
+  const res = await fetch(`${opened.url}done`, { method: "POST" });
+
+  assert.equal(res.status, 409);
+  assert.equal(existsSync(join(home, ".orchestrator", "understanding")), false);
 });
