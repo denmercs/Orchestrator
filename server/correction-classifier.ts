@@ -12,7 +12,7 @@ function systemPrompt(areas: string[], phrases: Record<string, string[]>): strin
     "You file observations about things that went wrong in a software project into a fixed set of correction categories.",
     `Categories (use exactly one per observation): ${CORRECTION_CATEGORIES.join(", ")}.`,
     `Areas (use exactly one id, or null if none fits): ${areas.length ? areas.join(", ") : "(none)"}.`,
-    "For each observation write a short canonical phrase (an imperative rule, under 10 words). Reuse an existing phrase verbatim when it means the same thing.",
+    "For each observation write a short canonical phrase (a lowercase verb-first phrase of at most 80 characters, with no file names or line numbers). Reuse an existing phrase verbatim when it means the same thing.",
     vocabulary.length ? `Phrases already used per category:\n${vocabulary.join("\n")}` : "No phrases are in use yet.",
     'Answer with JSON only, no prose and no code fence, in this shape: {"filings":[{"id":"<observation id>","category":"<category>","area":"<area id or null>","phrase":"<phrase>"}]}',
   ].join("\n\n");

@@ -58,3 +58,9 @@ test("a failed ask propagates", async () => {
   };
   await assert.rejects(haikuClassifier(ask)(batch, context), /exited 1/);
 });
+
+test("the prompt asks for a lowercase verb-first phrase of at most 80 characters with no file names or line numbers", async () => {
+  const { ask, calls } = fakeAsk('{"filings":[]}');
+  await haikuClassifier(ask)(batch, context);
+  assert.match(calls[0].system, /lowercase verb-first phrase of at most 80 characters, with no file names or line numbers/);
+});

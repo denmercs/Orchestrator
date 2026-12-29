@@ -186,3 +186,43 @@ test("two ticks within a day prune once; the stale record is gone after the firs
   assert.equal(existsSync(first), false);
   assert.equal(existsSync(second), true);
 });
+
+// A fixture whose context carries a `captureCorrections` hook.
+function capturing(hook: NonNullable<Parameters<typeof createContext>[0]["captureCorrections"]>) {
+  const made = fixture(spy().records);
+  made.ctx.captureCorrections = hook;
+  return made;
+}
+
+test("a merge captures the story's corrections once, with its root, story and PR link", async () => {
+  // Arrange
+  const calls: unknown[] = [];
+  const { ctx, init, host, story } = capturing((input) => void calls.push(input));
+  const merged = story();
+
+  // Act
+  await recordMerged(ctx, host, init, merged, pr);
+
+  // Assert
+  assert.deepEqual(calls, [{ root: init.root, story: { id: "S1", path: merged.path }, worktree: merged.meta.worktree ?? null, prUrl: "u" }]);
+});
+
+test("a capture hook that throws or rejects never undoes the merge", async () => {
+  for (const hook of [() => { throw new Error("boom"); }, () => Promise.reject(new Error("boom"))]) {
+    // Arrange
+    const warn = console.warn;
+    console.warn = () => undefined;
+    const { ctx, init, host, story } = capturing(hook);
+
+    try {
+      // Act
+      await recordMerged(ctx, host, init, story(), pr);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // Assert
+      assert.equal(story().meta.status, "merged");
+    } finally {
+      console.warn = warn;
+    }
+  }
+});
