@@ -129,14 +129,26 @@ export function readMemoryOff(root: string): MemoryOff | null {
 export async function checkAutoOff(root: string, source: TargetSource, now: () => Date = () => new Date()): Promise<MemoryOff | null> {
   const existing = readMemoryOff(root);
   if (existing) return existing;
-  const pair = armComparison(source.stories(root), await source.telemetry());
-  if (pair.memory.n < MIN_PER_ARM || pair.holdout.n < MIN_PER_ARM) return null;
+  const stories = source.stories(root);
+  // Arm sizes don't depend on telemetry, so count first and skip reading the file until both arms are big enough.
+  const sizes = armComparison(stories, []);
+  if (sizes.memory.n < MIN_PER_ARM || sizes.holdout.n < MIN_PER_ARM) return null;
+  const pair = armComparison(stories, await source.telemetry());
   const missed = passBar(pair);
   if (!missed.length) return null;
   const off: MemoryOff = { at: now().toISOString(), ...pair, missed };
   mkdirSync(dirname(offFile(root)), { recursive: true });
   writeFileSync(offFile(root), `${JSON.stringify(off, null, 2)}\n`);
   return off;
+}
+
+// A bad off file must not hide the repo's card block, so it reads as no record here.
+function safeOff(root: string): MemoryOff | null {
+  try {
+    return readMemoryOff(root);
+  } catch {
+    return null;
+  }
 }
 
 // Every repo's comparison, for repos with at least one armed merged story. A repo whose stories can't be read is left out.
@@ -146,7 +158,7 @@ export async function readHoldout(repos: string[], source: TargetSource): Promis
   for (const repo of repos) {
     try {
       const pair = armComparison(source.stories(repo), rows);
-      if (pair.memory.n + pair.holdout.n > 0) out.push({ repo, ...pair, off: readMemoryOff(repo) });
+      if (pair.memory.n + pair.holdout.n > 0) out.push({ repo, ...pair, off: safeOff(repo) });
     } catch {
       // An unreadable repo has no card block; the others still show.
     }

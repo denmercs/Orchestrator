@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { frontmatter } from "./harness-layout";
 import type { StoryInput } from "./repo-targets";
 import type { TelemetryRow } from "./context-telemetry";
-import { existsSync } from "node:fs";
 import { armComparison, assignArm, checkAutoOff, memoryArm, passBar, readHoldout, readMemoryOff } from "./holdout";
 import type { ArmPair, ArmStats } from "../shared/holdout";
 
@@ -214,12 +213,21 @@ test("checkAutoOff stays on with 11 in one arm, and writes nothing", async () =>
   assert.equal(existsSync(offPath(root)), false);
 });
 
+test("checkAutoOff stays on with 11 in the holdout arm, without reading telemetry", async () => {
+  const { root, source, reads } = offRepo({ memory: 12, holdout: 11 }, true);
+  assert.equal(await checkAutoOff(root, source), null);
+  assert.equal(existsSync(offPath(root)), false);
+  assert.equal(reads(), 0);
+});
+
 test("checkAutoOff writes auto-off.json and returns it when 12 + 12 miss the bar", async () => {
   const { root, source } = offRepo({ memory: 12, holdout: 12 }, true);
   const off = await checkAutoOff(root, source, () => new Date("2026-12-29T00:00:00Z"));
   assert.ok(off);
   assert.equal(off.at, "2026-12-29T00:00:00.000Z");
-  assert.ok(off.missed.length > 0);
+  assert.equal(off.missed.length, 2);
+  assert.match(off.missed[0], /success/i);
+  assert.match(off.missed[1], /review rounds/i);
   assert.equal(off.memory.n, 12);
   assert.deepEqual(readMemoryOff(root), off);
 });
@@ -249,4 +257,13 @@ test("readHoldout attaches the repo's off record, or null", async () => {
   const { repos } = await readHoldout([bad.root, good.root], source);
   assert.ok(repos[0].off);
   assert.equal(repos[1].off, null);
+});
+
+test("readHoldout keeps a repo's block when its off file is corrupt", async () => {
+  const repo = offRepo({ memory: 2, holdout: 2 }, false);
+  mkdirSync(join(repo.root, ".harness", "memory"), { recursive: true });
+  writeFileSync(offPath(repo.root), "{not json");
+  const { repos } = await readHoldout([repo.root], { stories: () => repo.source.stories(), telemetry: async () => [] });
+  assert.equal(repos.length, 1);
+  assert.equal(repos[0].off, null);
 });
