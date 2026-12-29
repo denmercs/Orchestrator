@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
 import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
 import { DEFAULT_FEATURE_MAP } from "./feature-map";
-import { applyRepoPipeline, featureMapOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
+import { AGENT_CLI_IDS } from "../server/agent-clis";
+import { applyRepoPipeline, featureMapOf, HOST_CLI_IDS, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
 
 const host: PipelineConfig = {
   enabled: true,
@@ -267,4 +268,21 @@ test("this repo's own pipeline file asks for a second Review on the loop and ver
     paths: ["server/initiative-loop*.ts", "server/initiative-loop/**", "server/story-git.ts", "server/ci-watch.ts", "server/verify-*.ts", "shared/verify*.ts"],
     profile: "agent_profile_pc_business_planner",
   });
+});
+
+test("hosts.cli reads the deep and fast CLI choices", () => {
+  const { override, error } = parseRepoPipeline('{"hosts":{"cli":{"deep":"claude/opus","fast":"codex/gpt-5"}}}');
+  assert.equal(error, null);
+  assert.deepEqual(override?.hosts, { cli: { deep: "claude/opus", fast: "codex/gpt-5" } });
+  assert.equal(parseRepoPipeline('{"hosts":{"cli":{"fast":"cursor"}}}').error, null);
+});
+
+test("hosts.cli refuses an unknown CLI", () => {
+  const { override, error } = parseRepoPipeline('{"hosts":{"cli":{"deep":"gemini/pro"}}}');
+  assert.equal(override, null);
+  assert.match(error ?? "", /hosts\.cli\.deep/);
+});
+
+test("the CLI ids shared validates against match the runner's", () => {
+  assert.deepEqual([...HOST_CLI_IDS], [...AGENT_CLI_IDS]);
 });

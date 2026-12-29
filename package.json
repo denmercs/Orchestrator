@@ -3,7 +3,11 @@
   "private": true,
   "version": "0.1.0",
   "description": "Paseo sidebar dashboard for live agent, workspace, and schedule status",
+  "bin": {
+    "orchestrator": "bin/orchestrator.mjs"
+  },
   "files": [
+    "bin/",
     "paseo-plugin.json",
     "index.client.ts",
     "index.client.tsx",

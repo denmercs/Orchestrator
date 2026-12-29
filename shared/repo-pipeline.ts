@@ -10,6 +10,17 @@ export const REPO_PIPELINE_FILE = ".orchestrator/pipeline.json";
 
 const VERIFY_SCOPES = ["strict", "warn", "off"] as const;
 
+// The agent CLIs a `hosts.cli` choice may name. shared/ can't import server code, so this repeats
+// AGENT_CLI_IDS in server/agent-clis.ts; shared/repo-pipeline.test.ts fails if the two drift.
+export const HOST_CLI_IDS = ["claude", "codex", "cursor", "opencode"] as const;
+
+// "claude" or "claude/opus": a CLI id, then an optional model.
+const cliChoice = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((spec) => (HOST_CLI_IDS as readonly string[]).includes(spec.split("/")[0]), `CLI must be one of ${HOST_CLI_IDS.join(", ")}`);
+
 const skillRef = z.object({ name: z.string(), source: z.string() });
 
 const REPO_PATH_MESSAGE = "must be a path inside the repo (relative, no ..)";
@@ -81,6 +92,8 @@ export const repoPipelineFile = z.object({
   featureMap: z.string().trim().min(1).refine(isRepoPath, REPO_PATH_MESSAGE).optional(),
   // Where an already-running app can be reached; counts as a way to start the app for run-the-app.
   appUrl: z.string().trim().min(1).optional(),
+  // Which agent CLI the headless runner uses for deep and fast work on a host without Paseo. Paseo ignores it.
+  hosts: z.object({ cli: z.object({ deep: cliChoice.optional(), fast: cliChoice.optional() }).strict().optional() }).strict().optional(),
 });
 export type RepoPipeline = z.infer<typeof repoPipelineFile>;
 
