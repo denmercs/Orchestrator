@@ -178,6 +178,36 @@ node bin/orchestrator.mjs loop --repo . --initiative <id> --agent claude --appro
 - `--worktrees <dir>` moves the worktrees (default `~/.orchestrator/worktrees`). Session records and the loop registry are per repo, in `~/.orchestrator/headless-sessions-<repo hash>.json` and `headless-loops-<repo hash>.json`. A run drives every loop-on initiative in its repo, not only `--initiative`, and `--approve` works only on a story at `awaiting-approval`.
 - A CLI has no mid-turn steering: a nudge sent while a step runs is queued for its next run. Only `claude` resumes a session; the others start a fresh run that carries on from `.harness/state.md`.
 
+## Use the loop from another IDE
+
+`orchestrator mcp` serves the same initiative loop to an IDE agent over MCP (stdio), so Cursor, Codex or Claude Code can work the stories with no Paseo. The engine still decides the order and the gates; your agent runs one step at a time. Four tools: `loop_status`, `next_step` (the story, step, worktree and prompt, or why there is none), `record_marker` (ends the step) and `open_pr`. The portable skill `skills/plan/orchestrator-loop/SKILL.md` tells the agent how to use them; `scripts/link-kit.mjs` links it like any other kit skill.
+
+Add the server to the IDE, pointing at this checkout and the repo to drive:
+
+```json
+// Cursor: .cursor/mcp.json   Claude Code: .mcp.json
+{
+  "mcpServers": {
+    "orchestrator-loop": {
+      "command": "node",
+      "args": ["<checkout>/bin/orchestrator.mjs", "mcp", "--repo", "<repo>"]
+    }
+  }
+}
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.orchestrator-loop]
+command = "node"
+args = ["<checkout>/bin/orchestrator.mjs", "mcp", "--repo", "<repo>"]
+```
+
+- `--repo <dir>` is the repo whose initiative to drive (default: the current folder). `--worktrees <dir>` moves the story worktrees (default `~/.orchestrator/worktrees`). The agent works only in the worktree `next_step` names.
+- Plan waits at `awaiting-approval`: the human approves in chat, then the agent calls `record_marker` with `plan-done`. After a clean Review the loop opens the PR; nothing merges without `autoMerge`.
+- Use one host per initiative. Do not run this server and the Paseo plugin or `orchestrator loop` on the same initiative; no lock stops it.
+- Its queue and loop registry are per repo, in `~/.orchestrator/mcp-sessions-<repo hash>.json` and `mcp-loops-<repo hash>.json`.
+
 ## Develop
 
 ```bash

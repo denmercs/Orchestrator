@@ -48,7 +48,9 @@ initiative in the repo, not only --initiative.
   --worktrees <dir>     where story worktrees go (default ~/.orchestrator/worktrees)
   --help                this text
 
---deep, --fast and --agent beat "hosts.cli" in ${REPO_PIPELINE_FILE}.`;
+--deep, --fast and --agent beat "hosts.cli" in ${REPO_PIPELINE_FILE}.
+
+For an IDE agent instead of agent CLIs: orchestrator mcp --help`;
 
 const VALUE_FLAGS: Record<string, "repo" | "initiative" | "agent" | "deep" | "fast" | "approve" | "every" | "worktrees"> = {
   "--repo": "repo",
@@ -113,8 +115,30 @@ export function cliRoles(args: Pick<LoopArgs, "repo" | "agent" | "deep" | "fast"
   return roles;
 }
 
+// The initiative loop over a repo registry of its own, with each step's CLI as its provider.
+// A host-agnostic setup: the MCP server (server/loop-mcp.ts) builds its loop the same way.
+export function createCliInitiativeLoop(roles: CliRoles, registry: string) {
+  return createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    // The role's CLI is the provider; the host reads it when a step has no role set.
+    async (_host, step) => {
+      const tier = STEP_TIER[step];
+      const spec = (tier ? roles[tier] : undefined) ?? roles.deep ?? roles.fast;
+      return { ...FALLBACK_AGENT_CONFIG, ...(spec ? { provider: spec } : {}) };
+    },
+    async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    registry,
+  );
+}
+
 // The stories of an initiative, across its phases.
-const storiesOf = (init: ReturnType<typeof initiativeAt>) => {
+export const storiesOf = (init: ReturnType<typeof initiativeAt>) => {
   const phases = join(init.dir, "phases");
   return existsSync(phases) ? readdirSync(phases).flatMap((name) => readStoryFiles(join(phases, name))) : [];
 };
@@ -142,23 +166,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<void> {
   const registry = join(state, `headless-loops-${key}.json`);
   mkdirSync(state, { recursive: true });
   writeFileSync(registry, JSON.stringify([repo]), "utf8");
-  const loop = createInitiativeLoop(
-    async () => DEFAULT_LOOP_CONFIG,
-    // The role's CLI is the provider; the host reads it when a step has no role set.
-    async (_host, step) => {
-      const tier = STEP_TIER[step];
-      const spec = (tier ? roles[tier] : undefined) ?? roles.deep ?? roles.fast;
-      return { ...FALLBACK_AGENT_CONFIG, ...(spec ? { provider: spec } : {}) };
-    },
-    async () => ({ phases: DEFAULT_PHASES, sources: [] }),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    registry,
-  );
+  const loop = createCliInitiativeLoop(roles, registry);
 
   const seen = new Map<string, string>();
   const report = () => {
