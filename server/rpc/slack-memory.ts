@@ -9,7 +9,10 @@ import { createMemoryReplay, DEFAULT_COST_CAP_USD } from "../memory-replay";
 import { readArms, readCorpus, readCostCap, readRunName, realReplayPorts, replayAgentConfig } from "../replay-start";
 import { createRephrase, REPHRASE_TIMEOUT_MS } from "../rephrase";
 import { type Notify, SlackDrawerPoller } from "../slack-drawer-poller";
+import { readHoldout } from "../holdout";
+import { fileSource } from "../repo-targets";
 import { readVetoList, utcToday, vetoCorrection } from "../veto-list";
+import { holdoutRpc } from "../../shared/holdout";
 import { startMemoryReplay } from "../../shared/replay-rpc";
 import { rephraseText } from "../../shared/rephrase";
 import { dismissSlackItem, getSlackDrawer, refreshSlackDrawer } from "../../shared/slack-drawer";
@@ -67,6 +70,8 @@ export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDep
   // The weekly veto list: reads and writes correction notes under each repo's `.harness/memory/`, dated by the UTC day, like capture's stamps.
   server.handle(vetoListRpc, ({ repos }) => ({ items: readVetoList(repos, utcToday()) }));
   server.handle(vetoCorrectionRpc, ({ repo, id }) => vetoCorrection(repo, id, utcToday()));
+  // The memory-vs-holdout comparison: read-only, from each repo's merged stories and the telemetry file.
+  server.handle(holdoutRpc, ({ repos }) => readHoldout(repos, fileSource()));
   server.handle(startMemoryReplay, (input, { paseo }) => startReplay(input, paseo));
   return { startReplay, memoryReplay, stop: () => slackDrawer.stop() };
 }
