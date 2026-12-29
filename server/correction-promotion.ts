@@ -82,17 +82,22 @@ export function promoteCorrections({ init, phaseDir, today = new Date().toISOStr
     writeNote(init.root, note);
   };
   for (const note of picked) {
-    const earlier = stories.find((s) => s.meta.discovered_from === noteId(note));
-    if (earlier) {
-      stamp(note, earlier.id);
-      continue;
+    // One note that can't be filed or stamped must not block the ones after it.
+    try {
+      const earlier = stories.find((s) => s.meta.discovered_from === noteId(note));
+      if (earlier) {
+        stamp(note, earlier.id);
+        continue;
+      }
+      if (filed.length >= MAX_PROMOTIONS) break;
+      const story = promotionStory(note, checkForm(note.category, lint), lint);
+      const next = nextStoryFile(init, phaseDir, story.title);
+      writeFileSync(next.path, story.text(next.id), "utf8");
+      filed.push(next.id);
+      stamp(note, next.id);
+    } catch (err) {
+      console.warn(`promotion of ${noteId(note)} failed: ${err instanceof Error ? err.message : err}`);
     }
-    if (filed.length >= MAX_PROMOTIONS) break;
-    const story = promotionStory(note, checkForm(note.category, lint), lint);
-    const next = nextStoryFile(init, phaseDir, story.title);
-    writeFileSync(next.path, story.text(next.id), "utf8");
-    stamp(note, next.id);
-    filed.push(next.id);
   }
   return filed;
 }

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 import { checkForm, promotable, promoteCorrections, promotionStory, retirePromotion } from "./correction-promotion";
 import { readStoryFiles } from "./harness-layout";
 import { parseNote, readMemory, writeNote, type Note } from "./memory";
@@ -71,7 +71,8 @@ test("promotionStory for the lint form names the repo's lint command", () => {
   const text = promotionStory(correction({ category: "conventions" }), "lint", "npx biome check").text("S7");
   assert.match(text, /lint rule/i);
   assert.match(text, /npx biome check/);
-  assert.match(promotionStory(correction({ category: "types" }), "type", null).text("S7"), /type/i);
+  // Assert: the type and review forms each carry their own wording
+  assert.match(promotionStory(correction({ category: "types" }), "type", null).text("S7"), /npm run typecheck/);
   assert.match(promotionStory(correction({ category: "scope" }), "review", null).text("S7"), /Review checklist/);
 });
 
@@ -159,6 +160,22 @@ test("promoteCorrections files at most 5 stories per call, most-repeated first, 
   assert.equal(promoteCorrections({ init, phaseDir }).length, 5);
   assert.match(readFileSync(promoted(phaseDir)[0].path, "utf8"), /Rule 7/);
   assert.equal(promoteCorrections({ init, phaseDir }).length, 2);
+});
+
+test("promoteCorrections still files the other notes after one that can't be stamped", () => {
+  // Arrange: the first note (highest count) has a read-only file, so stamping it throws
+  const { root, phaseDir, init } = repo([correction({ slug: "locked", count: 9 }), correction()]);
+  chmodSync(join(root, ".harness/memory/corrections/testing/locked.md"), 0o444);
+  const warn = mock.method(console, "warn", () => {});
+
+  // Act
+  const filed = promoteCorrections({ init, phaseDir });
+  warn.mock.restore();
+
+  // Assert: the failure is a warning and the next note is filed and stamped
+  assert.equal(warn.mock.callCount(), 1);
+  assert.ok(filed.includes("S3"));
+  assert.ok(noteNamed(root, "add-a-regression-test").extra.promotion_story);
 });
 
 test("retirePromotion supersedes the note and points it at the PR; other ids and missing notes are ignored", () => {
