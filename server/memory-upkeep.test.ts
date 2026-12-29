@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -57,7 +58,10 @@ test("unchanged cited lines stamp verified_at and keep the citation", () => {
 });
 
 test("cited lines that moved are re-cited with the same hash", () => {
+  // Arrange: the cited lines now sit two lines lower
+  // Act
   const changes = run([cite()], { diff: ["server/a.ts"], files: { "server/a.ts": text(["new top", "another", ...LINES]) } });
+  // Assert: re-cited at the new lines, same hash, still active
   assert.equal(changes[0].why, "recited");
   assert.deepEqual(changes[0].note.citations, [{ path: "server/a.ts", from: 4, to: 5, hash: cite().citations[0].hash }]);
   assert.equal(changes[0].note.verified_at, NOW);
@@ -80,6 +84,16 @@ test("a cited file that was deleted makes the note unverified", () => {
 test("a note with only a files list unverifies when that file is deleted", () => {
   const changes = run([note({ files: ["server/a.ts"] })], { diff: ["server/a.ts"], files: { "server/a.ts": null } });
   assert.equal(changes[0].note.status, "unverified");
+});
+
+test("a candidate whose cited file was deleted stays a candidate but loses its verification", () => {
+  // Arrange: Phase 3 activation relies on candidates staying quarantined
+  const candidate = cite({ status: "candidate", verified_at: "2026-01-01T00:00:00.000Z" });
+  // Act
+  const changes = run([candidate], { diff: ["server/a.ts"], files: { "server/a.ts": null } });
+  // Assert
+  assert.equal(changes[0].note.status, "candidate");
+  assert.equal(changes[0].note.verified_at, null);
 });
 
 test("a note on an untouched file gets no change", () => {
@@ -114,12 +128,15 @@ test("a flag names a note whether or not the story loaded it", () => {
 });
 
 test("a report that starts with the note's first line unverifies a loaded note", () => {
+  // Arrange: a loaded note and a report that quotes its first line
+  // Act
   const changes = run([LOADED_NOTE()], {
     loaded: [LOADED_ID],
     reports: ["- Retries stop after three tries. — it is five now"],
     diff: ["server/a.ts"],
     files: { "server/a.ts": text(LINES) },
   });
+  // Assert: the report unverifies the note even though its hash still matches
   assert.equal(changes[0].why, "reported");
   assert.equal(changes[0].note.status, "unverified");
 });
@@ -135,8 +152,12 @@ test("a report about a note the story did not load changes nothing", () => {
 });
 
 test("a report that matches no note changes nothing", () => {
+  // Arrange: a loaded note and a report about something else
+  // Act
   const changes = run([LOADED_NOTE()], { loaded: [LOADED_ID], reports: ["- something unrelated entirely"] });
-  assert.deepEqual(changes.filter((c) => c.note.status === "unverified"), []);
+  // Assert: only the use stamp changes; the note stays active
+  assert.deepEqual(changes.map((c) => c.why), ["used"]);
+  assert.equal(changes[0].note.status, "active");
 });
 
 const stamped = (over: Partial<Note> & { merge?: string } = {}) => {
@@ -164,9 +185,12 @@ test("a note never stamped starts its window now", () => {
 });
 
 test("expiry: 24 merges since use keeps the note, 25 expires it", () => {
+  // Arrange: a note last used at merge 10
+  // Act: upkeep at merge 34 (24 since use), then at merge 35 (25 since use)
   const kept = run([stamped({ merge: "10" })], { mergedCount: 34 });
-  assert.deepEqual(kept, []);
   const expired = run([stamped({ merge: "10" })], { mergedCount: 35 });
+  // Assert: kept at 24, expired (never removed) at 25
+  assert.deepEqual(kept, []);
   assert.equal(expired[0].why, "expired");
   assert.equal(expired[0].note.status, "expired");
 });
@@ -323,6 +347,36 @@ test("a story with no worktree is skipped with a warning", async () => {
     const result = await m.run({ worktree: null });
     assert.match(result.warnings.join("\n"), /no worktree/);
     assert.equal(existsSync(m.memory("merges.jsonl")), false);
+  } finally {
+    m.done();
+  }
+});
+
+test("a story whose head is already on the base branch is still re-cited from the merge commit", async () => {
+  // Arrange: the story moved the cited lines; a fetch then put its merge on `main`, so the merge base is HEAD
+  const m = merge();
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: m.worktree, encoding: "utf8" }).trim();
+  const write = (body: string) => writeFileSync(join(m.worktree, "server", "a.ts"), body);
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    write(text(LINES));
+    git("add", "server/a.ts");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "story");
+    write(text(["new top", ...LINES]));
+    git("commit", "-q", "-am", "story");
+    git("checkout", "-q", "main");
+    git("merge", "-q", "--no-ff", "-m", "merge story", "story");
+    const mergeCommit = git("rev-parse", "HEAD");
+    git("checkout", "-q", "story");
+    writeNote(m.root, cite({ slug: "cited-one", body: "Cites a.ts.\n" }));
+    // Act
+    const result = await mergeUpkeep({ root: m.root, worktree: m.worktree, story: "s1", storyFile: m.storyFile, base: "main", now: NOW, mergeCommit });
+    // Assert: the citation moved down one line and was re-cited, not left stale
+    assert.deepEqual(result.warnings, []);
+    assert.deepEqual(m.read("notes/cited-one").citations.map((c) => [c.from, c.to]), [[3, 4]]);
   } finally {
     m.done();
   }

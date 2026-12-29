@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type Classify, type Observation, PROMPT_VERSION } from "./corrections";
+import { formatNote, parseNote } from "./memory";
 import { readAreaNames } from "./repo-facts";
 import { analyze, snapshot } from "./repo-analyzer";
 
@@ -166,6 +167,30 @@ test("an approved seeded note survives a re-run byte for byte", async () => {
     const second = await analyze(dir, { sources: async () => [] });
     assert.ok(second.skipped.includes(id));
     assert.equal(readFileSync(file, "utf8"), approved);
+  } finally {
+    done();
+  }
+});
+
+test("an approved seeded note that upkeep stamped keeps its approval on a re-run", async () => {
+  // Arrange: a seeded note a human approved, then stamped with a use by merge upkeep
+  const { dir, write, commit, done } = repo();
+  try {
+    write(".gitignore", ".harness/\n");
+    write("CONTEXT.md", "# Ctx\n\n## Widget\nA widget lives in `src/a.ts`.\n");
+    write("src/a.ts", "export const a = 1;\n");
+    commit("2024-01-10T12:00:00Z", "add a");
+    const first = await analyze(dir, { sources: async () => [] });
+    const id = first.written.find((x) => x.startsWith("decisions/"))!;
+    const file = join(dir, ".harness", "memory", `${id}.md`);
+    const seeded = parseNote(readFileSync(file, "utf8"), id.split("/").pop()!);
+    const stamped = formatNote({ ...seeded, last_used: "2024-02-01T00:00:00.000Z", extra: { ...seeded.extra, approved: "2024-02-01", last_used_merge: "7" } });
+    writeFileSync(file, stamped);
+    // Act
+    const second = await analyze(dir, { sources: async () => [] });
+    // Assert: left byte for byte, `approved:` and the stamp intact
+    assert.ok(second.skipped.includes(id));
+    assert.equal(readFileSync(file, "utf8"), stamped);
   } finally {
     done();
   }

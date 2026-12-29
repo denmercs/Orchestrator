@@ -126,6 +126,7 @@ async function memoryUpkeep(ctx: LoopContext, init: Initiative, story: StoryFile
       storyFile: story.path,
       base: story.meta.base || "origin/main",
       now: pr.mergedAt || new Date().toISOString(),
+      mergeCommit: pr.mergeCommit,
       refresh: ctx.refreshMemory && ((worktree) => ctx.refreshMemory!(init.root, worktree)),
     });
     for (const warning of warnings) console.warn("orchestrator:", warning, story.id);

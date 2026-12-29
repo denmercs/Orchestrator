@@ -1,4 +1,5 @@
 // Memory upkeep at merge: re-verify what notes cite, apply flags and reports, stamp use, expire the unused.
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readSection } from "../shared/story-method";
@@ -98,7 +99,8 @@ export function upkeep(input: UpkeepInput): NoteChange[] {
         next.verified_at = input.now;
         why = moved ? "recited" : "verified";
       } else {
-        next.status = "unverified";
+        // A candidate stays quarantined for Phase 3 activation; it only loses its verification.
+        if (before.status !== "candidate") next.status = "unverified";
         next.verified_at = null;
         why = "unverified";
       }
@@ -132,6 +134,22 @@ export function upkeep(input: UpkeepInput): NoteChange[] {
   return changes;
 }
 
+// What the story changed. After the PR merges, a fetch can put its head on `base`, so the merge base is HEAD and the
+// diff against it is empty; then the merge commit's own diff against its first parent says what the story changed.
+export function mergedPaths(worktree: string, base: string, mergeCommit?: string): string[] {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, encoding: "utf8" }).trim();
+  const lines = (out: string) => out.split("\n").filter(Boolean);
+  const head = git("rev-parse", "HEAD");
+  if (mergeCommit && git("merge-base", base, "HEAD") === head) {
+    try {
+      return lines(git("diff", "--name-only", `${mergeCommit}^1`, mergeCommit));
+    } catch {
+      // the merge commit is not local: fall through to the plain diff
+    }
+  }
+  return changedPaths(worktree, base);
+}
+
 export type MergeUpkeepInput = {
   root: string;
   /** The story's checkout, still on disk; null when it has none. */
@@ -140,6 +158,8 @@ export type MergeUpkeepInput = {
   storyFile: string;
   base: string;
   now: string;
+  /** The PR's merge commit, when known: the diff falls back to it when `base` already holds the story's head. */
+  mergeCommit?: string;
   /** Re-seeds code-derived notes from the worktree HEAD before upkeep reads memory. */
   refresh?: (worktree: string) => Promise<unknown>;
   diffPaths?: (worktree: string, base: string) => string[];
@@ -152,7 +172,7 @@ const readLines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8
 // The merge-time pass for one story, against its worktree. Never throws: every failure is a warning, and a
 // story already in merges.jsonl (or without a worktree) is skipped so a second tick changes nothing.
 export async function mergeUpkeep(input: MergeUpkeepInput): Promise<{ warnings: string[]; changed: NoteChange[] }> {
-  const { root, worktree, story, storyFile, base, now, refresh, diffPaths = changedPaths } = input;
+  const { root, worktree, story, storyFile, base, now, mergeCommit, refresh, diffPaths = (w: string, b: string) => mergedPaths(w, b, mergeCommit) } = input;
   const warnings: string[] = [];
   if (worktree === null) return { warnings: ["memory upkeep skipped: the story has no worktree"], changed: [] };
   let mergedCount: number;

@@ -231,30 +231,28 @@ export async function analyze(root: string, opts: AnalyzeOptions = {}): Promise<
     const id = noteId(note);
     produced.add(id);
     const file = join(memory, `${id}.md`);
-    // A human's `approved:` stays on a note whose text did not change; changed text is written fresh.
     let current: string | null = null;
+    let old: Note | null = null;
     if (existsSync(file)) {
       current = readFileSync(file, "utf8");
       try {
-        const approved = parseNote(current, note.slug).extra.approved;
-        if (approved !== undefined && note.extra.approved === undefined) {
-          if (formatNote({ ...note, extra: { ...note.extra, approved } }) === current) {
-            result.skipped.push(id);
-            continue;
-          }
-        }
+        old = parseNote(current, note.slug);
       } catch {
         // unreadable: writeNote leaves it alone
       }
     }
     // A rewrite keeps the existing note's use stamps.
-    if (current !== null) {
-      try {
-        const old = parseNote(current, note.slug);
-        note.last_used ??= old.last_used;
-        if (old.extra.last_used_merge !== undefined) note.extra.last_used_merge ??= old.extra.last_used_merge;
-      } catch {
-        // unreadable: writeNote leaves it alone
+    if (old) {
+      note.last_used ??= old.last_used;
+      if (old.extra.last_used_merge !== undefined) note.extra.last_used_merge ??= old.extra.last_used_merge;
+    }
+    // A human's `approved:` stays on a note whose text did not change; changed text is written fresh.
+    const approved = old?.extra.approved;
+    if (old && current !== null && approved !== undefined && note.extra.approved === undefined) {
+      // The file's own key order, so the keys upkeep added after `approved:` don't read as a change.
+      if (formatNote({ ...note, extra: { ...old.extra, ...note.extra } }) === current) {
+        result.skipped.push(id);
+        continue;
       }
     }
     if (current === formatNote(note)) result.skipped.push(id);
