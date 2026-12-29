@@ -8,7 +8,7 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
-import { frontmatter, readStoryFiles } from "./harness-layout";
+import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { citationHash, type Note, writeNote } from "./memory";
 
 // A home folder of this run's own, so nothing touches the real one.
@@ -170,4 +170,28 @@ test("a plain Review start gets the brief, but the second Review does not", asyn
   assert.ok(plainAgent.labels["loop-brief"]);
   assert.doesNotMatch(secondAgent.prompt ?? "", /## Memory brief/);
   assert.equal(secondAgent.labels["loop-brief"], undefined);
+});
+
+test("a holdout story's Plan prompt has no memory brief and its story keeps memory_arm: holdout", async () => {
+  // Arrange: a repo with memory that would brief this story, but the story is marked holdout.
+  const { fake, start, storyFile } = fixture({ memory: true });
+  writeFrontmatter(storyFile, { memory_arm: "holdout" });
+
+  // Act
+  await start();
+
+  // Assert: the step still starts, with no brief, no label and no memory_loaded.
+  const [created] = fake.created;
+  assert.ok(created);
+  assert.doesNotMatch(created.prompt ?? "", /## Memory brief/);
+  assert.equal(created.labels["loop-brief"], undefined);
+  const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.memory_arm, "holdout");
+  assert.equal(meta.memory_loaded, undefined);
+});
+
+test("a story with no arm gets one written when its first step starts", async () => {
+  const { start, storyFile } = fixture({ memory: true });
+  await start();
+  assert.match(frontmatter(readFileSync(storyFile, "utf8")).memory_arm ?? "", /^(memory|holdout)$/);
 });
