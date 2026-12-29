@@ -322,3 +322,93 @@ export function briefFor(memory: Memory, query: { step: string; paths: string[] 
     ...corrections.map((n) => `${firstLine(n)} (×${n.count})`),
   ].slice(0, cap);
 }
+
+export const STEP_CAPS: Record<string, number> = { plan: 8, implement: 12, review: 12, fix: 8 };
+const DEFAULT_CAP = 8;
+const MAX_LINE = 200;
+
+export type Flag = { note: string; citation: string; reason: "moved" | "missing" };
+
+// The brief a step gets live: only notes that are eligible now, in rank order.
+export function liveBrief(
+  memory: Memory,
+  query: { step: string; paths: string[]; terms?: string[] },
+  { read, cap: capOverride }: { read: (path: string) => string | null; cap?: number },
+): { lines: string[]; loaded: string[]; flagged: Flag[] } {
+  const terms = query.terms ?? [];
+  const eligible = (n: Note) => LIVE.includes(n.status) && !n.extra.vetoed;
+  const areas = memory.areas.filter(
+    (a) =>
+      eligible(a) &&
+      (terms.includes(a.slug) || a.globs.some((g) => query.paths.some((p) => globToRegExp(g).test(p)))),
+  );
+  const names = new Set(areas.map((a) => a.slug));
+  const notes = memory.notes
+    .filter(
+      (n) =>
+        (n.type === "fact" || n.type === "decision") &&
+        eligible(n) &&
+        n.area !== null &&
+        names.has(n.area) &&
+        (n.steps.length === 0 || n.steps.includes(query.step)),
+    )
+    .sort(
+      (a, b) =>
+        LIVE.indexOf(a.status) - LIVE.indexOf(b.status) ||
+        Number(b.steps.includes(query.step)) - Number(a.steps.includes(query.step)) ||
+        (b.verified_at !== null ? 1 : 0) - (a.verified_at !== null ? 1 : 0) ||
+        (b.verified_at ?? "").localeCompare(a.verified_at ?? "") ||
+        a.slug.localeCompare(b.slug),
+    );
+
+  const cache = new Map<string, string[] | null>();
+  const lookup = (path: string) => {
+    if (!cache.has(path)) cache.set(path, read(path)?.split("\n") ?? null);
+    return cache.get(path) ?? null;
+  };
+  // Every citation or file that no longer holds; empty when the note is still good.
+  const broken = (n: Note): Flag[] => {
+    const flags: Flag[] = [];
+    for (const c of n.citations) {
+      const lines = lookup(c.path);
+      if (lines === null) flags.push({ note: noteId(n), citation: formatCitation(c), reason: "missing" });
+      else if (c.to > lines.length || citationHash(lines.slice(c.from - 1, c.to)) !== c.hash) {
+        flags.push({ note: noteId(n), citation: formatCitation(c), reason: "moved" });
+      }
+    }
+    if (n.citations.length === 0) {
+      for (const f of n.files) if (lookup(f) === null) flags.push({ note: noteId(n), citation: f, reason: "missing" });
+    }
+    return flags;
+  };
+  const flagged: Flag[] = [];
+  const kept = notes.filter((n) => {
+    const flags = broken(n);
+    flagged.push(...flags);
+    return flags.length === 0;
+  });
+
+  // Fill greedily: a note costs a line, plus its area's line the first time that area is used.
+  const cap = capOverride ?? STEP_CAPS[query.step] ?? DEFAULT_CAP;
+  const pointers = (n: Note) => (n.citations.length > 0 ? n.citations.map((c) => `${c.path}:${c.from}-${c.to}`) : n.files);
+  const usedAreas: Note[] = [];
+  const shown: Note[] = [];
+  let cost = 0;
+  for (const n of kept) {
+    const area = areas.find((a) => a.slug === n.area) as Note;
+    const needsArea = !usedAreas.includes(area);
+    if (cost + 1 + (needsArea ? 1 : 0) > cap) continue;
+    cost += 1 + (needsArea ? 1 : 0);
+    if (needsArea) usedAreas.push(area);
+    shown.push(n);
+  }
+  const cut = (line: string) => (line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1)}…` : line);
+  return {
+    lines: [
+      ...usedAreas.map((a) => cut(`area ${a.slug}: ${a.globs.join(", ")}`)),
+      ...shown.map((n) => cut(firstLine(n) + (pointers(n).length > 0 ? ` — ${pointers(n).join(", ")}` : ""))),
+    ],
+    loaded: [...usedAreas.map(noteId), ...shown.map(noteId)],
+    flagged,
+  };
+}
