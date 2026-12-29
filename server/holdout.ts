@@ -52,7 +52,7 @@ function median(values: number[]) {
 
 // One story's tokens (sum of `used` on its turn rows) and exploration tokens (each agent's last
 // `explore.chars` over 4, summed); null when the story has no matching rows.
-function storyTokens(story: StoryInput, rows: TelemetryRow[]) {
+export function storyTokens(story: StoryInput, rows: TelemetryRow[]) {
   const mine = rows.filter((row) => row.initiative === story.initiative && row.story === story.id);
   const turns = mine.filter((row) => row.event === "turn");
   const lastChars = new Map<string, number>();

@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { learningReportRpc, repoLearningReport, sparkPath } from "./learning-report";
+
+const tally = { hit: 3, missed: 1, none: 0, worst: [{ id: "S-1", variance: 1.4 }] };
+const shift = { then: 2, now: 1 };
+const numbers = { successShare: 0.8, medianCost: 1.5, meanRounds: 1.2, count: 5 };
+
+const report = {
+  repo: "demo",
+  targets: { costUsd: tally, reviewRounds: tally, fixAttempts: tally, minutes: tally },
+  settings: [{ at: "2026-12-01", key: "profile.plan", from: 1, to: 2, why: "cheaper", state: "kept" }],
+  promotions: [{ at: "2026-12-02", key: "profile.plan", from: 1, to: 2, why: "cheaper", after: numbers, before: null }],
+  memory: { off: { at: "2026-12-03", missed: ["success"] }, memoryStories: 4, holdoutStories: 2, bar: null, progress: "2 of 12 each" },
+  corrections: [{ repo: "demo", id: "a/b", kind: "activated", category: "c", area: null, phrase: "p", count: 1, at: "2026-12-04" }],
+  trend: { points: [{ id: "S-1", costUsd: null, reviewRounds: 1, exploration: 5 }], costUsd: shift, reviewRounds: shift, exploration: { then: null, now: null } },
+  loopOnly: { count: 1, total: 2, all: false },
+};
+
+test("the report schema parses a full learning report and the rpc names its route", () => {
+  // Arrange and act: a report with every section filled, nulls where the section allows them.
+  const parsed = repoLearningReport.parse(report);
+
+  // Assert: nothing is dropped, and the rpc carries the same report per repo.
+  assert.deepEqual(parsed, report);
+  assert.equal(learningReportRpc.name, "orchestration.memory.learned");
+  assert.deepEqual(learningReportRpc.output.parse({ repos: [report] }), { repos: [report] });
+  assert.deepEqual(learningReportRpc.input.parse({ repos: ["demo"] }), { repos: ["demo"] });
+});
+
+test("the report schema rejects a report missing a section", () => {
+  const { trend: _trend, ...partial } = report;
+  assert.equal(repoLearningReport.safeParse(partial).success, false);
+});
+
+test("sparkPath draws one point per value, scaled to the box, highest value at the top", () => {
+  // Three values across 100x20: x spreads evenly, y is flipped so the biggest is at 0.
+  assert.equal(sparkPath([0, 5, 10], 100, 20), "M0,20 L50,10 L100,0");
+  // Same input, same output.
+  assert.equal(sparkPath([0, 5, 10], 100, 20), sparkPath([0, 5, 10], 100, 20));
+});
+
+test("sparkPath is empty for no values, a flat mid-line for one value or all-equal values", () => {
+  assert.equal(sparkPath([], 100, 20), "");
+  assert.equal(sparkPath([7], 100, 20), "M0,10 L100,10");
+  assert.equal(sparkPath([3, 3, 3], 100, 20), "M0,10 L50,10 L100,10");
+});
+
+test("sparkPath does not change the values it is given", () => {
+  const values = [3, 1, 2];
+  sparkPath(values, 10, 10);
+  assert.deepEqual(values, [3, 1, 2]);
+});

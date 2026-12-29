@@ -1,0 +1,231 @@
+// Learning report (see CONTEXT.md, "Learning report"): a read-only account of what the loop learned, built from a repo's files.
+import type { MemoryOff } from "../shared/holdout";
+import type { VetoItem } from "../shared/veto-list";
+import type { TelemetryRow } from "./context-telemetry";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { armComparison, MIN_PER_ARM, passBar, readMemoryOff, storyTokens } from "./holdout";
+import { parseFrontmatter } from "./plan-render";
+import { median, type StoryInput, type TargetSource } from "./repo-targets";
+import { storyActuals, type StoryNumbers } from "./story-targets";
+import { baselineOf, readTuner, windowStories, type Baseline, type TunerState } from "./tuner";
+import { TUNING_FILE } from "./tuning";
+import { readVetoList } from "./veto-list";
+
+export type TargetMetric = keyof StoryNumbers;
+export const TARGET_METRICS: TargetMetric[] = ["costUsd", "reviewRounds", "fixAttempts", "minutes"];
+
+// Per metric: stories on target (variance <= 1), over it (> 1) and without a target, and the worst misses.
+export type MetricTally = { hit: number; missed: number; none: number; worst: { id: string; variance: number }[] };
+
+// Merged stories with no `expected`/`variance` key came through factory or pipeline merges, which run no targets, tuner or routing.
+export type LoopOnly = { count: number; total: number; all: boolean };
+
+// One tuner change: `trial` while it is the open trial, `rolled back` when the tuner reverted it, else `kept`.
+export type SettingState = "kept" | "rolled back" | "trial";
+export type SettingChange = { at: string; key: string; from: unknown; to: unknown; why: string; state: SettingState };
+
+// The numbers of a window of non-holdout stories, with how many stories that was.
+export type PromotionNumbers = Baseline & { count: number };
+
+// A `profile.<step>` or `profileHighRisk.<step>` change: the stories merged after it against the same number before it.
+// `after` is null until a story has merged since; `before` is null when none merged before.
+export type Promotion = { at: string; key: string; from: unknown; to: unknown; why: string; after: PromotionNumbers | null; before: PromotionNumbers | null };
+
+// Memory status: the off record (when and which lines were missed), the merged stories per arm (holdout counted), and the
+// pass bar: its missed lines once both arms have MIN_PER_ARM stories, else `bar` is null and `progress` reads "n of 12 each".
+export type MemoryStatus = {
+  off: { at: string; missed: string[] } | null;
+  memoryStories: number;
+  holdoutStories: number;
+  bar: string[] | null;
+  progress: string | null;
+};
+
+// One trend metric as the median of the older half of the window and of the newer half; null when a half has no value.
+export type Shift = { then: number | null; now: number | null };
+export type TrendPoint = { id: string; costUsd: number | null; reviewRounds: number; exploration: number | null };
+export type Trend = { points: TrendPoint[]; costUsd: Shift; reviewRounds: Shift; exploration: Shift };
+
+export type LearningReport = {
+  targets: Record<TargetMetric, MetricTally>;
+  settings: SettingChange[];
+  promotions: Promotion[];
+  memory: MemoryStatus;
+  corrections: VetoItem[];
+  trend: Trend;
+  loopOnly: LoopOnly;
+};
+
+// What the builder reads. Later cycles add settings, promotions, memory, corrections and trend here.
+export type LearningInput = {
+  // Merged stories of the repo.
+  stories: StoryInput[];
+  // The initiative whose targets to count; null counts the whole repo.
+  initiative: string | null;
+  // The parsed `tuning.json` (`{ settings: { [key]: { history } } }`), as read; anything else counts as no settings.
+  tuning?: unknown;
+  // The tuner state (`readTuner`); empty when absent.
+  tuner?: TunerState;
+  // Telemetry rows, for story costs.
+  rows?: TelemetryRow[];
+  // The memory-off record (`readMemoryOff`); null or absent when memory is on.
+  off?: MemoryOff | null;
+  // The repo's veto-list items (`readVetoList`).
+  veto?: VetoItem[];
+};
+
+const WORST = 3;
+
+// A story's `variance` frontmatter, or an empty object when it is missing, `null` or not JSON.
+function varianceOf(story: StoryInput): Partial<Record<TargetMetric, number | null>> {
+  try {
+    const value = JSON.parse(parseFrontmatter(story.text).meta.variance ?? "null");
+    return value && typeof value === "object" ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function targetsOf(stories: StoryInput[]): Record<TargetMetric, MetricTally> {
+  const variances = stories.map((story) => ({ id: story.id, variance: varianceOf(story) }));
+  const tally = (metric: TargetMetric): MetricTally => {
+    const values = variances.map((v) => ({ id: v.id, variance: v.variance[metric] }));
+    const given = values.filter((v): v is { id: string; variance: number } => typeof v.variance === "number");
+    const missed = given.filter((v) => v.variance > 1);
+    return {
+      hit: given.length - missed.length,
+      missed: missed.length,
+      none: values.length - given.length,
+      worst: missed.sort((a, b) => b.variance - a.variance).slice(0, WORST),
+    };
+  };
+  return { costUsd: tally("costUsd"), reviewRounds: tally("reviewRounds"), fixAttempts: tally("fixAttempts"), minutes: tally("minutes") };
+}
+
+type HistoryEntry = { at: string; key: string; from: unknown; to: unknown; why: string };
+
+// Every well-formed history entry of the raw tuning file, with its key.
+function historyOf(tuning: unknown): HistoryEntry[] {
+  const settings = (tuning as { settings?: unknown } | null | undefined)?.settings;
+  if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return [];
+  return Object.entries(settings).flatMap(([key, entry]) => {
+    const history = (entry as { history?: unknown } | null)?.history;
+    if (!Array.isArray(history)) return [];
+    return history
+      .filter((h) => typeof h?.at === "string" && Number.isFinite(Date.parse(h.at)))
+      .map((h) => ({ at: h.at as string, key, from: h.from, to: h.to, why: typeof h.why === "string" ? h.why : "" }));
+  });
+}
+
+const isPromotion = (key: string) => /^profile(HighRisk)?\./.test(key);
+
+function settingsOf(history: HistoryEntry[], tuner: TunerState): SettingChange[] {
+  return history
+    .filter((h) => !h.key.startsWith("profile"))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .map((h) => ({
+      ...h,
+      state: tuner.trial?.key === h.key && tuner.trial.at === h.at ? "trial" : tuner.blocked.some((b) => b.key === h.key && b.at === h.at) ? "rolled back" : "kept",
+    }));
+}
+
+function promotionsOf(history: HistoryEntry[], stories: StoryInput[], rows: TelemetryRow[]): Promotion[] {
+  const window = windowStories(stories);
+  const numbers = (list: StoryInput[]): PromotionNumbers | null => (list.length ? { count: list.length, ...baselineOf(list, rows) } : null);
+  return history
+    .filter((h) => isPromotion(h.key))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .map((h) => {
+      const after = window.filter((s) => Date.parse(s.mergedAt) > Date.parse(h.at));
+      const before = window.filter((s) => Date.parse(s.mergedAt) <= Date.parse(h.at));
+      // The same number of stories as after, the ones merged last before the change.
+      return { ...h, after: numbers(after), before: numbers(after.length ? before.slice(-after.length) : []) };
+    });
+}
+
+const CORRECTIONS = 5;
+const TREND = 50;
+
+function memoryOf(stories: StoryInput[], rows: TelemetryRow[], off: MemoryOff | null): MemoryStatus {
+  const pair = armComparison(stories, rows);
+  const ready = pair.memory.n >= MIN_PER_ARM && pair.holdout.n >= MIN_PER_ARM;
+  return {
+    off: off ? { at: off.at, missed: off.missed } : null,
+    memoryStories: pair.memory.n,
+    holdoutStories: pair.holdout.n,
+    bar: ready ? passBar(pair) : null,
+    progress: ready ? null : `${Math.min(pair.memory.n, pair.holdout.n)} of ${MIN_PER_ARM} each`,
+  };
+}
+
+// Only corrections the loop acted on (activated, promoted); a model rewrite is not one. Newest first.
+function correctionsOf(veto: VetoItem[]): VetoItem[] {
+  return veto
+    .filter((item) => item.kind === "activated" || item.kind === "promoted")
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, CORRECTIONS);
+}
+
+function trendOf(stories: StoryInput[], rows: TelemetryRow[]): Trend {
+  const last = stories
+    .filter((story) => Number.isFinite(Date.parse(story.mergedAt)))
+    .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt))
+    .slice(-TREND);
+  const points = last.map((story) => ({
+    id: story.id,
+    costUsd: storyActuals(story, rows).costUsd,
+    reviewRounds: storyActuals(story, rows).reviewRounds ?? 0,
+    exploration: storyTokens(story, rows).exploration,
+  }));
+  const half = points.length >> 1;
+  const shift = (pick: (p: TrendPoint) => number | null): Shift => {
+    const usual = (part: TrendPoint[]) => {
+      const values = part.map(pick).filter((v): v is number => v !== null);
+      return values.length ? median(values) : null;
+    };
+    return { then: usual(points.slice(0, half)), now: usual(points.slice(points.length - half)) };
+  };
+  return { points, costUsd: shift((p) => p.costUsd), reviewRounds: shift((p) => p.reviewRounds), exploration: shift((p) => p.exploration) };
+}
+
+export function learningReport(input: LearningInput): LearningReport {
+  const mine = input.stories.filter((story) => input.initiative === null || story.initiative === input.initiative);
+  const history = historyOf(input.tuning);
+  const tuner = input.tuner ?? { trial: null, blocked: [], lastAt: null };
+  const recorded = (story: StoryInput) => {
+    const meta = parseFrontmatter(story.text).meta;
+    return "expected" in meta || "variance" in meta;
+  };
+  // Loop-only stories carry no variance, so leaving them out of the tally keeps them from showing as "no target" zeros.
+  const loopOnly = mine.filter((story) => !recorded(story)).length;
+  return {
+    targets: targetsOf(mine.filter(recorded)),
+    settings: settingsOf(history, tuner),
+    promotions: promotionsOf(history, input.stories, input.rows ?? []),
+    memory: memoryOf(input.stories, input.rows ?? [], input.off ?? null),
+    corrections: correctionsOf(input.veto ?? []),
+    trend: trendOf(input.stories, input.rows ?? []),
+    loopOnly: { count: loopOnly, total: mine.length, all: mine.length > 0 && loopOnly === mine.length },
+  };
+}
+
+// Reads the repo's files and builds the report. A file or source that fails to read leaves only its own part empty; never throws.
+export async function readLearningReport(root: string, initiative: string | null, source: TargetSource, today: string): Promise<LearningReport> {
+  const attempt = async <T>(read: () => T | Promise<T>, empty: T): Promise<T> => {
+    try {
+      return await read();
+    } catch {
+      return empty;
+    }
+  };
+  return learningReport({
+    stories: await attempt(() => source.stories(root), []),
+    initiative,
+    tuning: await attempt(() => JSON.parse(readFileSync(join(root, TUNING_FILE), "utf8")), undefined),
+    tuner: await attempt(() => readTuner(root), undefined),
+    rows: await attempt(() => source.telemetry(), []),
+    off: await attempt(() => readMemoryOff(root), null),
+    veto: await attempt(() => readVetoList([root], today), []),
+  });
+}

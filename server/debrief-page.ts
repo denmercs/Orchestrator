@@ -6,6 +6,8 @@ import type { Graph } from "./debrief-graph";
 import type { Reader, ReaderFile, ReaderNote } from "./debrief-reader";
 import type { ExpectationsReport } from "./debrief-expectations";
 import type { MotionResult } from "./motion-brief";
+import { sparkPath } from "../shared/learning-report";
+import type { LearningReport, TargetMetric } from "./learning-report";
 
 // The Debrief page (see CONTEXT.md, "Debrief renderer"): one fixed template, one file, its own CSS,
 // no network. The data is embedded as JSON with sorted keys, so the same inputs give the same bytes.
@@ -24,6 +26,7 @@ export type DebriefPageData = {
   reader?: Reader | null; // the code reader data; renderDebrief always passes it
   graph?: Graph; // the See it run graph; absent when there is no merge base
   motion?: MotionResult | null; // the Motion brief section shows only when given
+  learned?: LearningReport | null; // the What it learned section shows only when given
 };
 
 const esc = (text: string) =>
@@ -409,6 +412,48 @@ ${reader.files.map((f, i) => fileView(f, reader.notes, i > 0)).join("\n")}</div>
 </section>`;
 }
 
+const TARGET_LABEL: Record<TargetMetric, string> = { costUsd: "Cost", reviewRounds: "Review rounds", fixAttempts: "Fix attempts", minutes: "Minutes" };
+
+const shown = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value) ?? "none");
+const num = (n: number | null) => (n === null ? "none" : String(Math.round(n * 100) / 100));
+
+// Read-only: the loop's learning report as plain lines. Same report, same bytes.
+function learnedSection(report: LearningReport): string {
+  const item = (text: string) => `<li>${esc(text)}</li>`;
+  const group = (title: string, lines: string[], empty: string) =>
+    `<h3>${title}</h3>${lines.length ? `<ul>${lines.join("\n")}</ul>` : `<p class="soon">${empty}</p>`}`;
+  const { loopOnly, memory, trend } = report;
+  const targets = loopOnly.all
+    ? `<p>Every merged story came through the loop only, so no targets were recorded.</p>`
+    : `${loopOnly.count > 0 ? `<p>${loopOnly.count} of ${loopOnly.total} stories came through paths that don't record targets.</p>` : ""}<ul>${(Object.keys(TARGET_LABEL) as TargetMetric[])
+        .map((metric) => {
+          const t = report.targets[metric];
+          return item(`${TARGET_LABEL[metric]}: ${t.hit} hit, ${t.missed} missed${t.none ? `, ${t.none} with no target` : ""}${t.worst.length ? `; worst ${t.worst.map((w) => `${w.id} (${num(w.variance)}x)`).join(", ")}` : ""}`);
+        })
+        .join("\n")}</ul>`;
+  const window = (label: string, n: { successShare: number; medianCost: number | null; meanRounds: number; count: number } | null) =>
+    n ? `${label}: ${n.count} stories, ${Math.round(n.successShare * 100)}% success, median ${n.medianCost === null ? "none" : `$${n.medianCost.toFixed(2)}`}, ${num(n.meanRounds)} rounds` : `${label}: none yet`;
+  const memoryLines = [
+    ...(memory.off ? [`Memory turned off ${memory.off.at}: ${memory.off.missed.join("; ")}`] : []),
+    `${memory.memoryStories} memory stories, ${memory.holdoutStories} holdout stories`,
+    ...(memory.bar ? [`Pass bar: ${memory.bar.length ? memory.bar.join("; ") : "met"}`] : memory.progress ? [`Pass bar: ${memory.progress}`] : []),
+  ];
+  const costs = trend.points.flatMap((p) => (p.costUsd === null ? [] : [p.costUsd]));
+  const spark = costs.length ? `<svg viewBox="0 0 120 24" width="120" height="24" role="img" aria-label="Cost per story"><path d="${sparkPath(costs, 120, 24)}" fill="none" stroke="#38bdf8"/></svg>` : "";
+  return `<section id="learned"><h2>What it learned</h2>
+<h3>Targets</h3>${targets}
+${group("Settings", report.settings.map((c) => item(`${c.at} ${c.key}: ${shown(c.from)} → ${shown(c.to)} (${c.state}) ${c.why}`)), "No setting changes.")}
+${group(
+  "Promotions",
+  report.promotions.map((p) => item(`${p.at} ${p.key}: ${shown(p.from)} → ${shown(p.to)}; ${window("since", p.after)}; ${window("before", p.before)}`)),
+  "No promotions.",
+)}
+<h3>Memory</h3><ul>${memoryLines.map(item).join("\n")}</ul>
+${group("Corrections", report.corrections.map((c) => item(`${c.at} ${c.kind} ${c.category}: ${c.phrase} (${c.count})`)), "No corrections.")}
+<h3>Trend</h3><ul>${item(`Cost: ${num(trend.costUsd.then)} → ${num(trend.costUsd.now)}`)}${item(`Review rounds: ${num(trend.reviewRounds.then)} → ${num(trend.reviewRounds.now)}`)}${item(`Exploration: ${num(trend.exploration.then)} → ${num(trend.exploration.now)}`)}</ul>${spark}
+</section>`;
+}
+
 export function debriefPage(data: DebriefPageData): string {
   const json = JSON.stringify(sorted(data)).replace(/</g, "\\u003c");
   const files = data.files.length
@@ -433,7 +478,7 @@ export function debriefPage(data: DebriefPageData): string {
 <dt>Head</dt><dd><code>${esc(data.sha.slice(0, 7))}</code> · ${esc(data.date)}</dd>
 </dl>
 </header>
-<nav><a href="#run">Run</a><a href="#path">Path</a><a href="#expectations">Expectations</a><a href="#drift">Drift</a><a href="#gate">Gate</a>${data.motion ? `<a href="#motion">Motion</a>` : ""}</nav>
+<nav><a href="#run">Run</a><a href="#path">Path</a><a href="#expectations">Expectations</a><a href="#drift">Drift</a><a href="#gate">Gate</a>${data.motion ? `<a href="#motion">Motion</a>` : ""}${data.learned ? `<a href="#learned">Learned</a>` : ""}</nav>
 <section id="files"><h2>Changed files</h2><ul>
 ${files}
 </ul></section>
@@ -443,6 +488,7 @@ ${pathSection(data.reader)}
 ${expectationsSection(data.expectations)}
 ${driftSection(data.drift)}
 ${data.motion ? motionSection(data.motion) : ""}
+${data.learned ? learnedSection(data.learned) : ""}
 <section id="gate"><h2>Gate</h2><button id="done" type="button">Done</button><span id="done-note"></span></section>
 <script type="application/json" id="debrief-data">${json}</script>
 <script>${SCRIPT}</script>

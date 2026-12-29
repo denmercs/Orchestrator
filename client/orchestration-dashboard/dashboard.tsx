@@ -50,6 +50,7 @@ import { LoadingState } from "../loading-state";
 import { Skeleton, SkeletonBar, SkeletonCards } from "../skeleton";
 import { StatsStrip } from "../needs-you";
 import { HoldoutCard } from "../holdout";
+import { LearningCard } from "../learning-report";
 import { VetoListCard } from "../veto-list";
 import type { DrawerTab } from "../pipeline-drawer-model";
 import { SkillsDrawer, StoryPipelineButton } from "../skills-drawer/drawer";
@@ -433,6 +434,8 @@ export function OrchestrationDashboard({ theme, layout, navigation }: PluginSurf
           <VetoListCard theme={theme} compact={layout.compact} />
 
           <HoldoutCard theme={theme} compact={layout.compact} />
+
+          <LearningCard theme={theme} compact={layout.compact} />
 
           {error ? <Text style={styles.danger}>{error}</Text> : null}
 

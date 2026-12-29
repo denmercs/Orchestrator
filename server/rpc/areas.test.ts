@@ -106,9 +106,10 @@ test("registerControlRoom registers the context, gate, control action and badge 
   assert.equal((returned as { stop: () => void }).stop(), undefined);
 });
 
-test("registerSlackAndMemory registers the 3 Slack drawer RPCs, Tighten, the memory replay, the veto list and the holdout comparison", () => {
+test("registerSlackAndMemory registers the 3 Slack drawer RPCs, Tighten, the memory replay, the veto list, the holdout comparison and the learning report", () => {
   assert.deepEqual(namesRegisteredBy(registerSlackAndMemory), [
     "orchestration.memory.holdout",
+    "orchestration.memory.learned",
     "orchestration.memory.veto",
     "orchestration.memory.veto-list",
     "orchestration.rephrase",

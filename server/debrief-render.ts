@@ -8,13 +8,14 @@ import { pairExpectations, readExpectations } from "./debrief-expectations";
 import { buildGraph, type Graph, type GraphFile } from "./debrief-graph";
 import { debriefPage } from "./debrief-page";
 import { buildReader, type Reader } from "./debrief-reader";
+import type { LearningReport } from "./learning-report";
 
 // renderDebrief (see CONTEXT.md, "Debrief renderer"): the Debrief page for one head commit, written
 // outside the repo. It throws only for a caller error (an outDir in the repo, a head that isn't a
 // commit); everything the notes or the base get wrong becomes a problem line on the page.
 // No clock: the same inputs give the same bytes.
 
-export type RenderDebriefInput = { worktree: string; base: string; head: string; notesFile: string; outDir: string };
+export type RenderDebriefInput = { worktree: string; base: string; head: string; notesFile: string; outDir: string; learned?: LearningReport | null };
 
 // realpath of the nearest ancestor that exists, then the rest of the path put back on.
 async function realTarget(path: string): Promise<string> {
@@ -54,7 +55,7 @@ async function readNotes(notesFile: string): Promise<{ raw?: unknown; problem?: 
   return { raw };
 }
 
-export async function renderDebrief({ worktree, base, head, notesFile, outDir }: RenderDebriefInput) {
+export async function renderDebrief({ worktree, base, head, notesFile, outDir, learned }: RenderDebriefInput) {
   if (await insideWorktree(worktree, outDir)) throw new Error(`outDir ${outDir} is inside the worktree ${worktree}`);
   const headSha = await resolveCommit(worktree, head);
   if (!headSha) throw new Error(`head ${head} is not a commit in ${worktree}`);
@@ -135,6 +136,7 @@ export async function renderDebrief({ worktree, base, head, notesFile, outDir }:
     notes,
     reader,
     graph,
+    learned,
   });
   await mkdir(outDir, { recursive: true });
   const file = join(outDir, "debrief.html");

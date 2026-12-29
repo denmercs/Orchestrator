@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { RepoLearningReport } from "../shared/learning-report";
+import { learningRows } from "./learning-report-model";
+
+const tally = { hit: 0, missed: 0, none: 0, worst: [] };
+const empty: RepoLearningReport = {
+  repo: "/work/empty",
+  targets: { costUsd: tally, reviewRounds: tally, fixAttempts: tally, minutes: tally },
+  settings: [],
+  promotions: [],
+  memory: { off: null, memoryStories: 0, holdoutStories: 0, bar: null, progress: null },
+  corrections: [],
+  trend: { points: [], costUsd: { then: null, now: null }, reviewRounds: { then: null, now: null }, exploration: { then: null, now: null } },
+  loopOnly: { count: 0, total: 0, all: false },
+};
+const numbers = { successShare: 0.9, medianCost: 2.5, meanRounds: 1.5, count: 4 };
+const full: RepoLearningReport = {
+  ...empty,
+  repo: "/work/app",
+  promotions: [{ at: "2026-12-20T10:00:00Z", key: "profile.review", from: "a", to: "b", why: "cheaper", after: numbers, before: { ...numbers, successShare: 0.7, count: 3 } }],
+  memory: { off: null, memoryStories: 5, holdoutStories: 3, bar: null, progress: "5 of 12 each" },
+  trend: {
+    points: [{ id: "s1", costUsd: 4, reviewRounds: 2, exploration: 10 }, { id: "s2", costUsd: 2, reviewRounds: 1, exploration: 8 }],
+    costUsd: { then: 4, now: 2 },
+    reviewRounds: { then: 2, now: 1 },
+    exploration: { then: null, now: null },
+  },
+};
+
+test("learningRows gives a repo its promotion with date and numbers since, memory status and trend then to now", () => {
+  const [row] = learningRows([full]);
+  assert.equal(row.repo, "/work/app");
+  assert.match(row.promotions[0], /2026-12-20/);
+  assert.match(row.promotions[0], /profile\.review/);
+  assert.match(row.promotions[0], /90%/);
+  assert.match(row.memory, /5 of 12 each/);
+  assert.deepEqual(row.trend.find((t) => t.label === "Cost")?.shift, "$4 → $2");
+  assert.deepEqual(row.trend.find((t) => t.label === "Review rounds")?.shift, "2 → 1");
+  assert.ok(row.spark.length > 0);
+});
+
+test("learningRows hides repos with no data and keeps those with some", () => {
+  const rows = learningRows([empty, full]);
+  assert.deepEqual(rows.map((r) => r.repo), ["/work/app"]);
+  assert.deepEqual(learningRows([empty]), []);
+});
+
+test("learningRows is read-only: no action or button fields on a row", () => {
+  const [row] = learningRows([full]);
+  const keys = Object.keys(row).join(" ").toLowerCase();
+  assert.doesNotMatch(keys, /action|button|onpress|click/);
+});

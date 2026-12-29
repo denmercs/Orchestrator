@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Scenario } from "./debrief-coverage";
 import { debriefPage, type DebriefPageData } from "./debrief-page";
+import type { LearningReport } from "./learning-report";
 
 const data: DebriefPageData = {
   summary: "Adds the renderer.",
@@ -529,4 +530,90 @@ test("Enter and Space on a focused box do what a click does, and other keys do n
   assert.deepEqual(page.classesOf(page.fn), ["guess"]);
   assert.equal(page.pressKey(page.fn, "a"), false);
   assert.deepEqual(page.classesOf(page.fn), ["guess"]);
+});
+
+// A learning report with a little of everything; `loopOnly` and `settings` are the parts the tests below vary.
+const learned: LearningReport = {
+  targets: {
+    costUsd: { hit: 3, missed: 2, none: 1, worst: [{ id: "S-9", variance: 2.5 }] },
+    reviewRounds: { hit: 5, missed: 0, none: 1, worst: [] },
+    fixAttempts: { hit: 4, missed: 1, none: 1, worst: [] },
+    minutes: { hit: 6, missed: 0, none: 0, worst: [] },
+  },
+  settings: [
+    { at: "2026-12-10", key: "profile.review", from: "small", to: "large", why: "reviews kept missing", state: "kept" },
+    { at: "2026-12-12", key: "profile.plan", from: "large", to: "small", why: "plans were cheap", state: "rolled back" },
+  ],
+  promotions: [
+    {
+      at: "2026-12-10",
+      key: "profile.review",
+      from: "small",
+      to: "large",
+      why: "reviews kept missing",
+      after: { successShare: 0.8, medianCost: 1.25, meanRounds: 1.5, count: 4 },
+      before: { successShare: 0.5, medianCost: 2, meanRounds: 2.5, count: 6 },
+    },
+  ],
+  memory: { off: { at: "2026-12-05", missed: ["Missed the cost bar"] }, memoryStories: 7, holdoutStories: 3, bar: null, progress: "3 of 12 each" },
+  corrections: [{ repo: "orch", id: "a/b", kind: "rewritten", category: "style", area: null, phrase: "Prefer early returns", count: 2, at: "2026-12-20" }],
+  trend: {
+    points: [
+      { id: "S-1", costUsd: 2, reviewRounds: 3, exploration: 0.4 },
+      { id: "S-2", costUsd: 1, reviewRounds: 1, exploration: 0.2 },
+    ],
+    costUsd: { then: 2, now: 1 },
+    reviewRounds: { then: 3, now: 1 },
+    exploration: { then: 0.4, now: null },
+  },
+  loopOnly: { count: 2, total: 8, all: false },
+};
+
+const section = (html: string) => /<section id="learned">[^]*?<\/section>/.exec(html)?.[0] ?? "";
+
+test("the learned section and its nav link show what the loop learned, in plain lines", () => {
+  // Arrange and act
+  const html = debriefPage({ ...data, learned });
+  const learnedHtml = section(html);
+
+  // Assert: the anchor and nav link exist, and every part of the report reads as a line.
+  assert.ok(html.includes('<a href="#learned">'), "nav link");
+  for (const text of [
+    "Cost: 3 hit, 2 missed",
+    "Review rounds: 5 hit, 0 missed",
+    "profile.review: small → large (kept)",
+    "profile.plan: large → small (rolled back)",
+    "2026-12-10",
+    "since: 4 stories, 80% success, median $1.25, 1.5 rounds",
+    "before: 6 stories, 50% success, median $2.00, 2.5 rounds",
+    "Memory turned off 2026-12-05: Missed the cost bar",
+    "7 memory stories, 3 holdout stories",
+    "3 of 12 each",
+    "Prefer early returns",
+    "Cost: 2 → 1",
+    "2 of 8 stories came through paths that don't record targets",
+  ]) {
+    assert.ok(learnedHtml.includes(text), text);
+  }
+  assert.match(learnedHtml, /<svg[^>]*><path d="M0,[\d.]+ L[\d.]+,[\d.]+"/, "the trend sparkline");
+  assert.ok(!/<button/.test(learnedHtml), "read-only");
+});
+
+test("when every merged story is loop-only the section says so instead of listing targets", () => {
+  const html = section(debriefPage({ ...data, learned: { ...learned, loopOnly: { count: 8, total: 8, all: true } } }));
+  assert.ok(html.includes("Every merged story came through the loop only, so no targets were recorded."));
+  assert.ok(!html.includes("Cost: 3 hit"));
+});
+
+test("without a report there is no learned section or nav link, and the output is the same for the same input", () => {
+  const without = debriefPage(data);
+  assert.ok(!without.includes('id="learned"') && !without.includes('href="#learned"'));
+  const nulled = debriefPage({ ...data, learned: null });
+  assert.ok(!nulled.includes('id="learned"') && !nulled.includes('href="#learned"'));
+  assert.equal(debriefPage({ ...data, learned }), debriefPage({ ...data, learned: structuredClone(learned) }));
+});
+
+test("text in the report is escaped", () => {
+  const html = section(debriefPage({ ...data, learned: { ...learned, corrections: [{ ...learned.corrections[0]!, phrase: "<img src=x>" }] } }));
+  assert.ok(html.includes("&lt;img src=x&gt;") && !html.includes("<img"));
 });
