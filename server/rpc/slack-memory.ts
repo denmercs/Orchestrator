@@ -10,9 +10,11 @@ import { readArms, readCorpus, readCostCap, readRunName, realReplayPorts, replay
 import { createRephrase, REPHRASE_TIMEOUT_MS } from "../rephrase";
 import { type Notify, SlackDrawerPoller } from "../slack-drawer-poller";
 import { readHoldout } from "../holdout";
+import { readLearningReport } from "../learning-report";
 import { fileSource } from "../repo-targets";
 import { readVetoList, utcToday, vetoCorrection } from "../veto-list";
 import { holdoutRpc } from "../../shared/holdout";
+import { learningReportRpc } from "../../shared/learning-report";
 import { startMemoryReplay } from "../../shared/replay-rpc";
 import { rephraseText } from "../../shared/rephrase";
 import { dismissSlackItem, getSlackDrawer, refreshSlackDrawer } from "../../shared/slack-drawer";
@@ -72,6 +74,10 @@ export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDep
   server.handle(vetoCorrectionRpc, ({ repo, id }) => vetoCorrection(repo, id, utcToday()));
   // The memory-vs-holdout comparison: read-only, from each repo's merged stories and the telemetry file.
   server.handle(holdoutRpc, ({ repos }) => readHoldout(repos, fileSource()));
+  // The learning report: read-only, one per repo, from its tuning, telemetry, memory and veto files.
+  server.handle(learningReportRpc, async ({ repos }) => ({
+    repos: await Promise.all(repos.map(async (repo) => ({ repo, ...(await readLearningReport(repo, null, fileSource(), utcToday())) }))),
+  }));
   server.handle(startMemoryReplay, (input, { paseo }) => startReplay(input, paseo));
   return { startReplay, memoryReplay, stop: () => slackDrawer.stop() };
 }

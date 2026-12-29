@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { TelemetryRow } from "./context-telemetry";
+import { learningReport, readLearningReport } from "./learning-report";
+import type { VetoItem } from "../shared/veto-list";
+import type { StoryInput } from "./repo-targets";
+
+// A merged story; `variance` is the raw JSON the loop writes to frontmatter, omitted for factory/pipeline merges.
+function story(id: string, variance?: object | null, initiative = "init"): StoryInput {
+  const meta = variance === undefined ? "" : `variance: ${JSON.stringify(variance)}\n`;
+  return { initiative, id, mergedAt: "2026-12-01T00:00:00.000Z", text: `---\ntitle: ${id}\n${meta}---\n\n## Outcome\n` };
+}
+
+const ok = { costUsd: 0.9, reviewRounds: 1, fixAttempts: 1, minutes: 1 };
+
+test("targets count hit, missed and no-target per metric and list the worst misses", () => {
+  // Arrange: one on-target story, three that miss cost by different amounts, one with a null cost target.
+  const stories = [
+    story("a", ok),
+    story("b", { ...ok, costUsd: 1.5 }),
+    story("c", { ...ok, costUsd: 3 }),
+    story("d", { ...ok, costUsd: 2, minutes: 2.5 }),
+    story("e", { ...ok, costUsd: null }),
+  ];
+
+  // Act
+  const { targets, untracked } = learningReport({ stories, initiative: null });
+
+  // Assert: variance of exactly 1 is a hit; null is "no target"; misses are worst first and capped at 3.
+  assert.deepEqual(targets.costUsd, {
+    hit: 1,
+    missed: 3,
+    none: 1,
+    worst: [
+      { id: "c", variance: 3 },
+      { id: "d", variance: 2 },
+      { id: "b", variance: 1.5 },
+    ],
+  });
+  assert.deepEqual(targets.minutes, { hit: 4, missed: 1, none: 0, worst: [{ id: "d", variance: 2.5 }] });
+  assert.deepEqual(targets.reviewRounds, { hit: 5, missed: 0, none: 0, worst: [] });
+  assert.deepEqual(untracked, { count: 0, total: 5, all: false });
+});
+
+test("stories without variance are untracked, not zeros", () => {
+  // Arrange: two stories from the loop, three from factory or pipeline merges (no variance key; a null variance counts as recorded).
+  const stories = [story("a", ok), story("b", null), story("c"), story("d"), story("e")];
+
+  // Act
+  const { targets, untracked } = learningReport({ stories, initiative: null });
+
+  // Assert: only the three without the key are untracked, and they add nothing to the target counts.
+  assert.deepEqual(untracked, { count: 3, total: 5, all: false });
+  assert.deepEqual(targets.costUsd, { hit: 1, missed: 0, none: 1, worst: [] });
+});
+
+test("when every merged story is untracked the flag is set, and an initiative narrows the targets", () => {
+  // Arrange and act
+  const allLoop = learningReport({ stories: [story("a"), story("b")], initiative: null });
+  const narrowed = learningReport({ stories: [story("a", { ...ok, costUsd: 2 }), story("b", ok, "other")], initiative: "init" });
+  const empty = learningReport({ stories: [], initiative: null });
+
+  // Assert: all-untracked is set only when there is at least one story; targets only count the initiative's stories.
+  assert.deepEqual(allLoop.untracked, { count: 2, total: 2, all: true });
+  assert.deepEqual(narrowed.targets.costUsd, { hit: 0, missed: 1, none: 0, worst: [{ id: "a", variance: 2 }] });
+  assert.deepEqual(narrowed.untracked, { count: 0, total: 1, all: false });
+  assert.deepEqual(empty.untracked, { count: 0, total: 0, all: false });
+});
+
+// A merged story on `day` of December; `rounds` > 1 means failed reviews, `arm` is the memory arm.
+function dated(id: string, day: number, rounds = 1, arm?: string): StoryInput {
+  const meta = `${rounds > 1 ? `review_rounds: ${rounds - 1}\n` : ""}${arm ? `memory_arm: ${arm}\n` : ""}`;
+  return { initiative: "init", id, mergedAt: `2026-12-${String(day).padStart(2, "0")}T00:00:00.000Z`, text: `---\ntitle: ${id}\n${meta}---\n\n## Outcome\n` };
+}
+
+// One telemetry row that charges `cost` to a story.
+const costRow = (id: string, cost: number): TelemetryRow => ({ initiative: "init", story: id, at: "2026-11-01T00:00:00.000Z", turnCostUsd: cost }) as TelemetryRow;
+
+test("settings list tuner changes newest first with their state, and promotions compare before and after without holdout", () => {
+  // Arrange: a kept change, a rolled-back one, an open trial, and a review promotion at 12-10 with holdout stories after it.
+  const tuning = {
+    settings: {
+      "contextBudget": {
+        value: 80,
+        history: [
+          { at: "2026-12-01T00:00:00.000Z", from: 100, to: 90, why: "cost ran over" },
+          { at: "2026-12-02T00:00:00.000Z", from: 90, to: 100, why: "trial did not help" },
+        ],
+      },
+      // A rollback whose block was pruned later: only the history shows it.
+      "maxReviewRounds": {
+        value: 3,
+        history: [
+          { at: "2026-11-01T00:00:00.000Z", from: 3, to: 2, why: "rounds ran over" },
+          { at: "2026-11-03T00:00:00.000Z", from: 2, to: 3, why: "trial did not help" },
+        ],
+      },
+      "profileX": { value: 1, history: [{ at: "2026-12-03T00:00:00.000Z", from: 0, to: 1, why: "odd key" }] },
+      "maxFixAttempts": { value: 2, history: [{ at: "2026-12-12T00:00:00.000Z", from: 3, to: 2, why: "fixes ran over" }] },
+      "profile.review": { value: "fast", history: [{ at: "2026-12-10T00:00:00.000Z", from: "default", to: "fast", why: "cheaper reviews" }] },
+    },
+  };
+  const tuner = {
+    trial: { key: "maxFixAttempts", from: 3, to: 2, at: "2026-12-12T00:00:00.000Z", baseline: { successShare: 1, medianCost: null, meanRounds: 1 } },
+    blocked: [{ key: "contextBudget", direction: -1 as const, at: "2026-12-02T00:00:00.000Z" }],
+    lastAt: "2026-12-12T00:00:00.000Z",
+  };
+  const stories = [
+    dated("b1", 5, 2), dated("b2", 6), dated("b3", 7), dated("b4", 8),
+    dated("a1", 11), dated("a2", 12), dated("a3", 13, 3),
+    dated("h1", 14, 5, "holdout"), dated("h2", 15, 5, "holdout"),
+  ];
+  const rows = [costRow("b3", 4), costRow("b4", 6), costRow("a1", 1), costRow("a2", 3), costRow("a3", 5), costRow("h1", 90)];
+
+  // Act
+  const { settings, promotions } = learningReport({ stories, initiative: null, tuning, tuner, rows });
+
+  // Assert: newest first; a trial start that was later reversed reads "rolled back" and its revert "rollback" (even with the block pruned);
+  // the open trial reads "trial"; a `profileX` key is no promotion, so it is listed here.
+  assert.deepEqual(
+    settings.map((s) => [s.at, s.key, s.from, s.to, s.why, s.state]),
+    [
+      ["2026-12-12T00:00:00.000Z", "maxFixAttempts", 3, 2, "fixes ran over", "trial"],
+      ["2026-12-03T00:00:00.000Z", "profileX", 0, 1, "odd key", "kept"],
+      ["2026-12-02T00:00:00.000Z", "contextBudget", 90, 100, "trial did not help", "rollback"],
+      ["2026-12-01T00:00:00.000Z", "contextBudget", 100, 90, "cost ran over", "rolled back"],
+      ["2026-11-03T00:00:00.000Z", "maxReviewRounds", 2, 3, "trial did not help", "rollback"],
+      ["2026-11-01T00:00:00.000Z", "maxReviewRounds", 3, 2, "rounds ran over", "rolled back"],
+    ],
+  );
+  // Assert: three non-holdout stories after the promotion against the last three before it; holdout stories (cost 90, 5 rounds) leave no trace.
+  assert.deepEqual(promotions, [
+    {
+      at: "2026-12-10T00:00:00.000Z",
+      key: "profile.review",
+      from: "default",
+      to: "fast",
+      why: "cheaper reviews",
+      after: { count: 3, successShare: 2 / 3, medianCost: 3, meanRounds: 5 / 3 },
+      before: { count: 3, successShare: 1, medianCost: 5, meanRounds: 1 },
+    },
+  ]);
+});
+
+test("a promotion with no stories after it has no numbers yet, and no settings means empty lists", () => {
+  // Arrange and act
+  const tuning = { settings: { "profileHighRisk.build": { history: [{ at: "2026-12-20T00:00:00.000Z", from: "a", to: "b", why: "w" }] } } };
+  const fresh = learningReport({ stories: [dated("s", 5)], initiative: null, tuning });
+  const none = learningReport({ stories: [], initiative: null });
+
+  // Assert
+  assert.equal(fresh.promotions[0].key, "profileHighRisk.build");
+  assert.equal(fresh.promotions[0].after, null);
+  assert.equal(fresh.promotions[0].before, null);
+  assert.deepEqual([none.settings, none.promotions], [[], []]);
+});
+
+// A merged story the arm comparison can see (`status: merged`), `n` days after 12-01 (30 days a month is enough for ordering), with `rounds` review rounds and an arm.
+function armed(id: string, n: number, arm: "memory" | "holdout", rounds = 1): StoryInput {
+  const day = new Date(Date.UTC(2026, 0, 1 + n)).toISOString();
+  const meta = `status: merged\nmemory_arm: ${arm}\n${rounds > 1 ? `review_rounds: ${rounds - 1}\n` : ""}`;
+  return { initiative: "init", id, mergedAt: day, text: `---\ntitle: ${id}\n${meta}---\n\n## Outcome\n` };
+}
+
+// A turn row for a story with the tokens it used and its exploration characters.
+const turnRow = (id: string, cost: number, explore: number): TelemetryRow =>
+  ({ initiative: "init", story: id, event: "turn", agentId: "a", at: "2026-01-01T00:00:00.000Z", turnCostUsd: cost, used: 100, explore: { chars: explore } }) as TelemetryRow;
+
+test("memory counts both arms with holdout, says how far the pass bar is, and shows an off record", () => {
+  // Arrange: 3 memory stories and 1 holdout story; the off record names a missed line.
+  const stories = [armed("m1", 1, "memory"), armed("m2", 2, "memory"), armed("m3", 3, "memory"), armed("h1", 4, "holdout")];
+  const off = { at: "2026-12-05T00:00:00.000Z", missed: ["More CI fixes with memory"] } as never;
+
+  // Act
+  const early = learningReport({ stories, initiative: null });
+  const disabled = learningReport({ stories, initiative: null, off });
+  // Twelve in each arm: memory is clearly worse on rounds, so the bar is judged and a line is missed.
+  const full = [
+    ...Array.from({ length: 12 }, (_, i) => armed(`fm${i}`, i, "memory", 3)),
+    ...Array.from({ length: 12 }, (_, i) => armed(`fh${i}`, i, "holdout", 1)),
+  ];
+  const judged = learningReport({ stories: full, initiative: null });
+
+  // Assert
+  assert.deepEqual(early.memory, { off: null, memoryStories: 3, holdoutStories: 1, bar: null, progress: "1 of 12 each" });
+  assert.deepEqual(disabled.memory.off, { at: "2026-12-05T00:00:00.000Z", missed: ["More CI fixes with memory"] });
+  assert.equal(judged.memory.progress, null);
+  assert.deepEqual(judged.memory.bar, ["Task success is lower with memory", "Extra review rounds are not at least 30% lower with memory"]);
+});
+
+test("corrections keep activated and promoted items, newest first, at most five", () => {
+  // Arrange: two rewritten items (left out), and six others on different days.
+  const item = (id: string, kind: VetoItem["kind"], at: string): VetoItem => ({ repo: "r", id, kind, category: "c", area: null, phrase: id, count: 1, at });
+  const veto = [
+    item("r1", "rewritten", "2026-12-28"),
+    item("a1", "activated", "2026-12-23"),
+    item("p1", "promoted", "2026-12-27"),
+    item("a2", "activated", "2026-12-26"),
+    item("r2", "rewritten", "2026-12-29"),
+    item("p2", "promoted", "2026-12-25"),
+    item("a3", "activated", "2026-12-24"),
+    item("a4", "activated", "2026-12-22"),
+  ];
+
+  // Act
+  const { corrections } = learningReport({ stories: [], initiative: null, veto });
+
+  // Assert
+  assert.deepEqual(corrections.map((c) => c.id), ["p1", "a2", "p2", "a3", "a1"]);
+});
+
+test("trend holds the last 50 merged stories oldest first with then and now as half medians", () => {
+  // Arrange: 60 stories, story i costing i dollars and taking i rounds up to 3, holdout every fourth.
+  const stories = Array.from({ length: 60 }, (_, i) => armed(`s${i}`, i, i % 4 === 0 ? "holdout" : "memory", 1 + (i % 3)));
+  const rows = stories.flatMap((s, i) => [turnRow(s.id, i, 40 * (i + 1))]);
+
+  // Act
+  const { trend } = learningReport({ stories: [...stories].reverse(), initiative: null, rows });
+
+  // Assert: stories 10..59, oldest first, holdout included; cost then is the median of 10..34 (22), now of 35..59 (47).
+  assert.equal(trend.points.length, 50);
+  assert.deepEqual([trend.points[0].id, trend.points[49].id], ["s10", "s59"]);
+  assert.deepEqual(trend.points.slice(0, 2).map((p) => [p.costUsd, p.reviewRounds, p.exploration]), [[10, 2, 110], [11, 3, 120]]);
+  assert.deepEqual(trend.costUsd, { then: 22, now: 47 });
+  assert.deepEqual(trend.exploration, { then: 22 * 10 + 10, now: 47 * 10 + 10 });
+  assert.deepEqual(trend.reviewRounds, { then: 2, now: 2 });
+  // Assert: no stories means no points and no medians.
+  assert.deepEqual(learningReport({ stories: [], initiative: null }).trend.costUsd, { then: null, now: null });
+});
+
+// A repo whose memory folder holds a tuning history, an open tuner trial and an off record; `files` overrides any of them as raw text.
+function readerRepo(files: Partial<Record<"tuning.json" | "tuner.json" | "auto-off.json", string>> = {}) {
+  const root = mkdtempSync(join(tmpdir(), "learning-"));
+  const dir = join(root, ".harness", "memory");
+  mkdirSync(dir, { recursive: true });
+  const at = "2026-12-20T00:00:00.000Z";
+  const arm = { n: 12, success: 1, tokens: 100, exploration: 10, rounds: 1, fixes: 0 };
+  const defaults = {
+    "tuning.json": JSON.stringify({ settings: { reviewRounds: { history: [{ at, from: 3, to: 2, why: "fewer rounds" }] } } }),
+    "tuner.json": JSON.stringify({ trial: { key: "reviewRounds", from: 3, to: 2, at, baseline: { costUsd: null, reviewRounds: 1 } }, blocked: [], lastAt: at }),
+    "auto-off.json": JSON.stringify({ at, memory: arm, holdout: arm, missed: ["More review rounds with memory"] }),
+  };
+  for (const [name, text] of Object.entries({ ...defaults, ...files })) writeFileSync(join(dir, name), text);
+  const source = { stories: () => [armed("a", 0, "memory"), armed("b", 1, "holdout")], telemetry: async () => [turnRow("a", 2, 50)] };
+  return { root, source };
+}
+
+test("readLearningReport reads the repo's files into the parts", async () => {
+  // Arrange
+  const { root, source } = readerRepo();
+
+  // Act
+  const report = await readLearningReport(root, "init", source, "2026-12-29");
+
+  // Assert: each file reached its part, and the story and telemetry came from the source.
+  assert.deepEqual(report.settings.map((s) => [s.key, s.state]), [["reviewRounds", "trial"]]);
+  assert.deepEqual(report.memory.off?.missed, ["More review rounds with memory"]);
+  assert.equal(report.memory.memoryStories, 1);
+  assert.equal(report.trend.points[0].costUsd, 2);
+});
+
+test("an unreadable file empties only its own part", async () => {
+  // Arrange and act: one repo with a broken off record, one with a broken tuning file.
+  const brokenOff = await readLearningReport(readerRepo({ "auto-off.json": "{" }).root, "init", readerRepo().source, "2026-12-29");
+  const brokenTuning = await readLearningReport(readerRepo({ "tuning.json": "{" }).root, "init", readerRepo().source, "2026-12-29");
+
+  // Assert: the broken part is empty and its neighbours still read.
+  assert.equal(brokenOff.memory.off, null);
+  assert.deepEqual(brokenOff.settings.map((s) => s.state), ["trial"]);
+  assert.deepEqual(brokenTuning.settings, []);
+  assert.deepEqual(brokenTuning.memory.off?.missed, ["More review rounds with memory"]);
+});
+
+test("a failing source empties the stories and rows without throwing", async () => {
+  // Arrange
+  const { root } = readerRepo();
+  const source = { stories: () => { throw new Error("boom"); }, telemetry: async () => { throw new Error("boom"); } };
+
+  // Act
+  const report = await readLearningReport(root, "init", source, "2026-12-29");
+
+  // Assert: file-based parts survive.
+  assert.deepEqual(report.untracked, { count: 0, total: 0, all: false });
+  assert.equal(report.settings.length, 1);
+});

@@ -41,6 +41,7 @@ const EXPECTED_RPC_NAMES: string[] = [
   "orchestration.loop-tree.save",
   "orchestration.mcp-scope-register",
   "orchestration.memory.holdout",
+  "orchestration.memory.learned",
   "orchestration.memory.veto",
   "orchestration.memory.veto-list",
   "orchestration.naming.branch-initials",
@@ -95,11 +96,11 @@ function registeredRpcNames(): string[] {
   return names;
 }
 
-test("contribute registers exactly the 64 known RPCs, each once", () => {
+test("contribute registers exactly the 65 known RPCs, each once", () => {
   const names = registeredRpcNames();
   const duplicates = names.filter((n, i) => names.indexOf(n) !== i);
   assert.deepEqual(duplicates, [], "registered twice");
-  assert.equal(EXPECTED_RPC_NAMES.length, 64);
+  assert.equal(EXPECTED_RPC_NAMES.length, 65);
   assert.deepEqual([...names].sort(), EXPECTED_RPC_NAMES);
 });
 

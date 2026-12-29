@@ -9,6 +9,7 @@ import { stopPlanServer } from "./plan-server";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import type { LoopHost, StepAgentCreate } from "../shared/loop-host";
 import type { RenderDebriefInput } from "./debrief-render";
+import type { LearningReport } from "./learning-report";
 import { debriefDir, debriefTargetFromLabels, hasDebriefPage, openDebrief, debriefTurnEnded, finishDebrief, labelsFor, resolveDebriefTarget, startDebrief } from "./debrief";
 
 const made: string[] = [];
@@ -182,6 +183,32 @@ test("finish passes the renderer's problems through, so bad notes still give a p
   const result = await finishDebrief({ path: storyPath }, { render, home: scratch("debrief-home-"), readFactoryRoot: async () => repo });
   assert.match(result.url ?? "", /debrief\.html$/);
   assert.deepEqual(result.problems, ["notes.json: file not found"]);
+});
+
+test("finish hands the learning report to the renderer, and a learning failure becomes a problem while the page still renders", async () => {
+  const { repo, worktree, storyPath } = fixture();
+  commit(worktree);
+  const calls: RenderDebriefInput[] = [];
+  const render = async (input: RenderDebriefInput) => (calls.push(input), { file: join(input.outDir, "debrief.html"), problems: [] as string[] });
+  const report = { untracked: { count: 1, total: 1, all: true } } as LearningReport;
+  const deps = { render, home: scratch("debrief-home-"), readFactoryRoot: async () => repo };
+
+  // Act: a learning that works, then one that throws.
+  await finishDebrief({ path: storyPath }, { ...deps, learning: async () => report });
+  const failed = await finishDebrief({
+    path: storyPath,
+  }, {
+    ...deps,
+    learning: async () => {
+      throw new Error("telemetry unreadable");
+    },
+  });
+
+  // Assert
+  assert.equal(calls[0]!.learned, report);
+  assert.equal(calls[1]!.learned, null);
+  assert.match(failed.url ?? "", /debrief\.html$/);
+  assert.deepEqual(failed.problems, ["learning report: telemetry unreadable"]);
 });
 
 test("finish reports a render failure as a problem with no url", async () => {

@@ -6,6 +6,7 @@ import type { LoopHost } from "../shared/loop-host";
 import { debriefPrompt, readSection } from "../shared/story-method";
 import { resolveCommit } from "./debrief-git";
 import type { RenderDebriefInput } from "./debrief-render";
+import type { LearningReport } from "./learning-report";
 import { readFactory } from "./factory-layout";
 import { frontmatter } from "./harness-layout";
 import { debriefPageUrl } from "./plan-server";
@@ -31,6 +32,9 @@ export type DebriefResolve = { ok: true; target: ResolvedDebrief } | { ok: false
 export const debriefDir = (home: string, repo: string, key: string) => join(home, ".orchestrator", "debriefs", repo, key);
 
 const INITIATIVE = /^(.*)[\\/]\.harness[\\/]initiatives[\\/]([^\\/]+)[\\/]/;
+
+// The initiative folder a story file sits in; null for a slice or a story outside `.harness/initiatives`.
+export const initiativeOfStory = (path: string | undefined) => (path ? INITIATIVE.exec(path)?.[2] ?? null : null);
 
 // A story file's repo root and folder key, from its path and frontmatter alone.
 function storyKey(path: string, meta: Record<string, string>) {
@@ -271,6 +275,8 @@ export type FinishDeps = {
   render: (input: RenderDebriefInput) => Promise<{ file: string; problems: string[] }>;
   home: string;
   readFactoryRoot: () => Promise<string | null>;
+  // The loop's learning report for the page; a failure becomes a problem line and the page renders without it.
+  learning?: (resolved: ResolvedDebrief, target: DebriefTarget) => Promise<LearningReport | null>;
 };
 
 // The agent's turn has ended: render the page at the worktree's head now (the notes may be missing or bad, which the
@@ -285,10 +291,20 @@ export async function finishDebrief(target: DebriefTarget, deps: FinishDeps, age
   try {
     const head = await resolveCommit(worktree, "HEAD");
     if (!head) return { url: null, problems: [`${worktree} has no commit to debrief.`] };
-    const { file, problems } = await deps.render({ worktree, base, head, notesFile: join(worktree, ".harness", "debrief", "notes.json"), outDir: dir });
+    let learned: LearningReport | null | undefined;
+    const learningProblems: string[] = [];
+    if (deps.learning) {
+      try {
+        learned = await deps.learning(resolved.target, target);
+      } catch (error) {
+        learned = null;
+        learningProblems.push(`learning report: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    const { file, problems } = await deps.render({ worktree, base, head, notesFile: join(worktree, ".harness", "debrief", "notes.json"), outDir: dir, ...(deps.learning ? { learned } : {}) });
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "debrief.json"), JSON.stringify({ target, head }));
-    return { url: pageUrl(dirname(file)), problems };
+    return { url: pageUrl(dirname(file)), problems: [...problems, ...learningProblems] };
   } catch (error) {
     return { url: null, problems: [error instanceof Error ? error.message : String(error)] };
   } finally {

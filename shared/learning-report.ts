@@ -1,0 +1,87 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+import { vetoItem } from "./veto-list";
+
+// Mirrors `LearningReport` in server/learning-report.ts (the shared module cannot import from server).
+export const metricTally = z.object({
+  hit: z.number(),
+  missed: z.number(),
+  none: z.number(),
+  worst: z.array(z.object({ id: z.string(), variance: z.number() })),
+});
+
+export const settingChange = z.object({
+  at: z.string(),
+  key: z.string(),
+  from: z.unknown(),
+  to: z.unknown(),
+  why: z.string(),
+  state: z.enum(["kept", "rolled back", "rollback", "trial"]),
+});
+
+export const promotionNumbers = z.object({
+  successShare: z.number(),
+  medianCost: z.number().nullable(),
+  meanRounds: z.number(),
+  count: z.number(),
+});
+
+export const promotion = z.object({
+  at: z.string(),
+  key: z.string(),
+  from: z.unknown(),
+  to: z.unknown(),
+  why: z.string(),
+  after: promotionNumbers.nullable(),
+  before: promotionNumbers.nullable(),
+});
+
+export const memoryStatus = z.object({
+  off: z.object({ at: z.string(), missed: z.array(z.string()) }).nullable(),
+  memoryStories: z.number(),
+  holdoutStories: z.number(),
+  bar: z.array(z.string()).nullable(),
+  progress: z.string().nullable(),
+});
+
+export const shift = z.object({ then: z.number().nullable(), now: z.number().nullable() });
+
+export const trendPoint = z.object({
+  id: z.string(),
+  costUsd: z.number().nullable(),
+  reviewRounds: z.number(),
+  exploration: z.number().nullable(),
+});
+
+export const learningReport = z.object({
+  targets: z.object({ costUsd: metricTally, reviewRounds: metricTally, fixAttempts: metricTally, minutes: metricTally }),
+  settings: z.array(settingChange),
+  promotions: z.array(promotion),
+  memory: memoryStatus,
+  corrections: z.array(vetoItem),
+  trend: z.object({ points: z.array(trendPoint), costUsd: shift, reviewRounds: shift, exploration: shift }),
+  untracked: z.object({ count: z.number(), total: z.number(), all: z.boolean() }),
+});
+export type LearningReportData = z.infer<typeof learningReport>;
+
+export const repoLearningReport = learningReport.extend({ repo: z.string() });
+export type RepoLearningReport = z.infer<typeof repoLearningReport>;
+
+export const learningReportRpc = defineRpc({
+  name: "orchestration.memory.learned",
+  input: z.object({ repos: z.array(z.string()) }),
+  output: z.object({ repos: z.array(repoLearningReport) }),
+});
+
+const round = (n: number) => Math.round(n * 100) / 100;
+
+// An SVG path for a sparkline: one point per value, spread evenly across `width`, the highest value at the top.
+// No values gives "", and one value or all-equal values give a flat line through the middle.
+export function sparkPath(values: number[], width: number, height: number): string {
+  if (values.length === 0) return "";
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min;
+  const points = values.length === 1 ? [{ x: 0, v: values[0] }, { x: width, v: values[0] }] : values.map((v, i) => ({ x: (i / (values.length - 1)) * width, v }));
+  return points.map(({ x, v }, i) => `${i === 0 ? "M" : "L"}${round(x)},${round(span === 0 ? height / 2 : height - ((v - min) / span) * height)}`).join(" ");
+}

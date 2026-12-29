@@ -8,8 +8,11 @@ import { advancePipeline } from "../pipeline-advance";
 import { factorySeatTurnEnded } from "../factory-slice-stuck";
 import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLoopHost } from "../loop-host-paseo";
 import { homedir } from "node:os";
-import { debriefTurnEnded } from "../debrief";
+import { debriefTurnEnded, initiativeOfStory } from "../debrief";
 import { renderDebrief } from "../debrief-render";
+import { readLearningReport } from "../learning-report";
+import { fileSource } from "../repo-targets";
+import { utcToday } from "../veto-list";
 import { fetchTimeline, turnEndTimeline } from "../turn-timeline";
 
 export type EventsDeps = {
@@ -76,7 +79,12 @@ export function registerEvents(server: PluginServerContext, { rpc, memoryReplay,
     void paseoLoopHost(paseo)
       .refreshSession(event.agent.id)
       .then((session) =>
-        debriefTurnEnded(session, { render: renderDebrief, home: homedir(), readFactoryRoot: async () => (await readHarness()).repo || null }),
+        debriefTurnEnded(session, {
+          render: renderDebrief,
+          home: homedir(),
+          readFactoryRoot: async () => (await readHarness()).repo || null,
+          learning: (resolved, target) => readLearningReport(resolved.repoRoot, initiativeOfStory(target.path), fileSource(), utcToday()),
+        }),
       )
       .then((done) => {
         if (done) console.info(`orchestrator: debrief ready at ${done.url ?? "(not rendered)"}${done.problems.length ? `; problems: ${done.problems.join("; ")}` : ""}`);

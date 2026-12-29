@@ -71,7 +71,7 @@ function varianceOf(story: StoryInput): Partial<Record<Metric, number | null>> {
   }
 }
 
-function baselineOf(stories: StoryInput[], rows: TelemetryRow[]): Baseline {
+export function baselineOf(stories: StoryInput[], rows: TelemetryRow[]): Baseline {
   const actuals = stories.map((story) => storyActuals(story, rows));
   const costs = actuals.map((a) => a.costUsd).filter((c): c is number => c !== null);
   return {
