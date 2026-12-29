@@ -649,6 +649,14 @@ test("launchStep starts the default, writing no route_trial, with no ladder, for
   }
 });
 
+test("launchStep leaves memory_arm unwritten on a story that never loaded memory", async () => {
+  // Arrange + Act: a routed launch of a story with no memory_arm, on a bucket that trials this step.
+  const run = await launchRouted("implement", storyIdFor("implement", "cheaper"));
+  // Assert: the trial happened, yet routing stamped no memory arm (it would skew the memory-vs-holdout comparison).
+  assert.ok(run.head.route_trial);
+  assert.equal(run.head.memory_arm, undefined);
+});
+
 test("launchStep keeps the default over a trial for the Claude-only rule, an explicit phase profile and the second Review", async () => {
   // Arrange
   const repo = tunedRepo();
@@ -658,11 +666,11 @@ test("launchStep keeps the default over a trial for the Claude-only rule, an exp
   // Act
   const claudeOnly = await launchRouted("implement", storyIdFor("implement", "cheaper"), {}, { repo });
   const explicit = await launchRouted("implement", storyIdFor("implement", "cheaper"), { readPipeline: async () => ({ phases, sources: [] }) });
-  const second = await launchRouted("review", storyIdFor("review", "cheaper"), { second: { profile: "p_grok", paths: ["a.ts"] } });
+  const second = await launchRouted("review", storyIdFor("review", "cheaper"), { second: { profile: "p_c_opus", paths: ["a.ts"] } });
   // Assert
   assert.deepEqual(claudeOnly.spec.config, { provider: "claude/claude-sonnet-5-5", modeId: "auto" });
   assert.deepEqual(explicit.spec.config, { provider: "cursor/grok-4.7" });
-  assert.deepEqual(second.spec.config, { provider: "cursor/grok-4.7" });
+  assert.deepEqual(second.spec.config, { provider: "cursor/claude-opus-5-5" });
   for (const run of [claudeOnly, explicit, second]) assert.equal(run.head.route_trial, undefined);
 });
 
@@ -706,4 +714,26 @@ test("launchStep applies profileHighRisk.implement only when the branch touches 
   assert.deepEqual(risky.spec.config, { provider: "cursor/claude-opus-5-5" });
   assert.deepEqual(safe.spec.config, ROUTE_DEFAULT);
   assert.deepEqual(review.spec.config, ROUTE_DEFAULT);
+});
+
+test("launchStep applies profileHighRisk.implement to a round-1 Implement whose Plan names secondReview paths", async () => {
+  // Arrange: a branch with no commits of its own, so there is no diff yet, and a Plan that lists `src/a.ts` or `docs/a.md`.
+  const planned = (file: string) => ({ worktree }: ReturnType<typeof bare>) => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: worktree, stdio: "ignore" });
+    mkdirSync(join(worktree, ".orchestrator"), { recursive: true });
+    writeFileSync(join(worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ secondReview: { paths: ["src/**"], profile: "p_c_opus" } }), "utf8");
+    writeFileSync(join(worktree, ".harness", "state.md"), `## Plan\n\n**Files:**\n- \`${file}\`\n\n## Status\nimplement-running\n`, "utf8");
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "feature");
+  };
+  const repo = tunedRepo({ "profileHighRisk.implement": { value: "p_c_opus" } });
+  const run = (file: string) => launchRouted("implement", "S0", { routeLadder: [] }, { repo, base: "main", before: planned(file) });
+  // Act
+  const risky = await run("src/a.ts");
+  const safe = await run("docs/a.md");
+  // Assert: the planned risky path moves Implement to the stronger profile before any code is written.
+  assert.deepEqual(risky.spec.config, { provider: "cursor/claude-opus-5-5" });
+  assert.deepEqual(safe.spec.config, ROUTE_DEFAULT);
 });

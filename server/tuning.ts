@@ -124,6 +124,18 @@ export function setTuning(root: string, key: string, value: number | string, why
   writeFileSync(file, `${JSON.stringify({ settings }, null, 2)}\n`);
 }
 
+// When `key` was last set (its newest history entry), or null when it never was.
+export function tuningChangedAt(root: string, key: string): string | null {
+  try {
+    const settings = (JSON.parse(readFileSync(join(root, TUNING_FILE), "utf8")) as { settings?: Record<string, { history?: { at?: unknown }[] }> } | null)?.settings;
+    const history = settings?.[key]?.history;
+    const at = Array.isArray(history) ? history[history.length - 1]?.at : undefined;
+    return typeof at === "string" ? at : null;
+  } catch {
+    return null;
+  }
+}
+
 // The review-round limit for a repo: its tuned `reviewRounds` when valid, else `fallback` (the repo pipeline or host
 // limit). Re-reads the file silently; warnings are raised once, at step start. A phase's own `retries` is applied by the caller.
 export function tunedReviewRounds(root: string, fallback: number): number {

@@ -28,13 +28,13 @@ import {
 import { briefTag, installBrief } from "./brief-install";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { applyRouteTrial, parseRouteRecord, type RouteRecord } from "./model-routing";
-import { assignArm } from "./holdout";
+import { readArm } from "./holdout";
 import { prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { missingPaths, planPaths } from "./plan-paths";
 import { repoPipelineConfig, repoReviewMode, repoSecondReview } from "./repo-pipeline";
 import { readMemory, globToRegExp } from "./memory";
-import { changedPaths, secondReviewPaths } from "./second-review";
+import { changedPaths, plannedSecondReviewPaths, secondReviewPaths } from "./second-review";
 import { readTuning, type Tuning } from "./tuning";
 import { installSkills, skillPaths } from "./skill-sources";
 import { featureMapFailure, prepareFeatureMap } from "./feature-map";
@@ -108,6 +108,19 @@ export function repoPhases(phases: Phase[], worktree: string | null) {
 export function planMissing(step: LoopStep, state: string, worktree: string) {
   if (step !== "implement" && step !== "review" && step !== "fix") return [];
   return missingPaths(planPaths(readSection(state, "Plan")), worktree);
+}
+
+// Whether the branch touches the repo's `secondReview.paths`. A branch with no commits yet (a round-1 Implement) is
+// judged by the paths the Plan names.
+function highRiskTouched(worktree: string, base: string, state: string) {
+  let changed: string[] = [];
+  try {
+    changed = changedPaths(worktree, base);
+  } catch {
+    // No git answer: fall back to the Plan's paths below.
+  }
+  if (changed.length > 0) return secondReviewPaths(worktree, base).length > 0;
+  return plannedSecondReviewPaths(worktree, planPaths(readSection(state, "Plan")).map((p) => p.path)).length > 0;
 }
 
 export type LaunchInput = {
@@ -224,7 +237,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   // `profileHighRisk.<step>` replaces it too, but only when the branch touches the repo's secondReview paths.
   const highId = tuning.overrides[`profileHighRisk.${step}`];
   let highRisk = false;
-  if (typeof highId === "string" && !secondProfile && secondReviewPaths(worktree, ctx.base).length > 0) {
+  if (typeof highId === "string" && !secondProfile && highRiskTouched(worktree, ctx.base, state)) {
     const strong = pickProfile(profilesFromConfigGet(await api.config.get()), highId);
     if (strong) {
       agentConfig = materializeProfile(strong);
@@ -240,7 +253,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     const profiles = profilesFromConfigGet(await api.config.get());
     const secondId = repoSecondReview(worktree)?.profile;
     const secondOne = secondId ? pickProfile(profiles, secondId) : null;
-    const trial = assignArm(storyFile, key, (error) => console.warn("orchestrator: memory arm", ctx.id, error)) === "holdout"
+    const trial = readArm(storyFile, key) === "holdout"
       ? null
       : applyRouteTrial({
           key,

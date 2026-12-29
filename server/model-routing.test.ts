@@ -10,7 +10,7 @@ test("routeTrialFor is stable per key", () => {
   for (const key of keys.slice(0, 50)) assert.deepEqual(routeTrialFor(key), routeTrialFor(key));
 });
 
-test("routeTrialFor trials about 40% of stories, 10% per step and 5% per direction", () => {
+test("routeTrialFor trials about 40% of stories, 10% per step and 5% per direction, Plan only cheaper", () => {
   // One draw per story: each story has at most one trialled step, so outcomes are attributed cleanly.
   const count = new Map<string, number>();
   for (const key of keys) {
@@ -21,6 +21,11 @@ test("routeTrialFor trials about 40% of stories, 10% per step and 5% per directi
   for (const step of ["plan", "implement", "review", "fix"]) {
     const n = count.get(step) ?? 0;
     assert.ok(n >= 70 && n <= 130, `${step} got ${n} of 1000`);
+    // A stronger Plan can't be promoted, so Plan has no stronger trials: all its 10% is cheaper.
+    if (step === "plan") {
+      assert.equal(count.get("plan/stronger") ?? 0, 0);
+      continue;
+    }
     for (const dir of ["cheaper", "stronger"]) {
       const d = count.get(`${step}/${dir}`) ?? 0;
       assert.ok(d >= 30 && d <= 70, `${step}/${dir} got ${d} of 1000`);
@@ -105,6 +110,17 @@ test("promotionFor does not promote a stronger profile when the drop is small", 
   const trials = many(10, (i) => trial({ dir: "stronger", profile: "claude-high", highRisk: true, extraRounds: i < 4 ? 1 : 2 }));
   const controls = many(10, () => control({ highRisk: true, extraRounds: 2 }));
   assert.equal(promotionFor("review", trials, controls, FROM), null);
+});
+
+test("promotionFor needs 10 stronger trials, and 10 of them on high-risk paths", () => {
+  const controls = many(10, () => control({ highRisk: true, extraRounds: 2 }));
+  const better = (n: number, risky: (i: number) => boolean) => many(n, (i) => trial({ dir: "stronger", profile: "claude-high", highRisk: risky(i), extraRounds: 0 }));
+  // 9 high-risk trials, otherwise clearly better: too few.
+  assert.equal(promotionFor("review", better(9, () => true), controls, FROM), null);
+  // 10 stronger trials but only 9 on high-risk paths: still too few.
+  assert.equal(promotionFor("review", better(10, (i) => i > 0), controls, FROM), null);
+  // 10 on high-risk paths: promotes.
+  assert.equal(promotionFor("review", better(10, () => true), controls, FROM)?.key, "profileHighRisk.review");
 });
 
 test("promotionFor never promotes a stronger Plan", () => {

@@ -2,9 +2,12 @@
 import { parseFrontmatter } from "../plan-render";
 import { readOutcome } from "../../shared/story-outcome";
 import { PROFILE_STEPS } from "../../shared/initiative-loop";
-import { promotionFor, type ControlOutcome, type TrialOutcome } from "../model-routing";
+import { materializeProfile, modelFamily, pickProfile, profilesFromConfigGet } from "../../shared/agent-profiles";
+import type { LoopHost } from "../../shared/loop-host";
+import { parseRouteRecord, promotionFor, type ControlOutcome, type TrialOutcome } from "../model-routing";
 import { WINDOW, fileSource, type StoryInput } from "../repo-targets";
-import { readTuning, setTuning } from "../tuning";
+import { repoSecondReview } from "../repo-pipeline";
+import { readTuning, setTuning, tuningChangedAt } from "../tuning";
 import type { Initiative, StoryFile } from "./common";
 
 const number = (value: string | undefined) => Number.parseInt(value ?? "", 10) || 0;
@@ -14,17 +17,6 @@ function costRatio(raw: string | undefined): number | null {
   try {
     const cost = (JSON.parse(raw ?? "null") as { costUsd?: unknown } | null)?.costUsd;
     return typeof cost === "number" ? cost : null;
-  } catch {
-    return null;
-  }
-}
-
-// The trial a story recorded, or null: a malformed line counts as no trial.
-function trialOf(raw: string | undefined): { step: string; dir: string; profile: string; from: string } | null {
-  try {
-    const trial = JSON.parse(raw ?? "null") as Record<string, unknown> | null;
-    const ok = trial && [trial.step, trial.dir, trial.profile, trial.from].every((v) => typeof v === "string");
-    return ok ? (trial as { step: string; dir: string; profile: string; from: string }) : null;
   } catch {
     return null;
   }
@@ -43,30 +35,43 @@ function outcomeOf(story: StoryInput, meta: Record<string, string>): ControlOutc
 }
 
 // After a merge: for each step, compares its trial stories with the last WINDOW merged non-trial, non-holdout stories
-// and writes a promoted profile to the tuning file. Trials made against another default are ignored; the default is
-// the `from` of the step's newest trial, since the loop keeps no other record of it. A failure only warns: it never
-// undoes the merge.
-export async function promoteRoutes(init: Initiative, story: StoryFile): Promise<void> {
+// and writes a promoted profile to the tuning file. The step's default is its `profile.<step>` override when set (else
+// the `from` of its newest trial), and trials merged before the key's latest tuning change are ignored, so a manual
+// change or a rollback isn't promoted back over. A `profile.review` in the second Review's model family is refused.
+// A failure only warns: it never undoes the merge.
+export async function promoteRoutes(init: Initiative, story: StoryFile, host: LoopHost): Promise<void> {
   try {
     const merged = fileSource()
       .stories(init.root)
       .map((s) => ({ s, meta: parseFrontmatter(s.text).meta as Record<string, string> }))
       .sort((a, b) => a.s.mergedAt.localeCompare(b.s.mergedAt));
     const trials = merged.flatMap(({ s, meta }) => {
-      const trial = trialOf(meta.route_trial);
-      return trial ? [{ ...trial, ...outcomeOf(s, meta) }] : [];
+      const record = parseRouteRecord(meta.route_trial);
+      return record ? [{ ...record, ...outcomeOf(s, meta), mergedAt: s.mergedAt }] : [];
     });
     if (trials.length === 0) return;
     const controls = merged
-      .filter(({ meta }) => !trialOf(meta.route_trial) && meta.memory_arm !== "holdout")
+      .filter(({ meta }) => !parseRouteRecord(meta.route_trial) && meta.memory_arm !== "holdout")
       .slice(-WINDOW)
       .map(({ s, meta }) => outcomeOf(s, meta));
     const tuning = readTuning(init.root);
+    const profiles = profilesFromConfigGet(await host.readRunnerProfiles());
     for (const step of PROFILE_STEPS) {
-      const mine = trials.filter((t) => t.step === step) as (TrialOutcome & { step: string })[];
+      const key = `profile.${step}`;
+      const changed = tuningChangedAt(init.root, key);
+      const mine = trials.filter((t) => t.step === step && (!changed || t.mergedAt > changed)) as (TrialOutcome & { step: string })[];
       if (mine.length === 0) continue;
-      const promotion = promotionFor(step, mine, controls, mine[mine.length - 1].from);
+      const override = tuning.overrides[key];
+      const tuned = typeof override === "string" ? pickProfile(profiles, override) : null;
+      if (typeof override === "string" && !tuned) continue;
+      const promotion = promotionFor(step, mine, controls, tuned ? materializeProfile(tuned).provider : mine[mine.length - 1].from);
       if (!promotion || tuning.overrides[promotion.key] === promotion.profile) continue;
+      if (promotion.key === key && step === "review") {
+        const secondId = repoSecondReview(init.root)?.profile;
+        const second = secondId ? pickProfile(profiles, secondId) : null;
+        const next = pickProfile(profiles, promotion.profile);
+        if (second && next && modelFamily(materializeProfile(next)) === modelFamily(materializeProfile(second))) continue;
+      }
       setTuning(init.root, promotion.key, promotion.profile, promotion.why, new Date().toISOString());
     }
   } catch (error) {

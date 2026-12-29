@@ -65,6 +65,12 @@ export function secondReviewPaths(worktree: string, base: string): string[] {
   }
 }
 
+// The planned paths that fall under the repo's secondReview globs (none when it has no block).
+export function plannedSecondReviewPaths(worktree: string, planned: string[]): string[] {
+  const block = repoSecondReview(worktree);
+  return block ? planned.filter((path) => block.paths.some((glob) => globMatch(glob, path))) : [];
+}
+
 // A recheck's Review ended (however it ended): a clear checklist signs off `sha`, the head it read, and clears the hold;
 // open items keep the hold and record how many; no verdict leaves it held. Only open items under `## Review findings`
 // count, as in afterReview, so earlier ticked items don't hold it.

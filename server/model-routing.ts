@@ -8,12 +8,14 @@ export type RouteTrial = { step: ProfileStep; dir: RouteDir };
 
 const TRIAL_STEPS: readonly ProfileStep[] = ["plan", "implement", "review", "fix"];
 
-// 40 of 100 buckets trial one step (10 each); the bucket's parity picks the direction. The key is
-// `<initiative>/<story id>`, salted so the draw is independent of the holdout hash.
+// 40 of 100 buckets trial one step (10 each); the bucket's parity picks the direction, except Plan, which only
+// trials cheaper (a stronger Plan can't be promoted). The key is `<initiative>/<story id>`, salted so the draw is
+// independent of the holdout hash.
 export function routeTrialFor(key: string): RouteTrial | null {
   const bucket = createHash("sha1").update(`route:${key}`).digest().readUInt32BE(0) % 100;
   if (bucket >= TRIAL_STEPS.length * 10) return null;
-  return { step: TRIAL_STEPS[Math.floor(bucket / 10)], dir: bucket % 2 === 0 ? "cheaper" : "stronger" };
+  const step = TRIAL_STEPS[Math.floor(bucket / 10)];
+  return { step, dir: step === "plan" || bucket % 2 === 0 ? "cheaper" : "stronger" };
 }
 
 const providerOf = (config: Pick<AgentCreateConfig, "provider">) => config.provider.split("/")[0];
@@ -31,7 +33,7 @@ export function neighbourFor(
     .map((id) => pickProfile(profiles, id))
     .filter((p): p is AgentProfile => p !== null)
     .filter((p) => providerOf(materializeProfile(p)) === providerOf(current));
-  const at = rungs.findIndex((p) => Object.is(materializeProfile(p).provider, current.provider));
+  const at = rungs.findIndex((p) => materializeProfile(p).provider === current.provider);
   if (at < 0) return null;
   const next = rungs[dir === "cheaper" ? at - 1 : at + 1] ?? null;
   if (next && excludeFamily !== undefined && modelFamily(materializeProfile(next)) === excludeFamily) return null;
@@ -100,7 +102,7 @@ const successRate = (rows: { success: boolean }[]) => rows.filter((row) => row.s
 // success no worse than the controls' and median cost ratio lower. Stronger: high-risk stories only, with mean extra
 // rounds at least 30% and 0.5 lower, written to `profileHighRisk.<step>` so only high-risk work moves.
 export function promotionFor(step: ProfileStep, trials: TrialOutcome[], controls: ControlOutcome[], from: string): Promotion | null {
-  const fresh = trials.filter((t) => Object.is(t.from, from));
+  const fresh = trials.filter((t) => t.from === from);
   const groups = new Map<string, TrialOutcome[]>();
   for (const t of fresh) groups.set(`${t.dir}:${t.profile}`, [...(groups.get(`${t.dir}:${t.profile}`) ?? []), t]);
   for (const group of groups.values()) {

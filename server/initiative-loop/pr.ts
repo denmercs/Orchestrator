@@ -106,7 +106,7 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   });
   await recordVariance(ctx, init, story);
   // A step whose trial stories beat the usual ones moves to the trialled profile; a failure only warns.
-  await promoteRoutes(init, story);
+  await promoteRoutes(init, story, loopHost);
   // Memory upkeep reads the worktree and its state.md, so it runs before the workspace is archived.
   await memoryUpkeep(ctx, init, story, pr);
   if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
