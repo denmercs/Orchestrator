@@ -81,7 +81,7 @@ export function resolveRunnerConfig(
 }
 
 // Decision d1: Plan and Review default to a deep profile, Implement and Fix CI to a fast one.
-const STEP_TIER: Partial<Record<LoopStep, "deep" | "fast">> = {
+export const STEP_TIER: Partial<Record<LoopStep, "deep" | "fast">> = {
   plan: "deep",
   diagnose: "deep",
   review: "deep",

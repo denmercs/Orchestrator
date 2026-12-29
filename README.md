@@ -163,6 +163,21 @@ Cursor (see the [Cursor plugins docs](https://cursor.com/docs/plugins) if your v
 
 The test orchestrator also installs on its own, without the plugin: see [test-orchestrator/README.md](test-orchestrator/README.md).
 
+## Run without Paseo
+
+The initiative loop also runs headless, with one child process per step on an agent CLI (`claude`, `codex`, `cursor-agent` or `opencode`) and plain `git worktree` for story workspaces. The loop itself is the same, so gates are unchanged: Plan waits at `awaiting-approval`, and nothing merges without `autoMerge`.
+
+```bash
+node bin/orchestrator.mjs loop --repo . --initiative <id> --agent claude
+node bin/orchestrator.mjs loop --repo . --initiative <id> --agent claude --approve S1
+```
+
+- `--deep <cli[/model]>` and `--fast <cli[/model]>` set the CLI per role; `--agent <cli>` sets both. The repo can set them in `.orchestrator/pipeline.json` as `"hosts": { "cli": { "deep": "claude/opus", "fast": "codex/gpt-5" } }`; flags win. When a role is set it wins over the loop's own per-step model.
+- `--approve <story>` sends the plan approval; editing the story to `plan-done` works too.
+- `--every <seconds>` sets the tick (default 30). It runs until Ctrl-C; `--until-idle` exits once nothing runs and every story waits on a human or GitHub.
+- `--worktrees <dir>` moves the worktrees (default `~/.orchestrator/worktrees`). Session records are in `~/.orchestrator/headless-sessions.json`.
+- A CLI has no mid-turn steering: a nudge sent while a step runs is queued for its next run. Only `claude` resumes a session; the others start a fresh run that carries on from `.harness/state.md`.
+
 ## Develop
 
 ```bash
