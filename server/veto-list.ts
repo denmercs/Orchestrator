@@ -19,14 +19,18 @@ function minusDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-// One row per stamp inside the window (today and the 6 days before), newest first. Vetoed, expired and
-// non-correction notes are left out.
+// Corrections carry every stamp; a fact or decision only ever carries `rewritten_at` (a model rewrite), so
+// that is the one stamp read from them.
+const stampsFor = (note: Note) => (note.type === "correction" ? STAMPS : STAMPS.filter(([field]) => field === "rewritten_at"));
+
+// One row per stamp inside the window (today and the 6 days before), newest first. Vetoed and expired notes are
+// left out, and so are area notes and facts or decisions the model has not rewritten.
 export function vetoItems(repo: string, notes: Note[], today: string): VetoItem[] {
   const from = minusDays(today, VETO_WINDOW_DAYS - 1);
   const items: VetoItem[] = [];
   for (const note of notes) {
-    if (note.type !== "correction" || note.status === "expired" || note.extra.vetoed) continue;
-    for (const [field, kind] of STAMPS) {
+    if (note.type === "area" || note.status === "expired" || note.extra.vetoed) continue;
+    for (const [field, kind] of stampsFor(note)) {
       const at = note.extra[field];
       if (typeof at !== "string" || at < from || at > today) continue;
       items.push({
@@ -51,16 +55,17 @@ export function readVetoList(repos: string[], today: string): VetoItem[] {
     .sort((a, b) => b.at.localeCompare(a.at) || a.repo.localeCompare(b.repo) || a.id.localeCompare(b.id));
 }
 
-// `corrections/<category>/<slug>`, each part one plain path segment, so an id can't leave the memory folder.
-const CORRECTION_ID = /^corrections\/[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/;
+// `corrections/<category>/<slug>`, `notes/<slug>` or `decisions/<slug>`, each part one plain path segment, so an
+// id can't leave the memory folder.
+const CORRECTION_ID = /^(?:corrections\/[A-Za-z0-9][\w.-]*|notes|decisions)\/[A-Za-z0-9][\w.-]*$/;
 
-// Writes `vetoed: <today>` into one correction note and nothing else; its status stays, since the brief and
-// activation rules already skip a vetoed note. `repo` is trusted as sent: the write only reaches a correction
-// note that already exists under `<repo>/.harness/memory/`, and the id is pinned to `corrections/<category>/<slug>`.
+// Writes `vetoed: <today>` into one correction note, or a fact or decision the model rewrote, and nothing else; its status stays, since the brief and
+// activation rules already skip a vetoed note. `repo` is trusted as sent: the write only reaches a note that
+// already exists under `<repo>/.harness/memory/`, and the id is pinned to the three shapes above.
 export function vetoCorrection(repo: string, id: string, today: string): { ok: boolean; error: string | null } {
-  if (!CORRECTION_ID.test(id) || id.includes("..")) return { ok: false, error: `Cannot veto "${id}": not a correction note id.` };
-  const note = readMemory(repo).notes.find((n) => n.type === "correction" && noteId(n) === id);
-  if (!note) return { ok: false, error: `Cannot veto "${id}": no such correction note.` };
+  if (!CORRECTION_ID.test(id) || id.includes("..")) return { ok: false, error: `Cannot veto "${id}": not a vetoable note id.` };
+  const note = readMemory(repo).notes.find((n) => noteId(n) === id && (n.type === "correction" || (n.type !== "area" && n.extra.rewritten_at)));
+  if (!note) return { ok: false, error: `Cannot veto "${id}": no such correction or rewritten note.` };
   note.extra.vetoed = today;
   writeNote(repo, note);
   return { ok: true, error: null };

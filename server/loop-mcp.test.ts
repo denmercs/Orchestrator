@@ -15,13 +15,15 @@ const home = realpathSync(mkdtempSync(join(tmpdir(), "loop-mcp-home-")));
 process.env.HOME = home;
 // The fake gh opens a PR on `pr create` and answers `pr view` once one is open.
 const ghPrOpen = join(home, "gh-pr-open");
+// Once present, the fake gh reports the open PR as merged.
+const ghPrMerged = join(home, "gh-pr-merged");
 process.env.GH_BIN = nodeStub(
   home,
   "gh.mjs",
   `import fs from "node:fs";
 if (process.argv.includes("create")) { fs.writeFileSync(${JSON.stringify(ghPrOpen)}, "1"); process.exit(0); }
 if (process.argv.includes("view") && fs.existsSync(${JSON.stringify(ghPrOpen)})) {
-  process.stdout.write(JSON.stringify({ number: 7, url: "https://pr/7", state: "OPEN", headRefOid: "abc", statusCheckRollup: [], mergeable: "MERGEABLE" }));
+  process.stdout.write(JSON.stringify({ number: 7, url: "https://pr/7", state: fs.existsSync(${JSON.stringify(ghPrMerged)}) ? "MERGED" : "OPEN", mergedAt: "2026-01-01T00:00:00Z", headRefOid: "abc", statusCheckRollup: [], mergeable: "MERGEABLE" }));
   process.exit(0);
 }
 process.exit(1);
@@ -29,10 +31,12 @@ process.exit(1);
 );
 const { frontmatter, writeFrontmatter } = await import("./harness-layout");
 const { createLoopMcp, createLoopMcpServer } = await import("./loop-mcp");
+import type { LoopMcpOptions } from "./loop-mcp";
 
 // A repo with an origin and one initiative: one phase, two todo stories.
-function setup(seedMemory: (root: string) => Promise<void> = async () => {}) {
+function setup(seedMemory: (root: string) => Promise<void> = async () => {}, memory: Pick<LoopMcpOptions, "refreshMemory" | "distillMemory"> = {}) {
   rmSync(ghPrOpen, { force: true });
+  rmSync(ghPrMerged, { force: true });
   const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-mcp-")));
   const repo = join(root, "repo");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
@@ -50,7 +54,7 @@ function setup(seedMemory: (root: string) => Promise<void> = async () => {}) {
   writeFileSync(join(phase, "phase.md"), "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
   writeFileSync(join(phase, "stories", "01-story.md"), "---\nid: S1\ntitle: Add search\nstatus: todo\n---\n\n## Goal\n\nShip it.\n", "utf8");
   writeFileSync(join(phase, "stories", "02-story.md"), "---\nid: S2\ntitle: Add filters\nstatus: todo\n---\n\n## Goal\n\nFilter it.\n", "utf8");
-  return { root, repo, mcp: createLoopMcp({ repo, home, worktrees: join(root, "worktrees"), seedMemory }) };
+  return { root, repo, mcp: createLoopMcp({ repo, home, worktrees: join(root, "worktrees"), seedMemory, ...memory }) };
 }
 
 test("loopStatus lists the initiative, its phase and each story's status", async () => {
@@ -265,6 +269,29 @@ test("a clean Review opens the PR through the engine; next_step waits for merge 
   assert.ok("message" in next);
   assert.match(next.message, /waiting for merge/);
   assert.deepEqual(opened, { story: "S1", pr: 7, url: "https://pr/7" });
+});
+
+test("a merged story under the CLI loop refreshes and distills memory", async () => {
+  // Arrange: S1's PR is open, then the fake gh reports it merged
+  const refreshed: string[] = [];
+  const distilled: string[] = [];
+  const { mcp } = setup(undefined, {
+    refreshMemory: async (_root, worktree) => void refreshed.push(worktree),
+    distillMemory: async (input) => {
+      distilled.push(input.story);
+      return [];
+    },
+  });
+  const worktree = await toReview(mcp);
+  await mcp.recordMarker({ marker: "review-done" });
+  writeFileSync(ghPrMerged, "1");
+
+  // Act
+  await mcp.loop.tick();
+
+  // Assert
+  assert.deepEqual(refreshed, [worktree]);
+  assert.deepEqual(distilled, ["S1"]);
 });
 
 test("open_pr is refused for a story still in Implement", async () => {

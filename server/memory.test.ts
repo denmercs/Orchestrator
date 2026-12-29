@@ -492,6 +492,26 @@ test("liveBrief drops and flags notes whose citations or files no longer hold", 
   assert.deepEqual([...reads].sort(), [...new Set(reads)].sort());
 });
 
+import { brokenCitations } from "./memory";
+
+test("brokenCitations flags nothing for holding citations, missing or moved otherwise, and a gone file of a files-only note", () => {
+  const read = (path: string) => (path === "src/x.ts" ? "l1\nl2\nl3\nl4" : null);
+  const good = { path: "src/x.ts", from: 2, to: 3, hash: citationHash(["l2", "l3"]) };
+  const stale = { ...good, hash: "00000000" };
+  const gone = { path: "src/gone.ts", from: 1, to: 2, hash: good.hash };
+  // A note whose citations all hold is clean.
+  assert.deepEqual(brokenCitations(inArea({ slug: "ok", citations: [good] }), read), []);
+  // A hash mismatch is moved, an unreadable file is missing, and both are reported.
+  assert.deepEqual(brokenCitations(inArea({ slug: "bad", citations: [stale, gone] }), read), [
+    { note: "notes/bad", citation: formatCitation(stale), reason: "moved" },
+    { note: "notes/bad", citation: formatCitation(gone), reason: "missing" },
+  ]);
+  // Without citations, a listed file that is gone is flagged.
+  assert.deepEqual(brokenCitations(inArea({ slug: "f", files: ["src/x.ts", "src/nope.ts"] }), read), [
+    { note: "notes/f", citation: "src/nope.ts", reason: "missing" },
+  ]);
+});
+
 test("liveBrief flags every failing citation of a note, not just the first", () => {
   const stale = { path: "src/x.ts", from: 1, to: 1, hash: "00000000" };
   const gone = { path: "src/gone.ts", from: 1, to: 1, hash: "00000000" };
