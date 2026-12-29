@@ -48,8 +48,6 @@ import { DashboardHeader, TabBar } from "../dashboard-shell";
 import { InitiativePanels, StoryDrawer, useEpicBoards } from "../epic-board";
 import { LoadingState } from "../loading-state";
 import { Skeleton, SkeletonBar, SkeletonCards } from "../skeleton";
-import { ProdPulsePanel, ProdPulseSkeleton, useProdPulse } from "../today/prod-pulse-panel";
-import { pulseTabState } from "../today/prod-pulse-model";
 import { StatsStrip } from "../needs-you";
 import type { DrawerTab } from "../pipeline-drawer-model";
 import { SkillsDrawer, StoryPipelineButton } from "../skills-drawer/drawer";
@@ -96,7 +94,6 @@ export function OrchestrationDashboard({ theme, layout, navigation }: PluginSurf
   // The initials request, so a Start before it answers waits for it. Null on error: no prefix.
   const initials = useRef<Promise<string | null>>(Promise.resolve(null));
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const { pulse, loaded: pulseLoaded, refresh: refreshPulse } = useProdPulse();
   const epic = useEpicBoards();
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("phases");
@@ -498,25 +495,6 @@ export function OrchestrationDashboard({ theme, layout, navigation }: PluginSurf
         </>
       );
       break;
-    case "pulse": {
-      const pulseState = pulseTabState({ pulse, loaded: pulseLoaded });
-      body =
-        pulseState.kind === "loading" ? (
-          <LoadingState theme={theme} compact={layout.compact}>
-            <ProdPulseSkeleton theme={theme} compact={layout.compact} />
-          </LoadingState>
-        ) : pulseState.kind === "empty" ? (
-          <Text style={styles.muted}>{pulseState.text}</Text>
-        ) : (
-          <ProdPulsePanel
-            pulse={pulseState.pulse}
-            theme={theme}
-            compact={layout.compact}
-            onRefresh={refreshPulse}
-          />
-        );
-      break;
-    }
   }
 
   return (
@@ -535,7 +513,7 @@ export function OrchestrationDashboard({ theme, layout, navigation }: PluginSurf
         theme={theme}
         compact={layout.compact}
         active={tab}
-        counts={tabCounts({ boards: epic.boards, sprintIssues: jiraColumns.length > 0 ? jiraIssues : null, pulse })}
+        counts={tabCounts({ boards: epic.boards, sprintIssues: jiraColumns.length > 0 ? jiraIssues : null })}
         onSelect={(next) => void selectTab(next)}
       />
       {/* Keyed by tab so each body starts at the top. */}

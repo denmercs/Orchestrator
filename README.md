@@ -93,7 +93,6 @@ Detail is in [`docs/context/kit-and-skills.md`](docs/context/kit-and-skills.md) 
 | **Initiatives** | Every project's initiatives, phase boards, step bars, and Start and Stop |
 | **Today** | Standup and todos |
 | **Board** | Your Jira board. **Start** opens a session or the Story pipeline |
-| **Pulse** | Sentry prod health, from the scheduled prod-pulse job |
 
 Every session also gets a **context pill** with its size (for example `82k / 200k`). It warns at 100k and 150k and offers **Compact** or **Start fresh**. Turns and compactions are logged to `~/.orchestrator/context-telemetry.jsonl`, and a dashboard card sums them up, including spend.
 

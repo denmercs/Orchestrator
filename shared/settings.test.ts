@@ -24,12 +24,18 @@ test("dashboard settings default to the initiatives tab", () => {
 });
 
 test("dashboard settings drop the old Jarvis panel keys a saved file may still have", () => {
-  assert.deepEqual(dashboardSettings.schema.parse({ tab: "pulse", jarvisCollapsed: true, jarvisSeen: { "S-1": "merged" } }), { tab: "pulse" });
+  assert.deepEqual(dashboardSettings.schema.parse({ tab: "board", jarvisCollapsed: true, jarvisSeen: { "S-1": "merged" } }), { tab: "board" });
 });
 
 test("dashboard settings keep a valid stored tab", () => {
+  assert.deepEqual(dashboardSettings.schema.parse({ tab: "board" }), {
+    tab: "board",
+  });
+});
+
+test("dashboard settings fall back to initiatives for a saved pulse tab, which no longer exists", () => {
   assert.deepEqual(dashboardSettings.schema.parse({ tab: "pulse" }), {
-    tab: "pulse",
+    tab: "initiatives",
   });
 });
 
