@@ -178,6 +178,10 @@ export type AnalyzeOptions = {
   // `warn` reports a source that could not be read; the run then removes no stale corrections.
   sources?: (warn: (message: string) => void) => Promise<Observation[]>;
   log?: (line: string) => void;
+  // false: skip the corrections pass and keep the old `## Top corrections`. Default true.
+  corrections?: boolean;
+  // true: a seeded note this run no longer produces is marked `expired` instead of deleted.
+  keepRemoved?: boolean;
 };
 
 const DEFAULT_COST_CAP = 3;
@@ -243,6 +247,16 @@ export async function analyze(root: string, opts: AnalyzeOptions = {}): Promise<
         // unreadable: writeNote leaves it alone
       }
     }
+    // A rewrite keeps the existing note's use stamps.
+    if (current !== null) {
+      try {
+        const old = parseNote(current, note.slug);
+        note.last_used ??= old.last_used;
+        if (old.extra.last_used_merge !== undefined) note.extra.last_used_merge ??= old.extra.last_used_merge;
+      } catch {
+        // unreadable: writeNote leaves it alone
+      }
+    }
     if (current === formatNote(note)) result.skipped.push(id);
     else if (writeNote(outRoot, note, { seededOnly: true })) result.written.push(id);
     else result.skipped.push(id);
@@ -254,17 +268,24 @@ export async function analyze(root: string, opts: AnalyzeOptions = {}): Promise<
     for (const f of readdirSync(dir).filter((n) => n.endsWith(".md")).sort()) {
       const id = `${folder}/${f.slice(0, -3)}`;
       if (produced.has(id)) continue;
+      let stale: Note;
       try {
-        if (parseNote(readFileSync(join(dir, f), "utf8"), f.slice(0, -3)).status !== "seeded") continue;
+        stale = parseNote(readFileSync(join(dir, f), "utf8"), f.slice(0, -3));
       } catch {
         continue;
       }
-      rmSync(join(dir, f));
-      result.removed.push(id);
+      if (stale.status !== "seeded") continue;
+      if (opts.keepRemoved) {
+        writeNote(outRoot, { ...stale, status: "expired" });
+        result.written.push(id);
+      } else {
+        rmSync(join(dir, f));
+        result.removed.push(id);
+      }
     }
   }
 
-  const corrections = await correctionsPass(root, outRoot, notes, opts, costCap, log, result);
+  const corrections = opts.corrections === false ? null : await correctionsPass(root, outRoot, notes, opts, costCap, log, result);
   summary = factsSummary + (corrections === null ? topCorrectionsOf(oldSummary) : `\n${renderTopCorrections(corrections)}`);
   result.summary = summary;
   if (summary !== oldSummary) {

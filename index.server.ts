@@ -215,6 +215,8 @@ export default function contribute(
     // A repo with no memory is analyzed once (capped at $3) before its first step.
     (root) => analyze(root, { costCap: 3 }).then(() => undefined),
     realCaptureCorrections,
+    // A merge re-seeds the code-derived notes from the story's worktree: no model, no corrections pass, nothing deleted.
+    (root, worktree) => analyze(worktree, { memoryRoot: root, costCap: 0, corrections: false, keepRemoved: true }),
   );
   // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
   const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });
