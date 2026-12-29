@@ -218,7 +218,7 @@ export async function startStep(
             cycle: extra.cycle?.number,
             failing: extra.failing,
             base: story.meta.base || "origin/main",
-            // No injected seed means no seed: only the app wires the analyzer in.
+            // No injected seed means no seed: the app and the CLI loops wire the analyzer in; tests that build the loop directly do not.
             seed: ctx.seedMemory ?? (async () => {}),
             inflight: ctx.memorySeeds,
           })

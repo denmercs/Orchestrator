@@ -49,6 +49,7 @@ import { InitiativePanels, StoryDrawer, useEpicBoards } from "../epic-board";
 import { LoadingState } from "../loading-state";
 import { Skeleton, SkeletonBar, SkeletonCards } from "../skeleton";
 import { StatsStrip } from "../needs-you";
+import { VetoListCard } from "../veto-list";
 import type { DrawerTab } from "../pipeline-drawer-model";
 import { SkillsDrawer, StoryPipelineButton } from "../skills-drawer/drawer";
 import { startJiraSession } from "../start-jira-session";
@@ -427,6 +428,8 @@ export function OrchestrationDashboard({ theme, layout, navigation }: PluginSurf
           />
 
           <StatsStrip theme={theme} compact={layout.compact} boards={epic.boards} gates={gates} />
+
+          <VetoListCard theme={theme} compact={layout.compact} />
 
           {error ? <Text style={styles.danger}>{error}</Text> : null}
 

@@ -15,7 +15,7 @@ import { loadRunnerConfig, loadStepConfig } from "./server/agent-runner";
 import { stopPlanServer } from "./server/plan-server";
 import { closeMergedStories } from "./server/pipeline-advance";
 import { createLoopAdvance } from "./server/loop-advance";
-import { createInitiativeLoop, realCaptureCorrections, type ReadCost } from "./server/initiative-loop";
+import { createInitiativeLoop, realCaptureCorrections, realSeedMemory, type ReadCost } from "./server/initiative-loop";
 import { createLoopTrees } from "./server/loop-trees";
 import { repoPipelineConfig } from "./server/repo-pipeline";
 import { createManagerPush, managerPushFile } from "./server/manager-push";
@@ -31,7 +31,6 @@ import { readTelemetry } from "./server/context-telemetry";
 import { createStoryRecords } from "./server/story-record";
 import { kiroUsageSource } from "./server/kiro-usage";
 import { createMemoryReplay } from "./server/memory-replay";
-import { analyze } from "./server/repo-analyzer";
 import { dirname, join } from "node:path";
 import { orchestratorStepConfig } from "./server/factory-manager";
 import { namedStories } from "./server/factory-layout";
@@ -212,8 +211,7 @@ export default function contribute(
     // Story records: a merged or given-up story's decisions and links, under ~/.orchestrator/stories, pruned after 90 days.
     createStoryRecords(),
     deps.debriefHome ?? homedir(),
-    // A repo with no memory is analyzed once (capped at $3) before its first step.
-    (root) => analyze(root, { costCap: 3 }).then(() => undefined),
+    realSeedMemory,
     realCaptureCorrections,
     // A merge re-seeds the code-derived notes from the story's worktree: no model, no corrections pass, nothing deleted.
     (root, worktree) => analyze(worktree, { memoryRoot: root, costCap: 0, corrections: false, keepRemoved: true }),
