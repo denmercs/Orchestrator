@@ -70,7 +70,22 @@ test("controls are first-pass Reviews, most recent first, as many as failed roun
 
 test("a controls option overrides the count", () => {
   const rows = corpusRows({ stories, agents, prCommits, findingsByRound, plans, controls: 5 });
-  assert.deepEqual(rows.filter((r) => r.kind === "control").map((r) => r.story), ["S4", "S3", "S2"]);
+  assert.deepEqual(rows.filter((r) => r.kind === "control").map((r) => r.story), ["S4", "S3", "S2", "S1"]);
+});
+
+test("a story's last round of several is a final-pass control; first-pass controls say so", () => {
+  const rows = corpusRows({ stories, agents, prCommits, findingsByRound, plans, controls: 5 });
+  assert.deepEqual(
+    rows.map((r) => [r.story, r.round, r.kind, r.source]),
+    [["S1", 1, "failed", undefined], ["S4", 1, "control", "first-pass"], ["S3", 1, "control", "first-pass"], ["S2", 1, "control", "first-pass"], ["S1", 2, "control", "final-pass"]],
+  );
+  assert.equal(rows[4].commit, "a3");
+});
+
+test("a round with recorded findings is never a control, first or final", () => {
+  const found = { ...findingsByRound, [key("S1")]: { 1: ["x"], 2: ["y"] }, [key("S4")]: { 1: ["z"] } };
+  const rows = corpusRows({ stories, agents, prCommits, findingsByRound: found, plans, controls: 5 });
+  assert.deepEqual(rows.filter((r) => r.kind === "control").map((r) => [r.story, r.round]), [["S3", 1], ["S2", 1]]);
 });
 
 test("a story with no PR commits is skipped", () => {
@@ -94,6 +109,21 @@ test("storyBody drops frontmatter and ## Outcome but keeps the other sections", 
   assert.equal(storyBody(text), "## Goal\nDo it.\n\n## Acceptance\n- done");
   const mid = "---\nid: S1\n---\n## Outcome\n- leaked\n\n## Notes\n- kept\n";
   assert.equal(storyBody(mid), "## Notes\n- kept");
+});
+
+test("a merged story with no Review agents, 0 CI fix attempts and no findings is a story-record control on the PR's last commit", () => {
+  const recorded = [{ initiative: "init", id: "S5" }, { initiative: "init", id: "S6" }, { initiative: "init", id: "S7" }];
+  const commits = {
+    ...prCommits,
+    [key("S5")]: [commit("e1", "2026-10-05T08:00:00Z", "base5", "2026-10-04T20:00:00Z"), commit("e2", "2026-10-05T09:00:00Z")],
+    [key("S6")]: [commit("f1", "2026-10-06T08:00:00Z", "base6", "2026-10-05T20:00:00Z")],
+    [key("S7")]: [commit("g1", "2026-10-07T08:00:00Z", "base7", "2026-10-06T20:00:00Z")],
+  };
+  const outcomes = { [key("S5")]: { rounds: 2, fixAttempts: 0 }, [key("S6")]: { rounds: 1, fixAttempts: 1 }, [key("S7")]: { rounds: 1, fixAttempts: 0 } };
+  const found = { ...findingsByRound, [key("S7")]: { 1: ["a finding"] } };
+  const rows = corpusRows({ stories: [...stories, ...recorded], agents, prCommits: commits, findingsByRound: found, plans, outcomes, controls: 9 });
+  const record = rows.filter((r) => r.source === "story-record");
+  assert.deepEqual(record.map((r) => [r.story, r.round, r.kind, r.commit, r.base]), [["S5", 2, "control", "e2", "base5"]]);
 });
 
 // main(argv, deps): the CLI, with agents, gh and git faked.

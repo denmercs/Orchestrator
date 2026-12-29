@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, completeRounds, parseLabels, render, successByArm, labelKey, tokensByArm, dedupeSample, correctionRepeats, decisions, parseDedupeLabels, dedupeTally, labeledBy } from "./verdict.mjs";
+import { main, completeRounds, parseLabels, render, successByArm, taskSuccess, labelKey, tokensByArm, dedupeSample, correctionRepeats, decisions, parseDedupeLabels, dedupeTally, labeledBy } from "./verdict.mjs";
 
 const SECTIONS = ["## Task success", "## Tokens and exploration", "## Dedupe accuracy", "## Repeat rate per area and category", "## Decisions"];
 const row = (story, round, kind, arm, outcome, extra = {}) => ({
@@ -87,6 +87,26 @@ test("render: heading, preamble, Task success first, per-arm lines", () => {
   assert.equal((text.match(/\*\*does not ship\*\*/g) ?? []).length, 2);
   assert.match(text, /n = 3 rounds replayed/);
   assert.equal(render({ rows, labels }), render({ rows: structuredClone(rows), labels }));
+});
+
+test("taskSuccess: complete control rounds per source with a one-line description; a round missing from the corpus is first-pass", () => {
+  const ctl = (story, round) => ["none", "facts", "facts+corrections"].map((a) => row(story, round, "control", a, out([], [])));
+  const errored = ["none", "facts", "facts+corrections"].map((a) => row("C9", 1, "control", a, out([], []), a === "facts" ? { error: "boom" } : {}));
+  const data = {
+    rows: [...ctl("C1", 1), ...ctl("C2", 2), ...ctl("C3", 1), ...ctl("C4", 3), ...errored],
+    corpus: [
+      { initiative: "i", story: "C2", round: 2, kind: "control", source: "final-pass" },
+      { initiative: "i", story: "C3", round: 1, kind: "control", source: "first-pass" },
+      { initiative: "i", story: "C4", round: 3, kind: "control", source: "story-record" },
+      { initiative: "i", story: "C9", round: 1, kind: "control", source: "final-pass" },
+    ],
+  };
+  const text = taskSuccess(data).join("\n");
+  assert.match(text, /- first-pass: 2 — [^\n]*first Review/);
+  assert.match(text, /- final-pass: 1 — [^\n]*last Review/);
+  assert.match(text, /- story-record: 1 — [^\n]*story's record/);
+  // Without a corpus every control round counts as first-pass.
+  assert.match(taskSuccess({ rows: data.rows }).join("\n"), /- first-pass: 4 — /);
 });
 
 test("render: no rows prints no replay data, n = 0 and no table", () => {
