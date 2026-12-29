@@ -1,6 +1,8 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { STEP_TIER } from "../shared/agent-profiles";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
@@ -32,7 +34,8 @@ export type LoopArgs = {
 
 export const LOOP_USAGE = `Usage: orchestrator loop --initiative <slug> [options]
 
-Runs the initiative loop in this repo with agent CLIs and no Paseo.
+Runs the initiative loop in this repo with agent CLIs and no Paseo. It drives every loop-on
+initiative in the repo, not only --initiative.
 
   --repo <dir>          the repo (default: the current folder)
   --initiative <slug>   the initiative to run
@@ -126,19 +129,25 @@ export async function runHeadless(options: HeadlessOptions): Promise<void> {
   const init = initiativeAt(repo, options.initiative);
   const roles = cliRoles({ ...options, repo });
   const state = join(home, ".orchestrator");
+  // State files are this repo's own, so two runners (two repos, two terminals) never touch each other's.
+  const key = createHash("sha1").update(repo).digest("hex").slice(0, 12);
   const { host, poll, running } = cliLoopHost({
     roles,
-    sessionsFile: join(state, "headless-sessions.json"),
+    sessionsFile: join(state, `headless-sessions-${key}.json`),
     worktreesDir: options.worktrees ?? join(state, "worktrees"),
     ...(options.clis ? { clis: options.clis } : {}),
   });
-  // This runner's own registry, so its tick never sweeps a repo that Paseo's loop started.
-  const registry = join(state, "headless-loops.json");
+  // This run's own registry, holding only this repo, so its tick never sweeps a repo another run or Paseo started.
+  // The tick still drives every loop-on initiative in the repo, not only --initiative.
+  const registry = join(state, `headless-loops-${key}.json`);
+  mkdirSync(state, { recursive: true });
+  writeFileSync(registry, JSON.stringify([repo]), "utf8");
   const loop = createInitiativeLoop(
     async () => DEFAULT_LOOP_CONFIG,
     // The role's CLI is the provider; the host reads it when a step has no role set.
     async (_host, step) => {
-      const spec = (step === "implement" ? roles.fast : roles.deep) ?? roles.deep ?? roles.fast;
+      const tier = STEP_TIER[step];
+      const spec = (tier ? roles[tier] : undefined) ?? roles.deep ?? roles.fast;
       return { ...FALLBACK_AGENT_CONFIG, ...(spec ? { provider: spec } : {}) };
     },
     async () => ({ phases: DEFAULT_PHASES, sources: [] }),
@@ -170,7 +179,9 @@ export async function runHeadless(options: HeadlessOptions): Promise<void> {
 
   if (options.approve) {
     const story = storiesOf(init).find((item) => item.id === options.approve);
-    if (!story?.meta.agent) throw new Error(`Story ${options.approve} has no plan agent to approve.`);
+    if (story?.meta.status !== "awaiting-approval" || !story.meta.agent) {
+      throw new Error(`Story ${options.approve} is not waiting for plan approval (status: ${story?.meta.status ?? "not found"}).`);
+    }
     await host.sendToStep(story.meta.agent, APPROVE_MESSAGE);
     log(`Approved the plan for ${story.id}.`);
     await options.observe?.("approve");

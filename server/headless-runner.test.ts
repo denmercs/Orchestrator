@@ -184,6 +184,49 @@ test("a plan-done written by hand is picked up without the approve message", asy
   assert.equal(shape(story).status, "pr-open");
 });
 
+test("--approve on a story that is not at awaiting-approval is refused and sends nothing", async () => {
+  // Arrange: a story that has been approved and run on to its PR
+  const { repo, story } = setup();
+  await headless(repo, story, []);
+  await headless(repo, story, [], { approve: "S1" });
+  const meta = frontmatter(readFileSync(story, "utf8"));
+  assert.equal(meta.status, "pr-open");
+  // A story that still names an agent (here a real session of this run), so only the status can refuse the approval
+  const sessions = readdirSync(join(home, ".orchestrator")).filter((name) => name.startsWith("headless-sessions-"));
+  const ids = sessions.flatMap((name) => (JSON.parse(readFileSync(join(home, ".orchestrator", name), "utf8")).sessions as { id: string; cwd: string }[]).filter((record) => record.cwd === meta.worktree).map((record) => record.id));
+  assert.ok(ids.length > 0);
+  writeFileSync(story, readFileSync(story, "utf8").replace(/^agent:.*\n/m, "").replace(/^status:/m, `agent: ${ids[0]}\nstatus:`), "utf8");
+  assert.equal(frontmatter(readFileSync(story, "utf8")).agent, ids[0]);
+  const state = join(meta.worktree, ".harness", "state.md");
+  const before = readFileSync(state, "utf8");
+  const logs = readdirSync(join(meta.worktree, ".harness", "logs")).length;
+
+  // Act + Assert: approving again is an error naming the status
+  await assert.rejects(headless(repo, story, [], { approve: "S1" }), /not waiting for plan approval \(status: pr-open\)/);
+
+  // Assert: no agent was resumed with the approval
+  assert.equal(readFileSync(state, "utf8"), before);
+  assert.equal(readdirSync(join(meta.worktree, ".harness", "logs")).length, logs);
+});
+
+test("a run drives only its own repo: another repo an earlier run started is not ticked", async () => {
+  // Arrange: repo A is planned and waits at the gate, then is approved by hand while no run is on it
+  const a = setup();
+  await headless(a.repo, a.story, []);
+  const metaA = frontmatter(readFileSync(a.story, "utf8"));
+  const stateA = join(metaA.worktree, ".harness", "state.md");
+  writeFileSync(stateA, readFileSync(stateA, "utf8").replace("plan-running", "plan-done"), "utf8");
+  const b = setup();
+
+  // Act: a run on repo B
+  await headless(b.repo, b.story, []);
+
+  // Assert: B ran to its gate, and A's approved story was left alone
+  assert.equal(shape(b.story).status, "awaiting-approval");
+  assert.equal(shape(a.story).status, "awaiting-approval");
+  assert.equal(readdirSync(join(metaA.worktree, ".harness", "logs")).filter((name) => name.startsWith("implement-")).length, 0);
+});
+
 test("the runner and the CLI host name no agent CLI: the table in agent-clis.ts is the only place", () => {
   const here = dirname(fileURLToPath(import.meta.url));
   for (const file of ["headless-runner.ts", "loop-host-cli.ts"]) {

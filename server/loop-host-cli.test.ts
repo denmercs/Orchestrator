@@ -54,6 +54,27 @@ test("createStoryWorkspace makes a real worktree on a new branch, listWorkspaces
   assert.deepEqual(await host.listWorkspaces(), []);
 });
 
+test("an adopted worktree is listed with its own repo as the project, and archive removes it from that repo", async () => {
+  // Arrange: a worktree made outside this host (as a previous run or by hand), and a host that has never seen it
+  const { repoRoot, worktreesDir, host } = setup();
+  const folder = path.join(worktreesDir, "myrepo", "adopted");
+  git(repoRoot, "worktree", "add", "-q", "-b", "story-adopted", folder, "main");
+
+  // Act
+  await host.adoptStoryWorkspace({ title: "x", directory: folder });
+
+  // Assert: listed, busy false, project root is the repo and not the worktree
+  assert.deepEqual(await host.listWorkspaces(), [{ id: folder, directory: folder, projectRootPath: repoRoot, busy: false }]);
+
+  // Act: archive
+  await host.archiveStoryWorkspace(folder);
+
+  // Assert: removed on disk and from the repo's worktree list
+  assert.equal(existsSync(folder), false);
+  assert.doesNotMatch(git(repoRoot, "worktree", "list"), /adopted/);
+  assert.deepEqual(await host.listWorkspaces(), []);
+});
+
 test("createStoryWorkspace reuses a branch that already exists, and archive leaves a dirty tree alone", async () => {
   // Arrange: the branch exists already
   const { repoRoot, worktreesDir, host } = setup();
@@ -122,7 +143,7 @@ const pollUntilEnded = (cli: { poll(): LoopTurnEnded[] }) => {
   );
 };
 
-test("a step runs as a child: running with an active turn, then idle, and poll() reports the clean exit once", async () => {
+test("a step runs as a child: running with an active turn, a busy workspace and nothing to poll yet", async () => {
   // Arrange
   const { cli, workspace } = await stepSetup();
 

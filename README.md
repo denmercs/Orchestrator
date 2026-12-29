@@ -175,7 +175,7 @@ node bin/orchestrator.mjs loop --repo . --initiative <id> --agent claude --appro
 - `--deep <cli[/model]>` and `--fast <cli[/model]>` set the CLI per role; `--agent <cli>` sets both. The repo can set them in `.orchestrator/pipeline.json` as `"hosts": { "cli": { "deep": "claude/opus", "fast": "codex/gpt-5" } }`; flags win. When a role is set it wins over the loop's own per-step model.
 - `--approve <story>` sends the plan approval; editing the story to `plan-done` works too.
 - `--every <seconds>` sets the tick (default 30). It runs until Ctrl-C; `--until-idle` exits once nothing runs and every story waits on a human or GitHub.
-- `--worktrees <dir>` moves the worktrees (default `~/.orchestrator/worktrees`). Session records are in `~/.orchestrator/headless-sessions.json`.
+- `--worktrees <dir>` moves the worktrees (default `~/.orchestrator/worktrees`). Session records and the loop registry are per repo, in `~/.orchestrator/headless-sessions-<repo hash>.json` and `headless-loops-<repo hash>.json`. A run drives every loop-on initiative in its repo, not only `--initiative`, and `--approve` works only on a story at `awaiting-approval`.
 - A CLI has no mid-turn steering: a nudge sent while a step runs is queued for its next run. Only `claude` resumes a session; the others start a fresh run that carries on from `.harness/state.md`.
 
 ## Develop

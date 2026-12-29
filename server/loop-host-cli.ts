@@ -37,7 +37,7 @@ type SessionRecord = {
   status: "running" | "idle" | "error" | "closed";
   lastError?: string;
   startedAt: string;
-  // Runs started so far for this record (the step log number comes from the folder's runs of the step).
+  // Runs started so far for this record; the turn id counts them (step log numbers come from the folder).
   runs: number;
 };
 
@@ -186,11 +186,9 @@ export function cliLoopHost(options: CliLoopHostOptions): {
         repoRoot: known.get(workspaceId)?.repoRoot ?? workspaceId,
         status: "running",
         startedAt: now().toISOString(),
-        runs: 0,
+        runs: 1,
       };
       if (clis[picked.cli].resume) record.resumeId = record.id;
-      // Log numbers count the runs of this step in this worktree.
-      record.runs = 1 + [...sessions.values()].filter((other) => other.cwd === workspaceId && other.labels["loop-step"] === input.labels["loop-step"]).length;
       sessions.set(record.id, record);
       runChild(record, input.prompt, false);
       save();
@@ -220,7 +218,18 @@ export function cliLoopHost(options: CliLoopHostOptions): {
       known.set(folder, { repoRoot: input.repoRoot });
       return { id: folder, directory: folder };
     },
-    adoptStoryWorkspace: async (input) => ({ id: input.directory, directory: input.directory }),
+    adoptStoryWorkspace: async (input) => {
+      // The repo this worktree belongs to: the parent of the shared .git folder.
+      if (!known.has(input.directory)) {
+        try {
+          const common = git(input.directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+          known.set(input.directory, { repoRoot: path.dirname(common) });
+        } catch {
+          // Not a git checkout: left unknown.
+        }
+      }
+      return { id: input.directory, directory: input.directory };
+    },
     listProjects: async () => [],
     listWorkspaces: async (): Promise<LoopWorkspace[]> =>
       [...known].map(([folder, { repoRoot }]) => ({
