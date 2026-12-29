@@ -9,6 +9,9 @@ const STAMPS = [
   ["promoted_at", "promoted"],
 ] as const;
 
+// The UTC day as `YYYY-MM-DD`: capture stamps `activated_at` from `toISOString()`, so the window must count UTC days too.
+export const utcToday = (now: Date = new Date()): string => now.toISOString().slice(0, 10);
+
 // `YYYY-MM-DD` minus `days`, in UTC so the arithmetic has no DST gaps.
 function minusDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);
@@ -52,7 +55,8 @@ export function readVetoList(repos: string[], today: string): VetoItem[] {
 const CORRECTION_ID = /^corrections\/[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/;
 
 // Writes `vetoed: <today>` into one correction note and nothing else; its status stays, since the brief and
-// activation rules already skip a vetoed note.
+// activation rules already skip a vetoed note. `repo` is trusted as sent: the write only reaches a correction
+// note that already exists under `<repo>/.harness/memory/`, and the id is pinned to `corrections/<category>/<slug>`.
 export function vetoCorrection(repo: string, id: string, today: string): { ok: boolean; error: string | null } {
   if (!CORRECTION_ID.test(id) || id.includes("..")) return { ok: false, error: `Cannot veto "${id}": not a correction note id.` };
   const note = readMemory(repo).notes.find((n) => n.type === "correction" && noteId(n) === id);

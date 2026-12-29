@@ -9,7 +9,7 @@ import { createMemoryReplay, DEFAULT_COST_CAP_USD } from "../memory-replay";
 import { readArms, readCorpus, readCostCap, readRunName, realReplayPorts, replayAgentConfig } from "../replay-start";
 import { createRephrase, REPHRASE_TIMEOUT_MS } from "../rephrase";
 import { type Notify, SlackDrawerPoller } from "../slack-drawer-poller";
-import { readVetoList, vetoCorrection } from "../veto-list";
+import { readVetoList, utcToday, vetoCorrection } from "../veto-list";
 import { startMemoryReplay } from "../../shared/replay-rpc";
 import { rephraseText } from "../../shared/rephrase";
 import { dismissSlackItem, getSlackDrawer, refreshSlackDrawer } from "../../shared/slack-drawer";
@@ -64,13 +64,9 @@ export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDep
   // Tighten for a Slack reply draft: a no-tools Haiku call, so it can never post to Slack.
   const rephrase = createRephrase(testHooks.rephraseAsk ?? claudeCli(runClaudeWith(CLI_ENV, REPHRASE_TIMEOUT_MS), MODEL));
   server.handle(rephraseText, async (input) => ({ text: await rephrase(input) }));
-  // The weekly veto list: reads and writes correction notes under each repo's `.harness/memory/`, dated by the local day.
-  const localToday = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  };
-  server.handle(vetoListRpc, ({ repos }) => ({ items: readVetoList(repos, localToday()) }));
-  server.handle(vetoCorrectionRpc, ({ repo, id }) => vetoCorrection(repo, id, localToday()));
+  // The weekly veto list: reads and writes correction notes under each repo's `.harness/memory/`, dated by the UTC day, like capture's stamps.
+  server.handle(vetoListRpc, ({ repos }) => ({ items: readVetoList(repos, utcToday()) }));
+  server.handle(vetoCorrectionRpc, ({ repo, id }) => vetoCorrection(repo, id, utcToday()));
   server.handle(startMemoryReplay, (input, { paseo }) => startReplay(input, paseo));
   return { startReplay, memoryReplay, stop: () => slackDrawer.stop() };
 }

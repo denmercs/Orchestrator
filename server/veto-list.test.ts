@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { shouldActivate } from "./correction-dedupe";
 import { parseNote, writeNote, type Note } from "./memory";
-import { readVetoList, vetoCorrection, vetoItems } from "./veto-list";
+import { readVetoList, utcToday, vetoCorrection, vetoItems } from "./veto-list";
 
 const TODAY = "2026-12-29";
 
@@ -47,17 +47,39 @@ test("an activation 0-6 days old is listed and one 7 days old is not", () => {
   assert.deepEqual(ids(notes), ["corrections/testing/today:activated", "corrections/testing/edge-in:activated"]);
 });
 
+test("the window holds across a month and year boundary", () => {
+  // Arrange: today is 2027-01-02, so the window opens on 2026-12-27 (6 days back, over the year end)
+  const notes = [correction("in", { activated_at: "2026-12-27" }), correction("out", { activated_at: "2026-12-26" })];
+  // Act
+  const listed = vetoItems("/repo", notes, "2027-01-02").map((i) => i.id);
+  // Assert: a date-math slip across the boundary would move the edge
+  assert.deepEqual(listed, ["corrections/testing/in"]);
+});
+
+test("today is the UTC day, so an evening stamp west of UTC is not in the future", () => {
+  // Arrange: 7 pm US Central on 2026-12-29 is already 2026-12-30 in UTC, which is what capture stamps
+  const evening = new Date("2026-12-30T01:00:00Z");
+  // Act
+  const today = utcToday(evening);
+  // Assert: the stamp is listed rather than dropped as later than today
+  assert.equal(today, "2026-12-30");
+  assert.deepEqual(vetoItems("/repo", [correction("late", { activated_at: today })], today).length, 1);
+});
+
 test("rewrites and promotions are listed with their kind", () => {
+  // Arrange + Act + Assert: both kinds come through, each named by its stamp
   const notes = [correction("a", { rewritten_at: "2026-12-28" }), correction("b", { promoted_at: "2026-12-27" })];
   assert.deepEqual(ids(notes), ["corrections/testing/a:rewritten", "corrections/testing/b:promoted"]);
 });
 
 test("a note with two stamps in the window gives one row per stamp", () => {
+  // Arrange + Act + Assert: one note, two stamps, so two rows, the newer first
   const notes = [correction("a", { activated_at: "2026-12-26", promoted_at: "2026-12-28" })];
   assert.deepEqual(ids(notes), ["corrections/testing/a:promoted", "corrections/testing/a:activated"]);
 });
 
 test("vetoed, expired, fact and decision notes are left out", () => {
+  // Arrange: every note is stamped in the window, so only its own state can keep it off the list
   const stamp = { activated_at: "2026-12-28" };
   const notes = [
     correction("vetoed", { ...stamp, vetoed: "2026-12-28" }),
@@ -70,6 +92,7 @@ test("vetoed, expired, fact and decision notes are left out", () => {
 });
 
 test("rows are sorted newest first and carry the note's fields", () => {
+  // Arrange: older note first, so the order must come from the sort
   const notes = [
     correction("old", { activated_at: "2026-12-24" }),
     correction("new", { activated_at: "2026-12-29" }, { area: null, count: 4 }),
@@ -105,11 +128,14 @@ after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true }))
 const read = (root: string, id: string) => parseNote(readFileSync(join(root, ".harness", "memory", `${id}.md`), "utf8"), "x");
 
 test("readVetoList reads every repo and skips one without memory", () => {
+  // Arrange: two repos with notes and one with no memory folder
   const a = repoWith([correction("one", { activated_at: "2026-12-27" })]);
   const b = repoWith([correction("two", { activated_at: "2026-12-28" })]);
   const none = mkdtempSync(join(tmpdir(), "veto-list-empty-"));
   made.push(none);
+  // Act
   const items = readVetoList([a, none, b], TODAY);
+  // Assert: merged newest first, the empty repo adds nothing
   assert.deepEqual(items.map((i) => [i.repo, i.id]), [
     [b, "corrections/testing/two"],
     [a, "corrections/testing/one"],
@@ -118,12 +144,15 @@ test("readVetoList reads every repo and skips one without memory", () => {
 
 test("vetoCorrection writes vetoed, keeps the other fields, and the note drops off the list", () => {
   const note = correction("noisy", { activated_at: "2026-12-28", sources: ["finding"] }, { count: 4, evidence: ["e1", "e2"] });
+  // Arrange: a stamped note with count and evidence a veto must not touch
   const root = repoWith([note]);
   const id = "corrections/testing/noisy";
   assert.equal(readVetoList([root], TODAY).length, 1);
 
+  // Act
   const result = vetoCorrection(root, id, TODAY);
 
+  // Assert: only `vetoed` is added; the note leaves the list and can't be activated again
   assert.deepEqual(result, { ok: true, error: null });
   const written = read(root, id);
   assert.equal(written.extra.vetoed, TODAY);
@@ -136,7 +165,10 @@ test("vetoCorrection writes vetoed, keeps the other fields, and the note drops o
 });
 
 test("vetoCorrection refuses an unknown id, a non-correction id and a path outside the memory folder", () => {
+  // Arrange: a real correction and a fact. "corrections/testing/../real" resolves to the real note on disk, so
+  // only the id check stops it, and a veto through a path trick must not write
   const root = repoWith([correction("real", { activated_at: "2026-12-28" }), correction("fact", {}, { type: "fact", category: null })]);
+  // Act + Assert: every bad id is refused with a veto error
   for (const id of ["corrections/testing/missing", "notes/fact", "../x", "corrections/../../x", "corrections/testing/../real"]) {
     const result = vetoCorrection(root, id, TODAY);
     assert.equal(result.ok, false, id);
