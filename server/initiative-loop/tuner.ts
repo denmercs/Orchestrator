@@ -5,12 +5,12 @@ import { type Initiative, type StoryFile } from "./common";
 import type { LoopContext } from "./context";
 import { rowsOf } from "./story-targets";
 
-// After a merge, lets the auto-tuner act on the repo's merged stories. Never throws: a failure is a warning, not a failed merge.
-export async function autoTune(ctx: LoopContext, init: Initiative, story: StoryFile): Promise<void> {
+// After a merge (`mergedAt` is the time `recordMerged` wrote), lets the auto-tuner act on the repo's merged stories. Never throws: a failure is a warning, not a failed merge.
+export async function autoTune(ctx: LoopContext, init: Initiative, story: StoryFile, mergedAt: string): Promise<void> {
   try {
     const stories = fileSource().stories(init.root);
     const rows = await rowsOf(ctx);
-    const now = story.meta.merged_at || new Date().toISOString();
+    const now = mergedAt;
     let state = readTuner(init.root);
     const action = planTune(stories, state, rows, readTuning(init.root).overrides);
     applyTune(init.root, action, state, now);

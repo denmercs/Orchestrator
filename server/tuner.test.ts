@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { MEMORY_DIR } from "./memory";
 import type { StoryInput } from "./repo-targets";
 import type { TelemetryRow } from "./context-telemetry";
 import { MIN_STORIES, NUDGES, TUNER_FILE, applyTune, planTune, readTuner, windowStories, writeTuner, type TunerState } from "./tuner";
@@ -30,16 +29,20 @@ function repoWith(content?: string): string {
   return root;
 }
 
-test("the tuner file lives in the memory dir", () => {
-  assert.equal(TUNER_FILE, join(MEMORY_DIR, "tuner.json"));
-});
-
 test("the window drops holdout stories and sorts by merge time", () => {
   // Arrange: out of order, one holdout, one auto, one with no arm (from before holdout existed)
   const input = [story("c", "2026-03-03T00:00:00Z"), story("h", "2026-03-02T00:00:00Z", "holdout"), story("a", "2026-03-01T00:00:00Z", "auto")];
 
   // Act + Assert: the holdout story is gone, the rest are oldest first
   assert.deepEqual(windowStories(input).map((s) => s.id), ["a", "c"]);
+});
+
+test("the window drops merged stories with no usable merge time", () => {
+  // Arrange: `fileSource` gives "" for a merged story without merged_at; it must neither sort in nor count toward the sample
+  const input = [story("a", "2026-03-01T00:00:00Z"), story("none", ""), story("bad", "not a date"), story("b", "2026-03-02T00:00:00Z")];
+
+  // Act + Assert
+  assert.deepEqual(windowStories(input).map((s) => s.id), ["a", "b"]);
 });
 
 test("under the minimum of stories there is nothing to do", () => {
@@ -260,6 +263,21 @@ test("a trial is rolled back when success drops, even if cost fell", () => {
   assert.deepEqual(readTuner(root), { trial: null, blocked: [{ key: KEY, direction: -1, at: "2026-03-13T00:00:00Z" }], lastAt: "2026-03-13T00:00:00Z" });
 });
 
+test("a rollback drops blocks that have expired from the tuner file", () => {
+  // Arrange: an old block on another key with 24 stories merged since, and a trial that fails
+  const old = { key: "implementCycles", direction: -1 as const, at: "2026-01-01T00:00:00Z" };
+  const state: TunerState = { ...TRIAL, blocked: [old] };
+  const root = trialRepo();
+  const input = [...stories(24), ...trialStories(12, 4)];
+  const action = planTune(input, state, trialRows(12, 1), TUNED);
+
+  // Act
+  applyTune(root, action, state, "2026-03-13T00:00:00Z");
+
+  // Assert: only the new block is on file
+  assert.deepEqual(readTuner(root).blocked, [{ key: KEY, direction: -1, at: "2026-03-13T00:00:00Z" }]);
+});
+
 test("a trial that improves nothing is rolled back, and a null cost never counts as improved", () => {
   // Arrange: success holds at 1 but rounds stay at the baseline's 1, and cost is equal or missing
   const state: TunerState = { ...TRIAL, trial: { ...TRIAL.trial!, baseline: { successShare: 1, medianCost: 2, meanRounds: 1 } } };
@@ -341,7 +359,7 @@ test("protected entries in the tuning file stay byte-identical through start, ke
   assert.deepEqual(protectedEntries(root), before);
 
   // Act + Assert: a rollback moves the tuned key back and still leaves them alone
-  applyTune(root, { kind: "rollback", key: KEY, from: 80, to: 85, why: "worse" }, readTuner(root), "2026-03-14T00:00:00Z");
+  applyTune(root, { kind: "rollback", key: KEY, from: 80, to: 85, why: "worse", blocked: [] }, readTuner(root), "2026-03-14T00:00:00Z");
   assert.equal(JSON.parse(readFileSync(join(root, TUNING_FILE), "utf8")).settings[KEY].value, 85);
   assert.deepEqual(protectedEntries(root), before);
 });

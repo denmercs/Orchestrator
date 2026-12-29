@@ -36,7 +36,7 @@ export type TuneAction =
   | { kind: "none" }
   | { kind: "start"; key: string; from: number; to: number; why: string; baseline: Baseline }
   | { kind: "keep"; key: string }
-  | { kind: "rollback"; key: string; from: number; to: number; why: string }
+  | { kind: "rollback"; key: string; from: number; to: number; why: string; blocked: Block[] }
   | { kind: "drop"; key: string };
 
 type Metric = keyof StoryNumbers;
@@ -52,7 +52,7 @@ export const NUDGES: Record<Metric, Array<{ key: string; direction: 1 | -1 }>> =
 // Non-holdout merged stories, oldest first. Holdout stories run on defaults, so they are not counted or compared.
 export function windowStories(stories: StoryInput[]): StoryInput[] {
   return stories
-    .filter((story) => parseFrontmatter(story.text).meta.memory_arm !== "holdout")
+    .filter((story) => Number.isFinite(Date.parse(story.mergedAt)) && parseFrontmatter(story.text).meta.memory_arm !== "holdout")
     .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt));
 }
 
@@ -81,8 +81,13 @@ function baselineOf(stories: StoryInput[], rows: TelemetryRow[]): Baseline {
   };
 }
 
+// Blocks that fewer than 24 window stories have merged after.
+function liveBlocks(blocked: Block[], window: StoryInput[]): Block[] {
+  return blocked.filter((b) => since(window, b.at).length < BLOCK_STORIES);
+}
+
 // An open trial is kept, rolled back, dropped or left running; it never starts a second change.
-function judgeTrial(trial: Trial, window: StoryInput[], rows: TelemetryRow[], overrides: Record<string, number | string>): TuneAction {
+function judgeTrial(state: TunerState, trial: Trial, window: StoryInput[], rows: TelemetryRow[], overrides: Record<string, number | string>): TuneAction {
   if (overrides[trial.key] !== trial.to) return { kind: "drop", key: trial.key };
   const after = since(window, trial.at);
   if (after.length < MIN_STORIES) return { kind: "none" };
@@ -91,12 +96,12 @@ function judgeTrial(trial: Trial, window: StoryInput[], rows: TelemetryRow[], ov
   const cheaper = now.medianCost !== null && base.medianCost !== null && now.medianCost < base.medianCost;
   if (now.successShare >= base.successShare && (cheaper || now.meanRounds < base.meanRounds)) return { kind: "keep", key: trial.key };
   const why = `${trial.key} trial: success ${now.successShare} against ${base.successShare}, median cost ${now.medianCost} against ${base.medianCost}, mean rounds ${now.meanRounds} against ${base.meanRounds}`;
-  return { kind: "rollback", key: trial.key, from: trial.to, to: trial.from, why };
+  return { kind: "rollback", key: trial.key, from: trial.to, to: trial.from, why, blocked: liveBlocks(state.blocked, window) };
 }
 
 // `overrides` are the repo's tuned values (`readTuning`); a setting not in it is at its default.
 export function planTune(stories: StoryInput[], state: TunerState, rows: TelemetryRow[] = [], overrides: Record<string, number | string> = {}): TuneAction {
-  if (state.trial) return judgeTrial(state.trial, windowStories(stories), rows, overrides);
+  if (state.trial) return judgeTrial(state, state.trial, windowStories(stories), rows, overrides);
   const fresh = since(windowStories(stories), state.lastAt);
   if (fresh.length < MIN_STORIES) return { kind: "none" };
   const sample = fresh.slice(-MIN_STORIES);
@@ -111,7 +116,7 @@ export function planTune(stories: StoryInput[], state: TunerState, rows: Telemet
   }
   if (!worst) return { kind: "none" };
 
-  const blocked = state.blocked.filter((b) => since(windowStories(stories), b.at).length < BLOCK_STORIES);
+  const blocked = liveBlocks(state.blocked, windowStories(stories));
   for (const { key, direction } of NUDGES[worst.metric]) {
     const tunable = tunableFor(key);
     if (tunable?.kind !== "int" || blocked.some((b) => b.key === key && b.direction === direction)) continue;
@@ -132,7 +137,7 @@ export function applyTune(root: string, action: TuneAction, state: TunerState, n
     writeTuner(root, { ...state, trial: { key: action.key, from: action.from, to: action.to, at: now, baseline: action.baseline }, lastAt: now });
   } else if (action.kind === "rollback") {
     setTuning(root, action.key, action.to, action.why, now);
-    writeTuner(root, { trial: null, blocked: [...state.blocked, { key: action.key, direction: action.from < action.to ? -1 : 1, at: now }], lastAt: now });
+    writeTuner(root, { trial: null, blocked: [...action.blocked, { key: action.key, direction: action.from < action.to ? -1 : 1, at: now }], lastAt: now });
   } else if (action.kind === "drop") {
     console.warn(`tuner: ${action.key} was changed by hand during a trial; trial dropped without a rollback`);
     writeTuner(root, { ...state, trial: null });

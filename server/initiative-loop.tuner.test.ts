@@ -52,6 +52,16 @@ test("the merge that makes the 12th window story starts a trial and writes tunin
   assert.deepEqual(readJson(join(root, TUNER_FILE)).trial.key, "contextAct.implement");
 });
 
+test("a trial starts at the merge time the PR reports, not the wall clock", async () => {
+  // Act
+  const { root } = await merge(11);
+
+  // Assert: the trial's start and the last change are the PR's merged time, which the next window compares against
+  const tuner = readJson(join(root, TUNER_FILE));
+  assert.equal(tuner.trial.at, "2026-12-20T11:00:00.000Z");
+  assert.equal(tuner.lastAt, "2026-12-20T11:00:00.000Z");
+});
+
 test("the 11th window story is one short: the merge writes no tuning file", async (t) => {
   const warn = mock.method(console, "warn", () => {});
   t.after(() => warn.mock.restore());
