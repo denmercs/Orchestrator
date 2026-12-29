@@ -28,7 +28,8 @@ import { type PrStatus, failureReport, prStatus } from "./pr-checks";
 import { loopRepoRoot } from "./factory-manager";
 import { repoMaxFixes, repoPipelineConfig } from "./repo-pipeline";
 import { tunedReviewRounds } from "./tuning";
-import { commitStory, failureText, openStoryPr, pushStoryFix } from "./story-git";
+import { commitStory, failureText, openStoryPr, PushRefused, pushStoryFix } from "./story-git";
+import { pushViolation, slicePolicyPath } from "./guardrail-calls";
 import { launchStep, nudgePrompt } from "./story-steps";
 import { budgetMoney } from "../shared/stats-strip";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from "../shared/round-nudge";
@@ -46,7 +47,7 @@ import {
 import { QUICKPRESS_REA_MISSION } from "./mission-models";
 import { canSkipQaOnNonUiR2, wpEnvOnlyBlock } from "./factory-qa-skip";
 import { defaultE2ePorts, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
-import { buildGateProblems } from "./factory-build-gate";
+import { blockSliceOnGuardrail, block, runBuildGate } from "./factory-block";
 import { buildEvidence, evidenceCheckOn, evidenceCommand, evidenceProofLine } from "./factory-evidence";
 import { infraRetry } from "./factory-infra";
 import { failsOnBaseGate, noteFailedRound, openFindings, roundCapGate } from "./factory-stuck-cap";
@@ -95,6 +96,8 @@ export {
   sliceSpendKey,
   startSeat,
 } from "./factory-seat-launch";
+
+export { block, blockSliceOnGuardrail } from "./factory-block";
 
 export const BUILD_DONE = "build-done";
 export const STALL_MINUTES = 10;
@@ -192,7 +195,8 @@ async function completeBuildSeat(
   // handling (nudge, then block) instead of re-running the same checks every tick.
   const sliceState = join(sliceDir(root, mission, id), "state.md");
   if (head && frontmatter(readText(sliceState)).gate_head === head) return null;
-  const gate = await (ports.buildGate ?? buildGateProblems)(root, slice);
+  const gate = await runBuildGate(root, slice, ports);
+  if (!Array.isArray(gate)) return gate;
   if (gate.length) return buildGateHold(root, slice, ports, session, gate, head);
   if (existsSync(sliceState)) writeFrontmatter(sliceState, { gate_head: null, build_done_seen: null });
   rmSync(join(sliceDir(root, mission, id), FIX_LIST), { force: true });
@@ -325,24 +329,6 @@ const storedFailing = (saved: string | undefined) => {
     return undefined;
   }
 };
-
-// A slice that cannot go on tells the manager once and leaves the runnable set (`ready: blocked`), so the next slice can run.
-// The manager clears `ready` in the slice's state.md to put it back. Also the block for a seat that looks stuck at its turn end.
-export async function block(
-  root: string,
-  slice: FactorySlice,
-  ports: Pick<TickPaseo, "steer">,
-  why: string,
-  how = "Clear `ready` in its state.md once it is sorted out.",
-  failedRound = true,
-): Promise<TickResult> {
-  // A block ends the round without passing: the manager clearing `ready` starts the next one, so it counts.
-  if (failedRound) noteFailedRound(root, slice, "block", why);
-  const line = `Slice ${slice.id} is blocked: ${why} ${how}`;
-  await ports.steer?.(line, slice.mission);
-  writeSliceState(root, slice.mission, slice.id, { ready: "blocked" });
-  return { kind: "waiting", slice: slice.id, why };
-}
 
 // The Jira key a slice's work belongs to: its own `jira`, else the `jira` of the story it names (a ticket-started loop story
 // has one). Empty when neither holds a well-formed key.
@@ -489,7 +475,8 @@ export async function leaveBuild(
     await (ports.commit ?? commitStory)(state.worktree, commitSubject(worktreeState, cycle?.name ?? ctx.title));
     if (after.kind === "cycle") return launch("implement", round, { cycle: after.cycle });
     // The build gate before QA: a failure relaunches Implement with the list, counted as a restart in this round.
-    const gate = await (ports.buildGate ?? buildGateProblems)(root, slice);
+    const gate = await runBuildGate(root, slice, ports);
+    if (!Array.isArray(gate)) return gate;
     if (gate.length) {
       writeFileSync(join(sliceDir(root, mission, id), FIX_LIST), `${gateList(gate)}\n`, "utf8");
       return launch("implement", round, { failing: gateList(gate), attempt: state.attempt + 1 });
@@ -851,6 +838,18 @@ export async function leaveShip(
   const worktreeState = readText(stateFile);
   const { marker } = readMarker(worktreeState);
 
+  // The policy's push check on the story's added lines, run by the git helper just before it pushes. A refusal blocks the slice
+  // here and the helper's PushRefused ends the step, so the block is what the pass returns.
+  let refused: TickResult | null = null;
+  const beforePush = ports.guardrails
+    ? async () => {
+        const violation = await pushViolation(ports.guardrails!.home, slicePolicyPath(slice), state.worktree, ctx.base);
+        if (!violation) return true;
+        refused = await blockSliceOnGuardrail(root, slice, ports, violation);
+        return false;
+      }
+    : undefined;
+
   if (!state.pr) {
     const maxRounds = tunedReviewRounds(loopRepoRoot(state.worktree, null), repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds);
     const after = marker ? afterReview(worktreeState, marker, reviewRoundOf(meta), maxRounds) : null;
@@ -866,7 +865,7 @@ export async function leaveShip(
         unfixed: after?.kind === "pr" ? after.unfixed : [],
         // With a local full suite, the PR opens as a draft and goes ready once the suite passes on its head.
         ...(missionE2e(root, mission) ? { draft: true } : {}),
-      });
+      }, beforePush);
       if (!pr) {
         await ports.steer?.(`Slice ${id} has nothing to ship: its work is already on ${ctx.base}.`, mission);
         writeSliceState(root, mission, id, { ready: "ci" });
@@ -876,6 +875,7 @@ export async function leaveShip(
       writeFrontmatter(state.story, { status: "pr-open", pr: pr.number, ci: "pending" });
       return { kind: "waiting", slice: id, why: `PR #${pr.number} is open` };
     } catch (error) {
+      if (error instanceof PushRefused && refused) return refused;
       return { kind: "waiting", slice: id, why: `could not open the PR: ${failureText(error)}` };
     }
   }
@@ -886,8 +886,9 @@ export async function leaveShip(
   const cwd = state.worktree;
   if (marker === MARKERS.fixDone) {
     try {
-      await (ports.push ?? pushStoryFix)(cwd, commitSubject(worktreeState, "Fix failing CI checks"));
+      await (ports.push ?? pushStoryFix)(cwd, commitSubject(worktreeState, "Fix failing CI checks"), beforePush);
     } catch (error) {
+      if (error instanceof PushRefused && refused) return refused;
       return { kind: "waiting", slice: id, why: `could not push the CI fix: ${failureText(error)}` };
     }
     // The fix is out: the marker no longer says fix-done, so the next pass doesn't push it again.

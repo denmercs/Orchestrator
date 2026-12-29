@@ -4,12 +4,14 @@ import type { FactorySlice } from "../shared/factory";
 import type { ReviewMode } from "../shared/pipeline";
 import type { LoopStep, readCycles } from "../shared/story-method";
 import { profilesFromConfigGet, type AgentProfile } from "../shared/agent-runner";
+import { GuardrailRefusal, providerViolation, slicePolicyPath } from "./guardrail-calls";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { launchStep } from "./story-steps";
 import { quickpressSeatLines } from "./quickpress-rea-factory";
 import { guardMissionSeat, missionModelsApply, missionStepModel, WISCODES_QUICKPRESS_MISSION, type MissionModel } from "./mission-models";
+import { blockSliceOnGuardrail } from "./factory-phases";
 import { setupGate } from "./factory-preflight";
 import { e2eBusyFor, missionE2e } from "./factory-e2e";
 import { noteRespawn, shipProvenLines } from "./factory-stuck-cap";
@@ -70,6 +72,8 @@ export async function startSeat(
   const { workspace, worktree } = slice.state;
   // A mission that pins its models (quickpress-rea) never starts a seat on anything else: refuse and log instead.
   guardMissionSeat(slice.mission, spec.config, `${spec.labels.seat ?? "seat"} on slice ${slice.id}`);
+  const refused = ports.guardrails && (await providerViolation(ports.guardrails.home, slicePolicyPath(slice), spec.config.provider ?? null));
+  if (refused) throw new GuardrailRefusal(refused);
   if (workspace && ports.host) {
     try {
       return await ports.host.startStepAgent(workspace, spec);
@@ -227,7 +231,9 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
       failing: extra.failing,
       attempt: extra.attempt,
       ...(extra.reviewMode ? { reviewMode: extra.reviewMode } : {}),
-    });
+    }).catch((error) => (error instanceof GuardrailRefusal ? error : Promise.reject(error)));
+    // The policy refused this seat's provider: the slice is blocked, with no retry and no restart counted.
+    if (agent instanceof GuardrailRefusal) return blockSliceOnGuardrail(root, slice, ports, agent.violation);
     // The agent this one replaces is done with the slice; the spawn guard must not take it back.
     if (state.agent && state.agent !== agent) retireAgent(root, slice, state.agent);
     writeSliceState(root, mission, id, { seat, agent, attempt: state.attempt + (extra.attempt ? 1 : 0) });

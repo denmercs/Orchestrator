@@ -30,7 +30,7 @@ const ACTION: Partial<Record<BlockCause, string>> = {
 };
 const EVIDENCE_MAX = 200;
 // Only a story file under an initiative has an activity log to write to; a repo-breach alert has none.
-const STORY_FILE = /[\\/]phases[\\/][^\\/]+[\\/]stories[\\/][^\\/]+\.md$/;
+export const STORY_FILE = /[\\/]phases[\\/][^\\/]+[\\/]stories[\\/][^\\/]+\.md$/;
 // A Windows (C:\x\y) or POSIX (/x/y) absolute path; ntfy gets only its last segment.
 const ABSOLUTE_PATH = /(?<![\w.])(?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|]+/g;
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "";

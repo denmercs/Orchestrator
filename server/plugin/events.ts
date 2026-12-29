@@ -93,7 +93,7 @@ export function registerEvents(server: PluginServerContext, { rpc, memoryReplay,
     loop.rememberPaseo(paseo);
     handles.pipeline = paseo;
     void loop.onTurnEnded(event);
-    void advancePipeline(paseo, event, readPipeline, readAgentConfig).catch((error) => {
+    void advancePipeline(paseo, event, readPipeline, readAgentConfig, rpc.guardrails).catch((error) => {
       console.warn("orchestrator: pipeline advance failed", error);
     });
     // A factory slice's seat first: the stuck check on its story. The initiative loop ignores those agents.

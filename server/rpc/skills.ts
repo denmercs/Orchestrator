@@ -17,7 +17,7 @@ import {
 import type { RpcDeps } from "./deps";
 
 export function registerSkills(server: PluginServerContext, deps: RpcDeps) {
-  const { readPipelineValues, readPipeline, readAgentConfig } = deps;
+  const { readPipelineValues, readPipeline, readAgentConfig, guardrails } = deps;
   server.handle(getSkillCatalog, async () => loadCatalog((await readPipelineValues())?.sources ?? []));
   server.handle(getRepoPipelineErrors, async (_input, { paseo }) => {
     // A handle with no projects API answers like one that fails: no repos.
@@ -46,6 +46,6 @@ export function registerSkills(server: PluginServerContext, deps: RpcDeps) {
     if (!config) {
       throw new Error("The Story pipeline is off. Turn it on in Skills first.");
     }
-    return startStory(paseo, config, input, await readAgentConfig(paseo));
+    return startStory(paseo, config, input, await readAgentConfig(paseo), guardrails);
   });
 }

@@ -19,7 +19,7 @@ import { createInitiativeLoop, realCaptureCorrections, realDistillMemory, realRe
 import { createLoopTrees } from "./server/loop-trees";
 import { repoPipelineConfig } from "./server/repo-pipeline";
 import { createManagerPush, managerPushFile } from "./server/manager-push";
-import { ntfyAllowed } from "./server/guardrail-calls";
+import { ntfyAllowed, type GuardrailPorts } from "./server/guardrail-calls";
 import { alertsFile, createAlerts, type Toast } from "./server/alerts";
 import { readBranchInitials } from "./server/git-identity";
 import { createContextWatch, paseoPort } from "./server/context-watch";
@@ -164,6 +164,17 @@ export default function contribute(
     rows: () => readTelemetry(),
   };
   const hostNotify = (server as { notifications?: { send(input: Toast): Promise<unknown> } }).notifications;
+  // The policy file sits in the same ~/.orchestrator as the alerts record, so home is two levels up from the registry.
+  const guardHomeDir = deps.initiativeLoopsFile ? dirname(dirname(deps.initiativeLoopsFile)) : homedir();
+  // Alerts: a story that needs you goes to ntfy and/or the host notification, once. One instance serves the loop's sweep, and Factory and the Story pipeline's guardrail blocks.
+  const alerts = createAlerts({
+    file: deps.initiativeLoopsFile ? join(dirname(deps.initiativeLoopsFile), "alerts.json") : alertsFile(),
+    ntfy: () => alertSettings.ntfyTopicUrl,
+    host: () => alertSettings.host && Boolean(hostNotify),
+    notify: (toast: Toast) => hostNotify?.send(toast),
+    ntfyAllowed: (alert) => ntfyAllowed(alert.story, guardHomeDir),
+  });
+  const guardrails: GuardrailPorts = { home: guardHomeDir, alert: alerts.send };
   const initiativeLoop = createInitiativeLoop(
     readLoopConfig,
     async (host, step, loop) =>
@@ -189,14 +200,7 @@ export default function contribute(
     // Alerts: a story that needs you goes to ntfy and/or the host notification, once. Host notifications arrived in
     // Paseo 0.19; an older host has none, so the host adapter is off and ntfy alone carries it. The record sits beside the registry.
     {
-      alerts: createAlerts({
-        file: deps.initiativeLoopsFile ? join(dirname(deps.initiativeLoopsFile), "alerts.json") : alertsFile(),
-        ntfy: () => alertSettings.ntfyTopicUrl,
-        host: () => alertSettings.host && Boolean(hostNotify),
-        notify: (toast: Toast) => hostNotify?.send(toast),
-        // The policy file sits in the same ~/.orchestrator as the alerts record, so home is two levels up from the registry.
-        ntfyAllowed: (alert) => ntfyAllowed(alert.story, deps.initiativeLoopsFile ? dirname(dirname(deps.initiativeLoopsFile)) : undefined),
-      }),
+      alerts,
       // The full link opens the story in the Control Room: the token and bound port come from its state file.
       link: (root, slug, id) => {
         const { port, token } = loadControlRoomState(deps.controlRoomFile ?? defaultControlRoomFile());
@@ -255,6 +259,7 @@ export default function contribute(
     readHarness,
     readLoopConfig,
     readCost,
+    guardrails,
     controlRoom: {
       roomFile: deps.controlRoomFile,
       activityFile: deps.controlActivityFile,
