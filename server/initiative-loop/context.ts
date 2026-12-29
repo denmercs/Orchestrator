@@ -6,6 +6,7 @@ import type { Phase, SkillSource } from "../../shared/pipeline";
 import type { AlertEvent, Alerts } from "../alerts";
 import type { ManagerPush } from "../manager-push";
 import type { StoryRecords } from "../story-record";
+import type { MergeDistillInput, NoteChange } from "../memory-upkeep";
 import type { LoopStep } from "../../shared/story-method";
 import { realVerifyDriver, type VerifyDriver } from "../verify-gate";
 import type { Initiative, ReadCost } from "./common";
@@ -25,6 +26,8 @@ export type LoopContext = {
   seedMemory?: (root: string) => Promise<void>;
   // Re-seeds the repo root's code-derived notes from a merged story's worktree, just before merge upkeep reads memory; absent, notes are not refreshed.
   refreshMemory?: (root: string, worktree: string) => Promise<unknown>;
+  // Re-checks a merged story's `unverified` notes with the one-shot model, after upkeep; absent, none is re-checked.
+  distillMemory?: (input: MergeDistillInput) => Promise<NoteChange[]>;
   // The seed in flight per repo root, so parallel first steps share one run.
   memorySeeds: Map<string, Promise<void>>;
   // The home folder a story's Debrief folder lives under, deleted when the story merges; absent, nothing is deleted.

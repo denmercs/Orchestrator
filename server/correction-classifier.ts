@@ -19,7 +19,7 @@ function systemPrompt(areas: string[], phrases: Record<string, string[]>): strin
   ].join("\n\n");
 }
 
-const unfence = (text: string) => text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+export const unfence = (text: string) => text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
 
 export function haikuClassifier(ask: Ask = defaultAsk()): Classify {
   return async (batch, context) => {

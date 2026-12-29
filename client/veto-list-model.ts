@@ -7,6 +7,6 @@ export function vetoRow(item: VetoItem): { tag: string; text: string; meta: stri
   return {
     tag: TAG[item.kind],
     text: item.phrase,
-    meta: [item.category, item.area ?? "no area", `${item.count}×`, item.at].join(" · "),
+    meta: [item.category, item.area ?? "no area", `${item.count}×`, item.at].filter(Boolean).join(" · "),
   };
 }
