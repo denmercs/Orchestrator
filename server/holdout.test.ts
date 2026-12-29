@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { frontmatter } from "./harness-layout";
 import type { StoryInput } from "./repo-targets";
 import type { TelemetryRow } from "./context-telemetry";
-import { armComparison, assignArm, memoryArm, readHoldout } from "./holdout";
+import { armComparison, assignArm, checkAutoOff, memoryArm, passBar, readHoldout, readMemoryOff } from "./holdout";
+import type { ArmPair, ArmStats } from "../shared/holdout";
 
 test("memoryArm is stable per key and only gives memory or holdout", () => {
   // Same key, same arm: a rerun must never flip a story between arms.
@@ -160,4 +161,109 @@ test("readHoldout skips a repo whose stories can't be read", async () => {
   };
   const { repos } = await readHoldout(["/bad", "/good"], source);
   assert.deepEqual(repos.map((r) => r.repo), ["/good"]);
+});
+
+const arm = (over: Partial<ArmStats> = {}): ArmStats => ({ n: 12, success: 0.8, tokens: 1000, exploration: 800, rounds: 1.3, fixes: 0.5, ...over });
+const holdoutArm = arm({ exploration: 1000, rounds: 2 });
+const pair = (memory: Partial<ArmStats> = {}, holdout: Partial<ArmStats> = {}): ArmPair => ({ memory: arm(memory), holdout: { ...holdoutArm, ...holdout } });
+
+test("passBar passes when every criterion holds", () => {
+  assert.deepEqual(passBar(pair()), []);
+});
+
+test("passBar names each missed criterion", () => {
+  const missed = passBar(pair({ success: 0.5, exploration: 950, rounds: 1.8, tokens: 1100, fixes: 1 }, { success: 0.8, tokens: 1000, fixes: 0.5 }));
+  assert.equal(missed.length, 5);
+  assert.match(missed[0], /success/i);
+  assert.match(missed[1], /exploration/i);
+  assert.match(missed[2], /review rounds/i);
+  assert.match(missed[3], /tokens/i);
+  assert.match(missed[4], /CI fixes/i);
+});
+
+test("passBar does not judge a criterion where either arm has no value", () => {
+  const none = { success: null, tokens: null, exploration: null, rounds: null, fixes: null };
+  assert.deepEqual(passBar(pair({ ...none, success: 0.1 }, { success: null })), []);
+  assert.deepEqual(passBar(pair({}, none)), []);
+});
+
+test("passBar: when the holdout has no extra review rounds, memory must have none either", () => {
+  assert.deepEqual(passBar(pair({ rounds: 1 }, { rounds: 1 })), []);
+  assert.equal(passBar(pair({ rounds: 1.1 }, { rounds: 1 })).length, 1);
+});
+
+// A repo with `perArm` merged stories in each arm; memory ones are clean and cheap unless `bad` is set.
+function offRepo(perArm: { memory: number; holdout: number }, bad: boolean) {
+  const root = mkdtempSync(join(tmpdir(), "auto-off-"));
+  const stories: StoryInput[] = [];
+  for (const which of ["memory", "holdout"] as const)
+    for (let i = 0; i < perArm[which]; i++) {
+      const worse = bad && which === "memory";
+      stories.push(story(`${which}${i}`, { memory_arm: which, review_rounds: worse ? 3 : 0, fix_attempts: 0 }));
+    }
+  let reads = 0;
+  const source = { stories: () => stories, telemetry: async () => (reads++, [] as TelemetryRow[]) };
+  return { root, source, reads: () => reads };
+}
+const offPath = (root: string) => join(root, ".harness", "memory", "auto-off.json");
+
+test("checkAutoOff stays on with 11 in one arm, and writes nothing", async () => {
+  const { root, source } = offRepo({ memory: 11, holdout: 12 }, true);
+  assert.equal(await checkAutoOff(root, source), null);
+  assert.equal(existsSync(offPath(root)), false);
+});
+
+test("checkAutoOff stays on with 11 in the holdout arm, without reading telemetry", async () => {
+  const { root, source, reads } = offRepo({ memory: 12, holdout: 11 }, true);
+  assert.equal(await checkAutoOff(root, source), null);
+  assert.equal(existsSync(offPath(root)), false);
+  assert.equal(reads(), 0);
+});
+
+test("checkAutoOff writes auto-off.json and returns it when 12 + 12 miss the bar", async () => {
+  const { root, source } = offRepo({ memory: 12, holdout: 12 }, true);
+  const off = await checkAutoOff(root, source, () => new Date("2026-12-29T00:00:00Z"));
+  assert.ok(off);
+  assert.equal(off.at, "2026-12-29T00:00:00.000Z");
+  assert.equal(off.missed.length, 2);
+  assert.match(off.missed[0], /success/i);
+  assert.match(off.missed[1], /review rounds/i);
+  assert.equal(off.memory.n, 12);
+  assert.deepEqual(readMemoryOff(root), off);
+});
+
+test("checkAutoOff returns an existing record without reading telemetry", async () => {
+  const first = offRepo({ memory: 12, holdout: 12 }, true);
+  const off = await checkAutoOff(first.root, first.source);
+  const again = { stories: () => assert.fail("read stories"), telemetry: () => assert.fail("read telemetry") };
+  assert.deepEqual(await checkAutoOff(first.root, again as never), off);
+});
+
+test("checkAutoOff writes nothing when the bar passes", async () => {
+  const { root, source } = offRepo({ memory: 12, holdout: 12 }, false);
+  assert.equal(await checkAutoOff(root, source), null);
+  assert.equal(existsSync(offPath(root)), false);
+});
+
+test("readMemoryOff is null when there is no record", () => {
+  assert.equal(readMemoryOff(mkdtempSync(join(tmpdir(), "auto-off-"))), null);
+});
+
+test("readHoldout attaches the repo's off record, or null", async () => {
+  const bad = offRepo({ memory: 12, holdout: 12 }, true);
+  await checkAutoOff(bad.root, bad.source);
+  const good = offRepo({ memory: 2, holdout: 2 }, false);
+  const source = { stories: (repo: string) => (repo === bad.root ? bad.source.stories() : good.source.stories()), telemetry: async () => [] };
+  const { repos } = await readHoldout([bad.root, good.root], source);
+  assert.ok(repos[0].off);
+  assert.equal(repos[1].off, null);
+});
+
+test("readHoldout keeps a repo's block when its off file is corrupt", async () => {
+  const repo = offRepo({ memory: 2, holdout: 2 }, false);
+  mkdirSync(join(repo.root, ".harness", "memory"), { recursive: true });
+  writeFileSync(offPath(repo.root), "{not json");
+  const { repos } = await readHoldout([repo.root], { stories: () => repo.source.stories(), telemetry: async () => [] });
+  assert.equal(repos.length, 1);
+  assert.equal(repos[0].off, null);
 });

@@ -1,7 +1,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { assignArm, memoryArm } from "./holdout";
+import { assignArm, checkAutoOff, memoryArm } from "./holdout";
+import type { MemoryOff } from "../shared/holdout";
+import { fileSource } from "./repo-targets";
 import { liveBrief, MEMORY_DIR, readMemory, type Flag, type Memory } from "./memory";
 import { changedPaths } from "./second-review";
 import { planTerms, stepPaths } from "./step-paths";
@@ -106,6 +108,7 @@ export type StepMemoryInput = {
   diffPaths?: (worktree: string, base: string) => string[];
   read?: (path: string) => string | null;
   loadMemory?: (root: string) => Memory;
+  autoOff?: (root: string) => Promise<MemoryOff | null>;
 };
 
 // The whole memory pass for one step: ensure -> read -> diff -> brief -> record. Never throws: any failure
@@ -132,10 +135,17 @@ export async function stepMemory({
     }
   },
   loadMemory = readMemory,
+  autoOff = (dir) => checkAutoOff(dir, fileSource()),
 }: StepMemoryInput): Promise<{ brief: string[]; warnings: string[] }> {
   // The holdout arm skips the whole pass: no seed, read, diff or record. An arm that can't be written only
   // warns; the computed arm is used for this step.
   const armWarnings: string[] = [];
+  // A repo that is off (sticky record) gets no arm and no brief. A failed check only warns; memory still runs.
+  try {
+    if (await autoOff(root)) return { brief: [], warnings: [] };
+  } catch (error) {
+    armWarnings.push(`memory auto-off check failed: ${message(error)}`);
+  }
   let arm: ReturnType<typeof memoryArm>;
   try {
     arm = assignArm(storyFile, story, (error) => armWarnings.push(`memory arm failed: ${message(error)}`));

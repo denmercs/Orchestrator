@@ -17,13 +17,15 @@ const ROWS: { label: string; pick: Pick; format: (value: number) => string }[] =
 ];
 
 // What one repo's block shows: a header naming n per arm, then one line per measure (task success first,
-// then tokens, exploration, rounds, CI fixes); an arm with no value shows a dash.
+// then tokens, exploration, rounds, CI fixes); an arm with no value shows a dash. `off` is the auto-off notice
+// with its missed criteria, or null while memory is on.
 export function holdoutRows(repo: RepoComparison) {
   const cell = (stats: ArmStats, pick: Pick, format: (value: number) => string) => {
     const value = pick(stats);
     return value === null ? DASH : format(value);
   };
   return {
+    off: repo.off ? { title: `Memory off since ${repo.off.at.slice(0, 10)}`, missed: repo.off.missed } : null,
     head: { memory: `Memory (n ${repo.memory.n})`, holdout: `Holdout (n ${repo.holdout.n})` },
     rows: ROWS.map(({ label, pick, format }) => ({
       label,
