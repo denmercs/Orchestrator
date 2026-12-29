@@ -382,3 +382,153 @@ test("a value ending in --- does not close the frontmatter", () => {
   assert.deepEqual(n.extra, { rule: "see above ---" });
   assert.equal(n.body, "b\n");
 });
+
+import { liveBrief } from "./memory";
+
+const readAny = () => [] as string[];
+const live = (over: Partial<Note>) => inArea({ ...over });
+
+test("liveBrief keeps eligible facts and decisions and leaves out everything else", () => {
+  const memory = memoryOf(
+    [
+      live({ slug: "active", body: "\nActive.\n" }),
+      live({ slug: "seeded", status: "seeded", body: "\nSeeded.\n", extra: { approved: "no" } }),
+      live({ slug: "decided", type: "decision", body: "\nDecided.\n" }),
+      live({ slug: "vetoed", body: "\nVetoed.\n", extra: { vetoed: "wrong" } }),
+      live({ slug: "fix", type: "correction", category: "testing", count: 3, body: "\nCorrection.\n" }),
+      live({ slug: "u", status: "unverified", body: "\nU.\n" }),
+      live({ slug: "s", status: "superseded", body: "\nS.\n" }),
+      live({ slug: "e", status: "expired", body: "\nE.\n" }),
+      live({ slug: "plan-only", steps: ["plan"], body: "\nPlan only.\n" }),
+      live({ slug: "ui-fact", area: "ui", body: "\nUI fact.\n" }),
+    ],
+    [harnessArea, otherArea],
+  );
+  const out = liveBrief(memory, { step: "implement", paths: ["server/a.ts"] }, readAny);
+  assert.deepEqual(out.lines, ["area server-harness: server/**, shared/*.ts", "Active.", "Decided.", "Seeded."]);
+  assert.deepEqual(out.loaded, ["areas/server-harness", "notes/active", "decisions/decided", "notes/seeded"]);
+  assert.deepEqual(out.flagged, []);
+});
+
+test("liveBrief skips vetoed and dead areas, matches by terms slug, and adds no line for an area without notes", () => {
+  const vetoedArea = note({ type: "area", slug: "ui", globs: ["ui/**"], extra: { vetoed: "no" } });
+  const deadArea = note({ type: "area", slug: "old", globs: ["server/**"], status: "expired" });
+  const memory = memoryOf(
+    [
+      live({ slug: "a", area: "ui", body: "\nIn vetoed area.\n" }),
+      live({ slug: "b", area: "old", body: "\nIn dead area.\n" }),
+      live({ slug: "c", area: "server-harness", body: "\nOnly hit by terms.\n" }),
+    ],
+    [vetoedArea, deadArea, harnessArea, note({ type: "area", slug: "empty", globs: ["server/**"] })],
+  );
+  assert.deepEqual(liveBrief(memory, { step: "plan", paths: ["ui/x.ts", "server/y.ts"] }, readAny).lines, [
+    "area server-harness: server/**, shared/*.ts",
+    "Only hit by terms.",
+  ]);
+  const byTerms = liveBrief(memory, { step: "plan", paths: [], terms: ["server-harness"] }, readAny);
+  assert.deepEqual(byTerms.lines, ["area server-harness: server/**, shared/*.ts", "Only hit by terms."]);
+  assert.deepEqual(liveBrief(memory, { step: "plan", paths: [] }, readAny).lines, []);
+});
+
+test("liveBrief ranks active before seeded, step-named before step-agnostic, newer verified_at first, null last", () => {
+  const memory = memoryOf(
+    [
+      live({ slug: "a-seeded", status: "seeded", body: "\nSeeded.\n" }),
+      live({ slug: "b-null", body: "\nNull date.\n" }),
+      live({ slug: "c-agnostic-new", verified_at: "2026-03-01", body: "\nAgnostic new.\n" }),
+      live({ slug: "d-old", steps: ["plan"], verified_at: "2026-01-01", body: "\nNamed old.\n" }),
+      live({ slug: "e-new", steps: ["plan"], verified_at: "2026-02-01", body: "\nNamed new.\n" }),
+      live({ slug: "f-named-null", steps: ["plan"], body: "\nNamed null.\n" }),
+    ],
+    [harnessArea],
+  );
+  assert.deepEqual(liveBrief(memory, { step: "plan", paths: ["server/a.ts"] }, readAny).lines.slice(1), [
+    "Named new.",
+    "Named old.",
+    "Named null.",
+    "Agnostic new.",
+    "Null date.",
+    "Seeded.",
+  ]);
+});
+
+test("liveBrief drops and flags notes whose citations or files no longer hold", () => {
+  const src = ["l1", "l2", "l3", "l4"];
+  const reads: string[] = [];
+  const read = (path: string) => {
+    reads.push(path);
+    return path === "src/x.ts" ? src : null;
+  };
+  const good = { path: "src/x.ts", from: 2, to: 3, hash: citationHash(["l2", "l3"]) };
+  const stale = { ...good, hash: "00000000" };
+  const outOfRange = { path: "src/x.ts", from: 3, to: 9, hash: citationHash(["l3", "l4"]) };
+  const gone = { path: "src/gone.ts", from: 1, to: 2, hash: good.hash };
+  const memory = memoryOf(
+    [
+      live({ slug: "ok", body: "\nOk.\n", citations: [good, { ...good }] }),
+      live({ slug: "moved", body: "\nMoved.\n", citations: [stale] }),
+      live({ slug: "range", body: "\nRange.\n", citations: [outOfRange] }),
+      live({ slug: "missing", body: "\nMissing.\n", citations: [gone] }),
+      live({ slug: "one-bad", body: "\nOne bad.\n", citations: [good, stale] }),
+      live({ slug: "files-ok", body: "\nFiles ok.\n", files: ["src/x.ts"] }),
+      live({ slug: "files-gone", body: "\nFiles gone.\n", files: ["src/x.ts", "src/nope.ts"] }),
+      live({ slug: "bare", body: "\nBare.\n" }),
+    ],
+    [harnessArea],
+  );
+  const out = liveBrief(memory, { step: "plan", paths: ["server/a.ts"] }, read);
+  assert.deepEqual(out.lines, [
+    "area server-harness: server/**, shared/*.ts",
+    "Bare.",
+    "Files ok. — src/x.ts",
+    "Ok. — src/x.ts:2-3, src/x.ts:2-3",
+  ]);
+  assert.deepEqual(out.flagged, [
+    { note: "notes/files-gone", citation: "src/nope.ts", reason: "missing" },
+    { note: "notes/missing", citation: formatCitation(gone), reason: "missing" },
+    { note: "notes/moved", citation: formatCitation(stale), reason: "moved" },
+    { note: "notes/one-bad", citation: formatCitation(stale), reason: "moved" },
+    { note: "notes/range", citation: formatCitation(outOfRange), reason: "moved" },
+  ]);
+  assert.deepEqual([...reads].sort(), [...new Set(reads)].sort());
+});
+
+test("liveBrief emits no area line when its only note fails its citation", () => {
+  const stale = { path: "src/x.ts", from: 1, to: 1, hash: "00000000" };
+  const memory = memoryOf([live({ slug: "only", citations: [stale] })], [harnessArea]);
+  const out = liveBrief(memory, { step: "plan", paths: ["server/a.ts"] }, () => ["l1"]);
+  assert.deepEqual(out.lines, []);
+  assert.deepEqual(out.loaded, []);
+  assert.equal(out.flagged.length, 1);
+});
+
+test("liveBrief caps lines by step with area lines counted, and opts.cap overrides", () => {
+  const notes = Array.from({ length: 20 }, (_, i) => live({ slug: `f${String(i).padStart(2, "0")}`, body: `\nFact ${i}.\n` }));
+  const memory = memoryOf(notes, [harnessArea]);
+  const count = (step: string, opts?: { cap?: number }) =>
+    liveBrief(memory, { step, paths: ["server/a.ts"] }, readAny, opts).lines.length;
+  assert.deepEqual(["plan", "implement", "review", "fix", "other"].map((s) => count(s)), [8, 12, 12, 8, 8]);
+  assert.equal(count("plan", { cap: 4 }), 4);
+  assert.equal(count("plan", { cap: 20 }), 20);
+});
+
+test("liveBrief skips a note whose new area line does not fit and tries the next", () => {
+  const memory = memoryOf(
+    [
+      live({ slug: "a1", body: "\nA one.\n" }),
+      live({ slug: "b1", area: "ui", body: "\nB one.\n" }),
+      live({ slug: "c-a2", body: "\nA two.\n" }),
+    ],
+    [harnessArea, otherArea],
+  );
+  const out = liveBrief(memory, { step: "plan", paths: ["server/a.ts", "ui/x.ts"] }, readAny, { cap: 3 });
+  assert.deepEqual(out.lines, ["area server-harness: server/**, shared/*.ts", "A one.", "A two."]);
+  assert.deepEqual(out.loaded, ["areas/server-harness", "notes/a1", "notes/c-a2"]);
+});
+
+test("liveBrief cuts each line to 200 characters", () => {
+  const memory = memoryOf([live({ slug: "long", body: `\n${"x".repeat(300)}\n` })], [harnessArea]);
+  const out = liveBrief(memory, { step: "plan", paths: ["server/a.ts"] }, readAny);
+  assert.equal(out.lines[1].length, 200);
+  assert.equal(out.lines[0].length < 200, true);
+});
