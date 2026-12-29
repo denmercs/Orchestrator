@@ -218,6 +218,19 @@ test("stepMemory happy path: brief lines come back and the story gets memory_loa
   assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_loaded, "areas/server-harness, notes/server-good");
 });
 
+test("stepMemory: a seed that writes the memory gives the brief in the same call, with no warnings", async () => {
+  // Arrange: no memory yet; the seed writes the fixture memory, like the analyzer on a first step.
+  const { root, storyFile } = repo(false);
+  const seed = async (r: string) => writeFixtureMemory(r);
+
+  // Act
+  const result = await stepMemory({ ...stepInput(root, storyFile), seed });
+
+  // Assert
+  assert.deepEqual(result.warnings, []);
+  assert.match(result.brief.join("\n"), /Server fact\./);
+});
+
 test("stepMemory: a failing seed gives an empty brief and the seed warning", async () => {
   const { root, storyFile } = repo(false);
   const seed = async () => {

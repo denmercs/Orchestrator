@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,7 +85,13 @@ function fixture(opts: { memory: boolean; seedMemory?: (root: string) => Promise
   });
   const init = { root, slug: "demo", dir };
   const storyFile = join(phaseDir, "stories", "01-story.md");
-  const start = () => startStep(ctx, fake.host, DEFAULT_LOOP_CONFIG, init, phaseDir, readStoryFiles(phaseDir)[0]!, "plan", 1);
+  // A host that knows one agent profile, for the second Review.
+  fake.host.readRunnerProfiles = async () => ({
+    requestId: "fake",
+    config: { daemon: { agentProfiles: [{ id: "other", name: "Other", provider: "cursor", model: "claude-opus-5-5" }] } } as never,
+  });
+  const start = (step: Parameters<typeof startStep>[6] = "plan", extra: Parameters<typeof startStep>[8] = {}) =>
+    startStep(ctx, fake.host, DEFAULT_LOOP_CONFIG, init, phaseDir, readStoryFiles(phaseDir)[0]!, step, 1, extra);
   return { fake, start, storyFile, root, phaseDir };
 }
 
@@ -137,4 +144,30 @@ test("with no injected seed and no memory, nothing is seeded and the step starts
   assert.equal(fake.created.length, 1);
   assert.equal(fake.created[0]!.labels["loop-brief"], undefined);
   assert.equal(frontmatter(readFileSync(storyFile, "utf8")).skill_warnings ?? "", "");
+});
+
+test("a plain Review start gets the brief, but the second Review does not", async () => {
+  // Arrange: two repos with the same fixture memory, each with a commit past origin/main that changes server/a.ts.
+  const plain = fixture({ memory: true });
+  const second = fixture({ memory: true });
+  for (const run of [plain, second]) {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: run.root });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("add", "-A");
+    git("commit", "-q", "-m", "work");
+  }
+
+  // Act
+  await plain.start("review");
+  await second.start("review", { second: { profile: "other", paths: ["server/a.ts"] } });
+
+  // Assert
+  const plainAgent = plain.fake.created[0]!;
+  const secondAgent = second.fake.created[0]!;
+  assert.match(plainAgent.prompt ?? "", /## Memory brief/);
+  assert.ok(plainAgent.labels["loop-brief"]);
+  assert.doesNotMatch(secondAgent.prompt ?? "", /## Memory brief/);
+  assert.equal(secondAgent.labels["loop-brief"], undefined);
 });

@@ -2,7 +2,6 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { liveBrief, MEMORY_DIR, readMemory, type Flag, type Memory } from "./memory";
-import { analyze } from "./repo-analyzer";
 import { changedPaths } from "./second-review";
 import { planTerms, stepPaths } from "./step-paths";
 
@@ -57,7 +56,7 @@ export function recordBrief({
     writeFrontmatter(storyFile, { memory_loaded: ids.join(", ") });
   }
   if (!flagged.length) return;
-  const file = join(root, ".harness", "memory", "flags.jsonl");
+  const file = join(root, MEMORY_DIR, "flags.jsonl");
   mkdirSync(dirname(file), { recursive: true });
   const at = now().toISOString();
   appendFileSync(file, flagged.map((flag) => `${JSON.stringify({ ...flag, story, at })}\n`).join(""));
@@ -99,7 +98,7 @@ export type StepMemoryInput = {
   failing?: string;
   base: string;
   inflight: Map<string, Promise<void>>;
-  seed?: (root: string) => Promise<void>;
+  seed: (root: string) => Promise<void>;
   diffPaths?: (worktree: string, base: string) => string[];
   read?: (path: string) => string | null;
   loadMemory?: (root: string) => Memory;
@@ -119,7 +118,7 @@ export async function stepMemory({
   failing,
   base,
   inflight,
-  seed = (r) => analyze(r, { costCap: 3 }).then(() => undefined),
+  seed,
   diffPaths = changedPaths,
   read = (path) => {
     try {
