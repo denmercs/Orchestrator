@@ -135,15 +135,16 @@ export async function stepMemory({
   const armWarnings: string[] = [];
   let arm: ReturnType<typeof memoryArm>;
   try {
-    arm = assignArm(storyFile, story);
+    arm = assignArm(storyFile, story, (error) => armWarnings.push(`memory arm failed: ${message(error)}`));
   } catch (error) {
     arm = memoryArm(story);
     armWarnings.push(`memory arm failed: ${message(error)}`);
   }
   if (arm === "holdout") return { brief: [], warnings: armWarnings };
-  const warnings = [...armWarnings, ...(await ensureMemory(root, seed, inflight)).warnings];
+  const ensured = (await ensureMemory(root, seed, inflight)).warnings;
+  const warnings = [...armWarnings, ...ensured];
   const failed = (stage: string, error: unknown) => ({ brief: [], warnings: [...warnings, `memory ${stage} failed: ${message(error)}`] });
-  if (warnings.length > armWarnings.length) return { brief: [], warnings };
+  if (ensured.length) return { brief: [], warnings };
   let memory: Memory;
   try {
     memory = loadMemory(root);

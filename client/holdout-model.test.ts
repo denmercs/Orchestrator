@@ -28,3 +28,8 @@ test("holdoutRows shows a dash for an arm with no stories", () => {
   for (const row of rows) assert.equal(row.holdout, "—");
   assert.equal(rows[0].memory, "75%");
 });
+
+test("holdoutRows shows 999.6 tokens as 1k, not 1000", () => {
+  const { rows } = holdoutRows({ ...repo, memory: { ...stats, tokens: 999.6 } });
+  assert.equal(rows[1].memory, "1k");
+});

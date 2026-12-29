@@ -3,7 +3,7 @@ import type { ArmStats, RepoComparison } from "../shared/holdout";
 const DASH = "—";
 
 // 12500 -> "12.5k", 800 -> "800": a count with at most one decimal.
-const compact = (value: number) => (value >= 1000 ? `${Number((value / 1000).toFixed(1))}k` : String(Math.round(value)));
+const compact = (value: number) => (Math.round(value) >= 1000 ? `${Number((value / 1000).toFixed(1))}k` : String(Math.round(value)));
 const share = (value: number) => `${Math.round(value * 100)}%`;
 const mean = (value: number) => String(Number(value.toFixed(2)));
 

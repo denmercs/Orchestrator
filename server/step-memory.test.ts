@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { memoryArm } from "./holdout";
-import { citationHash, formatCitation, noteId, type Memory, type Note, writeNote } from "./memory";
+import { citationHash, formatCitation, noteId, type Memory, type Note, readMemory, writeNote } from "./memory";
 import { ensureMemory, recordBrief, stepBrief, stepMemory } from "./step-memory";
 
 function note(over: Partial<Note>): Note {
@@ -328,4 +328,23 @@ test("stepMemory: an arm that can't be written only warns, and the computed arm 
   assert.match(held.warnings[0], /^memory arm failed: /);
   assert.match(kept.warnings[0], /^memory arm failed: /);
   assert.match(kept.warnings[1], /^memory record failed: /);
+});
+
+test("stepMemory: a readable but unwritable story that loaded notes stays in the memory arm", async () => {
+  // Arrange: memory_loaded set, a key that hashes to holdout, and a story file that can't be written.
+  const { root, storyFile } = repo(false);
+  writeFixtureMemory(root);
+  const heldKey = Array.from({ length: 50 }, (_, i) => `init/s${i}`).find((k) => memoryArm(k) === "holdout")!;
+  writeFrontmatter(storyFile, { memory_loaded: "abc" });
+  chmodSync(storyFile, 0o444);
+
+  // Act
+  let loads = 0;
+  const loadMemory = (dir: string) => (loads++, readMemory(dir));
+  const result = await stepMemory({ ...stepInput(root, storyFile), story: heldKey, loadMemory });
+  chmodSync(storyFile, 0o644);
+
+  // Assert: the memory pass ran (not skipped as holdout); the failed write is only a warning.
+  assert.equal(loads, 1);
+  assert.match(result.warnings[0], /^memory arm failed: /);
 });

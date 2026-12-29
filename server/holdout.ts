@@ -18,11 +18,17 @@ export function memoryArm(key: string): MemoryArm {
 
 // The story's arm, written to its frontmatter once. An existing valid `memory_arm` is kept so a rerun stays in
 // its arm; a story that already loaded notes is `memory`, since it has seen them; otherwise the seed decides.
-export function assignArm(storyFile: string, key: string): MemoryArm {
+// A file that can't be read throws; one that can't be written still returns the decided arm and reports the error.
+export function assignArm(storyFile: string, key: string, onWriteError?: (error: unknown) => void): MemoryArm {
   const head = frontmatter(readFileSync(storyFile, "utf8"));
   if (isArm(head.memory_arm)) return head.memory_arm;
   const arm = head.memory_loaded ? "memory" : memoryArm(key);
-  writeFrontmatter(storyFile, { memory_arm: arm });
+  try {
+    writeFrontmatter(storyFile, { memory_arm: arm });
+  } catch (error) {
+    if (!onWriteError) throw error;
+    onWriteError(error);
+  }
   return arm;
 }
 

@@ -9,6 +9,7 @@ import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
+import { memoryArm } from "./holdout";
 import { citationHash, type Note, writeNote } from "./memory";
 
 // A home folder of this run's own, so nothing touches the real one.
@@ -192,6 +193,10 @@ test("a holdout story's Plan prompt has no memory brief and its story keeps memo
 
 test("a story with no arm gets one written when its first step starts", async () => {
   const { start, storyFile } = fixture({ memory: true });
+  // S3 lands in different arms as a bare id (holdout) and as `demo/S3` (memory), so the key is pinned.
+  writeFrontmatter(storyFile, { id: "S3" });
   await start();
-  assert.match(frontmatter(readFileSync(storyFile, "utf8")).memory_arm ?? "", /^(memory|holdout)$/);
+  assert.equal(memoryArm("S3"), "holdout");
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, memoryArm("demo/S3"));
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, "memory");
 });
