@@ -22,14 +22,14 @@ export function stepPaths(step: string, { plan, diff, cycle, failing }: StepPath
 // A path appears when it isn't glued to a longer name: `/home/runner/server/a.ts:12` holds
 // `server/a.ts`, `data.ts` doesn't hold `a.ts`.
 function appearsIn(path: string, text: string): boolean {
-  return new RegExp(`(?<![\\w.-])${escape(path)}(?![\\w/-])`).test(text);
+  return new RegExp(`(?<![\\w.-])${escapeRegExp(path)}(?![\\w/-])`).test(text);
 }
 
 // The areas a story touches, by name: an area matches when its slug, a glob's deepest literal
 // folder or a glob's file stem shows up in the text as a whole word (`-` counts as part of a word).
 export function planTerms(storyText: string, areas: Pick<Note, "slug" | "globs">[]): string[] {
   return areas
-    .filter((area) => terms(area).some((t) => new RegExp(`(?<![\\w-])${escape(t)}(?![\\w-])`, "i").test(storyText)))
+    .filter((area) => terms(area).some((t) => new RegExp(`(?<![\\w-])${escapeRegExp(t)}(?![\\w-])`, "i").test(storyText)))
     .map((area) => area.slug);
 }
 
@@ -54,6 +54,6 @@ function unique(paths: string[]): string[] {
   return [...new Set(paths)];
 }
 
-function escape(text: string): string {
+function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
