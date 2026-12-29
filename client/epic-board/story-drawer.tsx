@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/react-native";
 import type { EpicBoardState, EpicStory } from "../../shared/orchestration";
 import { gateAct } from "../../shared/gates";
@@ -42,6 +42,7 @@ export function StoryDrawerView({
   const gate = useRpc(gateAct);
   const startDebrief = useRpc(debriefStartRpc);
   const openDebriefPage = useRpc(debriefOpenRpc);
+  const paseo = usePaseo();
   const toast = useToast();
   const [retrying, setRetrying] = useState(false);
   const [debriefing, setDebriefing] = useState(false);
@@ -73,8 +74,13 @@ export function StoryDrawerView({
         toast.error(result.error ?? "Could not open the Debrief.");
         return;
       }
-      if (navigation?.openBrowser && story.workspace) navigation.openBrowser({ url: result.url, workspaceId: story.workspace });
-      else await openExternalUrl(result.url);
+      if (navigation?.openBrowser) {
+        // Without a recorded workspace (archived or never set), open the story's folder as one.
+        const workspaceId = story.workspace ?? (await paseo.workspaces.open({ cwd: story.path })).id;
+        navigation.openBrowser({ url: result.url, workspaceId });
+      } else {
+        await openExternalUrl(result.url);
+      }
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not open the Debrief.");
     }

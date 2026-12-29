@@ -270,14 +270,14 @@ test("a story can't be opened before a render, and gets an http URL after one", 
   const { storyPath, deps, home } = rendered();
   const fresh = { home: scratch("debrief-empty-"), readFactoryRoot: deps.readFactoryRoot };
 
-  const before = await openDebrief({ path: storyPath }, fresh);
-  const after = await openDebrief({ path: storyPath }, deps);
+  const missing = await openDebrief({ path: storyPath }, fresh);
+  const opened = await openDebrief({ path: storyPath }, deps);
 
-  assert.equal(before.ok, false);
-  assert.equal(before.url, null);
-  assert.match(before.error ?? "", /debrief/i);
-  assert.equal(after.ok, true);
-  assert.match(after.url ?? "", /^http:\/\/127\.0\.0\.1:\d+\/debrief\/[a-f0-9]{48}\/$/);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.url, null);
+  assert.match(missing.error ?? "", /debrief/i);
+  assert.equal(opened.ok, true);
+  assert.match(opened.url ?? "", /^http:\/\/127\.0\.0\.1:\d+\/debrief\/[a-f0-9]{48}\/$/);
   assert.equal(hasDebriefPage(home, storyPath), true);
   assert.equal(hasDebriefPage(fresh.home, storyPath), false);
 });

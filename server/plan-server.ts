@@ -87,19 +87,27 @@ const debriefs: Adapter<DebriefPage> = {
   },
 };
 
-const adapters: Adapter<any>[] = [plans, debriefs];
+// Hides an adapter's item type behind a typed closure, so the table stays checked without `any`.
+function route<T>(adapter: Adapter<T>) {
+  return {
+    prefix: adapter.prefix,
+    serve(token: string, rest: string, req: IncomingMessage, res: ServerResponse) {
+      const item = adapter.items.get(token);
+      if (item === undefined) return false;
+      adapter.handle(item, rest, req, res);
+      return true;
+    },
+  };
+}
+
+const routes = [route(plans), route(debriefs)];
 
 function start() {
   port ??= new Promise((resolve, reject) => {
     server = createServer((req, res) => {
       const m = /^\/([a-z]+)\/([a-f0-9]{48})(\/.*)?$/.exec(req.url?.split("?")[0] ?? "");
-      const adapter = m && adapters.find((item) => item.prefix === m[1]);
-      const item = adapter && adapter.items.get(m[2]);
-      if (!adapter || !item) {
-        res.writeHead(404).end();
-        return;
-      }
-      adapter.handle(item, m[3] ?? "", req, res);
+      const served = m && routes.find((item) => item.prefix === m[1])?.serve(m[2], m[3] ?? "", req, res);
+      if (!served) res.writeHead(404).end();
     });
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve((server!.address() as AddressInfo).port));
