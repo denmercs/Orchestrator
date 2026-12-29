@@ -32,6 +32,8 @@ export type LoopContext = {
   managerPush?: ManagerPush;
   // Writes a story's record when it merges or the loop gives up, and prunes old ones; absent, nothing is written.
   storyRecord?: StoryRecords;
+  // Captures a merged story's mistakes as correction notes, in the background; absent, nothing is captured.
+  captureCorrections?: (input: { root: string; story: { id: string; path: string }; worktree: string | null; prUrl: string }) => unknown;
   // The alerts pass and the full Control Room link to one story (repo root, initiative slug, story id); absent, nothing is sent.
   alerts?: { alerts: Alerts; link: (root: string, slug: string, storyId: string) => string; targets?: (repo: string) => Promise<AlertEvent[]> };
   readTree?: (repo: string) => LoopTree | null | undefined;

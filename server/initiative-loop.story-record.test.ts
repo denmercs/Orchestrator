@@ -186,3 +186,66 @@ test("two ticks within a day prune once; the stale record is gone after the firs
   assert.equal(existsSync(first), false);
   assert.equal(existsSync(second), true);
 });
+
+// A fixture whose context carries a `captureCorrections` hook.
+function capturing(hook: NonNullable<Parameters<typeof createContext>[0]["captureCorrections"]>) {
+  const made = fixture(spy().records);
+  made.ctx.captureCorrections = hook;
+  return made;
+}
+
+test("a merge captures the story's corrections once, with its root, story and PR link", async () => {
+  // Arrange
+  const calls: unknown[] = [];
+  const { ctx, init, host, story } = capturing((input) => void calls.push(input));
+  const merged = story();
+
+  // Act
+  await recordMerged(ctx, host, init, merged, pr);
+
+  // Assert
+  assert.deepEqual(calls, [{ root: init.root, story: { id: "S1", path: merged.path }, worktree: merged.meta.worktree ?? null, prUrl: "u" }]);
+});
+
+test("a capture hook that throws or rejects never undoes the merge", async () => {
+  for (const hook of [() => { throw new Error("boom"); }, () => Promise.reject(new Error("boom"))]) {
+    // Arrange
+    const warn = console.warn;
+    console.warn = () => undefined;
+    const { ctx, init, host, story } = capturing(hook);
+
+    try {
+      // Act
+      await recordMerged(ctx, host, init, story(), pr);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // Assert
+      assert.equal(story().meta.status, "merged");
+    } finally {
+      console.warn = warn;
+    }
+  }
+});
+
+test("a context built without a capture hook merges a story with no capture at all", async () => {
+  // Arrange: nothing passed for capture; a fake `claude` on PATH leaves a mark if it is ever run.
+  const bin = mkdtempSync(join(tmpdir(), "loop-no-capture-bin-"));
+  made.push(bin);
+  const mark = join(bin, "ran");
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\ntouch ${mark}\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  const { ctx, init, host, story } = fixture(spy().records);
+
+  try {
+    // Act
+    await recordMerged(ctx, host, init, story(), pr);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // Assert
+    assert.equal(story().meta.status, "merged");
+    assert.equal(existsSync(mark), false);
+  } finally {
+    process.env.PATH = path;
+  }
+});

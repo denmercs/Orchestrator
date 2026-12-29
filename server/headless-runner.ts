@@ -10,7 +10,7 @@ import { REPO_PIPELINE_FILE, parseRepoPipeline } from "../shared/repo-pipeline";
 import { parseCliModel, type AgentCli, type AgentCliId } from "./agent-clis";
 import { APPROVE_MESSAGE } from "./gate-actions";
 import { readStoryFiles } from "./harness-layout";
-import { createInitiativeLoop, initiativeAt } from "./initiative-loop";
+import { createInitiativeLoop, initiativeAt, realCaptureCorrections } from "./initiative-loop";
 import { SUPERVISED } from "./initiative-loop/common";
 import { cliLoopHost, type CliRoles } from "./loop-host-cli";
 
@@ -134,6 +134,14 @@ export function createCliInitiativeLoop(roles: CliRoles, registry: string) {
     undefined,
     undefined,
     registry,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined, // seedMemory: CLI loops never call the analyzer
+    realCaptureCorrections,
   );
 }
 

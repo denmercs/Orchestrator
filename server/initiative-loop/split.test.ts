@@ -29,6 +29,7 @@ test("the entry module still exports the same runtime names", () => {
     "phaseHeld",
     "readRegistry",
     "readyStories",
+    "realCaptureCorrections",
     "storyCap",
   ]);
 });
