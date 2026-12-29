@@ -1,0 +1,266 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { frontmatter } from "./harness-layout";
+import { citationHash, formatCitation, noteId, type Memory, type Note, writeNote } from "./memory";
+import { ensureMemory, recordBrief, stepBrief, stepMemory } from "./step-memory";
+
+function note(over: Partial<Note>): Note {
+  return {
+    slug: "x",
+    type: "fact",
+    steps: [],
+    area: null,
+    files: [],
+    citations: [],
+    verified_at: null,
+    last_used: null,
+    status: "active",
+    learned_in: [],
+    supports: [],
+    supersedes: [],
+    superseded_by: [],
+    globs: [],
+    category: null,
+    count: 0,
+    evidence: [],
+    extra: {},
+    body: "",
+    ...over,
+  };
+}
+
+// Files on "disk": a note's citation holds when its hash matches these lines.
+const files: Record<string, string> = {
+  "server/a.ts": "const a = 1;\nconst b = 2;",
+  "shared/data.ts": "export const d = 1;",
+};
+const read = (path: string) => files[path] ?? null;
+const cite = (path: string, from: number, to: number) => ({
+  path,
+  from,
+  to,
+  hash: citationHash(files[path].split("\n").slice(from - 1, to)),
+});
+
+const memory: Memory = {
+  areas: [
+    note({ type: "area", slug: "server-harness", globs: ["server/**"] }),
+    note({ type: "area", slug: "shared-data", globs: ["shared/**"] }),
+  ],
+  notes: [
+    note({ slug: "server-good", area: "server-harness", body: "\nServer fact.\n", citations: [cite("server/a.ts", 1, 2)] }),
+    note({ slug: "server-vetoed", area: "server-harness", body: "\nVetoed fact.\n", extra: { vetoed: "yes" } }),
+    note({ slug: "server-unverified", area: "server-harness", status: "unverified", body: "\nUnverified fact.\n" }),
+    note({ slug: "shared-good", area: "shared-data", body: "\nShared fact.\n", citations: [cite("shared/data.ts", 1, 1)] }),
+  ],
+  backlinks: {},
+  summary: "",
+  errors: [],
+};
+
+const plan = "**Files:** `server/a.ts`";
+const base = { memory, plan, storyText: "", diff: [] as string[], read };
+const loadedOf = (r: { loaded: string[] }) => r.loaded.sort();
+
+test("stepBrief: only eligible notes reach the lines", () => {
+  const brief = stepBrief({ ...base, step: "review", diff: ["server/a.ts"] });
+  assert.deepEqual(loadedOf(brief), ["areas/server-harness", "notes/server-good"]);
+  const text = brief.lines.join("\n");
+  assert.match(text, /Server fact\./);
+  assert.doesNotMatch(text, /Vetoed fact|Unverified fact/);
+});
+
+test("stepBrief: plan matches areas by the story text, not paths", () => {
+  const brief = stepBrief({ ...base, step: "plan", storyText: "Rework the shared-data loader", diff: ["server/a.ts"] });
+  assert.deepEqual(loadedOf(brief), ["areas/shared-data", "notes/shared-good"]);
+});
+
+test("stepBrief: plan with no story-text match has no brief", () => {
+  const brief = stepBrief({ ...base, step: "plan", storyText: "Nothing relevant here", diff: ["server/a.ts"] });
+  assert.deepEqual(brief, { lines: [], loaded: [], flagged: [] });
+});
+
+test("stepBrief: review follows the diff paths", () => {
+  const brief = stepBrief({ ...base, step: "review", diff: ["shared/data.ts"] });
+  assert.deepEqual(loadedOf(brief), ["areas/shared-data", "notes/shared-good"]);
+});
+
+test("stepBrief: implement cycle 1 follows the plan paths and ignores the diff", () => {
+  const brief = stepBrief({ ...base, step: "implement", cycle: 1, diff: ["shared/data.ts"] });
+  assert.deepEqual(loadedOf(brief), ["areas/server-harness", "notes/server-good"]);
+});
+
+test("stepBrief: a note whose citation no longer holds is flagged and left out", () => {
+  const stale = { ...memory, notes: [note({ slug: "server-stale", area: "server-harness", body: "\nStale.\n", citations: [{ ...cite("server/a.ts", 1, 2), hash: "deadbeef" }] })] };
+  const brief = stepBrief({ ...base, memory: stale, step: "review", diff: ["server/a.ts"] });
+  assert.deepEqual(brief.lines, []);
+  assert.deepEqual(brief.flagged, [
+    { note: noteId(stale.notes[0]), citation: formatCitation(stale.notes[0].citations[0]), reason: "moved" },
+  ]);
+});
+
+function recordFixture() {
+  const root = mkdtempSync(join(tmpdir(), "step-memory-"));
+  const storyFile = join(root, "story.md");
+  writeFileSync(storyFile, "---\nid: s1\ntitle: A story\ndepends_on: s0\n---\n\n# Body\n\nText.\n");
+  return { root, storyFile };
+}
+
+test("recordBrief appends loaded ids to memory_loaded, deduped across calls", () => {
+  const { root, storyFile } = recordFixture();
+  recordBrief({ storyFile, root, story: "init/s1", loaded: ["a", "b"], flagged: [] });
+  recordBrief({ storyFile, root, story: "init/s1", loaded: ["b", "c"], flagged: [] });
+  const text = readFileSync(storyFile, "utf8");
+  assert.equal(frontmatter(text).memory_loaded, "a, b, c");
+  assert.equal(frontmatter(text).depends_on, "s0");
+  assert.equal(frontmatter(text).title, "A story");
+  assert.ok(text.endsWith("\n\n# Body\n\nText.\n"));
+});
+
+test("recordBrief writes nothing to the story file when nothing loaded", () => {
+  const { root, storyFile } = recordFixture();
+  const before = readFileSync(storyFile, "utf8");
+  recordBrief({ storyFile, root, story: "init/s1", loaded: [], flagged: [] });
+  assert.equal(readFileSync(storyFile, "utf8"), before);
+});
+
+test("recordBrief appends one flags.jsonl row per flag, and none without flags", () => {
+  const { root, storyFile } = recordFixture();
+  const flagsFile = join(root, ".harness", "memory", "flags.jsonl");
+  recordBrief({ storyFile, root, story: "init/s1", loaded: [], flagged: [] });
+  assert.equal(existsSync(flagsFile), false);
+  recordBrief({ storyFile, root, story: "init/s1", loaded: [], flagged: [{ note: "n1", citation: "server/a.ts:1-2#abc", reason: "moved" }] });
+  recordBrief({ storyFile, root, story: "init/s2", loaded: [], flagged: [{ note: "n2", citation: "server/b.ts:3-4#def", reason: "missing" }] });
+  const rows = readFileSync(flagsFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    rows.map(({ note, citation, story, reason }) => ({ note, citation, story, reason })),
+    [
+      { note: "n1", citation: "server/a.ts:1-2#abc", story: "init/s1", reason: "moved" },
+      { note: "n2", citation: "server/b.ts:3-4#def", story: "init/s2", reason: "missing" },
+    ],
+  );
+  assert.equal(typeof rows[0].at, "string");
+});
+
+// A repo root with (or without) a `.harness/memory/` folder, and a story file to record into.
+function repo(withMemory: boolean) {
+  const { root, storyFile } = recordFixture();
+  if (withMemory) mkdirSync(join(root, ".harness", "memory"), { recursive: true });
+  return { root, storyFile };
+}
+const noSeed = async () => {
+  throw new Error("seed should not run");
+};
+
+test("ensureMemory does not seed when .harness/memory/ exists", async () => {
+  const { root } = repo(true);
+  let calls = 0;
+  const result = await ensureMemory(root, async () => void calls++, new Map());
+  assert.deepEqual(result, { warnings: [] });
+  assert.equal(calls, 0);
+});
+
+test("ensureMemory seeds a missing memory once, shared by parallel callers, then frees the slot", async () => {
+  const { root } = repo(false);
+  const inflight = new Map<string, Promise<void>>();
+  let calls = 0;
+  const seed = async () => {
+    calls++;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  const results = await Promise.all([ensureMemory(root, seed, inflight), ensureMemory(root, seed, inflight)]);
+  assert.deepEqual(results, [{ warnings: [] }, { warnings: [] }]);
+  assert.equal(calls, 1);
+  assert.equal(inflight.size, 0);
+});
+
+test("ensureMemory turns a seed failure into a warning for every caller and never throws", async () => {
+  const { root } = repo(false);
+  const inflight = new Map<string, Promise<void>>();
+  const seed = async () => {
+    throw new Error("boom");
+  };
+  const results = await Promise.all([ensureMemory(root, seed, inflight), ensureMemory(root, seed, inflight)]);
+  assert.deepEqual(results, [{ warnings: ["memory seed failed: boom"] }, { warnings: ["memory seed failed: boom"] }]);
+  assert.equal(inflight.size, 0);
+});
+
+function writeFixtureMemory(root: string) {
+  writeNote(root, note({ type: "area", slug: "server-harness", globs: ["server/**"], body: "\nServer area.\n" }));
+  writeNote(root, note({ slug: "server-good", area: "server-harness", body: "\nServer fact.\n" }));
+}
+
+const stepInput = (root: string, storyFile: string) => ({
+  root,
+  worktree: root,
+  storyFile,
+  story: "init/s1",
+  step: "review",
+  plan,
+  storyText: "",
+  base: "origin/main",
+  inflight: new Map<string, Promise<void>>(),
+  seed: noSeed,
+  diffPaths: () => ["server/a.ts"],
+  read,
+});
+
+test("stepMemory happy path: brief lines come back and the story gets memory_loaded", async () => {
+  const { root, storyFile } = repo(false);
+  writeFixtureMemory(root);
+  const result = await stepMemory(stepInput(root, storyFile));
+  assert.deepEqual(result.warnings, []);
+  assert.match(result.brief.join("\n"), /Server fact\./);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_loaded, "areas/server-harness, notes/server-good");
+});
+
+test("stepMemory: a seed that writes the memory gives the brief in the same call, with no warnings", async () => {
+  // Arrange: no memory yet; the seed writes the fixture memory, like the analyzer on a first step.
+  const { root, storyFile } = repo(false);
+  const seed = async (r: string) => writeFixtureMemory(r);
+
+  // Act
+  const result = await stepMemory({ ...stepInput(root, storyFile), seed });
+
+  // Assert
+  assert.deepEqual(result.warnings, []);
+  assert.match(result.brief.join("\n"), /Server fact\./);
+});
+
+test("stepMemory: a failing seed gives an empty brief and the seed warning", async () => {
+  const { root, storyFile } = repo(false);
+  const seed = async () => {
+    throw new Error("no budget");
+  };
+  const result = await stepMemory({ ...stepInput(root, storyFile), seed });
+  assert.deepEqual(result, { brief: [], warnings: ["memory seed failed: no budget"] });
+});
+
+test("stepMemory: a failing diff, memory read or record each gives an empty brief and names the stage", async () => {
+  const { root, storyFile } = repo(false);
+  writeFixtureMemory(root);
+  const fail = (stage: string) => () => {
+    throw new Error(`${stage} broke`);
+  };
+  const diff = await stepMemory({ ...stepInput(root, storyFile), diffPaths: fail("diff") });
+  assert.deepEqual(diff, { brief: [], warnings: ["memory diff failed: diff broke"] });
+  const load = await stepMemory({ ...stepInput(root, storyFile), loadMemory: fail("read") });
+  assert.deepEqual(load, { brief: [], warnings: ["memory read failed: read broke"] });
+  // The story file is a directory, so writing memory_loaded throws.
+  const record = await stepMemory({ ...stepInput(root, root) });
+  assert.deepEqual(record.brief, []);
+  assert.equal(record.warnings.length, 1);
+  assert.match(record.warnings[0], /^memory record failed: /);
+});
+
+test("stepMemory: a plan step skips the diff", async () => {
+  const { root, storyFile } = repo(false);
+  writeFixtureMemory(root);
+  const result = await stepMemory({ ...stepInput(root, storyFile), step: "plan", storyText: "server-harness work", diffPaths: () => { throw new Error("diff ran"); } });
+  assert.deepEqual(result.warnings, []);
+  assert.match(result.brief.join("\n"), /Server fact\./);
+});

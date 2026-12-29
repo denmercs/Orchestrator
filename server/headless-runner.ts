@@ -140,6 +140,7 @@ export function createCliInitiativeLoop(roles: CliRoles, registry: string) {
     undefined,
     undefined,
     undefined,
+    undefined, // seedMemory: CLI loops never call the analyzer
     realCaptureCorrections,
   );
 }

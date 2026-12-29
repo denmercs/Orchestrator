@@ -173,7 +173,7 @@ export function formatNote(note: Note): string {
   return `${out}---\n${note.body}`;
 }
 
-const MEMORY_DIR = join(".harness", "memory");
+export const MEMORY_DIR = join(".harness", "memory");
 
 const SEGMENT = /^[A-Za-z0-9][\w.-]*$/;
 

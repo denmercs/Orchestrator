@@ -397,7 +397,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     state: SessionState,
     agent: WatchAgent,
     event: TelemetryEvent,
-    extra: Pick<TelemetryRow, "level" | "preTokens" | "explore" | "trigger" | "fallback" | "turnId" | "turnCostUsd" | "toolCalls" | "toolErrors"> = {},
+    extra: Pick<TelemetryRow, "level" | "preTokens" | "explore" | "trigger" | "fallback" | "turnId" | "turnCostUsd" | "toolCalls" | "toolErrors" | "brief"> = {},
   ): Promise<void> {
     const { labels } = agent;
     const rawCycle = labels["loop-cycle"];
@@ -544,7 +544,9 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     // A canceled or failed turn is `turn.stopped`, so `turn` counts completed turns only while an agent whose
     // last turn fails still has its cost (and its explore count) on a row.
     const turnEvent = event.outcome.kind === "completed" ? "turn" : "turn.stopped";
-    await record(agentId, state, agent, turnEvent, { ...counted, turnId: event.turnId, turnCostUsd, ...toolCounts(unseen) });
+    const rawBrief = agent.labels["loop-brief"];
+    const brief = rawBrief !== undefined && /^\d+$/.test(rawBrief) ? { brief: Number(rawBrief) } : {};
+    await record(agentId, state, agent, turnEvent, { ...counted, turnId: event.turnId, turnCostUsd, ...toolCounts(unseen), ...brief });
     const warning = nextWarning(state.memory, reading);
     if (warning) {
       state.memory.warned.push(warning.level);
