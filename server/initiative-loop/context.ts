@@ -23,6 +23,8 @@ export type LoopContext = {
   readFactoryRoot: () => Promise<string | null>;
   // Seeds a repo's `.harness/memory/` when it has none (the repo analyzer). Absent, a step starts without a seed and so without a brief.
   seedMemory?: (root: string) => Promise<void>;
+  // Re-seeds the repo root's code-derived notes from a merged story's worktree, just before merge upkeep reads memory; absent, notes are not refreshed.
+  refreshMemory?: (root: string, worktree: string) => Promise<unknown>;
   // The seed in flight per repo root, so parallel first steps share one run.
   memorySeeds: Map<string, Promise<void>>;
   // The home folder a story's Debrief folder lives under, deleted when the story merges; absent, nothing is deleted.

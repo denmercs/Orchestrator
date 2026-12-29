@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -12,6 +13,7 @@ import { readStoryFiles } from "./harness-layout";
 import type { Initiative } from "./initiative-loop/common";
 import { createContext } from "./initiative-loop/context";
 import { debriefDir } from "./debrief";
+import { citationHash, MEMORY_DIR, parseNote, writeNote, type Note } from "./memory";
 import { recordMerged, watchPr } from "./initiative-loop/pr";
 import { tick } from "./initiative-loop/supervision";
 import { recover } from "./recovery";
@@ -248,4 +250,76 @@ test("a context built without a capture hook merges a story with no capture at a
   } finally {
     process.env.PATH = path;
   }
+});
+
+// A story whose worktree is a real checkout: `server/a.ts` gained two lines on top, so cited lines moved down by two.
+function upkeepFixture() {
+  const f = fixture(spy().records);
+  const worktree = mkdtempSync(join(tmpdir(), "loop-upkeep-wt-"));
+  made.push(worktree);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, encoding: "utf8" });
+  const lines = ["alpha", "beta", "gamma", "delta"];
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  mkdirSync(join(worktree, "server"));
+  writeFileSync(join(worktree, "server", "a.ts"), lines.join("\n"));
+  git("add", "-A");
+  git("commit", "-q", "-m", "base");
+  git("checkout", "-q", "-b", "story");
+  writeFileSync(join(worktree, "server", "a.ts"), ["new one", "new two", ...lines].join("\n"));
+  git("commit", "-qam", "move");
+  const file = join(f.init.dir, "phases", "1-meter", "stories", "01-story.md");
+  writeFileSync(file, `---\nid: S1\ntitle: Demo\nstatus: pr-open\nstep: pr\nround: 1\npr: 7\nworktree: ${worktree}\nbase: main\nworkspace: ws-1\n---\n\n## Goal\n\nShip it.\n`, "utf8");
+  const note: Note = {
+    slug: "seam", type: "fact", steps: [], area: null, files: [], verified_at: null, last_used: null, status: "active", learned_in: [],
+    supports: [], supersedes: [], superseded_by: [], globs: [], category: null, count: 0, evidence: [], extra: {}, body: "The seam is here.\n",
+    citations: [{ path: "server/a.ts", from: 2, to: 3, hash: citationHash(lines.slice(1, 3)) }],
+  };
+  writeNote(f.init.root, note);
+  const noteFile = join(f.init.root, MEMORY_DIR, "notes", "seam.md");
+  return { ...f, noteFile, readNote: () => parseNote(readFileSync(noteFile, "utf8"), "seam") };
+}
+
+test("a merge runs memory upkeep before the workspace is archived and writes the changed notes", async () => {
+  // Arrange: record what the note looked like at the moment the workspace was archived.
+  const { ctx, init, host, story, readNote } = upkeepFixture();
+  const refreshed: string[] = [];
+  ctx.refreshMemory = async (_root, worktree) => void refreshed.push(worktree);
+  let atArchive: [number, number][] | null = null;
+  host.archiveStoryWorkspace = async () => {
+    atArchive = readNote().citations.map((c) => [c.from, c.to]);
+  };
+
+  // Act
+  await recordMerged(ctx, host, init, story(), pr);
+
+  // Assert: upkeep had already re-cited the moved lines, after a refresh of the worktree.
+  assert.deepEqual(atArchive, [[4, 5]]);
+  assert.equal(refreshed.length, 1);
+  assert.equal(story().meta.status, "merged");
+  assert.equal(readNote().verified_at !== null, true);
+});
+
+test("a failing memory upkeep still records the merge and archives the workspace", async () => {
+  // Arrange
+  const { ctx, init, host, story } = upkeepFixture();
+  ctx.refreshMemory = async () => {
+    throw new Error("analyzer down");
+  };
+  let archived = 0;
+  host.archiveStoryWorkspace = async () => void archived++;
+  const warn = console.warn;
+  console.warn = () => undefined;
+
+  // Act
+  try {
+    await recordMerged(ctx, host, init, story(), pr);
+  } finally {
+    console.warn = warn;
+  }
+
+  // Assert
+  assert.equal(story().meta.status, "merged");
+  assert.equal(archived, 1);
 });

@@ -28,6 +28,7 @@ import { startStep } from "./steps";
 import { startConflictFixer } from "./conflict-fixer";
 import { clearCauses, formatTally, parseTally } from "../../shared/recovery";
 import { recover } from "../recovery";
+import { mergeUpkeep } from "../memory-upkeep";
 import type { LoopContext } from "./context";
 
 // Review passed: the plugin commits leftovers, pushes and opens the PR. No agent is needed for this.
@@ -100,6 +101,8 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
     ci: null,
     agent: null,
   });
+  // Memory upkeep reads the worktree and its state.md, so it runs before the workspace is archived.
+  await memoryUpkeep(ctx, init, story, pr);
   if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
   // A merged story's Debrief folder has no more use; a failure to delete it never undoes the merge.
   if (ctx.debriefHome) await removeDebrief({ path: story.path }, { home: ctx.debriefHome, readFactoryRoot: ctx.readFactoryRoot }).catch(() => undefined);
@@ -111,6 +114,25 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   recordStory(ctx.storyRecord, init, story, "merged");
   // Corrections are captured in the background as well: a throw or a rejection is a warning, never a failed merge.
   captureCorrections(ctx, init, story, pr);
+}
+
+// Re-verifies memory against the merged story. Never throws: a failure is a warning, not a failed merge.
+async function memoryUpkeep(ctx: LoopContext, init: Initiative, story: StoryFile, pr: PrStatus): Promise<void> {
+  try {
+    const { warnings } = await mergeUpkeep({
+      root: init.root,
+      worktree: isCheckout(story.meta.worktree) ? story.meta.worktree : null,
+      story: story.id,
+      storyFile: story.path,
+      base: story.meta.base || "origin/main",
+      now: pr.mergedAt || new Date().toISOString(),
+      mergeCommit: pr.mergeCommit,
+      refresh: ctx.refreshMemory && ((worktree) => ctx.refreshMemory!(init.root, worktree)),
+    });
+    for (const warning of warnings) console.warn("orchestrator:", warning, story.id);
+  } catch (error) {
+    console.warn("orchestrator: memory upkeep failed", story.id, error);
+  }
 }
 
 function captureCorrections(ctx: LoopContext, init: Initiative, story: StoryFile, pr: PrStatus): void {

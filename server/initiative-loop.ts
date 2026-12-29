@@ -121,8 +121,10 @@ export function createInitiativeLoop(
   seedMemory?: LoopContext["seedMemory"],
   // Correction capture for a merged story. Absent, nothing is captured; production passes `realCaptureCorrections` (Haiku files the story's mistakes as candidate notes).
   captureCorrections?: LoopContext["captureCorrections"],
+  // Refreshes seeded notes from a merged story's worktree before merge upkeep; absent, none is refreshed (CLI loops).
+  refreshMemory?: LoopContext["refreshMemory"],
 ) {
-  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome, seedMemory, captureCorrections });
+  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome, seedMemory, captureCorrections, refreshMemory });
 
   return {
     // Review's agent config for a worktree (the profile acceptance uses); null when the runner config can't be read.
