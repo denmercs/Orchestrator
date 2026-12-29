@@ -50,6 +50,9 @@ const MATCH_SYSTEM = [
   'Answer with JSON only, no prose and no code fence, in this shape: {"matches":[{"category":"<category>","area":"<area id or null>","phrase":"<new phrase>","match":"<existing phrase or null>"}]}',
 ].join("\n\n");
 
+// The model may write a no-area bucket as the string "null" (the reply shape quotes it) or leave it empty.
+const areaOf = (value: unknown): string | null => (typeof value === "string" && value !== "" && value !== "null" ? value : null);
+
 export function haikuMatcher(ask: Ask = defaultAsk()): Match {
   return async (buckets) => {
     const prompt = buckets
@@ -66,7 +69,7 @@ export function haikuMatcher(ask: Ask = defaultAsk()): Match {
     const matches: Record<string, string | null> = {};
     for (const entry of list as { category?: unknown; area?: unknown; phrase?: unknown; match?: unknown }[]) {
       if (typeof entry?.category !== "string" || typeof entry.phrase !== "string" || !entry.phrase) continue;
-      matches[matchKey(entry.category, typeof entry.area === "string" ? entry.area : null, entry.phrase)] = typeof entry.match === "string" ? entry.match : null;
+      matches[matchKey(entry.category, areaOf(entry.area), entry.phrase)] = typeof entry.match === "string" ? entry.match : null;
     }
     return { matches, costUsd };
   };

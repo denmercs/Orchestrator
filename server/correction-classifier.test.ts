@@ -91,6 +91,16 @@ test("the matcher keys answers by category, area and phrase, tolerates a fence, 
   assert.equal(result.costUsd, 0.0031);
 });
 
+test('the matcher treats the area string "null" or an empty area as no area', async () => {
+  const matches = [
+    { category: "types", area: "null", phrase: "stop using any", match: "avoid any" },
+    { category: "types", area: "", phrase: "skip any", match: "avoid any" },
+  ];
+  const { ask } = fakeAsk(JSON.stringify({ matches }));
+  const result = await haikuMatcher(ask)(buckets);
+  assert.deepEqual(result.matches, { "types||stop using any": "avoid any", "types||skip any": "avoid any" });
+});
+
 test("a matcher reply that is not JSON throws an error that carries the billed cost", async () => {
   const { ask } = fakeAsk("no idea", 0.002);
   await assert.rejects(haikuMatcher(ask)(buckets), (error: Error & { costUsd?: number }) => /not valid JSON/.test(error.message) && error.costUsd === 0.002);

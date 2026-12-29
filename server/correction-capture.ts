@@ -16,7 +16,7 @@ import {
   slugOf,
   storyObservations,
 } from "./corrections";
-import { type Match, type MatchBucket, activate, matchKey, pickMatch, pruneCandidates } from "./correction-dedupe";
+import { type Match, type MatchBucket, activate, asList, matchKey, pickMatch, pruneCandidates } from "./correction-dedupe";
 import { type Note, readMemory, writeNote } from "./memory";
 import { emptyNote } from "./repo-facts";
 
@@ -61,7 +61,11 @@ function approvedPlan(worktree: string, git: CaptureOptions["git"]): string | nu
 }
 
 // Files the story's observations and writes one `candidate` note per (category, area, phrase). An existing note with the
-// same category, area and phrase is counted up, not overwritten. Returns how many notes were written or updated.
+// same category, area and phrase is counted up, not overwritten.
+// A new phrase that means the same as a note in its bucket is counted up too (one cheap-model call per capture).
+// A candidate turns `active` at 3 mentions, or 2 when every source is mechanical.
+// An area keeps at most 5 candidates; the weakest are set to `expired`.
+// Returns how many notes were written or updated.
 export async function captureCorrections(options: CaptureOptions): Promise<number> {
   const { root, story, worktree, prUrl, classify, match, git, log } = options;
   const context = { story: story.id, date: new Date().toISOString(), link: prUrl };
@@ -101,7 +105,6 @@ export async function captureCorrections(options: CaptureOptions): Promise<numbe
   }
 
   const union = (...lists: string[][]) => [...new Set(lists.flat())];
-  const asList = (value: string | string[] | undefined) => (Array.isArray(value) ? value : value ? [value] : []);
   const phraseOf = (n: Note) => n.body.split("\n")[0].trim();
   const live = (n: Note) => n.type === "correction" && n.status !== "expired";
   const sameBucket = (n: Note, filing: Filing) => live(n) && n.category === filing.category && n.area === filing.area;
@@ -126,6 +129,7 @@ export async function captureCorrections(options: CaptureOptions): Promise<numbe
       } else {
         try {
           const answer = await match([...buckets.values()]);
+          log(`match spent $${answer.costUsd.toFixed(4)}`);
           for (const bucket of buckets.values()) {
             for (const phrase of bucket.phrases) {
               const picked = pickMatch(bucket, answer.matches[matchKey(bucket.category, bucket.area, phrase)]);
@@ -133,7 +137,8 @@ export async function captureCorrections(options: CaptureOptions): Promise<numbe
             }
           }
         } catch (error) {
-          log(`match failed: ${error instanceof Error ? error.message : String(error)}`);
+          const spent = (error as { costUsd?: number }).costUsd;
+          log(`match failed${typeof spent === "number" ? ` (spent $${spent.toFixed(4)})` : ""}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
     }

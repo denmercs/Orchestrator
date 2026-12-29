@@ -175,11 +175,29 @@ test("a note in another area is not offered to the matcher, so nothing merges", 
   assert.equal(notesIn("testing").length, 2);
 });
 
-test("a matcher answer from another bucket or an unknown phrase leaves a new candidate", async () => {
+test("a matcher answer that is an unknown phrase leaves a new candidate", async () => {
   seed("write-a-regression-test", "write a regression test");
   await run({ worktree: null, match: stubMatch("name every file the story touches") });
   assert.equal(notesIn("testing").length, 2);
   assert.equal(notesIn("testing").find((n) => n.slug === "write-a-regression-test")?.count, 1);
+});
+
+test("a matcher answer naming a phrase from another bucket leaves a new candidate", async () => {
+  seed("write-a-regression-test", "write a regression test");
+  seed("avoid-any", "avoid any", { category: "types" });
+  await run({ worktree: null, match: stubMatch("avoid any") });
+  assert.equal(notesIn("testing").length, 2);
+  assert.equal(notesIn("types").length, 1);
+  assert.equal(notesIn("types")[0].count, 1);
+});
+
+test("the match call's cost is logged on success and on failure", async () => {
+  seed("write-a-regression-test", "write a regression test");
+  await run({ worktree: null, match: stubMatch(null, [], 0.0042) });
+  assert.ok(logs.some((l) => l.includes("match spent $0.0042")));
+  rmSync(join(root, ".harness/memory/corrections/testing/add-a-regression-test.md"));
+  await run({ worktree: null, match: async () => { throw Object.assign(new Error("bad reply"), { costUsd: 0.0021 }); } });
+  assert.ok(logs.some((l) => l.includes("match failed (spent $0.0021): bad reply")));
 });
 
 test("a matcher that throws, or no matcher, leaves a new candidate and the run goes on", async () => {

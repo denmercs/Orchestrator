@@ -6,15 +6,13 @@ import type { Note } from "./memory";
 // Sources a tool or a reviewer produced, not a judgement call: two of them are enough to activate.
 export const MECHANICAL_SOURCES: ObservationSource[] = ["finding", "ci-check", "review-finding"];
 
-const sourcesOf = (note: Note): string[] => {
-  const value = note.extra.sources;
-  return Array.isArray(value) ? value : value ? [value] : [];
-};
+// A frontmatter value that holds one string or a list, as a list.
+export const asList = (value: string | string[] | undefined): string[] => (Array.isArray(value) ? value : value ? [value] : []);
 
 export function shouldActivate(note: Note): boolean {
   if (note.status !== "candidate" || note.extra.vetoed) return false;
   if (note.count >= 3) return true;
-  const sources = sourcesOf(note);
+  const sources = asList(note.extra.sources);
   return note.count >= 2 && sources.every((s) => (MECHANICAL_SOURCES as string[]).includes(s));
 }
 
