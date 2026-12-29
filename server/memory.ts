@@ -327,7 +327,7 @@ export const STEP_CAPS: Record<string, number> = { plan: 8, implement: 12, revie
 const DEFAULT_CAP = 8;
 const MAX_LINE = 200;
 
-export type Flag = { note: string; citation: string; reason: "moved" | "missing" };
+export type Flag = { note: string; citation: string; reason: "moved" | "missing" | "reread" };
 
 // The brief a step gets live: only notes that are eligible now, in rank order.
 export function liveBrief(

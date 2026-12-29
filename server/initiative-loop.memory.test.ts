@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
-import { frontmatter, readStoryFiles } from "./harness-layout";
+import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { citationHash, type Note, writeNote } from "./memory";
 
 // A home folder of this run's own, so nothing touches the real one.
@@ -170,4 +170,78 @@ test("a plain Review start gets the brief, but the second Review does not", asyn
   assert.ok(plainAgent.labels["loop-brief"]);
   assert.doesNotMatch(secondAgent.prompt ?? "", /## Memory brief/);
   assert.equal(secondAgent.labels["loop-brief"], undefined);
+});
+
+const { createInitiativeLoop } = await import("./initiative-loop");
+
+// A story at Implement whose brief loaded `notes/loader-fact`, with agent a1 live (and a second agent a2 on the
+// same story, which is not the story's current agent).
+function implementing() {
+  const run = fixture({ memory: true });
+  writeFrontmatter(run.storyFile, {
+    step: "implement",
+    round: 1,
+    status: "implementing",
+    agent: "a1",
+    step_started_at: "2026-12-29T09:00:00.000Z",
+    memory_step_loaded: "notes/loader-fact",
+  });
+  mkdirSync(join(run.root, ".harness"), { recursive: true });
+  writeFileSync(join(run.root, ".harness", "state.md"), "# S1\n\n## Status\nimplement-running\n", "utf8");
+  const labels = { kind: "initiative-loop", "loop-repo": run.root, "loop-initiative": "demo", "loop-phase": "1-meter", "loop-story": "S1", "loop-step": "implement", "loop-round": "1" };
+  const read = (path: string) => ({ type: "tool_call", status: "completed", detail: { type: "read", filePath: join(run.root, path), content: "x" } });
+  const edit = (path: string) => ({ type: "tool_call", status: "completed", detail: { type: "edit", filePath: join(run.root, path), newString: "y" } });
+  const timeline = [read("server/a.ts"), edit("server/a.ts")];
+  run.fake.live.push({ id: "a1", labels, timeline }, { id: "a2", labels, timeline });
+  const registry = join(run.root, "registry.json");
+  writeFileSync(registry, JSON.stringify([run.root]), "utf8");
+  const loop = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, async () => ({ phases: DEFAULT_PHASES, sources: [] }), async () => "dm",
+    undefined, undefined, undefined, undefined, undefined, registry,
+  );
+  const flagsFile = join(run.root, ".harness", "memory", "flags.jsonl");
+  const flags = () => (existsSync(flagsFile) ? readFileSync(flagsFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+  const end = (agentId: string, kind = "completed") => loop.onTurnEnded(run.fake.host, { agentId, outcome: { kind }, timeline: run.fake.live.find((a) => a.id === agentId)!.timeline } as never);
+  return { ...run, end, flags, read, edit, labels };
+}
+
+test("a completed turn end that read a loaded note's file before editing writes one reread flag", async () => {
+  const run = implementing();
+
+  await run.end("a1");
+  await run.end("a1");
+
+  // One flag for the two turn ends of the same step start.
+  assert.deepEqual(
+    run.flags().map(({ note, reason, story, step, started, citation }) => ({ note, reason, story, step, started, citation })),
+    [{ note: "notes/loader-fact", reason: "reread", story: "S1", step: "implement", started: "2026-12-29T09:00:00.000Z", citation: "" }],
+  );
+});
+
+test("a turn end from another agent, a late read or a canceled turn writes no flag", async () => {
+  const run = implementing();
+  // Positive control: the story's current agent does flag.
+  await run.end("a1");
+  assert.equal(run.flags().length, 1);
+  const fresh = implementing();
+  await fresh.end("a2");
+  assert.deepEqual(fresh.flags(), []);
+  // The read comes after the first code edit: outside the explore window.
+  const late = implementing();
+  late.fake.live.find((a) => a.id === "a1")!.timeline = [late.edit("server/b.ts"), late.read("server/a.ts")];
+  await late.end("a1");
+  assert.deepEqual(late.flags(), []);
+  const stopped = implementing();
+  await stopped.end("a1", "canceled");
+  assert.deepEqual(stopped.flags(), []);
+});
+
+test("a failure while recording a reread is a skill_warnings warning, not a thrown turn end", async () => {
+  const run = implementing();
+  // A directory where flags.jsonl should be makes the append throw.
+  mkdirSync(join(run.root, ".harness", "memory", "flags.jsonl"), { recursive: true });
+
+  await run.end("a1");
+
+  assert.match(frontmatter(readFileSync(run.storyFile, "utf8")).skill_warnings ?? "", /memory use tracking failed/);
 });

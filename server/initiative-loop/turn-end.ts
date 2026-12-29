@@ -8,7 +8,9 @@ import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
 import { repoReviewMode } from "../repo-pipeline";
 import { afterClearReview, finishSecondRecheck, secondReviewPaths } from "../second-review";
-import type { ToolItem } from "../../shared/exploration";
+import { exploredPaths, toolSteps, type ToolItem } from "../../shared/exploration";
+import { readMemory } from "../memory";
+import { recordRereads, rereadNotes } from "../memory-use";
 import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { prForBranch } from "../pr-checks";
 import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
@@ -36,6 +38,26 @@ import { resumeSkills, startStep, advance } from "./steps";
 import { openPr, finishFix } from "./pr";
 import { enterVerify, runVerifyNode } from "./verify-node";
 import type { LoopContext } from "./context";
+
+const TRACKED_STEPS = new Set(["plan", "implement", "review", "fix"]);
+
+// Use tracking: at a completed turn end of the story's current step agent, flags each note this step's brief loaded whose
+// files the step read before its first edit anyway (see memory-use.ts). Never throws: a failure is a `skill_warnings` entry.
+function trackRereads(init: Initiative, story: StoryFile, labels: Record<string, string>, event: LoopTurnEnded) {
+  const step = labelStep(labels);
+  const { agent, worktree, step_started_at: startedAt, memory_step_loaded: loadedList } = story.meta;
+  if (event.outcome.kind !== "completed" || !TRACKED_STEPS.has(step) || agent !== event.agentId || !worktree || !startedAt || !loadedList) return;
+  try {
+    const loaded = loadedList.split(",").map((id) => id.trim()).filter(Boolean);
+    const read = exploredPaths(toolSteps((event.timeline ?? []) as readonly ToolItem[]), { step });
+    const memory = readMemory(init.root);
+    const ids = rereadNotes([...memory.areas, ...memory.notes], loaded, read, worktree);
+    recordRereads({ root: init.root, story: story.id, step, startedAt, ids });
+  } catch (error) {
+    const warning = `memory use tracking failed: ${error instanceof Error ? error.message : String(error)}`;
+    writeFrontmatter(story.path, { skill_warnings: [story.meta.skill_warnings, warning].filter(Boolean).join(" · ") });
+  }
+}
 
 // The round 3 nudge for a story whose review round is `round`: the line carries its spend against the cap when
 // `readCost` knows it, and `round_nudged` is written only when `onRoundNudge` says the line was delivered.
@@ -362,6 +384,7 @@ export function turnEndMethods(ctx: LoopContext) {
           }
           return;
         }
+        trackRereads(init, story, labels, event);
         // Its Implement turn was stopped for an advisor: this turn end is that stop, not a stall to act on.
         if (story.meta.advisor_agent && story.meta.agent === event.agentId) return;
         if (labelStep(labels) === "fix") {

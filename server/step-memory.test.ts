@@ -264,3 +264,17 @@ test("stepMemory: a plan step skips the diff", async () => {
   assert.deepEqual(result.warnings, []);
   assert.match(result.brief.join("\n"), /Server fact\./);
 });
+
+test("recordBrief overwrites memory_step_loaded with this step's ids and clears it on an empty brief", () => {
+  const { root, storyFile } = recordFixture();
+  recordBrief({ storyFile, root, story: "init/s1", loaded: ["a", "b"], flagged: [] });
+  recordBrief({ storyFile, root, story: "init/s1", loaded: ["c"], flagged: [] });
+  let fields = frontmatter(readFileSync(storyFile, "utf8"));
+  // The step field is replaced; memory_loaded stays the union across steps.
+  assert.equal(fields.memory_step_loaded, "c");
+  assert.equal(fields.memory_loaded, "a, b, c");
+  recordBrief({ storyFile, root, story: "init/s1", loaded: [], flagged: [] });
+  fields = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.ok(!fields.memory_step_loaded);
+  assert.equal(fields.memory_loaded, "a, b, c");
+});

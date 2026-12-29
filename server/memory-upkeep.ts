@@ -9,7 +9,7 @@ import { changedPaths } from "./second-review";
 
 export type NoteChange = {
   note: Note;
-  why: "verified" | "recited" | "unverified" | "flagged" | "reported" | "used" | "expired";
+  why: "verified" | "recited" | "unverified" | "flagged" | "reported" | "reread" | "used" | "expired";
 };
 
 export type UpkeepInput = {
@@ -27,6 +27,9 @@ export type UpkeepInput = {
 
 // Merges without a use after which a note expires (decision d6).
 const EXPIRY_MERGES = 25;
+
+// Merges whose story re-read a loaded note's files anyway, after which the note expires: it is true, but it saves nothing.
+const REREAD_EXPIRY = 3;
 
 type Why = NoteChange["why"];
 
@@ -107,7 +110,8 @@ export function upkeep(input: UpkeepInput): NoteChange[] {
     }
     const id = noteId(before);
     const loaded = input.loaded.includes(id);
-    if (input.flags.some((f) => f.note === id)) {
+    const flags = input.flags.filter((f) => f.note === id);
+    if (flags.some((f) => f.reason !== "reread")) {
       next.status = "unverified";
       next.verified_at = null;
       why = "flagged";
@@ -115,6 +119,17 @@ export function upkeep(input: UpkeepInput): NoteChange[] {
       next.status = "unverified";
       next.verified_at = null;
       why = "reported";
+    }
+    // A reread flag does not make the note wrong, only useless: it keeps its status and a count goes up, once per merge.
+    if (flags.some((f) => f.reason === "reread")) {
+      const rereads = (Number(before.extra.rereads) || 0) + 1;
+      next.extra.rereads = String(rereads);
+      next.extra.reread_at = input.now;
+      why ??= "reread";
+      if (rereads >= REREAD_EXPIRY) {
+        next.status = "expired";
+        why = "expired";
+      }
     }
     const exempt = before.type === "correction" || before.status === "candidate";
     const stampedAt = Number(before.extra.last_used_merge);
