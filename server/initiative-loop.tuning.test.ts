@@ -100,3 +100,27 @@ test("the review phase's retries win over the tuned limit", async () => {
   // Assert: round 1 still gets its fix round.
   assert.deepEqual(run.started, [["implement", "2"]]);
 });
+
+test("roundInfo reports the repo's tuned review limit", async () => {
+  // Arrange: a story blocked at round 1, in a repo whose tuning file sets reviewRounds: 2 (the host's limit is higher).
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-tuning-info-")));
+  const worktree = join(root, "wt");
+  mkdirSync(join(worktree, ".harness"), { recursive: true });
+  writeFileSync(join(root, "package.json"), "{}", "utf8");
+  const phase = join(root, ".harness", "initiatives", "demo", "phases", "1-meter");
+  mkdirSync(join(phase, "stories"), { recursive: true });
+  writeFileSync(join(root, ".harness", "initiatives", "demo", "initiative.md"), "---\nloop: on\n---\n# Initiative: Demo\n", "utf8");
+  writeFileSync(join(phase, "phase.md"), "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
+  writeFileSync(join(phase, "stories", "01-story.md"), `---\nid: S1\ntitle: Demo story\nstatus: blocked\nstep: review\nround: 1\nworktree: ${worktree}\n---\n\n## Goal\n\nShip it.\n`, "utf8");
+  setTuning(root, "reviewRounds", 2, "test", "2026-12-29T00:00:00Z");
+  const registry = initiativeLoopsFile(home);
+  mkdirSync(dirname(registry), { recursive: true });
+  writeFileSync(registry, JSON.stringify([root]), "utf8");
+  const loop = createInitiativeLoop(async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, pipeline, async () => "dm", undefined, undefined, undefined, undefined, undefined, registry);
+
+  // Act
+  const info = await loop.roundInfo({ repo: root, initiative: "demo", storyId: "S1" });
+
+  // Assert: the limit is the tuned one, not the host's.
+  assert.equal(info?.limit, 2);
+});

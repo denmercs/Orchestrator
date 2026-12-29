@@ -97,6 +97,16 @@ test("protected and unknown keys are ignored and flagged while valid ones still 
   assert.ok(result.warnings.some((w) => w.includes("contextAct.nope") && /unknown/i.test(w)));
 });
 
+test("an entry that is not an object is flagged, not silently dropped", () => {
+  // A hand edit like `"reviewRounds": 2` instead of `{ "value": 2 }`.
+  const root = repoWith(JSON.stringify({ settings: { reviewRounds: 2, "profile.plan": null, "contextAct.review": { value: 80 } } }));
+
+  const result = readTuning(root);
+
+  assert.deepEqual(result.overrides, { "contextAct.review": 80 });
+  assert.deepEqual(result.warnings, ["tuning reviewRounds ignored: not an object", "tuning profile.plan ignored: not an object"]);
+});
+
 function stored(root: string): { settings: Record<string, Record<string, unknown>> } {
   return JSON.parse(readFileSync(join(root, TUNING_FILE), "utf8"));
 }

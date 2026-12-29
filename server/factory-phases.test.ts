@@ -21,6 +21,7 @@ import { missionSubagentCycles } from "./factory-seat-state";
 import { parseSliceState, type FactorySlice } from "../shared/factory";
 import { frontmatter } from "./harness-layout";
 import { QUICKPRESS_REA_MISSION } from "./mission-models";
+import { setTuning } from "./tuning";
 import type { TickPaseo } from "./factory-tick";
 
 const roots: string[] = [];
@@ -390,4 +391,40 @@ test("leaveReview uses light review after QA verified current head and honors re
   writeFileSync(join(worktree, ".harness", "story.md"), `---\nstep: implement\nround: 1\nstatus: testing\n---\n`);
   await leaveReview(root, reviewSlice, ports, ctxFor(reviewSlice));
   assert.doesNotMatch(prompts[2], /Do not run the full test suite, full lint or build/);
+});
+test("leaveReview blocks a failed review after round 1 when the repo's tuning file sets reviewRounds: 1", async () => {
+  // Arrange: a slice whose round-1 Review failed with a blocking finding; the worktree is the repo root, where the tuning file lives.
+  const { root, worktree, dir, slice } = makeQuickpressBuildSlice("ship", MARKERS.reviewFailed, "review");
+  writeFileSync(
+    join(worktree, ".harness", "state.md"),
+    `# S\n\n## Status\n${MARKERS.reviewFailed}\n\n## Review findings\n- [ ] blocking: code.ts:1 — wrong — fix it\n`,
+  );
+  const statePath = join(dir, "state.md");
+  writeFileSync(statePath, readFileSync(statePath, "utf8").replace("phase: build", "phase: review").replace("agent: b-1", "agent:"));
+  const reviewSlice: FactorySlice = { ...slice, state: parseSliceState(frontmatter(readFileSync(statePath, "utf8"))) };
+  setTuning(worktree, "reviewRounds", 1, "test", "2026-12-29T00:00:00Z");
+  const created: string[] = [];
+  const ports: TickPaseo = {
+    steps: {
+      api: { config: { get: async () => ({ config: { agentProfiles: [] } }) } } as unknown as NonNullable<TickPaseo["steps"]>["api"],
+      readPipeline: async () => ({ phases: [], sources: [] }),
+      readAgentConfig: async () => ({ provider: "antigravity/gemini-4-neon" }),
+    },
+    agents: {
+      ref: () => ({ refresh: async () => null }),
+      create: async (spec) => {
+        created.push(spec.prompt);
+        return { id: "r-1" };
+      },
+    },
+    steer: async () => {},
+  };
+
+  // Act
+  const result = await leaveReview(root, reviewSlice, ports, ctxFor(reviewSlice));
+
+  // Assert: the slice blocks at the tuned limit and no fix round starts.
+  assert.equal(result?.kind, "waiting");
+  assert.equal(frontmatter(readFileSync(statePath, "utf8")).ready, "blocked");
+  assert.deepEqual(created, []);
 });

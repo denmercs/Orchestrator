@@ -1,5 +1,5 @@
 // Tuning file: .harness/memory/tuning.json, the settings the L3 tuner may change. Code bounds are the
-// authority; the file's own min/max/step are informational. Pure: only node:fs and node:path.
+// authority; the file's own min/max/step are informational. Only node:fs, node:path and MEMORY_DIR.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MEMORY_DIR } from "./memory";
@@ -81,8 +81,17 @@ export function readTuning(root: string): Tuning {
     return result;
   }
   for (const [key, entry] of Object.entries(settings)) {
-    const value = (entry as { value?: unknown } | null)?.value;
-    const problem = isProtected(key) ? "protected" : tunableFor(key) ? (value === undefined ? null : tuningProblem(key, value)) : "unknown key";
+    const plain = typeof entry === "object" && entry !== null && !Array.isArray(entry);
+    const value = plain ? (entry as { value?: unknown }).value : undefined;
+    const problem = isProtected(key)
+      ? "protected"
+      : !tunableFor(key)
+        ? "unknown key"
+        : !plain
+          ? "not an object"
+          : value === undefined
+            ? null
+            : tuningProblem(key, value);
     if (problem) result.warnings.push(`tuning ${key} ignored: ${problem}`);
     else if (value !== undefined) result.overrides[key] = value as number | string;
   }

@@ -80,7 +80,6 @@ export const STUCK_CLEAR = {
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 const stateFile = (worktree: string) => join(worktree, ".harness", "state.md");
 
-// The drawer's phases with the repo's `.orchestrator/pipeline.json` applied, as its stories run them.
 // The Review mode the repo's tuning gives the areas the branch's changed paths touch, or null to leave it to the repo pipeline.
 function tunedReviewMode(root: string, worktree: string, base: string, overrides: Tuning["overrides"]): ReviewMode | null {
   const modes = Object.entries(overrides).filter(([key]) => key.startsWith("reviewMode."));
@@ -97,6 +96,7 @@ function tunedReviewMode(root: string, worktree: string, base: string, overrides
   return touched.length > 0 && tuned.every((mode) => mode === "light") ? "light" : null;
 }
 
+// The drawer's phases with the repo's `.orchestrator/pipeline.json` applied, as its stories run them.
 export function repoPhases(phases: Phase[], worktree: string | null) {
   return repoPipelineConfig(pipelineSettings.schema.parse({ phases }), worktree).phases;
 }
