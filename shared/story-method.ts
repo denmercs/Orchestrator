@@ -703,6 +703,26 @@ export function conflictFixerPrompt(branch: string, base: string) {
   ].join("\n");
 }
 
+// The Debrief agent's prompt: write `.harness/debrief/notes.json` from the diff, the plan and the review findings.
+export function debriefPrompt(input: { base: string; branch: string; plan: string; findings: string }) {
+  return [
+    `Write the Debrief notes for branch ${input.branch}. The notes file is the only file you write: .harness/debrief/notes.json.`,
+    "Change no other file, and do not commit.",
+    "",
+    `1. Read the change: git diff ${input.base}...HEAD`,
+    "2. Read the plan and the review findings below.",
+    "3. Write .harness/debrief/notes.json: the summary, the stops, and Decision, Watch and Note texts, graph box labels and the \"Built\" column.",
+    "   Anchor every note to real lines, branches and scenarios in the diff; the renderer checks each field and lists what fails.",
+    "4. Every non-blocking review finding that is still unfixed (unticked) becomes a Watch note on its line.",
+    "",
+    "## Plan",
+    input.plan.trim() || "(none)",
+    "",
+    "## Review findings",
+    input.findings.trim() || "(none)",
+  ].join("\n");
+}
+
 // What follows a Review agent that wrote review-done (or review-failed). The checklist decides, not the
 // marker: any unticked finding, blocking or not, goes to a fresh fix agent until `maxRounds`. At the
 // limit, open blocking findings block the story and open non-blocking ones go into the PR as unfixed.

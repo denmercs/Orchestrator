@@ -14,6 +14,7 @@ const EXPECTED_RPC_NAMES: string[] = [
   "orchestration.control.act",
   "orchestration.control.badge",
   "orchestration.daily-verse",
+  "orchestration.debrief.start",
   "orchestration.epic-boards",
   "orchestration.epic-delete-initiative",
   "orchestration.factory.file-initiative",
@@ -90,11 +91,11 @@ function registeredRpcNames(): string[] {
   return names;
 }
 
-test("contribute registers exactly the 59 known RPCs, each once", () => {
+test("contribute registers exactly the 60 known RPCs, each once", () => {
   const names = registeredRpcNames();
   const duplicates = names.filter((n, i) => names.indexOf(n) !== i);
   assert.deepEqual(duplicates, [], "registered twice");
-  assert.equal(EXPECTED_RPC_NAMES.length, 59);
+  assert.equal(EXPECTED_RPC_NAMES.length, 60);
   assert.deepEqual([...names].sort(), EXPECTED_RPC_NAMES);
 });
 

@@ -70,6 +70,7 @@ test("createInitiativeLoop still returns the same methods", () => {
     "resumePrompt",
     "resumeStuck",
     "retryStep",
+    "reviewConfig",
     "roundInfo",
     "setPauseAfterStep",
     "start",

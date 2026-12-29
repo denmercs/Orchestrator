@@ -393,6 +393,8 @@ export type ProdPulseAutomation = RpcOutput<typeof getProdPulseAutomation>;
 
 export const epicStory = z.object({
   id: z.string(),
+  // The story file's absolute path; the Debrief button names the story to the RPC by it.
+  path: z.string().optional(),
   title: z.string(),
   status: z.string(),
   dependsOn: z.array(z.string()),
@@ -465,6 +467,14 @@ export const getEpicBoards = defineRpc({
       }),
     ),
   }),
+});
+
+// Starts an on-demand Debrief of a factory slice or a harness story (by its file path) that has a worktree.
+// Returns at once: the page is rendered when the agent's turn ends, at `url`. `error` says why a start was refused.
+export const debriefStartRpc = defineRpc({
+  name: "orchestration.debrief.start",
+  input: z.object({ slice: z.object({ mission: z.string(), id: z.string() }).optional(), path: z.string().optional() }),
+  output: z.object({ ok: z.boolean(), error: z.string().nullable(), agentId: z.string().nullable(), url: z.string().nullable() }),
 });
 
 // Removes the initiative holding the given phase.

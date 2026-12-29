@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { boardPhase } from "./harness-board";
+import { readStories } from "./harness-layout";
 
 const ROOT = resolve("/repos/app");
 const phase = (n: number, stories: number, merged: number) => ({
@@ -45,4 +48,15 @@ test("a phase picked in another repo or initiative doesn't move this board", () 
 
 test("an initiative with no phases has no board", () => {
   assert.equal(boardPhase(ROOT, initiative(), NONE), null);
+});
+
+test("a board story carries the path of its story file, so the drawer can name it", () => {
+  const epicDir = mkdtempSync(join(tmpdir(), "board-path-"));
+  try {
+    mkdirSync(join(epicDir, "stories"));
+    writeFileSync(join(epicDir, "stories", "01-first.md"), "---\nid: S1\ntitle: First\n---\n");
+    assert.deepEqual(readStories(epicDir).map((story) => story.path), [join(epicDir, "stories", "01-first.md")]);
+  } finally {
+    rmSync(epicDir, { recursive: true, force: true });
+  }
 });

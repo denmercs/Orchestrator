@@ -138,14 +138,15 @@ export function readStoryFiles(epicDir: string) {
 
 // A phase's stories from stories/*.md, in file order (which is priority).
 export function readStories(epicDir: string): EpicStory[] {
-  const raw = readStoryFiles(epicDir).map(({ path, meta }) => ({ file: path.split(sep).pop() ?? path, meta }));
+  const raw = readStoryFiles(epicDir).map(({ path, meta }) => ({ path, file: path.split(sep).pop() ?? path, meta }));
   const merged = new Set(raw.filter((story) => story.meta.status === "merged").map((story) => story.meta.id));
-  return raw.map(({ file, meta: story }) => {
+  return raw.map(({ path, file, meta: story }) => {
     const dependsOn = list(story.depends_on);
     const status = story.status || "todo";
     const blockedBy = story.blocked_by ?? "";
     return {
       id: story.id || file.replace(/\.md$/, ""),
+      path,
       title: story.title || file,
       status,
       dependsOn,
