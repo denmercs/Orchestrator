@@ -10,6 +10,8 @@ import { DEFAULT_PHASES } from "../shared/pipeline";
 import { readMarker, type StoryContext } from "../shared/story-method";
 import { frontmatter, initiativesDir } from "./harness-layout";
 import { loadExplicitPhaseConfig, loadPhaseConfig, loadStepConfig } from "./agent-runner";
+import { memoryArm } from "./holdout";
+import { routeTrialFor, type RouteDir } from "./model-routing";
 import { launchStep } from "./story-steps";
 
 type Spec = { title: string; config: unknown; prompt: string; labels: Record<string, string> };
@@ -584,4 +586,124 @@ test("launchStep picks the Review mode from the areas the change touches and the
   // An explicit reviewMode on the launch still wins over the tuning.
   assert.equal(await reviewsLight(setup(bothLight), ["docs/a.md"], { reviewMode: "full" }), false);
   assert.equal(await reviewsLight(setup({ "reviewMode.docs": { value: "full" } }), ["docs/a.md"], { reviewMode: "light" }), true);
+});
+
+// Model routing: a ladder of three Cursor rungs, cheapest first, and a story whose bucket trials `step` in `dir`.
+const LADDER = ["p_comp", "p_grok", "p_c_opus"];
+const ROUTE_DEFAULT = { provider: "cursor/grok-4.7" };
+const storyIdFor = (step: string, dir: RouteDir, other = false) => {
+  for (let n = 1; ; n++) {
+    const trial = routeTrialFor(`demo/S${n}`);
+    if (memoryArm(`demo/S${n}`) === "holdout") continue;
+    if (other ? trial?.step !== step : trial?.step === step && trial.dir === dir) return `S${n}`;
+  }
+};
+
+async function launchRouted(step: "implement" | "review", id: string, extra: Partial<Parameters<typeof launchStep>[0]> = {}, opts: { head?: string; base?: string; labels?: Record<string, string>; repo?: string; before?: (made: ReturnType<typeof bare>) => void } = {}) {
+  const made = bare();
+  opts.before?.(made);
+  if (opts.head) writeFileSync(made.storyFile, readFileSync(made.storyFile, "utf8").replace("status: ready\n", `status: ready\n${opts.head}\n`), "utf8");
+  const created: Spec[] = [];
+  await launchStep({
+    api: stepProfiles,
+    storyFile: made.storyFile,
+    worktree: made.worktree,
+    ctx: { ...made.ctx, id, ...(opts.base ? { base: opts.base } : {}) },
+    step,
+    round: 1,
+    labels: { kind: "loop", "loop-step": step, "loop-repo": opts.repo ?? tunedRepo(), "loop-initiative": "demo", ...opts.labels },
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readAgentConfig: async () => ROUTE_DEFAULT,
+    create: async (spec) => (created.push(spec), { id: "a-route" }),
+    routeLadder: LADDER,
+    ...extra,
+  });
+  return { spec: created[0], head: frontmatter(readFileSync(made.storyFile, "utf8")), ...made };
+}
+
+test("launchStep starts a trial story on the neighbouring rung, writes route_trial once and keeps it", async () => {
+  // Arrange: a story trialling Implement cheaper, and one trialling it stronger.
+  const cheaper = await launchRouted("implement", storyIdFor("implement", "cheaper"));
+  const stronger = await launchRouted("implement", storyIdFor("implement", "stronger"));
+  // Assert: each starts on its neighbour and records what it replaced.
+  assert.deepEqual(cheaper.spec.config, { provider: "cursor/composer-2.5" });
+  assert.deepEqual(JSON.parse(cheaper.head.route_trial), { step: "implement", dir: "cheaper", profile: "p_comp", from: "cursor/grok-4.7" });
+  assert.deepEqual(stronger.spec.config, { provider: "cursor/claude-opus-5-5" });
+  // Act: a later round of the same story, the record already on the file and a different default.
+  const again = await launchRouted("implement", storyIdFor("implement", "cheaper"), { round: 2 }, { head: `route_trial: ${cheaper.head.route_trial}` });
+  // Assert: it stays on the recorded neighbour and doesn't rewrite the record.
+  assert.deepEqual(again.spec.config, { provider: "cursor/composer-2.5" });
+  assert.equal(again.head.route_trial, cheaper.head.route_trial);
+});
+
+test("launchStep starts the default, writing no route_trial, with no ladder, for another step's bucket, or when the story is a holdout", async () => {
+  const id = storyIdFor("implement", "cheaper");
+  // Act
+  const noLadder = await launchRouted("implement", id, { routeLadder: [] });
+  const otherStep = await launchRouted("implement", storyIdFor("implement", "cheaper", true));
+  const holdout = await launchRouted("implement", id, {}, { head: "memory_arm: holdout" });
+  // Assert
+  for (const run of [noLadder, otherStep, holdout]) {
+    assert.deepEqual(run.spec.config, ROUTE_DEFAULT);
+    assert.equal(run.head.route_trial, undefined);
+  }
+});
+
+test("launchStep keeps the default over a trial for the Claude-only rule, an explicit phase profile and the second Review", async () => {
+  // Arrange
+  const repo = tunedRepo();
+  mkdirSync(join(initiativesDir(repo), "demo"), { recursive: true });
+  writeFileSync(join(initiativesDir(repo), "demo", "initiative.md"), "---\nmodels: claude\n---\n", "utf8");
+  const phases = DEFAULT_PHASES.map((phase) => (phase.id === "implement" || phase.id === "review" ? { ...phase, profile: "p_grok" } : phase));
+  // Act
+  const claudeOnly = await launchRouted("implement", storyIdFor("implement", "cheaper"), {}, { repo });
+  const explicit = await launchRouted("implement", storyIdFor("implement", "cheaper"), { readPipeline: async () => ({ phases, sources: [] }) });
+  const second = await launchRouted("review", storyIdFor("review", "cheaper"), { second: { profile: "p_grok", paths: ["a.ts"] } });
+  // Assert
+  assert.deepEqual(claudeOnly.spec.config, { provider: "claude/claude-sonnet-5-5", modeId: "auto" });
+  assert.deepEqual(explicit.spec.config, { provider: "cursor/grok-4.7" });
+  assert.deepEqual(second.spec.config, { provider: "cursor/grok-4.7" });
+  for (const run of [claudeOnly, explicit, second]) assert.equal(run.head.route_trial, undefined);
+});
+
+test("launchStep doesn't trial Review on a neighbour of the second Review's model family", async () => {
+  // Arrange: the repo's second Review runs on Composer, so a cheaper Review neighbour (Composer) clashes.
+  const before = ({ worktree }: ReturnType<typeof bare>) => {
+    mkdirSync(join(worktree, ".orchestrator"), { recursive: true });
+    writeFileSync(join(worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ secondReview: { paths: ["src/**"], profile: "p_comp" } }), "utf8");
+  };
+  // Act
+  const clash = await launchRouted("review", storyIdFor("review", "cheaper"), {}, { before });
+  const clear = await launchRouted("review", storyIdFor("review", "stronger"), {}, { before });
+  // Assert: the clash keeps the default and writes nothing; the other direction still trials.
+  assert.deepEqual(clash.spec.config, ROUTE_DEFAULT);
+  assert.equal(clash.head.route_trial, undefined);
+  assert.deepEqual(clear.spec.config, { provider: "cursor/claude-opus-5-5" });
+});
+
+test("launchStep applies profileHighRisk.implement only when the branch touches the secondReview paths", async () => {
+  // Arrange: a git branch whose commit touches `src/a.ts`, or `docs/a.md`.
+  const branch = (file: string) => ({ worktree }: ReturnType<typeof bare>) => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: worktree, stdio: "ignore" });
+    mkdirSync(join(worktree, ".orchestrator"), { recursive: true });
+    writeFileSync(join(worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ secondReview: { paths: ["src/**"], profile: "p_c_opus" } }), "utf8");
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "feature");
+    mkdirSync(join(worktree, file, ".."), { recursive: true });
+    writeFileSync(join(worktree, file), "x", "utf8");
+    git("add", "-A");
+    git("commit", "-q", "-m", "work");
+  };
+  const repo = tunedRepo({ "profileHighRisk.implement": { value: "p_c_opus" } });
+  const run = (file: string, step: "implement" | "review" = "implement") => launchRouted(step, "S0", { routeLadder: [] }, { repo, base: "main", before: branch(file) });
+  // Act
+  const risky = await run("src/a.ts");
+  const safe = await run("docs/a.md");
+  const review = await run("src/a.ts", "review");
+  // Assert: only the risky Implement moves to the stronger profile.
+  assert.deepEqual(risky.spec.config, { provider: "cursor/claude-opus-5-5" });
+  assert.deepEqual(safe.spec.config, ROUTE_DEFAULT);
+  assert.deepEqual(review.spec.config, ROUTE_DEFAULT);
 });

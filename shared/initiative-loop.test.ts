@@ -23,6 +23,7 @@ test("stored loop settings without profiles or maxRetries still parse, with the 
     profiles: emptyProfiles,
     subagentCycles: true,
     managerPush: true,
+    routeLadder: [],
     alerts: { ntfyTopicUrl: "", host: true },
   });
 });

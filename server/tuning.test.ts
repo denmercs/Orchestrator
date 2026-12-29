@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { MEMORY_DIR } from "./memory";
-import { TUNING_FILE, readTuning, setTuning } from "./tuning";
+import { DEFAULT_LOOP_CONFIG, initiativeLoopSettings } from "../shared/initiative-loop";
+import { TUNING_FILE, readTuning, setTuning, tunableFor, tuningProblem } from "./tuning";
 
 function repoWith(content?: string): string {
   const root = mkdtempSync(join(tmpdir(), "tuning-"));
@@ -165,4 +166,20 @@ test("setTuning writes choice and id keys without int bounds", () => {
   setTuning(root, "profile.fix", "cheap-fixer", "cheaper", "t2");
   assert.deepEqual(readTuning(root), { overrides: { "reviewMode.srv": "light", "profile.fix": "cheap-fixer" }, warnings: [] });
   assert.equal(stored(root).settings["reviewMode.srv"].default, "full");
+});
+
+test("the loop config's route ladder is empty by default and takes a list of profiles", () => {
+  // Routing is off until the host lists a ladder.
+  assert.deepEqual(DEFAULT_LOOP_CONFIG.routeLadder, []);
+  assert.deepEqual(initiativeLoopSettings.schema.parse({ routeLadder: ["cheap", "strong"] }).routeLadder, ["cheap", "strong"]);
+});
+
+test("profileHighRisk is an id tunable for implement, review and fix, not plan", () => {
+  for (const step of ["implement", "review", "fix"]) {
+    assert.deepEqual(tunableFor(`profileHighRisk.${step}`), { kind: "id" });
+    assert.equal(tuningProblem(`profileHighRisk.${step}`, "strong"), null);
+  }
+  // Plan has no diff yet, so it has no high-risk profile.
+  assert.equal(tunableFor("profileHighRisk.plan"), null);
+  assert.equal(tuningProblem("profileHighRisk.plan", "strong"), "unknown key");
 });

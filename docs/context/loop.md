@@ -278,3 +278,14 @@ Keys and where they are wired:
 - `contextAct.<step>` (`plan`, `implement`, `review`; int 75-95, step 5): context watch overlays `step.act` for agents with a `loop-repo` label.
 
 Tuning warnings from the step-start read go to the story's `skill_warnings`. Plan: agent-memory Phase 5, L2.
+
+## Model routing
+
+A few stories try the neighbouring model on one step, and a profile that does better is promoted into the tuning file. Pure logic is in `server/model-routing.ts`; the post-merge step is `promoteRoutes` in `server/initiative-loop/model-routing.ts`.
+- `routeLadder` (host loop config, profile ids or names, cheapest first, default `[]` = off) is filtered to the run's provider; the neighbour is the adjacent rung (`neighbourFor`), so a run never mixes providers.
+- `routeTrialFor(key)`: sha1 of `route:<initiative>/<id>` mod 100. Buckets 0-39 trial exactly one step (10 each for plan, implement, review, fix), and the bucket's parity picks cheaper or stronger; the other 60% run no trial.
+- `launchStep` applies the trial after the tuned `profile.<step>`. It is skipped for Claude-only initiatives, an explicit phase profile, the second Review, memory-holdout stories, a step already on `profileHighRisk`, no neighbour, and on Review when the neighbour's model family equals the second Review's (T8). It writes `route_trial` once to the story, one-line JSON `{step,dir,profile,from}`, and later rounds keep it.
+- `profileHighRisk.<step>` (`implement`, `review`, `fix`; a host profile id) is a tunable used only when the branch's changed paths match `secondReview.paths`.
+- After merge, `recordMerged` calls `promoteRoutes` (after `recordVariance`; a failure only warns). With at least 10 trials for a profile and step whose `from` still matches the step's default, it compares them with the last 20 merged non-trial, non-holdout stories. Cheaper: success rate no worse and a lower median `variance.costUsd` writes `profile.<step>`. Stronger: only high-risk stories count, and mean extra rounds (`review_rounds` + `fix_attempts`) at least 30% and 0.5 lower writes `profileHighRisk.<step>`. Success is merged with no CI fixes and no `### Blocked` entry. Writes go through `setTuning`, with the counts in the history `why`.
+
+Plan: agent-memory Phase 5, L4.

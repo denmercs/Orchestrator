@@ -22,6 +22,7 @@ export const TUNABLES: Record<string, TunableSpec> = {
   contextAct: { tunable: { kind: "int", min: 75, max: 95, step: 5, default: 85 }, suffixes: STEPS.slice(0, 3) },
   implementCycles: { tunable: { kind: "int", min: 1, max: 8, step: 1, default: 6 } },
   profile: { tunable: { kind: "id" }, suffixes: STEPS },
+  profileHighRisk: { tunable: { kind: "id" }, suffixes: STEPS.slice(1) },
 };
 
 // Prefix match, case-sensitive: these are never tunable, in the reader or the writer.
