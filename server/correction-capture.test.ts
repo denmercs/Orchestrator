@@ -7,7 +7,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import { appendOutcome } from "../shared/story-outcome";
 import { captureCorrections } from "./correction-capture";
 import type { Classify, Observation } from "./corrections";
-import { parseNote } from "./memory";
+import type { Match } from "./correction-dedupe";
+import { parseNote, writeNote } from "./memory";
+import { emptyNote } from "./repo-facts";
 
 let dir: string;
 let root: string;
@@ -103,4 +105,101 @@ test("an exact match counts up instead of overwriting", async () => {
   assert.deepEqual(note.learned_in, ["S1", "S2"]);
   assert.deepEqual(note.evidence, ["https://example.test/pull/9", "https://example.test/pull/10"]);
   assert.deepEqual(note.extra.sources, ["finding", "finding"]);
+});
+
+const seed = (slug: string, phrase: string, over: Partial<ReturnType<typeof emptyNote>> = {}) => {
+  const note = emptyNote(slug, "correction", "2026-12-01");
+  Object.assign(note, { status: "candidate", category: "testing", area: null, count: 1, learned_in: ["S0"], body: `${phrase}\n` }, over);
+  note.extra.sources = ["finding"];
+  writeNote(root, note);
+};
+
+test("a second story with the same mechanical finding activates the correction", async () => {
+  await run({ worktree: null });
+  assert.equal(notesIn("testing")[0].status, "candidate");
+  writeFileSync(storyPath, storyText("S2"));
+  await run({ story: { id: "S2", path: storyPath }, worktree: null });
+  const [note] = notesIn("testing");
+  assert.equal(note.status, "active");
+  assert.equal(note.extra.activated_at, new Date().toISOString().slice(0, 10));
+  // The blocked note has one mention and a non-mechanical source, so it stays a candidate.
+  assert.equal(notesIn("scope")[0].count, 2);
+  assert.equal(notesIn("scope")[0].status, "candidate");
+});
+
+test("a sixth candidate in one area expires the lowest-count, oldest note", async () => {
+  const words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
+  const text = [{ kind: "review-failed" as const, round: 1, findings: words }].reduce(appendOutcome, `---\nid: S1\ntitle: T\nstatus: done\n---\n\n## Goal\n\nDo it.\n`);
+  writeFileSync(storyPath, text);
+  const many: Classify = async (batch) => ({ costUsd: 0, filings: batch.map((o) => ({ id: o.id, category: "testing", area: null, phrase: `fix ${words.find((w) => o.text.includes(w))}` })) });
+  await run({ worktree: null, classify: many });
+  const notes = notesIn("testing");
+  assert.equal(notes.length, 6);
+  assert.deepEqual(notes.filter((n) => n.status === "expired").map((n) => n.body.trim()), ["fix alpha"]);
+  assert.equal(notes.filter((n) => n.status === "candidate").length, 5);
+});
+
+test("an expired note with the same phrase is not counted up", async () => {
+  seed("add-a-regression-test", "add a regression test", { status: "expired" });
+  await run({ worktree: null });
+  const notes = notesIn("testing");
+  assert.equal(notes.length, 2);
+  assert.deepEqual(notes.map((n) => [n.slug, n.status, n.count]).sort(), [["add-a-regression-test", "expired", 1], ["add-a-regression-test-2", "candidate", 1]]);
+});
+
+const stubMatch = (answer: string | null, calls: Parameters<Match>[0][] = [], costUsd = 0.001): Match => async (buckets) => {
+  calls.push(buckets);
+  return { costUsd, matches: Object.fromEntries(buckets.flatMap((b) => b.phrases.map((p) => [`${b.category}|${b.area ?? ""}|${p}`, answer]))) };
+};
+
+test("a near-duplicate in the same bucket counts up the existing note", async () => {
+  seed("write-a-regression-test", "write a regression test");
+  const calls: Parameters<Match>[0][] = [];
+  await run({ worktree: null, match: stubMatch("write a regression test", calls) });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], [{ category: "testing", area: null, phrases: ["add a regression test"], existing: ["write a regression test"] }]);
+  const [note] = notesIn("testing");
+  assert.equal(notesIn("testing").length, 1);
+  assert.equal(note.count, 2);
+  assert.deepEqual(note.learned_in, ["S0", "S1"]);
+  assert.deepEqual(note.evidence, ["https://example.test/pull/9"]);
+  assert.deepEqual(note.extra.sources, ["finding", "finding"]);
+  assert.equal(note.status, "active");
+});
+
+test("a note in another area is not offered to the matcher, so nothing merges", async () => {
+  seed("write-a-regression-test", "write a regression test", { area: "server" });
+  const calls: Parameters<Match>[0][] = [];
+  await run({ worktree: null, match: stubMatch("write a regression test", calls) });
+  assert.equal(calls.length, 0);
+  assert.equal(notesIn("testing").length, 2);
+});
+
+test("a matcher answer from another bucket or an unknown phrase leaves a new candidate", async () => {
+  seed("write-a-regression-test", "write a regression test");
+  await run({ worktree: null, match: stubMatch("name every file the story touches") });
+  assert.equal(notesIn("testing").length, 2);
+  assert.equal(notesIn("testing").find((n) => n.slug === "write-a-regression-test")?.count, 1);
+});
+
+test("a matcher that throws, or no matcher, leaves a new candidate and the run goes on", async () => {
+  seed("write-a-regression-test", "write a regression test");
+  await run({ worktree: null, match: async () => { throw new Error("model down"); } });
+  assert.equal(notesIn("testing").length, 2);
+  assert.ok(logs.some((l) => l.includes("model down")));
+  assert.equal(notesIn("scope").length, 1);
+
+  rmSync(join(root, ".harness/memory/corrections/testing/add-a-regression-test.md"));
+  await run({ worktree: null });
+  assert.equal(notesIn("testing").length, 2);
+});
+
+test("a matcher is skipped and logged when filing left too little of the cost cap", async () => {
+  seed("write-a-regression-test", "write a regression test");
+  const spendy: Classify = async (batch, ctx) => ({ ...(await classify(batch, ctx)), costUsd: 0.048 });
+  const calls: Parameters<Match>[0][] = [];
+  await run({ worktree: null, classify: spendy, match: stubMatch("write a regression test", calls) });
+  assert.equal(calls.length, 0);
+  assert.ok(logs.some((l) => l.includes("match skipped")));
+  assert.equal(notesIn("testing").length, 2);
 });

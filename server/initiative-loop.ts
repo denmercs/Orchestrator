@@ -21,12 +21,13 @@ import { controlMethods } from "./initiative-loop/controls";
 import { refreshLimits, stepAgentConfig } from "./initiative-loop/steps";
 import { register, initiativeAt } from "./initiative-loop/registry";
 import { captureCorrections as capture } from "./correction-capture";
-import { haikuClassifier } from "./correction-classifier";
+import { haikuClassifier, haikuMatcher } from "./correction-classifier";
 
 export const realCaptureCorrections: NonNullable<LoopContext["captureCorrections"]> = (input) =>
   capture({
     ...input,
     classify: haikuClassifier(),
+    match: haikuMatcher(),
     git: (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
     log: (line) => console.warn("orchestrator: correction capture:", line),
   });

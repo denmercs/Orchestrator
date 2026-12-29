@@ -2,6 +2,7 @@
 import { defaultAsk } from "./ask";
 import type { Ask } from "./claude-cli";
 import type { Classify } from "./corrections";
+import { type Match, matchKey } from "./correction-dedupe";
 import { CORRECTION_CATEGORIES } from "./memory";
 
 function systemPrompt(areas: string[], phrases: Record<string, string[]>): string {
@@ -40,5 +41,33 @@ export function haikuClassifier(ask: Ask = defaultAsk()): Classify {
         : [],
     );
     return { filings, costUsd };
+  };
+}
+
+const MATCH_SYSTEM = [
+  "You merge near-duplicate correction phrases for a software project. Each bucket has a category, an area, new phrases and existing phrases.",
+  "For each new phrase, answer with the one existing phrase of the same bucket that means the same thing, copied verbatim, or null when none does. Never answer with a phrase from another bucket.",
+  'Answer with JSON only, no prose and no code fence, in this shape: {"matches":[{"category":"<category>","area":"<area id or null>","phrase":"<new phrase>","match":"<existing phrase or null>"}]}',
+].join("\n\n");
+
+export function haikuMatcher(ask: Ask = defaultAsk()): Match {
+  return async (buckets) => {
+    const prompt = buckets
+      .map((b) => `category: ${b.category}\narea: ${b.area ?? "null"}\nnew: ${b.phrases.map((p) => JSON.stringify(p)).join(", ")}\nexisting: ${b.existing.map((p) => JSON.stringify(p)).join(", ")}`)
+      .join("\n\n");
+    const { text, costUsd } = await ask(MATCH_SYSTEM, prompt);
+    let parsed: { matches?: unknown };
+    try {
+      parsed = JSON.parse(unfence(text));
+    } catch {
+      throw Object.assign(new Error(`Haiku reply was not valid JSON: ${text.slice(0, 300)}`), { costUsd });
+    }
+    const list = Array.isArray(parsed.matches) ? parsed.matches : [];
+    const matches: Record<string, string | null> = {};
+    for (const entry of list as { category?: unknown; area?: unknown; phrase?: unknown; match?: unknown }[]) {
+      if (typeof entry?.category !== "string" || typeof entry.phrase !== "string" || !entry.phrase) continue;
+      matches[matchKey(entry.category, typeof entry.area === "string" ? entry.area : null, entry.phrase)] = typeof entry.match === "string" ? entry.match : null;
+    }
+    return { matches, costUsd };
   };
 }

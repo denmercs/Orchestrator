@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Ask } from "./claude-cli";
 import type { Observation } from "./corrections";
 import { CORRECTION_CATEGORIES } from "./memory";
-import { haikuClassifier } from "./correction-classifier";
+import { haikuClassifier, haikuMatcher } from "./correction-classifier";
 
 const obs = (id: string, text: string): Observation => ({ id, source: "finding", story: "S1", date: "2026-01-01", link: "l", text });
 const batch = [obs("a1", "missing test for parse"), obs("b2", "uses any")];
@@ -63,4 +63,35 @@ test("the prompt asks for a lowercase verb-first phrase of at most 80 characters
   const { ask, calls } = fakeAsk('{"filings":[]}');
   await haikuClassifier(ask)(batch, context);
   assert.match(calls[0].system, /lowercase verb-first phrase of at most 80 characters, with no file names or line numbers/);
+});
+
+const buckets = [
+  { category: "testing", area: "server" as string | null, phrases: ["add a test for parse"], existing: ["write a regression test"] },
+  { category: "types", area: null, phrases: ["stop using any"], existing: ["avoid any"] },
+];
+
+test("the matcher asks once with every bucket's new and existing phrases", async () => {
+  const { ask, calls } = fakeAsk('{"matches":[]}');
+  await haikuMatcher(ask)(buckets);
+  assert.equal(calls.length, 1);
+  const { system, prompt } = calls[0];
+  assert.match(system, /JSON/);
+  for (const text of ["testing", "server", "add a test for parse", "write a regression test", "types", "stop using any", "avoid any"]) assert.ok(prompt.includes(text), text);
+});
+
+test("the matcher keys answers by category, area and phrase, tolerates a fence, and passes the cost through", async () => {
+  const matches = [
+    { category: "testing", area: "server", phrase: "add a test for parse", match: "write a regression test" },
+    { category: "types", area: null, phrase: "stop using any", match: null },
+    { category: "types", area: null, match: "avoid any" },
+  ];
+  const { ask } = fakeAsk("```json\n" + JSON.stringify({ matches }) + "\n```", 0.0031);
+  const result = await haikuMatcher(ask)(buckets);
+  assert.deepEqual(result.matches, { "testing|server|add a test for parse": "write a regression test", "types||stop using any": null });
+  assert.equal(result.costUsd, 0.0031);
+});
+
+test("a matcher reply that is not JSON throws an error that carries the billed cost", async () => {
+  const { ask } = fakeAsk("no idea", 0.002);
+  await assert.rejects(haikuMatcher(ask)(buckets), (error: Error & { costUsd?: number }) => /not valid JSON/.test(error.message) && error.costUsd === 0.002);
 });

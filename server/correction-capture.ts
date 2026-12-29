@@ -16,11 +16,14 @@ import {
   slugOf,
   storyObservations,
 } from "./corrections";
-import { readMemory, writeNote } from "./memory";
+import { type Match, type MatchBucket, activate, matchKey, pickMatch, pruneCandidates } from "./correction-dedupe";
+import { type Note, readMemory, writeNote } from "./memory";
 import { emptyNote } from "./repo-facts";
 
 // The cost cap for filing one story's observations, USD.
 export const CAPTURE_COST_CAP = 0.05;
+// What the one near-duplicate call may cost at most; it runs only when filing left this much of the cap.
+export const MATCH_RESERVE_USD = 0.01;
 
 export type CaptureOptions = {
   /** The repo's main checkout: where `.harness/memory/` lives. */
@@ -30,6 +33,8 @@ export type CaptureOptions = {
   worktree?: string | null;
   prUrl: string;
   classify: Classify;
+  /** Finds which existing phrase in a bucket a new phrase repeats. Without it, nothing merges by meaning. */
+  match?: Match;
   /** Runs `git <args>` in `cwd` and returns stdout; throws on a non-zero exit. */
   git: (args: string[], cwd: string) => string;
   log: (line: string) => void;
@@ -58,7 +63,7 @@ function approvedPlan(worktree: string, git: CaptureOptions["git"]): string | nu
 // Files the story's observations and writes one `candidate` note per (category, area, phrase). An existing note with the
 // same category, area and phrase is counted up, not overwritten. Returns how many notes were written or updated.
 export async function captureCorrections(options: CaptureOptions): Promise<number> {
-  const { root, story, worktree, prUrl, classify, git, log } = options;
+  const { root, story, worktree, prUrl, classify, match, git, log } = options;
   const context = { story: story.id, date: new Date().toISOString(), link: prUrl };
   const observations: Observation[] = storyObservations(readIfPresent(story.path), context);
   if (worktree && existsSync(worktree)) {
@@ -97,26 +102,66 @@ export async function captureCorrections(options: CaptureOptions): Promise<numbe
 
   const union = (...lists: string[][]) => [...new Set(lists.flat())];
   const asList = (value: string | string[] | undefined) => (Array.isArray(value) ? value : value ? [value] : []);
+  const phraseOf = (n: Note) => n.body.split("\n")[0].trim();
+  const live = (n: Note) => n.type === "correction" && n.status !== "expired";
+  const sameBucket = (n: Note, filing: Filing) => live(n) && n.category === filing.category && n.area === filing.area;
+  const today = context.date.slice(0, 10);
+
+  // One call for every new group whose bucket already holds a note with another phrase.
+  const merged = new Map<string, string>();
+  if (match) {
+    const buckets = new Map<string, MatchBucket>();
+    for (const { filing } of groups.values()) {
+      const existing = memory.notes.filter((n) => sameBucket(n, filing)).map(phraseOf);
+      if (existing.length === 0 || existing.includes(filing.phrase)) continue;
+      const key = JSON.stringify([filing.category, filing.area]);
+      const bucket = buckets.get(key) ?? { category: filing.category, area: filing.area, phrases: [], existing: [...new Set(existing)] };
+      bucket.phrases.push(filing.phrase);
+      buckets.set(key, bucket);
+    }
+    if (buckets.size > 0) {
+      const left = CAPTURE_COST_CAP - result.spentUsd;
+      if (left < MATCH_RESERVE_USD) {
+        log(`match skipped: $${Math.max(left, 0).toFixed(4)} of the cap left, a call could cost $${MATCH_RESERVE_USD.toFixed(4)}`);
+      } else {
+        try {
+          const answer = await match([...buckets.values()]);
+          for (const bucket of buckets.values()) {
+            for (const phrase of bucket.phrases) {
+              const picked = pickMatch(bucket, answer.matches[matchKey(bucket.category, bucket.area, phrase)]);
+              if (picked) merged.set(matchKey(bucket.category, bucket.area, phrase), picked);
+            }
+          }
+        } catch (error) {
+          log(`match failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+  }
+
+  const touched = new Set<string | null>();
+  const counted = new Set<Note>();
   let written = 0;
   for (const { filing, observations: obs } of groups.values()) {
     const sources = obs.map((o) => o.source);
     const files = obs.flatMap((o) => pathsIn(o.text).map((p) => p.replace(/:\d+$/, "")));
-    const existing = memory.notes.find(
-      (n) => n.type === "correction" && n.category === filing.category && n.area === filing.area && n.body.split("\n")[0].trim() === filing.phrase,
-    );
+    const phrase = merged.get(matchKey(filing.category, filing.area, filing.phrase)) ?? filing.phrase;
+    const existing = memory.notes.find((n) => sameBucket(n, filing) && phraseOf(n) === phrase);
+    touched.add(filing.area);
     if (existing) {
       existing.count += obs.length;
       existing.extra.sources = [...asList(existing.extra.sources), ...sources];
       existing.learned_in = union(existing.learned_in, [story.id]);
       existing.evidence = union(existing.evidence, [prUrl]);
       existing.files = union(existing.files, files);
-      writeNote(root, existing);
+      activate(existing, today);
+      counted.add(existing);
     } else {
       const stem = slugOf(filing.phrase);
       const taken = new Set(memory.notes.filter((n) => n.category === filing.category).map((n) => n.slug));
       let slug = stem;
       for (let n = 2; taken.has(slug); n++) slug = `${stem}-${n}`;
-      const note = emptyNote(slug, "correction", context.date.slice(0, 10));
+      const note = emptyNote(slug, "correction", today);
       note.status = "candidate";
       note.area = filing.area;
       note.category = filing.category;
@@ -126,10 +171,21 @@ export async function captureCorrections(options: CaptureOptions): Promise<numbe
       note.files = union(files);
       note.extra.sources = sources;
       note.body = `${filing.phrase}\n`;
-      writeNote(root, note);
+      activate(note, today);
       memory.notes.push(note);
+      counted.add(note);
     }
     written++;
   }
+
+  // A full area drops its weakest candidates; the expired notes stay on disk.
+  for (const area of touched) {
+    for (const note of pruneCandidates(memory.notes, area)) {
+      note.status = "expired";
+      counted.add(note);
+      log(`expired "${phraseOf(note)}": more than 5 candidates in ${area ?? "no area"}`);
+    }
+  }
+  for (const note of counted) writeNote(root, note);
   return written;
 }
