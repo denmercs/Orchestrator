@@ -62,6 +62,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Plan usage** · docs/context/context-and-usage.md · How much of each provider's plan is used, one line per provider.
 - **Kiro usage source** · docs/context/context-and-usage.md · The usage source the plugin registers for Kiro, which Paseo does not ship.
 - **Memory** · docs/context/memory.md · What the harness has learned about a repo, as notes in .harness/memory. Names: Frontmatter, Citation, Status, Backlinks, Brief, Live brief, Memory brief (live), Repo analyzer, stepPaths, planTerms, Merge upkeep, Use tracking, Promotion.
+- **Distill** · docs/context/memory.md · At merge, a cheap model rewrites `unverified` facts and decisions in touched areas; code checks its quoted citations and the $1 cap.
 - **Veto list** · docs/context/memory.md · This week's activated, rewritten or promoted corrections on the Initiatives tab, each with a Veto button.
 - **Holdout** · docs/context/memory.md · The 1-in-4 stories that run without the memory brief (`memory_arm: holdout`), compared with the rest on a card.
 - **Factory** · docs/context/factory.md · The .harness/factory tree a project's factory runs from. Names: Project, Mission, Filed slice, Slice, Seat, Slice state fields, Slice merge, Slice workspace, Close and archive, Sweep, Phase, Adoption, Plan gate, Runnable slice, Held slice, factoryTick, One owner per story, Slice health, Seat prompt, Seat permission prompt, Manager, Digest, Status reporter, Status steer.

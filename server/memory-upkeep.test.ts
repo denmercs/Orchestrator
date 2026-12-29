@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { citationHash, MEMORY_DIR, noteId, parseNote, readMemory, writeNote, type Flag, type Note } from "./memory";
-import { mergeUpkeep, upkeep, type UpkeepInput } from "./memory-upkeep";
+import { mergedDiff, mergeUpkeep, upkeep, type UpkeepInput } from "./memory-upkeep";
 
 const NOW = "2026-12-29T10:00:00.000Z";
 
@@ -357,6 +357,64 @@ test("a throwing refresh is a warning and upkeep still runs", async () => {
   }
 });
 
+test("mergeUpkeep runs distill after upkeep's writes, saves its changes and the SUMMARY section, and logs through log", async () => {
+  // Arrange: a note the report unverifies; the fake distill rewrites it
+  const m = merge();
+  try {
+    writeNote(m.root, cite({ slug: "loaded-one", body: "Retries stop after three tries.\n" }));
+    writeNote(m.root, note({ slug: "plain", extra: {} }));
+    const logged: string[] = [];
+    const seen: { statuses: string[]; diff: string[]; diffText: string; line: string | null; story: string }[] = [];
+    // The fake sees the notes as upkeep left them, so the note the report just unverified is in what it is sent.
+    const distill: NonNullable<Parameters<typeof mergeUpkeep>[0]["distill"]> = async (input) => {
+      seen.push({
+        statuses: input.notes.filter((n) => n.slug === "loaded-one").map((n) => n.status),
+        diff: input.diff,
+        diffText: input.diffText,
+        line: input.read("server/a.ts")?.split("\n")[0] ?? null,
+        story: input.story,
+      });
+      input.log("distill ran");
+      const before = input.notes.find((n) => n.slug === "loaded-one")!;
+      return [{ note: { ...before, status: "active", body: "Retries stop after five tries.\n" }, why: "rewritten" }];
+    };
+
+    // Act
+    const result = await m.run({ distill, diffText: () => "diff --git a/server/a.ts b/server/a.ts", log: (line) => logged.push(line) });
+
+    // Assert: distill saw the post-upkeep notes; its change is saved and listed; use stamps are not listed
+    assert.deepEqual(result.warnings, []);
+    assert.deepEqual(seen, [{ statuses: ["unverified"], diff: ["server/a.ts"], diffText: "diff --git a/server/a.ts b/server/a.ts", line: "new top", story: "s1" }]);
+    assert.deepEqual(logged, ["distill ran"]);
+    assert.equal(m.read("notes/loaded-one").status, "active");
+    assert.match(m.read("notes/loaded-one").body, /five tries/);
+    assert.ok(result.changed.some((c) => c.why === "rewritten"));
+    const summary = readFileSync(m.memory("SUMMARY.md"), "utf8");
+    assert.match(summary, /## Changed at last merge/);
+    assert.match(summary, /rewritten: notes\/loaded-one: Retries stop after five tries\. \(s1\)/);
+    assert.ok(result.changed.some((c) => c.why === "used"), "upkeep stamped a use");
+    assert.ok(!/^- used:/m.test(summary), "use stamps stay out of the section");
+  } finally {
+    m.done();
+  }
+});
+
+test("a throwing distill is a warning and upkeep's writes stand", async () => {
+  // Arrange
+  const m = merge();
+  try {
+    writeNote(m.root, cite({ slug: "loaded-one", body: "Retries stop after three tries.\n" }));
+    // Act
+    const result = await m.run({ distill: async () => { throw new Error("model down"); }, diffText: () => "" });
+    // Assert
+    assert.match(result.warnings.join("\n"), /distill failed: model down/);
+    assert.equal(m.read("notes/loaded-one").status, "unverified");
+    assert.match(readFileSync(m.memory("SUMMARY.md"), "utf8"), /reported: notes\/loaded-one/);
+  } finally {
+    m.done();
+  }
+});
+
 test("a failing upkeep returns a warning, throws nothing, and keeps the flags", async () => {
   const m = merge();
   try {
@@ -427,6 +485,37 @@ test("mergeUpkeep counts a reread flag on the note and drops the story's reread 
     assert.equal(plain.extra.rereads, "1");
     const flags = readFileSync(m.flagsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     assert.deepEqual(flags.map((f) => f.story), ["s2"]);
+  } finally {
+    m.done();
+  }
+});
+
+test("mergedDiff prints the story's diff against the base, or the merge commit's diff once the base holds the story", () => {
+  // Arrange: a story branch that adds one line to a.ts, then merged into main
+  const m = merge();
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: m.worktree, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    writeFileSync(join(m.worktree, "server", "a.ts"), text(LINES));
+    git("add", "server/a.ts");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "story");
+    writeFileSync(join(m.worktree, "server", "a.ts"), text(["added line", ...LINES]));
+    git("commit", "-q", "-am", "story");
+
+    // Act + Assert: plain range, the base has not moved
+    const plain = mergedDiff(m.worktree, "main");
+    assert.match(plain, /^\+added line$/m);
+
+    // Act + Assert: after the merge lands on main, the merge commit's diff still carries the story's change
+    git("checkout", "-q", "main");
+    git("merge", "-q", "--no-ff", "-m", "merge story", "story");
+    const mergeCommit = git("rev-parse", "HEAD");
+    git("checkout", "-q", "story");
+    assert.equal(mergedDiff(m.worktree, "main"), "", "without the merge commit the diff is empty");
+    assert.match(mergedDiff(m.worktree, "main", mergeCommit), /^\+added line$/m);
   } finally {
     m.done();
   }

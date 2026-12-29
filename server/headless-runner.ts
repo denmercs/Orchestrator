@@ -10,7 +10,7 @@ import { REPO_PIPELINE_FILE, parseRepoPipeline } from "../shared/repo-pipeline";
 import { parseCliModel, type AgentCli, type AgentCliId } from "./agent-clis";
 import { APPROVE_MESSAGE } from "./gate-actions";
 import { readStoryFiles } from "./harness-layout";
-import { createInitiativeLoop, initiativeAt, realCaptureCorrections, realSeedMemory } from "./initiative-loop";
+import { createInitiativeLoop, initiativeAt, realCaptureCorrections, realDistillMemory, realRefreshMemory, realSeedMemory } from "./initiative-loop";
 import { SUPERVISED } from "./initiative-loop/common";
 import { cliLoopHost, type CliRoles } from "./loop-host-cli";
 
@@ -100,6 +100,9 @@ export type HeadlessOptions = LoopArgs & {
   observe?: (what: "start" | "approve" | "turn") => void | Promise<void>;
   // Seeds a repo that has no memory; default the real analyzer, a test swaps a spy or a no-op.
   seedMemory?: typeof realSeedMemory;
+  // Re-seed and re-check memory when a story merges; default the real ones, a test swaps spies.
+  refreshMemory?: typeof realRefreshMemory;
+  distillMemory?: typeof realDistillMemory;
 };
 
 // The CLI roles: `hosts.cli` from the repo's pipeline file, then the flags over it.
@@ -119,7 +122,10 @@ export function cliRoles(args: Pick<LoopArgs, "repo" | "agent" | "deep" | "fast"
 
 // The initiative loop over a repo registry of its own, with each step's CLI as its provider.
 // A host-agnostic setup: the MCP server (server/loop-mcp.ts) builds its loop the same way.
-export function createCliInitiativeLoop(roles: CliRoles, registry: string, seedMemory: typeof realSeedMemory) {
+export function createCliInitiativeLoop(roles: CliRoles, registry: string, seedMemory: typeof realSeedMemory,
+  refreshMemory: typeof realRefreshMemory,
+  distillMemory: typeof realDistillMemory,
+) {
   return createInitiativeLoop(
     async () => DEFAULT_LOOP_CONFIG,
     // The role's CLI is the provider; the host reads it when a step has no role set.
@@ -144,6 +150,8 @@ export function createCliInitiativeLoop(roles: CliRoles, registry: string, seedM
     undefined,
     seedMemory,
     realCaptureCorrections,
+    refreshMemory,
+    distillMemory,
   );
 }
 
@@ -176,7 +184,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<void> {
   const registry = join(state, `headless-loops-${key}.json`);
   mkdirSync(state, { recursive: true });
   writeFileSync(registry, JSON.stringify([repo]), "utf8");
-  const loop = createCliInitiativeLoop(roles, registry, options.seedMemory ?? realSeedMemory);
+  const loop = createCliInitiativeLoop(roles, registry, options.seedMemory ?? realSeedMemory, options.refreshMemory ?? realRefreshMemory, options.distillMemory ?? realDistillMemory);
 
   const seen = new Map<string, string>();
   const report = () => {
