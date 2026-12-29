@@ -365,10 +365,6 @@ export const getProdPulse = defineRpc({
   }),
 });
 
-export type ProdPulse = RpcOutput<typeof getProdPulse>;
-export type ProdPulseCard = z.infer<typeof prodPulseCard>;
-export type ProdPulseIssue = z.infer<typeof prodPulseIssue>;
-export type ProdPulseOlder = z.infer<typeof prodPulseOlder>;
 
 export const prodPulseScheduleStatus = z.object({
   name: z.string(),
@@ -389,7 +385,6 @@ export const getProdPulseAutomation = defineRpc({
   }),
 });
 
-export type ProdPulseAutomation = RpcOutput<typeof getProdPulseAutomation>;
 
 export const epicStory = z.object({
   id: z.string(),

@@ -7,8 +7,6 @@ type PaseoApi = PluginHandlerContext["paseo"];
 const PROBE_EVERY_MS = 30_000;
 const PROBE_TIMEOUT_MS = 5_000;
 
-export type ControlRoomConnection = ReturnType<typeof createControlRoomConnection>;
-
 // The last Paseo handle any handler was given, and whether it still answers.
 export function createControlRoomConnection(options: {
   loop: { rememberHost(host: LoopHost): void };

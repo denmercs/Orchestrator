@@ -30,7 +30,8 @@
     "harness:sync": "node scripts/harness-sync.mjs sync",
     "harness:autosync:install": "node scripts/harness-autosync-task.mjs install",
     "harness:autosync:uninstall": "node scripts/harness-autosync-task.mjs uninstall",
-    "lint": "biome check --error-on-warnings ."
+    "lint": "biome check --error-on-warnings .",
+    "deadcode": "knip"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
@@ -39,6 +40,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "htm": "3.1.1",
+    "knip": "5.88.1",
     "playwright-core": "1.63.0",
     "react": "^19.0.0",
     "react-native": "^0.81.5",

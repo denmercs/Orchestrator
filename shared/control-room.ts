@@ -30,7 +30,6 @@ export type ActionName = (typeof CONTROL_ACTIONS)[number];
 const CONFIRM_KINDS = ["cap", "round", "parallel", "merge", "conflict", "update", "release", "hold"] as const;
 // The plugin actions take no story reference: they act on the plugin's own checkout, with or without Paseo.
 export const PLUGIN_ACTIONS = ["update-plugin", "fetch-plugin", "rerun-tests", "recheck-compat"] as const;
-export type PluginActionName = (typeof PLUGIN_ACTIONS)[number];
 
 export type ConfirmKind = (typeof CONFIRM_KINDS)[number];
 

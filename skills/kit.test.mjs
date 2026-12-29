@@ -1,4 +1,4 @@
-// size-ceiling: 1093
+// size-ceiling: 1129
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -95,6 +95,22 @@ function checkScripts(full, file, text, root) {
   return findings;
 }
 
+// Biome's import boundary sees ESM imports but not require(), so a script's require("../..") is checked here.
+function checkRequires(full, file, text, root) {
+  const skill = file.match(/^(skills\/[^/]+\/[^/]+)\/scripts\/(?!.*\.test\.)/)?.[1];
+  if (!skill) return [];
+  const skillDir = join(root, skill);
+  const findings = [];
+  text.split("\n").forEach((lineText, i) => {
+    for (const m of lineText.matchAll(/\brequire\(\s*["'](\.[^"']*)["']\s*\)/g)) {
+      if (!resolve(dirname(full), m[1]).startsWith(skillDir + sep)) {
+        findings.push({ file, line: i + 1, rule: "require-escape", message: `require(${JSON.stringify(m[1])}) leaves its skill folder` });
+      }
+    }
+  });
+  return findings;
+}
+
 export function scanKit(root, { allow = [] } = {}) {
   const findings = [];
   for (const full of listFiles(root)) {
@@ -104,6 +120,7 @@ export function scanKit(root, { allow = [] } = {}) {
     if (basename(full) === "SKILL.md") {
       findings.push(...checkFrontmatter(file, text), ...checkScripts(full, file, text, root));
     }
+    findings.push(...checkRequires(full, file, text, root));
     text.split("\n").forEach((lineText, i) => {
       for (const { text: needle, ignoreCase } of NEEDLES) {
         const hit = ignoreCase ? lineText.toLowerCase().includes(needle.toLowerCase()) : lineText.includes(needle);
@@ -242,6 +259,32 @@ test("a symlinked file under skills/ is scanned", { skip: SKIP_NO_SYMLINKS }, ()
 test("a script path that escapes the skill folder fails", () => {
   withRoot({ "skills/demo/SKILL.md": `${FULL}See scripts/../../x\n`, "skills/x": "" }, (root) => {
     assert.equal(scanKit(root).filter((f) => f.rule === "script-path").length, 1);
+  });
+});
+
+test("a .cjs skill script that requires a file outside its skill folder fails", () => {
+  withRoot({ "skills/plan/demo/SKILL.md": FULL, "skills/plan/demo/scripts/run.cjs": 'const x = require("../../other/lib.cjs");\n' }, (root) => {
+    const found = scanKit(root).filter((f) => f.rule === "require-escape");
+    assert.deepEqual(found.map((f) => `${f.file}:${f.line}`), ["skills/plan/demo/scripts/run.cjs:1"]);
+  });
+});
+
+test("a nested .cjs skill script is checked against its skill folder too", () => {
+  withRoot({ "skills/plan/demo/scripts/lib/run.cjs": 'require("../../../other/lib.cjs");\n' }, (root) => {
+    assert.equal(scanKit(root).filter((f) => f.rule === "require-escape").length, 1);
+  });
+});
+
+test("a .cjs skill script may require inside its skill folder, a package, or a node builtin", () => {
+  const body = 'require("../lib/util.cjs");\nrequire("./sibling.cjs");\nrequire("node:fs");\nrequire("semver");\n';
+  withRoot({ "skills/plan/demo/scripts/run.cjs": body }, (root) => {
+    assert.deepEqual(scanKit(root).filter((f) => f.rule === "require-escape"), []);
+  });
+});
+
+test("a skill script test file may require outside its skill folder", () => {
+  withRoot({ "skills/plan/demo/scripts/run.test.cjs": 'require("../../../../shared/x.cjs");\n' }, (root) => {
+    assert.deepEqual(scanKit(root).filter((f) => f.rule === "require-escape"), []);
   });
 });
 
