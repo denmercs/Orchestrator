@@ -50,7 +50,10 @@ const compat = {
 
 // `state.defaultRepo` can change between polls; `state.plans` collects what Plan an initiative posted.
 async function open(t, path = "") {
-  if (skipReason) return t.skip(skipReason), null;
+  if (skipReason) {
+    t.skip(skipReason);
+    return null;
+  }
   const state = { defaultRepo: empty, plans: [], acts: [] };
   const dir = mkdtempSync(join(tmpdir(), "picker-e2e-state-"));
   const server = await startConsoleServer({
@@ -65,8 +68,14 @@ async function open(t, path = "") {
         defaultRepo: state.defaultRepo,
       },
     }),
-    act: async (raw) => (state.acts.push(raw), state.refuse ? { ok: false, error: state.refuse, state: null, agentId: null, undo: null, confirm: null } : { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null, note: "score 70/100 at abc1234" }),
-    planInitiative: async (input) => (state.plans.push(input), { ok: true, error: null, epic: ".harness/initiatives/x/phases/1-x", agentId: "arch-1" }),
+    act: async (raw) => {
+      state.acts.push(raw);
+      return state.refuse ? { ok: false, error: state.refuse, state: null, agentId: null, undo: null, confirm: null } : { ok: true, error: null, state: null, agentId: null, undo: null, confirm: null, note: "score 70/100 at abc1234" };
+    },
+    planInitiative: async (input) => {
+      state.plans.push(input);
+      return { ok: true, error: null, epic: ".harness/initiatives/x/phases/1-x", agentId: "arch-1" };
+    },
   });
   const context = await browser.newContext();
   t.after(async () => {

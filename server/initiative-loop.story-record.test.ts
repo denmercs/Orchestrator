@@ -53,7 +53,10 @@ function fixture(storyRecord: StoryRecords, debriefHome?: string) {
 
 const spy = (write: StoryRecords["write"] = async () => ({ written: true, dir: "x" })) => {
   const calls: { story: string; outcome: StoryOutcome; init: Initiative }[] = [];
-  const records: StoryRecords = { write: (init, story, outcome) => (calls.push({ story: story.id, outcome, init }), write(init, story, outcome)), prune: async () => [] };
+  const records: StoryRecords = { write: (init, story, outcome) => {
+    calls.push({ story: story.id, outcome, init });
+    return write(init, story, outcome);
+  }, prune: async () => [] };
   return { calls, records };
 };
 const pr = { state: "merged", number: 7, url: "u", headSha: "abc", failing: [] } as never;

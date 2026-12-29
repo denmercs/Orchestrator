@@ -81,11 +81,20 @@ export function checkDebriefNotes(raw: unknown, lineCount: (file: string) => num
   const keep = <T extends { file: string; line: number }>(name: string, schema: z.ZodType<T>, entries: unknown[], kept: T[] = [], from?: number[]) => {
     entries.forEach((entry, i) => {
       const parsed = schema.safeParse(entry);
-      if (!parsed.success) return void problems.push(`${name}[${i}]: ${issue(parsed.error)}`);
+      if (!parsed.success) {
+        problems.push(`${name}[${i}]: ${issue(parsed.error)}`);
+        return;
+      }
       const { file, line } = parsed.data;
       const count = lineCount(file);
-      if (count === undefined) return void problems.push(`${name}[${i}]: ${file} is not changed in this PR`);
-      if (line > count) return void problems.push(`${name}[${i}]: ${file} has ${count} lines, not ${line}`);
+      if (count === undefined) {
+        problems.push(`${name}[${i}]: ${file} is not changed in this PR`);
+        return;
+      }
+      if (line > count) {
+        problems.push(`${name}[${i}]: ${file} has ${count} lines, not ${line}`);
+        return;
+      }
       kept.push(parsed.data);
       from?.push(i);
     });

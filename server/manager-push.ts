@@ -275,7 +275,7 @@ export function createManagerPush(stateFile: string = managerPushFile(), clock: 
 
   return {
     schedule(host: LoopHost, targets: PushTarget[]): Promise<void> {
-      if (running) return running;
+      if (running !== null) return running;
       running = pass(host, targets)
         .catch((error) => console.warn("orchestrator: manager push pass failed", error))
         .finally(() => {

@@ -129,7 +129,7 @@ export async function safeRead(checkout: string, relPath: string): Promise<SafeR
   const root = resolve(checkout);
   const full = resolve(root, relPath);
   const rel = relative(root, full);
-  const outside = (r: string) => r === "" || r === ".." || r.startsWith(".." + sep) || isAbsolute(r);
+  const outside = (r: string) => r === "" || r === ".." || r.startsWith(`..${sep}`) || isAbsolute(r);
   if (outside(rel)) return { reason: "path is outside the checkout" };
   try {
     // Symlinks are followed by stat and readFile, so check the real paths too.
@@ -258,7 +258,7 @@ export async function readCoverageData(checkout: string): Promise<CoverageData> 
   } catch {
     return { reason: "test map corrupt (invalid JSON)" };
   }
-  if (!data || data.version !== 1) return { reason: "test map has a wrong version" };
+  if (data?.version !== 1) return { reason: "test map has a wrong version" };
   if (!data.tests || !data.functions) return { reason: "test map corrupt (missing fields)" };
   const history = parseHistory((await read("history.jsonl")) ?? "");
   let failures: LastFailure[] = [];

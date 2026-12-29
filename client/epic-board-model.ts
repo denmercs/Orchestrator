@@ -265,7 +265,13 @@ export function layout(stories: EpicStory[]) {
   };
   const cols: EpicStory[][] = [];
   for (const story of stories) {
-    (cols[depthOf(story.id)] ??= []).push(story);
+    const at = depthOf(story.id);
+    let col = cols[at];
+    if (col == null) {
+      col = [];
+      cols[at] = col;
+    }
+    col.push(story);
   }
   const row = new Map<string, number>();
   cols.forEach((col, ci) => {
@@ -276,7 +282,7 @@ export function layout(stories: EpicStory[]) {
       };
       col.sort((a, b) => key(a) - key(b));
     }
-    col.forEach((story, ri) => row.set(story.id, ri));
+    col.forEach((story, ri) => { row.set(story.id, ri); });
   });
   return { byId, cols, depth, row };
 }
@@ -290,7 +296,7 @@ export type Arrow = { x: number; y: number; color: string };
 export function edgesFor(stories: EpicStory[], selected: string | null, theme: Theme) {
   const { byId, cols, depth, row } = layout(stories);
   const pos = new Map<string, { x: number; y: number }>();
-  cols.forEach((col, ci) => col.forEach((story, ri) => pos.set(story.id, { x: P + ci * (W + GX), y: P + ri * (H + GY) })));
+  cols.forEach((col, ci) => { col.forEach((story, ri) => { pos.set(story.id, { x: P + ci * (W + GX), y: P + ri * (H + GY) }); }); });
   const maxRows = Math.max(1, ...cols.map((col) => col.length));
   const segments: Segment[] = [];
   const arrows: Arrow[] = [];

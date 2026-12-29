@@ -142,8 +142,8 @@ function checkPrinciples(candidates, corpus, opts = {}) {
 		const missing = evidence.filter((id) => !byId.has(id));
 		if (missing.length) problems.push(`unknown evidence ids: ${missing.join(', ')}`);
 
-		const prs = new Set(found.map((c) => c && c.pr)).size;
-		const reviewers = new Set(found.map((c) => c && c.reviewer)).size;
+		const prs = new Set(found.map((c) => c?.pr)).size;
+		const reviewers = new Set(found.map((c) => c?.reviewer)).size;
 		if (prs < minPrs) problems.push(`seen in ${prs} PR(s), need ${minPrs}`);
 		if (reviewers < minReviewers) problems.push(`raised by ${reviewers} reviewer(s), need ${minReviewers}`);
 
@@ -157,7 +157,7 @@ function checkPrinciples(candidates, corpus, opts = {}) {
 			if (nameHashes.has(h)) problems.push(`contains a person's name or login ("${w.slice(0, 1)}…")`);
 			if (termHashes.has(h)) problems.push(`contains a repo/org term ("${w}")`);
 		}
-		const recent = found.some((c) => c && c.recent);
+		const recent = found.some((c) => c?.recent);
 		const older = found.some((c) => c && c.recent === false);
 		const age = recent && older ? 'recent + older' : recent ? 'recent' : older ? 'older only' : 'age unknown';
 		return { id: p.id, ok: problems.length === 0, prs, reviewers, age, problems };

@@ -22,7 +22,7 @@ export function parse(reportText: string, root: string, coverage?: TestCoverage[
   const durationMs = report.startTime !== undefined && ends.length ? Math.max(0, Math.max(...ends) - report.startTime) : undefined;
   const results = report.testResults.flatMap((file): TestResult[] =>
     // A suite that fails to load (syntax error, bad import) has no tests and carries the loader's message; report the file as one failed result so it never reads as passed.
-    file.assertionResults.length === 0 && file.status === "failed" && !!file.message
+    file.assertionResults.length === 0 && file.status === "failed" && file.message
       ? [{ file: posix(relative(root, file.name)), line: 0, name: posix(relative(root, file.name)), status: "failed", durationMs: 0, message: file.message }]
       : file.assertionResults.map((test): TestResult => {
       const raw = test.failureMessages[0];

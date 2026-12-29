@@ -31,6 +31,7 @@ export function RegistrySearch({
   const connecting = connector.connecting ? connector.connecting.location : null;
   const connectError = connector.error?.from === "search" ? connector.error.message : null;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `sourcesKey` is the trigger: connecting, toggling or updating a source reruns the search, though the body never reads it
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {

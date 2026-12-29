@@ -337,11 +337,11 @@ test("a passing test with console entries prints one CONSOLE line with a stable 
   // Assert: one CONSOLE line with a well-formed id that is the same across runs.
   const consoleLine = lines.filter((l) => l.startsWith("CONSOLE  "));
   assert.equal(consoleLine.length, 1);
-  assert.match(consoleLine[0], /^CONSOLE  e2e\/shop\.e2e\.js:7 shop logs an error \[w[0-9a-f]{8}\] 1 error: boom$/);
+  assert.match(consoleLine[0], /^CONSOLE {2}e2e\/shop\.e2e\.js:7 shop logs an error \[w[0-9a-f]{8}\] 1 error: boom$/);
   assert.deepEqual(one.runtimeWarnings?.map((w) => w.id), two.runtimeWarnings?.map((w) => w.id));
   // Assert: the failing test's NETWORK line sits right under its FAIL block.
   const failAt = lines.findIndex((l) => l.startsWith("FAIL  e2e/shop.e2e.js:12 shop checkout"));
-  assert.match(lines[failAt + 2], /^ *NETWORK  e2e\/shop\.e2e\.js:12 shop checkout \[w[0-9a-f]{8}\] 2 requests: GET \/api 500$/);
+  assert.match(lines[failAt + 2], /^ *NETWORK {2}e2e\/shop\.e2e\.js:12 shop checkout \[w[0-9a-f]{8}\] 2 requests: GET \/api 500$/);
   // Assert: the full scrubbed entry list is kept, and warnings change no counts.
   assert.deepEqual(one.runtimeWarnings?.find((w) => w.kind === "NETWORK")?.entries, ["GET /api 500", "GET /api/cart 404"]);
   assert.equal(one.passed, 2);

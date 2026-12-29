@@ -20,7 +20,7 @@ const scratch = (prefix: string) => {
 };
 after(() => {
   stopPlanServer();
-  made.forEach((dir) => rmSync(dir, { recursive: true, force: true }));
+  made.forEach((dir) => { rmSync(dir, { recursive: true, force: true }); });
 });
 
 const write = (file: string, text: string) => {
@@ -108,7 +108,10 @@ test("start gives the agent Review's config, the debrief prompt and labels that 
     host,
     home,
     readFactoryRoot: async () => repo,
-    readConfig: async (cwd, root) => (reviewed.push(cwd, root), config),
+    readConfig: async (cwd, root) => {
+      reviewed.push(cwd, root);
+      return config;
+    },
   });
   assert.equal(result.ok, true);
   assert.equal(result.agentId, "agent-1");
@@ -167,7 +170,10 @@ test("finish renders at the worktree's head into the debrief folder and returns 
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "running.json"), JSON.stringify({ agentId: "agent-1" }));
   const calls: unknown[] = [];
-  const render = async (input: RenderDebriefInput) => (calls.push(input), { file: join(input.outDir, "debrief.html"), problems: [] as string[] });
+  const render = async (input: RenderDebriefInput) => {
+    calls.push(input);
+    return { file: join(input.outDir, "debrief.html"), problems: [] as string[] };
+  };
   const result = await finishDebrief({ path: storyPath }, { render, home, readFactoryRoot: async () => repo });
   assert.deepEqual(calls, [{ worktree, base: "origin/main", head, notesFile: join(worktree, ".harness", "debrief", "notes.json"), outDir: dir }]);
   assert.deepEqual(result, { url: pathToFileURL(join(dir, "debrief.html")).href, problems: [] });
@@ -189,7 +195,10 @@ test("finish hands the learning report to the renderer, and a learning failure b
   const { repo, worktree, storyPath } = fixture();
   commit(worktree);
   const calls: RenderDebriefInput[] = [];
-  const render = async (input: RenderDebriefInput) => (calls.push(input), { file: join(input.outDir, "debrief.html"), problems: [] as string[] });
+  const render = async (input: RenderDebriefInput) => {
+    calls.push(input);
+    return { file: join(input.outDir, "debrief.html"), problems: [] as string[] };
+  };
   const report = { untracked: { count: 1, total: 1, all: true } } as LearningReport;
   const deps = { render, home: scratch("debrief-home-"), readFactoryRoot: async () => repo };
 
@@ -246,7 +255,10 @@ test("a stray turn from an older agent leaves a newer agent's guard in place", a
 test("two starts in flight at once start one agent", async () => {
   const { repo, storyPath } = fixture();
   const { host, started } = fakeHost();
-  const slow = { ...host, startStepAgent: async (...args: Parameters<LoopHost["startStepAgent"]>) => (await new Promise((done) => setTimeout(done, 20)), host.startStepAgent(...args)) } as LoopHost;
+  const slow = { ...host, startStepAgent: async (...args: Parameters<LoopHost["startStepAgent"]>) => {
+    await new Promise((done) => setTimeout(done, 20));
+    return host.startStepAgent(...args);
+  } } as LoopHost;
   const deps = { host: slow, home: scratch("debrief-home-"), readFactoryRoot: async () => repo, readConfig: async () => config };
   const results = await Promise.all([startDebrief({ path: storyPath }, deps), startDebrief({ path: storyPath }, deps)]);
   assert.deepEqual(results.map((item) => item.ok).sort(), [false, true]);
@@ -271,7 +283,10 @@ test("the turn-end decision renders a debrief session and ignores any other", as
   const { repo, worktree, storyPath } = fixture();
   const head = commit(worktree);
   const calls: RenderDebriefInput[] = [];
-  const render = async (input: RenderDebriefInput) => (calls.push(input), { file: join(input.outDir, "debrief.html"), problems: [] as string[] });
+  const render = async (input: RenderDebriefInput) => {
+    calls.push(input);
+    return { file: join(input.outDir, "debrief.html"), problems: [] as string[] };
+  };
   const deps = { render, home: scratch("debrief-home-"), readFactoryRoot: async () => repo };
   const done = await debriefTurnEnded({ id: "agent-1", labels: labelsFor({ path: storyPath }) }, deps);
   assert.match(done?.url ?? "", /debrief-S1\/debrief\.html$/);

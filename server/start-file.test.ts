@@ -24,7 +24,10 @@ test("tickStartFile: starts once with the parsed input; the start's own fields w
   const file = startFile();
   writeFileSync(file, JSON.stringify({ repo: "/repo", initiative: "demo" }));
   const started: unknown[] = [];
-  const start = async (input: z.infer<typeof schema>) => (started.push(input), { ok: false, error: "busy" });
+  const start = async (input: z.infer<typeof schema>) => {
+    started.push(input);
+    return { ok: false, error: "busy" };
+  };
   await tickStartFile(file, schema, () => false, start);
   assert.deepEqual(started, []);
   await tickStartFile(file, schema, () => true, start);

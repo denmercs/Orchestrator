@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import type { FactorySlice } from "../shared/factory";
 import { e2eBusyFor } from "./factory-e2e";
 import { factoryDir, sliceDir } from "./factory-layout";
-import type { TickPaseo, TickResult } from "./factory-tick";
+import type { TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
 // Worktree evidence. Opt-in per mission: `evidence_check: on` and an `evidence_cmd` (the slice's story specs) in mission.md.

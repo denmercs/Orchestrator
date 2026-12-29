@@ -13,7 +13,7 @@ const scratch = () => {
 };
 after(() => {
   stopPlanServer();
-  made.forEach((dir) => rmSync(dir, { recursive: true, force: true }));
+  made.forEach((dir) => { rmSync(dir, { recursive: true, force: true }); });
 });
 
 function planFixture() {
@@ -70,7 +70,10 @@ test("a debrief with no debrief.html is 404", async () => {
 
 test("POST done calls done once per request: 200 when it works, 409 with its error when it fails", async () => {
   let calls = 0;
-  const okUrl = await debriefPageUrl("d-ok", debriefFixture(() => (calls++, { ok: true, error: null })));
+  const okUrl = await debriefPageUrl("d-ok", debriefFixture(() => {
+    calls++;
+    return { ok: true, error: null };
+  }));
   const badUrl = await debriefPageUrl("d-bad", debriefFixture(() => ({ ok: false, error: "no render yet" })));
 
   const first = await fetch(`${okUrl}done`, { method: "POST" });
@@ -86,7 +89,10 @@ test("POST done calls done once per request: 200 when it works, 409 with its err
 
 test("nothing else is readable: wrong tokens, other files, other methods, and cross-adapter tokens are 404", async () => {
   let calls = 0;
-  const debriefUrl = await debriefPageUrl("d-x", debriefFixture(() => (calls++, { ok: true, error: null })));
+  const debriefUrl = await debriefPageUrl("d-x", debriefFixture(() => {
+    calls++;
+    return { ok: true, error: null };
+  }));
   const planU = await planUrl("phase-x", planFixture());
   const debriefToken = /debrief\/([a-f0-9]{48})/.exec(debriefUrl)![1];
   const planToken = /plan\/([a-f0-9]{48})/.exec(planU)![1];

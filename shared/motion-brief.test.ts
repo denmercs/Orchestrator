@@ -60,8 +60,8 @@ test("instead_of must cite removed lines or a deleted file, else it becomes null
   scenes[0] = scene(1, { instead_of: deleted });
   scenes[1] = scene(2, { instead_of: added });
   const { motion: checked, problems } = checkMotion(motion(scenes), files);
-  assert.deepEqual(checked?.scenes[0]!.instead_of, deleted);
-  assert.equal(checked?.scenes[1]!.instead_of, null);
+  assert.deepEqual(checked?.scenes[0]?.instead_of, deleted);
+  assert.equal(checked?.scenes[1]?.instead_of, null);
   assert.deepEqual(problems.length, 1);
   assert.match(problems[0]!, /^scenes\[1\] \(Scene 2\): instead_of/);
 });
@@ -70,7 +70,7 @@ test("because needs an added line, else it becomes null and the scene stays", ()
   const scenes = six();
   scenes[2] = scene(3, { because: { text: "Faster.", refs: [] } });
   const { motion: checked, problems } = checkMotion(motion(scenes), files);
-  assert.equal(checked?.scenes[2]!.because, null);
+  assert.equal(checked?.scenes[2]?.because, null);
   assert.match(problems[0]!, /^scenes\[2\] \(Scene 3\): because/);
 });
 

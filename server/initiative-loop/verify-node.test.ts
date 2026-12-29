@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -31,7 +31,7 @@ process.env.GH_BIN = nodeStub(
 const args = process.argv.slice(2);
 if (args[0] === "pr" && args[1] === "create") {
   fs.writeFileSync(${JSON.stringify(ghCreated)}, JSON.stringify(args));
-  fs.writeFileSync(${JSON.stringify(ghReply)}, fs.readFileSync(${JSON.stringify(ghReply + ".next")}));
+  fs.writeFileSync(${JSON.stringify(ghReply)}, fs.readFileSync(${JSON.stringify(`${ghReply}.next`)}));
   process.exit(0);
 }
 if (!fs.existsSync(${JSON.stringify(ghReply)})) process.exit(1);
@@ -48,7 +48,10 @@ const registry = initiativeLoopsFile(home);
 const fakeDriver = () => {
   const started: VerifyJob[] = [];
   const driver = { state: { state: "running" } as VerifyState } as VerifyDriver & { state: VerifyState };
-  driver.start = async (job) => (started.push(job), { jobId: `job-${started.length}` });
+  driver.start = async (job) => {
+    started.push(job);
+    return { jobId: `job-${started.length}` };
+  };
   driver.read = () => driver.state;
   driver.finish = async () => {};
   driver.snapshot = async () => null;
@@ -156,7 +159,7 @@ test("a failing Verify writes ## Verify failures, restarts Implement at round + 
   let meta = metaOf(fx.story);
   const state = readFileSync(join(fx.worktree, ".harness", "state.md"), "utf8");
   assert.deepEqual([meta.verify, meta.verify_attempts, meta.round, meta.step], ["failed", "1", "2", "implement"]);
-  assert.match(state, /## Verify failures\n[^]*`npm test` failed \(exit 1\):\nexpected 1 got 2/);
+  assert.match(state, /## Verify failures\n[\s\S]*`npm test` failed \(exit 1\):\nexpected 1 got 2/);
   const implement = fx.created.find((agent) => agent.labels["loop-step"] === "implement");
   assert.equal(implement?.labels["loop-round"], "2");
   assert.match(implement?.prompt ?? "", /## Verify failures/);
@@ -187,7 +190,7 @@ test("the out-of-scope list is what Implement is told when no command failed", a
   driver.state = { state: "done", result: { sha: fx.git("rev-parse", "HEAD"), tree: "t", ok: false, commands: [], reason: null, scope: { outOfScope: ["extra.ts"], explained: [] } } };
   await initiative.tick();
   // Assert
-  assert.match(readFileSync(join(fx.worktree, ".harness", "state.md"), "utf8"), /## Verify failures\n[^]*outside the story's plan:\n- extra\.ts/);
+  assert.match(readFileSync(join(fx.worktree, ".harness", "state.md"), "utf8"), /## Verify failures\n[\s\S]*outside the story's plan:\n- extra\.ts/);
 });
 
 test("Verify blocks the story on its second failure", async () => {
@@ -275,7 +278,7 @@ test("Review's open non-blocking findings reach the PR body when Verify passes o
   const { driver } = fakeDriver();
   const initiative = loopWith(driver);
   rmSync(ghReply);
-  writeFileSync(ghReply + ".next", prJson("abc"), "utf8");
+  writeFileSync(`${ghReply}.next`, prJson("abc"), "utf8");
   await initiative.onTurnEnded(fx.api, completed);
   assert.equal(metaOf(fx.story).step, "verify");
   // Act: the job passes on a later tick, and the PR opens

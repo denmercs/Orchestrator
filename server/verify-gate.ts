@@ -110,7 +110,7 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
   if (state.state === "lost") {
     if (Number(meta.verify_lost) >= 1) {
       writeFrontmatter(story.path, { verify: null, verify_job: null, verify_lost: null });
-      block(story, COULDNT_RUN + "the runner exited without a result twice", "verify", "step");
+      block(story, `${COULDNT_RUN}the runner exited without a result twice`, "verify", "step");
       return;
     }
     await startStoryVerify(driver, init, story, config, meta.verify_sha ?? "", trigger);

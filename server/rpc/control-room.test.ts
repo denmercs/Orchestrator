@@ -18,7 +18,7 @@ const scratch = (prefix: string) => {
   madeDirs.push(dir);
   return dir;
 };
-after(() => madeDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+after(() => madeDirs.forEach((dir) => { rmSync(dir, { recursive: true, force: true }); }));
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "pipe" });
@@ -78,7 +78,10 @@ test("the board lists every Paseo project, attributes a worktree agent to its re
     projects: { list: async () => ({ projects: [{ projectRootPath: planned }, { projectRootPath: empty }] }) },
     agents: {
       list: async () => ({ entries: [{ agent: { id: "a1", cwd: tree, status: "running", lastActivityAt: new Date().toISOString(), labels: {} } }] }),
-      create: async (options: { cwd: string; labels: Record<string, string> }) => (created.push(options), { id: "architect-1" }),
+      create: async (options: { cwd: string; labels: Record<string, string> }) => {
+        created.push(options);
+        return { id: "architect-1" };
+      },
     },
     workspaces: { ref: () => ({ agents: { create: async () => ({ id: "unused" }) } }) },
   };
@@ -127,7 +130,10 @@ test("api/targets answers a listed repo through the deps' targets read and refus
   const metric = { target: 1, actual: 2, breach: null };
   const view = { cost: metric, cycleMinutes: metric, errorRate: metric, stuckRate: metric, completion: metric };
   const base = deps(scratch("cr-targets-state-"), { projects: { list: async () => ({ projects: [] }) }, agents: { list: async () => ({ entries: [] }) } });
-  const rpcDeps: RpcDeps = { ...base, controlRoom: { ...base.controlRoom, repos: async () => [listed], targets: async (r) => (asked.push(r), view) } };
+  const rpcDeps: RpcDeps = { ...base, controlRoom: { ...base.controlRoom, repos: async () => [listed], targets: async (r) => {
+    asked.push(r);
+    return view;
+  } } };
   const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
   const server = { handle: (rpc: { name: string }, h: never) => void handlers.set(rpc.name, h) } as unknown as PluginServerContext;
   const { stop } = registerControlRoom(server, rpcDeps);
@@ -162,7 +168,10 @@ test("the board carries a listed repo's stored compat score, and recheck-compat 
   writeFileSync(compatFile(compatDir, listed), JSON.stringify({ root: listed, scoredAt: "2026-01-01T00:00:00Z", commit: "abcdef1234567", score: 42, checks: [check] }));
   const ran: string[] = [];
   const base = deps(state, { projects: { list: async () => ({ projects: [] }) }, agents: { list: async () => ({ entries: [] }) } });
-  const rpcDeps: RpcDeps = { ...base, controlRoom: { ...base.controlRoom, repos: async () => [listed], compat: { dir: compatDir, run: async (r) => (ran.push(r), Promise.reject(new Error("run failed"))) } } };
+  const rpcDeps: RpcDeps = { ...base, controlRoom: { ...base.controlRoom, repos: async () => [listed], compat: { dir: compatDir, run: async (r) => {
+    ran.push(r);
+    return Promise.reject(new Error("run failed"));
+  } } } };
   const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
   const server = { handle: (rpc: { name: string }, h: never) => void handlers.set(rpc.name, h) } as unknown as PluginServerContext;
   const { stop } = registerControlRoom(server, rpcDeps);

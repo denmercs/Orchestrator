@@ -5,16 +5,15 @@ import { promisify } from "node:util";
 import { recordDecision } from "../decision-log";
 import { LOOP_AGENT_KIND } from "../../shared/initiative-loop";
 import { phaseLabel } from "../../shared/orchestration";
-import { type TelemetryRow } from "../context-telemetry";
+import type { TelemetryRow } from "../context-telemetry";
 import { endStep } from "../step-telemetry";
-import { type RunnerProfiles } from "../agent-runner";
-import { type StuckSignal } from "../../shared/stuck";
-import { type BlockCause } from "../../shared/block-cause";
+import type { RunnerProfiles } from "../agent-runner";
+import type { StuckSignal } from "../../shared/stuck";
+import type { BlockCause } from "../../shared/block-cause";
 import { appendOutcome, type OutcomeEvent } from "../../shared/story-outcome";
 import { PHASES_DIR, PHASE_FILE, dirsIn, frontmatter, initiativeTitle, readStoryFiles, writeFrontmatter } from "../harness-layout";
-import { MARKERS, STEP_ANSWERS, STEP_DONE, type StoryContext } from "../../shared/story-method";
+import { STEP_ANSWERS, STEP_DONE, type StoryContext } from "../../shared/story-method";
 import type { LoopHost, LoopSession } from "../../shared/loop-host";
-import { edge } from "../story-tree";
 
 // How long a parent may sit waiting on a subagent before the tick counts it as stalled: a subagent that
 // died never wakes its parent.

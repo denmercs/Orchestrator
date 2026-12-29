@@ -40,6 +40,7 @@ export function usePipeline(open: boolean) {
     }
   }, [loadCatalog, loadRepoErrors]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `sourcesKey` is the trigger: a source change (connect, toggle, update) changes the catalog, so it reloads, though the body never reads it
   useEffect(() => {
     if (open) {
       void reload();

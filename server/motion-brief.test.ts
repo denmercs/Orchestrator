@@ -29,7 +29,7 @@ const repo = () => {
   git(worktree, "commit", "-q", "-m", "base");
   git(worktree, "checkout", "-q", "-b", "feature");
   writeFileSync(join(worktree, "strip.tsx"), "export function Strip() {\n  return <div style={{ zIndex: 1000 }} />;\n}\n");
-  writeFileSync(join(worktree, "yarn.lock"), "x".repeat(70_000) + "\n");
+  writeFileSync(join(worktree, "yarn.lock"), `${"x".repeat(70_000)}\n`);
   git(worktree, "add", "-A");
   git(worktree, "commit", "-q", "-m", "work");
   return { worktree, head: git(worktree, "rev-parse", "HEAD") };
@@ -58,7 +58,7 @@ const fakeAsk = (reply: string) => {
 test("motionBrief gives the writer only the trimmed diff, then writes motion.json and motion.md", async () => {
   const { worktree, head } = repo();
   const outDir = join(tmp("motion-out-"), "o");
-  const { ask, calls } = fakeAsk("```json\n" + JSON.stringify(brief) + "\n```");
+  const { ask, calls } = fakeAsk(`\`\`\`json\n${JSON.stringify(brief)}\n\`\`\``);
   const result = await motionBrief({ worktree, base: "main", head, outDir }, ask);
 
   assert.equal(calls.length, 1);

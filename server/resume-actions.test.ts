@@ -11,7 +11,9 @@ import type { LoopControlPort } from "./loop-control-actions";
 const ref = { repo: "/r", initiative: "init", storyId: "V8" };
 
 let dir: string;
-beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "resume-actions-"))));
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "resume-actions-"));
+});
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const stuck: GateStory = {

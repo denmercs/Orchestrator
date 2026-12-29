@@ -79,6 +79,7 @@ export function JiraBoard({
   const toast = useToast();
   // Columns a card was just moved to, shown right away and dropped once Jira's answer reloads.
   const [moved, setMoved] = useState<Record<string, JiraBoardColumn>>({});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `issues` is the trigger: the just-moved cards are dropped once Jira reloads the issue list, though the body never reads it
   useEffect(() => {
     setMoved({});
   }, [issues]);

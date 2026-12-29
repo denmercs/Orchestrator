@@ -48,7 +48,7 @@ test("the fix hint is added only to a scope failure", () => {
 test("the fix hint also follows a could-not-be-read note", () => {
   const reason = "a note for c.ts under Scope changes couldn't be read";
   assert.equal(scopeReasonForAgent({ reason }), `${reason} ${SCOPE_FIX_HINT}`);
-  const mixed = "changed files outside its plan: a; " + reason;
+  const mixed = `changed files outside its plan: a; ${reason}`;
   assert.equal(scopeReasonForAgent({ reason: mixed }), `${mixed} ${SCOPE_FIX_HINT}`);
 });
 

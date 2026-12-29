@@ -212,7 +212,7 @@ export function writeMergeChanges(root: string, changes: NoteChange[], story: st
   const old = existsSync(file) ? readFileSync(file, "utf8") : "";
   const existing = new RegExp(`^${MERGE_HEADING}[ \\t]*\\r?\\n[\\s\\S]*?(?=^##[ \\t]|(?![\\s\\S]))`, "m");
   const text = existing.test(old)
-    ? old.replace(existing, () => `${section}\n`).trimEnd() + "\n"
+    ? `${old.replace(existing, () => `${section}\n`).trimEnd()}\n`
     : old === "" ? section : `${old.trimEnd()}\n\n${section}`;
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text);

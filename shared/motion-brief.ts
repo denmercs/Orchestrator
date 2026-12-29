@@ -128,11 +128,17 @@ export function checkMotion(raw: unknown, files: DiffFile[]): MotionCheck {
   }
   const scenes = entries.flatMap((entry, i) => {
     const parsed = motionScene.safeParse(entry);
-    if (!parsed.success) return void problems.push(`scenes[${i}]: ${issue(parsed.error)}`), [];
+    if (!parsed.success) {
+      problems.push(`scenes[${i}]: ${issue(parsed.error)}`);
+      return [];
+    }
     const scene = parsed.data;
     const at = `scenes[${i}] (${scene.name})`;
     const fails = sceneFails(scene, lines);
-    if (fails) return void problems.push(`${at}: ${fails}`), [];
+    if (fails) {
+      problems.push(`${at}: ${fails}`);
+      return [];
+    }
     const instead = scene.instead_of && claimFails("instead_of", scene.instead_of, lines, "-");
     if (instead) problems.push(`${at}: ${instead}; set to null`);
     const because = scene.because && claimFails("because", scene.because, lines, "+");
@@ -141,7 +147,7 @@ export function checkMotion(raw: unknown, files: DiffFile[]): MotionCheck {
   });
 
   if (scenes.length < 2) return { motion: null, problems: [...problems, NO_DECISION] };
-  scenes.forEach((scene, i) => problems.push(...captionWarnings(scene, i + 1)));
+  scenes.forEach((scene, i) => { problems.push(...captionWarnings(scene, i + 1)); });
   if (scenes.length < MIN_SCENES) problems.push(`scenes: ${scenes.length} passed the check, a brief wants ${MIN_SCENES} to ${MAX_SCENES}`);
   const last = scenes.at(-1)!.name;
   if (last !== "Collapse" && !/finished/i.test(last)) problems.push('scenes: the last scene should be "Collapse" or show the finished result');
@@ -185,5 +191,5 @@ export function renderMotion(motion: Motion, total = MOTION_SECONDS): string {
         : `Beat one caption: "${scene.beats[0]!.caption.trim()}" Beat two caption: "${scene.beats[1]!.caption.trim()}"`;
     return `**Scene ${i + 1} (${a}–${b}s): ${bare(scene.name)}.** ${sentence(scene.visual)} ${captions}`;
   });
-  return [header, ...scenes].join("\n\n") + "\n";
+  return `${[header, ...scenes].join("\n\n")}\n`;
 }

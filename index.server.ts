@@ -30,15 +30,15 @@ import { breachEvents, createRepoTargets, fileSource, targetsLink } from "./serv
 import { readTelemetry } from "./server/context-telemetry";
 import { createStoryRecords } from "./server/story-record";
 import { kiroUsageSource } from "./server/kiro-usage";
-import { createMemoryReplay } from "./server/memory-replay";
+import type { createMemoryReplay } from "./server/memory-replay";
 import { dirname, join } from "node:path";
 import { orchestratorStepConfig } from "./server/factory-manager";
 import { namedStories } from "./server/factory-layout";
-import { type Ask } from "./server/claude-cli";
+import type { Ask } from "./server/claude-cli";
 import { contextSettings, DEFAULT_CONTEXT_CONFIG } from "./shared/context";
 import { DEFAULT_LOOP_CONFIG, initiativeLoopSettings } from "./shared/initiative-loop";
 import { agentRunnerSettings } from "./shared/agent-runner";
-import { type SlackDrawerDeps } from "./server/slack-drawer-poller";
+import type { SlackDrawerDeps } from "./server/slack-drawer-poller";
 import { budgetSettings, dashboardSettings, gitSettings, harnessSettings, jiraBoardSettings, mcpSettings, prodPulseSettings, standupSettings } from "./shared/settings";
 import { DEFAULT_PHASES, pipelineSettings } from "./shared/pipeline";
 

@@ -258,10 +258,22 @@ function modelBatch(cycles, model) {
 // A rule splits a story's cycles into batches.
 const RULES = [
   ["separate (today)", (as) => as.map((a) => [a])],
-  ["pairs", (as) => as.reduce((bs, a, i) => (i % 2 ? bs.at(-1).push(a) : bs.push([a]), bs), [])],
-  ["threes", (as) => as.reduce((bs, a, i) => (i % 3 ? bs.at(-1).push(a) : bs.push([a]), bs), [])],
+  ["pairs", (as) => as.reduce((bs, a, i) => {
+    if (i % 2) bs.at(-1).push(a);
+    else bs.push([a]);
+    return bs;
+  }, [])],
+  ["threes", (as) => as.reduce((bs, a, i) => {
+    if (i % 3) bs.at(-1).push(a);
+    else bs.push([a]);
+    return bs;
+  }, [])],
   ["whole story", (as) => [as]],
-  ...[250, 350, 450].map((n) => [`join cycles ≤ ${n} chars`, (as) => as.reduce((bs, a, i) => (i && a.cycleText.length <= n ? bs.at(-1).push(a) : bs.push([a]), bs), [])]),
+  ...[250, 350, 450].map((n) => [`join cycles ≤ ${n} chars`, (as) => as.reduce((bs, a, i) => {
+    if (i && a.cycleText.length <= n) bs.at(-1).push(a);
+    else bs.push([a]);
+    return bs;
+  }, [])]),
 ];
 
 function batchingTables(stories) {

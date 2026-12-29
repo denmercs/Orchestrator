@@ -75,7 +75,7 @@ test("loopAgents passes the cutoff to the transcript: a call later in the cutoff
     const call = (id, timestamp) => JSON.stringify({ type: "assistant", timestamp, message: { id, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } });
     const file = transcriptPath(rec, projectsDir);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, [call("late", "2026-10-09T14:01:28.300Z"), call("exact", CUTOFF), call("early", "2026-10-09T14:01:27.900Z")].join("\n") + "\n");
+    writeFileSync(file, `${[call("late", "2026-10-09T14:01:28.300Z"), call("exact", CUTOFF), call("early", "2026-10-09T14:01:27.900Z")].join("\n")}\n`);
     const [agent] = loopAgents({ agentsDir, projectsDir, repo: "/repo/this", until: CUTOFF });
     assert.deepEqual(agent.calls.map((c) => c.at).sort(), ["2026-10-09T14:01:27.900Z", CUTOFF]);
   } finally {
@@ -94,7 +94,7 @@ test("loopAgents keeps a transcript call that has no timestamp, as before the ti
     const file = transcriptPath(rec, projectsDir);
     mkdirSync(dirname(file), { recursive: true });
     const noStamp = { type: "assistant", message: { id: "nostamp", model: "m", usage: { input_tokens: 1, output_tokens: 1 } } };
-    writeFileSync(file, JSON.stringify(noStamp) + "\n");
+    writeFileSync(file, `${JSON.stringify(noStamp)}\n`);
     const [agent] = loopAgents({ agentsDir, projectsDir, repo: "/repo/this", until: CUTOFF });
     assert.equal(agent.calls.length, 1);
   } finally {

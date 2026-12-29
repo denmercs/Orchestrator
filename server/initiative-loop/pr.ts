@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { writeCoverageSnapshot } from "../coverage-snapshot";
 import { causeOf } from "../block-cause";
 import { ciAction, secondReviewHold, type CiState } from "../ci-watch";
-import { type LoopConfig } from "../../shared/initiative-loop";
+import type { LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost } from "../../shared/loop-host";
 import { MARKERS, commitSubject, conflictBlock, conflictReason, readMarker, writeMarker } from "../../shared/story-method";
 import { prPhaseId, fixPhase, treeOf } from "../story-tree";

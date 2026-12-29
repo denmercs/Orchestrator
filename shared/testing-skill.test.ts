@@ -175,6 +175,6 @@ test("the core skill names React Native in its description, no-testID rule and p
   // Assert: React Native repos pick the skill up from the description, read rule 3 as the same no-test-id rule,
   // and are sent to `javascript.md` by the pointer line.
   assert.match(description, /React Native/);
-  assert.match(TESTING_SKILL, /React Native: no \`testID\`/);
+  assert.match(TESTING_SKILL, /React Native: no `testID`/);
   assert.match(TESTING_SKILL, /Writing or judging tests with [^?]*React Native[^?]*\? Also read `javascript\.md`/);
 });

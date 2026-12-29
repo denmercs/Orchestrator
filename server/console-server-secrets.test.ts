@@ -44,7 +44,7 @@ beforeEach(() => {
   story("S3", { status: "awaiting-approval", webhook_url: FIELD_MARKER });
   story("S4", { status: "merged", pr: "9", merged_at: "2026-12-02T00:00:00.000Z", merge_commit: "abcd1234", deploy_key: FIELD_MARKER, blocked_reason: REASON_MARKER });
   // An activity line carrying an extra field the reader does not allow-list.
-  writeFileSync(activityFile(join(repo, ".harness", "initiatives", "init")), JSON.stringify({ at: "2026-12-03T00:00:00.000Z", who: "loop", text: "Loop started S4", story: "S4", api_key: FIELD_MARKER }) + "\n");
+  writeFileSync(activityFile(join(repo, ".harness", "initiatives", "init")), `${JSON.stringify({ at: "2026-12-03T00:00:00.000Z", who: "loop", text: "Loop started S4", story: "S4", api_key: FIELD_MARKER })}\n`);
 });
 
 afterEach(async () => {

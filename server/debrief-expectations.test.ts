@@ -42,8 +42,8 @@ const render = async (expectations: string | undefined, built: Built[]) => {
   writeFileSync(notesFile, JSON.stringify({ version: 1, summary: "s", stops: [], notes: [], boxes: [], built }));
   const result = await renderDebrief({ worktree, base: "main", head, notesFile, outDir: join(tmp("out-"), "o") });
   const html = readFileSync(result.file, "utf8");
-  const section = /<section id="expectations">([^]*?)<\/section>/.exec(html)![1]!;
-  const data = JSON.parse(/id="debrief-data">([^]*?)<\/script>/.exec(html)![1]!);
+  const section = /<section id="expectations">([\s\S]*?)<\/section>/.exec(html)![1]!;
+  const data = JSON.parse(/id="debrief-data">([\s\S]*?)<\/script>/.exec(html)![1]!);
   return { html, section, data, problems: result.problems };
 };
 

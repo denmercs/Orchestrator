@@ -58,7 +58,7 @@ test("findDefinitions maps declared names to their first file and head line", ()
 });
 
 test("buildReader sorts files by path and builds lines, gaps, defs, stops and notes", () => {
-  const body = (changed: string) => Array.from({ length: 20 }, (_, i) => (i === 9 ? changed : `const a${i + 1} = ${i + 1};`)).join("\n") + "\n";
+  const body = (changed: string) => `${Array.from({ length: 20 }, (_, i) => (i === 9 ? changed : `const a${i + 1} = ${i + 1};`)).join("\n")}\n`;
   const reader = buildReader({
     files: [
       { path: "src/old.ts", status: "D", baseText: "export const gone = 1;\n", hunks: [] },

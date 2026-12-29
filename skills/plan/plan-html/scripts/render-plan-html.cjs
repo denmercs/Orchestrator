@@ -50,7 +50,7 @@ function main() {
 
 	const kind = typeof flags.kind === 'string' ? flags.kind : '';
 	assertOrExit(
-		Object.prototype.hasOwnProperty.call(PLAN_MD_FILES, kind),
+		Object.hasOwn(PLAN_MD_FILES, kind),
 		`Missing or invalid --kind. Use arch, ux, security, or handoff.`,
 	);
 

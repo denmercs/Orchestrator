@@ -301,11 +301,11 @@ export function buildGraph(
   };
   // A branch maps to base through the `same` rows: new when its first line was added or its function is new.
   const branchBase = (file: GraphFile, box: Box, owner: GraphBox | undefined) => {
-    if (file.baseText === undefined || (owner && owner.isNew)) return undefined;
+    if (file.baseText === undefined || owner?.isNew) return undefined;
     if (!merged.has(file.path)) merged.set(file.path, mergeLines(file.headText, file.baseText, file.hunks));
     const rows = merged.get(file.path)!;
     const first = rows.find((row) => row.n === box.start);
-    if (!first || first.s !== "same" || first.o === null) return undefined;
+    if (first?.s !== "same" || first.o === null) return undefined;
     const last = rows.filter((row) => row.s === "same" && row.n !== null && row.n >= box.start && row.n <= box.end).pop()!;
     return { start: first.o, end: last.o! };
   };

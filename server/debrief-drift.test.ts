@@ -20,7 +20,7 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
 const ROWS = ["New dependencies", "Shared modules", "Public interface", "Outside story scope"];
-const pkg = (deps: Record<string, Record<string, string>>) => JSON.stringify({ name: "app", ...deps }, null, 2) + "\n";
+const pkg = (deps: Record<string, Record<string, string>>) => `${JSON.stringify({ name: "app", ...deps }, null, 2)}\n`;
 
 // main has a package.json with one name per dependency kind; feature adds one more to each when `change`.
 const repo = (change: boolean) => {
@@ -74,13 +74,13 @@ const renderRepo = async ({ worktree, head }: { worktree: string; head: string }
   writeFileSync(notesFile, JSON.stringify({ version: 1, summary: "s", stops: [], notes: [], boxes: [], built: [] }));
   const result = await renderDebrief({ worktree, base: "main", head, notesFile, outDir: join(tmp("out-"), "o") });
   const html = readFileSync(result.file, "utf8");
-  const embedded = JSON.parse(/id="debrief-data">([^]*?)<\/script>/.exec(html)![1]!);
-  const drift = /<section id="drift">([^]*?)<\/section>/.exec(html)![1]!;
+  const embedded = JSON.parse(/id="debrief-data">([\s\S]*?)<\/script>/.exec(html)![1]!);
+  const drift = /<section id="drift">([\s\S]*?)<\/section>/.exec(html)![1]!;
   return { html, drift, data: embedded };
 };
 
 // The text of one drift row: from its <dt> title up to the next <dt>.
-const row = (drift: string, title: string) => new RegExp(`<dt>${title}</dt><dd>([^]*?)</dd>`).exec(drift)?.[1];
+const row = (drift: string, title: string) => new RegExp(`<dt>${title}</dt><dd>([\\s\\S]*?)</dd>`).exec(drift)?.[1];
 
 test("the Drift section lists new dependency names of every kind, linked to the changed package.json", async () => {
   // Act: feature adds one name to each dependency kind.
@@ -124,7 +124,7 @@ test("Shared modules lists a changed shared/ file and a changed file an untouche
   // Assert: both changed files are listed and linked; the importer is named; the unchanged lib/other.ts is not.
   const shared = row(drift, "Shared modules")!;
   assert.match(shared, /href="#file-shared\/x\.ts"/);
-  assert.match(shared, /href="#file-lib\/util\.ts"[^]*app\.ts/);
+  assert.match(shared, /href="#file-lib\/util\.ts"[\s\S]*app\.ts/);
   assert.ok(!shared.includes("lib/other.ts"));
 });
 
@@ -157,13 +157,13 @@ test("Public interface lists added and removed export names (a rename is both) a
 
   // Assert: names are split into added and removed, keys are dotted paths, arrays are not walked.
   const text = row(drift, "Public interface")!;
-  assert.match(text, /href="#file-api\.ts"[^]*added[^]*Fresh/);
-  assert.match(text, /added[^]*Added/);
-  assert.match(text, /added[^]*alias/);
-  assert.match(text, /removed[^]*gone/);
-  assert.match(text, /removed[^]*Old/);
+  assert.match(text, /href="#file-api\.ts"[\s\S]*added[\s\S]*Fresh/);
+  assert.match(text, /added[\s\S]*Added/);
+  assert.match(text, /added[\s\S]*alias/);
+  assert.match(text, /removed[\s\S]*gone/);
+  assert.match(text, /removed[\s\S]*Old/);
   assert.ok(!/removed[^<]*keep/.test(text));
-  assert.match(text, /href="#file-config\.json"[^]*nested\.c/);
+  assert.match(text, /href="#file-config\.json"[\s\S]*nested\.c/);
   assert.match(text, /top/);
   assert.ok(!text.includes("list"));
 });
@@ -175,8 +175,8 @@ test("Public interface lists all exports of an added file as added and of a dele
 
   // Assert
   const text = row(drift, "Public interface")!;
-  assert.match(text, /href="#file-new\.ts"[^]*added Shape, y<\/li>/);
-  assert.match(text, /href="#file-old\.ts"[^]*removed default, p, r, x<\/li>/);
+  assert.match(text, /href="#file-new\.ts"[\s\S]*added Shape, y<\/li>/);
+  assert.match(text, /href="#file-old\.ts"[\s\S]*removed default, p, r, x<\/li>/);
 });
 
 test("Public interface lists exports added to a changed .mjs file and generator exports with a spaced star", async () => {
@@ -188,8 +188,8 @@ test("Public interface lists exports added to a changed .mjs file and generator 
 
   // Assert
   const text = row(drift, "Public interface")!;
-  assert.match(text, /href="#file-tool\.mjs"[^]*added run<\/li>/);
-  assert.match(text, /href="#file-gen\.ts"[^]*added walk<\/li>/);
+  assert.match(text, /href="#file-tool\.mjs"[\s\S]*added run<\/li>/);
+  assert.match(text, /href="#file-gen\.ts"[\s\S]*added walk<\/li>/);
 });
 
 test("Public interface reads none when only function bodies change", async () => {

@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promi
 import { homedir } from "node:os";
 import path from "node:path";
 import type { RpcOutput } from "@getpaseo/plugin";
-import {
+import type {
   listOrchestrationFolders,
   listOrchestrationStandupTodos,
   saveOrchestrationStandupTodos,

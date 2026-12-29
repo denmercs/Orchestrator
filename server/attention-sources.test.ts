@@ -7,7 +7,9 @@ import { attentionFor } from "../shared/attention";
 import { attentionStories } from "./attention-sources";
 
 let repo: string;
-beforeEach(() => void (repo = mkdtempSync(join(tmpdir(), "attention-sources-"))));
+beforeEach(() => {
+  repo = mkdtempSync(join(tmpdir(), "attention-sources-"));
+});
 afterEach(() => rmSync(repo, { recursive: true, force: true }));
 
 const initiativeDir = (slug: string) => join(repo, ".harness", "initiatives", slug);

@@ -16,7 +16,10 @@ const nudged = (file: string) => frontmatter(readFileSync(file, "utf8")).round_n
 test("maybeRoundNudge records round_nudged only when the send reached someone", async () => {
   const sent: string[] = [];
   const delivered = story();
-  await maybeRoundNudge(delivered, 3, "line", (line) => (sent.push(line), true));
+  await maybeRoundNudge(delivered, 3, "line", (line) => {
+    sent.push(line);
+    return true;
+  });
   assert.deepEqual(sent, ["line"]);
   assert.equal(nudged(delivered), "3");
 
@@ -39,7 +42,10 @@ test("maybeRoundNudge records round_nudged only when the send reached someone", 
 
 test("maybeRoundNudge does not send before round 3 or once recorded", async () => {
   let calls = 0;
-  const send = () => (calls++, true);
+  const send = () => {
+    calls++;
+    return true;
+  };
   await maybeRoundNudge(story(), 2, "line", send);
   await maybeRoundNudge(story("round_nudged: 3\n"), 3, "line", send);
   assert.equal(calls, 0);

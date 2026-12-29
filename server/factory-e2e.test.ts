@@ -116,7 +116,7 @@ function factory({ mission = MISSION, phase = "ship", state = "", kind = "ship" 
   return { root, worktree, dir, stateFile: join(dir, "state.md") };
 }
 
-const sliceOf = (root: string, dir: string): FactorySlice => ({
+const sliceOf = (_root: string, dir: string): FactorySlice => ({
   id: "s1",
   mission: "m1",
   state: parseSliceState(frontmatter(readFileSync(join(dir, "state.md"), "utf8"))),
@@ -304,7 +304,10 @@ test("while a full run holds the site, a test seat waits", async () => {
   put(join(factoryDir(root), "missions", "m1", "e2e.lock"), JSON.stringify({ owner: "s9@abc", pid: 55, started: "x" }));
   const created: string[] = [];
   const result = await runFactoryTick(root, {
-    agents: { ref: () => ({ refresh: async () => null }), create: async () => (created.push("x"), { id: "x" }) } as unknown as TickPaseo["agents"],
+    agents: { ref: () => ({ refresh: async () => null }), create: async () => {
+      created.push("x");
+      return { id: "x" };
+    } } as unknown as TickPaseo["agents"],
     e2e: { ...fake.e2e, alive: (pid) => pid === 55 },
   });
   assert.equal(created.length, 0);

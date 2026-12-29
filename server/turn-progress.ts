@@ -54,7 +54,6 @@ export function changedFiles(worktree: string): { path: string; mtimeMs: number 
     try {
       files.push({ path, mtimeMs: statSync(join(worktree, path)).mtimeMs });
     } catch {
-      continue;
     }
   }
   return files;
@@ -80,7 +79,6 @@ export function briefRuns(worktree: string, step: string, sinceMs: number): { na
       const failures = briefTestFailures(readFileSync(join(dir, name), "utf8"));
       if (failures) runs.push({ name, mtimeMs, failures });
     } catch {
-      continue;
     }
   }
   return runs.sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name));
@@ -119,7 +117,6 @@ export function activeBriefRuns(worktree: string, step: string, now: number): { 
       if (now - startedMs >= BRIEF_RUN_CAP_MS || !alive(pid as number)) continue;
       active.push({ pid: pid as number, startedMs });
     } catch {
-      continue;
     }
   }
   return active;

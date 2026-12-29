@@ -6,7 +6,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import { activityFile, appendActivity, readActivity } from "./activity-log";
 
 let dir: string;
-beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "activity-log-"))));
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "activity-log-"));
+});
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 // Arrange: one initiative file with three entries (written out of order) and a global file

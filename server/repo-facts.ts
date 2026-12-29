@@ -153,13 +153,13 @@ export function coChangePairs(commits: Commit[]): CoChange[] {
     const files = [...c.files].sort(byPath);
     for (const f of files) per.set(f, (per.get(f) ?? 0) + 1);
     files.forEach((a, i) =>
-      files.slice(i + 1).forEach((b) => {
+      { files.slice(i + 1).forEach((b) => {
         const key = `${a}\0${b}`;
         const pair = pairs.get(key) ?? { a, b, shared: 0, jaccard: 0, commits: [] };
         pair.shared += 1;
         pair.commits.push(c.sha);
         pairs.set(key, pair);
-      }),
+      }); },
     );
   }
   for (const p of pairs.values()) p.jaccard = p.shared / ((per.get(p.a) ?? 0) + (per.get(p.b) ?? 0) - p.shared);

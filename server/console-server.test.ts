@@ -140,14 +140,14 @@ test("web files are served only for allowed extensions inside the web folder", a
   // Act
   const app = await send(server, `/${token}/web/app.js`);
   const json = await send(server, `/${token}/web/secret.json`);
-  const escape = await send(server, `/${token}/web/../package.json`);
+  const escaped = await send(server, `/${token}/web/../package.json`);
   const encoded = await send(server, `/${token}/web/..%2Fpackage.json`);
   const missing = await send(server, `/${token}/web/nope.js`);
   // Assert
   assert.equal(app.status, 200);
   assert.match(String(app.headers["content-type"]), /javascript/);
   assert.equal(app.body, readFileSync(join(webDir, "app.js"), "utf8"));
-  for (const refused of [json, escape, encoded, missing]) {
+  for (const refused of [json, escaped, encoded, missing]) {
     assert.equal(refused.status, 404);
     assert.equal(refused.body, "");
     assert.doesNotMatch(refused.body, /secret|outside/);
@@ -199,15 +199,15 @@ test("api/coverage and api/coverage/file answer the injected read's JSON, and a 
   // Act
   const summary = await send(server, `/${token}/api/coverage?base=main`);
   const file = await send(server, `/${token}/api/coverage/file?path=V1.md`);
-  const escape = await send(server, `/${token}/api/coverage/file?path=../..`);
+  const escaped = await send(server, `/${token}/api/coverage/file?path=../..`);
   // Assert
   assert.equal(summary.status, 200);
   assert.match(String(summary.headers["content-type"]), /application\/json/);
   assert.equal(summary.headers["cache-control"], "no-store");
   assert.deepEqual(JSON.parse(summary.body), { files: ["a.ts"], base: "main" });
   assert.deepEqual(JSON.parse(file.body), { text: readFileSync(storyFile, "utf8") });
-  assert.equal(escape.status, 200);
-  assert.deepEqual(JSON.parse(escape.body), { reason: "path is outside the checkout" });
+  assert.equal(escaped.status, 200);
+  assert.deepEqual(JSON.parse(escaped.body), { reason: "path is outside the checkout" });
   assert.deepEqual(calls.map((c) => c.route), ["summary", "file", "file"]);
   assert.equal(calls[2].params.path, "../..");
 });
@@ -421,7 +421,10 @@ test("resume-paused through POST api/act answers the hold-window confirm, then r
   const calls: string[] = [];
   const port = {
     story: async () => ({ status: "todo", agent: null, waitingOn: null, pausedUntil: new Date(Date.now() - 60_000).toISOString() }),
-    clearPause: async () => (calls.push("clearPause"), { error: null }),
+    clearPause: async () => {
+      calls.push("clearPause");
+      return { error: null };
+    },
   } as unknown as GatePort;
   const ctx = { port, loop: {} as LoopControlPort, connected: async () => true, holdWindow: true, activityFile: join(dir, "activity.jsonl") };
   const ref = { repo: dir, initiative: "i", storyId: "V1" };
@@ -454,7 +457,10 @@ test("raise-cap through POST api/act asks to confirm, the confirmed repost write
     capInfo: async () => ({ capUsd: 5, baseUsd: 5 }),
     adopted: async () => false,
     stepRunning: async () => false,
-    raiseCapTo: async (_ref: unknown, usd: number) => (writeFrontmatter(capped, { cost_cap_usd: usd }), { error: null }),
+    raiseCapTo: async (_ref: unknown, usd: number) => {
+      writeFrontmatter(capped, { cost_cap_usd: usd });
+      return { error: null };
+    },
   } as unknown as GatePort;
   const base = { port, loop: {} as LoopControlPort, connected: async () => true, activityFile: join(dir, "activity.jsonl") };
   const server = await startConsoleServer({
@@ -502,7 +508,10 @@ test("merge through POST api/act answers the PR confirm, then the confirmed post
   const port = {
     story: async () => ({ status: "pr-open", agent: null, waitingOn: null, title: "Demo story", pr: "7" }),
     mergeInfo: async () => ({ pr: 7, url: "https://example.test/pull/7", headSha: "abc123", ci: "green", verify: null }),
-    merge: async (_ref: unknown, headSha: string) => (calls.push(`merge:${headSha}`), { error: null }),
+    merge: async (_ref: unknown, headSha: string) => {
+      calls.push(`merge:${headSha}`);
+      return { error: null };
+    },
   } as unknown as GatePort;
   const ctx = { port, loop: {} as LoopControlPort, connected: async () => true, activityFile: join(dir, "activity.jsonl") };
   const server = await startConsoleServer({ port: 0, stateFile, webDir, board: async () => board, act: (input) => dispatch(input, ctx) });
@@ -569,7 +578,10 @@ test("api/targets?repo= answers each metric's target and actual, and is a 404 wi
     completion: { target: 0.9, actual: 1, breach: null },
   };
   const asked: string[] = [];
-  const server = await start(0, { targets: async (repo) => (asked.push(repo), view) });
+  const server = await start(0, { targets: async (repo) => {
+    asked.push(repo);
+    return view;
+  } });
   const bare = await start();
   const token = tokenOf();
   // Act
@@ -675,7 +687,10 @@ test("POST api/act/rerun-tests starts one background run without Paseo; api/cove
   temp.push(repo);
   writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { testorch: "x" } }));
   const spawned: string[][] = [];
-  const registry = createRerunRegistry({ spawn: (_cmd, args) => (spawned.push(args), { on: () => undefined }) });
+  const registry = createRerunRegistry({ spawn: (_cmd, args) => {
+    spawned.push(args);
+    return { on: () => undefined };
+  } });
   const ctx = { ...pluginOnlyContext({ connected: async () => false }), rerun: { start: (r: { repo: string; initiative?: string; storyId?: string }) => startRerun({ repos: [repo], registry, ...r }) } };
   const server = await start(0, {
     coverage: (route, params) => serveCoverage({ repos: [repo], route, params, registry }),

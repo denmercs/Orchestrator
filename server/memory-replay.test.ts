@@ -206,9 +206,14 @@ function fakeTimers() {
       scheduled.push(t);
       return t;
     },
-    clear: (h: unknown) => void ((h as { live: boolean }).live = false),
+    clear: (h: unknown) => {
+      (h as { live: boolean }).live = false;
+    },
     // Fires the live timer with this delay.
-    fire: (ms: number) => scheduled.filter((t) => t.live && t.ms === ms).forEach((t) => ((t.live = false), t.fn())),
+    fire: (ms: number) => scheduled.filter((t) => t.live && t.ms === ms).forEach((t) => {
+      t.live = false;
+      t.fn();
+    }),
   };
 }
 
@@ -340,7 +345,7 @@ test("a rerun skips done rows, retries cap-stopped ones and removes orphan workt
   const doneRow = (arm: string, extra: object = {}) => ({ run: "run1", initiative: row.initiative, story: "S7", round: 2, kind: "failed", arm, outcome: emptyOutcome, marker: "review-done", tokens: { used: 1, costUsd: 0.25 }, judgeCostUsd: 0, ...extra });
   writeFileSync(
     join(runDir, "results.jsonl"),
-    [doneRow("none"), doneRow("facts"), doneRow("facts+corrections", { stopped: "cap" })].map((r) => JSON.stringify(r)).join("\n") + "\n",
+    `${[doneRow("none"), doneRow("facts"), doneRow("facts+corrections", { stopped: "cap" })].map((r) => JSON.stringify(r)).join("\n")}\n`,
     "utf8",
   );
   const orphan = join(runDir, "worktrees", "agent-memory-S7-r2-none");
@@ -413,7 +418,7 @@ test("a rerun retries error rows", async () => {
   const doneRow = (arm: string, extra: object = {}) => ({ run: "run1", initiative: row.initiative, story: "S7", round: 2, kind: "failed", arm, outcome: emptyOutcome, marker: "review-failed", tokens: { used: 1, costUsd: 0 }, judgeCostUsd: 0, ...extra });
   writeFileSync(
     join(runDir, "results.jsonl"),
-    [doneRow("none"), doneRow("facts", { error: "git worktree add failed" }), doneRow("facts+corrections")].map((r) => JSON.stringify(r)).join("\n") + "\n",
+    `${[doneRow("none"), doneRow("facts", { error: "git worktree add failed" }), doneRow("facts+corrections")].map((r) => JSON.stringify(r)).join("\n")}\n`,
     "utf8",
   );
   const replay = createMemoryReplay(ports);
@@ -497,11 +502,11 @@ test("a rerun retries rows with no outcome or an unfinished marker, even without
   const old = (arm: string, extra: object) => ({ run: "run1", initiative: row.initiative, story: "S7", round: 2, kind: "failed", arm, tokens: { used: 1, costUsd: 0 }, judgeCostUsd: 0, ...extra });
   writeFileSync(
     join(runDir, "results.jsonl"),
-    [
+    `${[
       old("none", { marker: "review-done", outcome: null }),
       old("facts", { marker: "starting", outcome: { caught: [], notCaught: row.findings, new: [] } }),
       old("facts+corrections", { marker: "review-done", outcome: emptyOutcome }),
-    ].map((r) => JSON.stringify(r)).join("\n") + "\n",
+    ].map((r) => JSON.stringify(r)).join("\n")}\n`,
     "utf8",
   );
   const replay = createMemoryReplay(ports);

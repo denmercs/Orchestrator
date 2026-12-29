@@ -46,7 +46,9 @@ function setup(initial: unknown[]) {
         update: (button: Button) => {
           reg.label = button.label;
         },
-        remove: () => void (reg.removed = true),
+        remove: () => {
+          reg.removed = true;
+        },
       };
     },
   } as unknown as PluginClientContext;

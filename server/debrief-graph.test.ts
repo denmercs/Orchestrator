@@ -12,7 +12,7 @@ test("findFunctions gives name and 1-based start and end lines, skipping braces 
     "}", //                                         4
     "const arrow = async (x) => {", //              5
     "  // } not a close", //                        6  brace in a comment
-    "  return `${x} }`;", //                        7  brace in a template
+    `  return \`\${x} }\`;`, //                        7  brace in a template
     "};", //                                        8
     "class Box {", //                               9
     "  method(a) {", //                             10

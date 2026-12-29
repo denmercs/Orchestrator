@@ -1,5 +1,5 @@
 import { execFileSync, execSync } from "node:child_process";
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { type Dirent, appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
@@ -90,7 +90,7 @@ function authoritativeAgentIds(fields: Record<string, string>): string[] {
     .map(([, value]) => value.trim());
 }
 
-async function authoritativeQaLive(slice: FactorySlice, ports: QuickpressTickPorts, fields: Record<string, string>): Promise<boolean> {
+async function authoritativeQaLive(_slice: FactorySlice, ports: QuickpressTickPorts, fields: Record<string, string>): Promise<boolean> {
   for (const id of authoritativeAgentIds(fields)) {
     const session = (await ports.agents.ref(id).refresh())?.agent;
     if (session?.status === "running" || session?.status === "initializing") return true;
@@ -364,7 +364,7 @@ function syncMissingPlugins(sourceRoot: string, worktree: string): void {
   const srcPlugins = join(sourceRoot, ".wp-env-data", "plugins");
   if (!existsSync(srcPlugins)) return;
   const destPlugins = join(worktree, ".wp-env-data", "plugins");
-  let entries;
+  let entries: Dirent[];
   try {
     entries = readdirSync(srcPlugins, { withFileTypes: true });
   } catch {
@@ -585,7 +585,7 @@ export function quickpressReaGateApplies(root: string, slice: FactorySlice): boo
   return override?.factoryReaGate === true;
 }
 
-export function checkSliceReaPack(root: string, mission: string, id: string, worktree: string, ticket = ""): ReturnType<typeof checkReaEvidencePack> {
+export function checkSliceReaPack(root: string, mission: string, id: string, worktree: string, _ticket = ""): ReturnType<typeof checkReaEvidencePack> {
   const packDir = sliceEvidenceDir(root, mission, id, worktree);
   const dir = sliceDir(root, mission, id);
   const meta = frontmatter(readText(join(factoryDir(root), "missions", mission, "mission.md")));

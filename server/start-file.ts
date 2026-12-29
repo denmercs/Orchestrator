@@ -6,13 +6,13 @@ import type { z } from "zod";
 
 export type StartResult<O extends object = object> = ({ ok: true } & O) | { ok: false; error: string };
 
-export const resultFile = (file: string) => file.replace(/\.json$/, "") + ".result.json";
+export const resultFile = (file: string) => `${file.replace(/\.json$/, "")}.result.json`;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function writeStartResult<O extends object>(file: string, result: StartResult<O>): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(resultFile(file), JSON.stringify({ at: new Date().toISOString(), ...result }, null, 2) + "\n");
+  writeFileSync(resultFile(file), `${JSON.stringify({ at: new Date().toISOString(), ...result }, null, 2)}\n`);
 }
 
 // The start request, removed as it is read so it can never start twice; null when there is none.

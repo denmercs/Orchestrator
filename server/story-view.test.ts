@@ -9,7 +9,9 @@ import type { VerifyRun } from "../shared/verify";
 import { agentLogText, buildStoryView, resolveAgentLog, storyTrail, type StoryViewDeps } from "./story-view";
 
 let dir: string;
-beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "story-view-"))));
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "story-view-"));
+});
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const OUTCOME = "## Outcome\n\n### Review round 1\n- Missing test for the empty state\n";
@@ -381,7 +383,10 @@ test("the story page lists Verify runs newest first with commands, failing tail,
   const asked: string[] = [];
 
   // Act: the reader returns newest first, as the store does
-  const view = await buildStoryView(deps({ verifyRuns: (initiativeDir, id) => (asked.push(`${initiativeDir}|${id}`), [failed, passed]) }));
+  const view = await buildStoryView(deps({ verifyRuns: (initiativeDir, id) => {
+    asked.push(`${initiativeDir}|${id}`);
+    return [failed, passed];
+  } }));
 
   // Assert
   assert.ok(!("notFound" in view));

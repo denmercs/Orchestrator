@@ -149,8 +149,7 @@ function collectIds(html) {
 	/** @type {string[]} */
 	const ids = [];
 	const re = /\bid="([^"]+)"/g;
-	let m;
-	while ((m = re.exec(html)) !== null) {
+	for (let m = re.exec(html); m !== null; m = re.exec(html)) {
 		ids.push(m[1]);
 	}
 	return ids;
@@ -170,8 +169,7 @@ function navAnchors(html) {
 	/** @type {string[]} */
 	const anchors = [];
 	const re = /href="#([^"]+)"/g;
-	let m;
-	while ((m = re.exec(nav[0])) !== null) {
+	for (let m = re.exec(nav[0]); m !== null; m = re.exec(nav[0])) {
 		anchors.push(m[1]);
 	}
 	return anchors;
@@ -187,8 +185,7 @@ function sectionBodies(html) {
 	/** @type {Map<string, string>} */
 	const bodies = new Map();
 	const openRe = /<section\b[^>]*\bid="([^"]+)"[^>]*>/gi;
-	let m;
-	while ((m = openRe.exec(html)) !== null) {
+	for (let m = openRe.exec(html); m !== null; m = openRe.exec(html)) {
 		const id = m[1];
 		const start = m.index + m[0].length;
 		let depth = 1;
@@ -233,8 +230,7 @@ function hasIssueKeys(html) {
 		return true;
 	}
 	const re = /\b([A-Z][A-Z0-9]{1,9})-\d+\b/g;
-	let m;
-	while ((m = re.exec(visibleText(html))) !== null) {
+	for (let m = re.exec(visibleText(html)); m !== null; m = re.exec(visibleText(html))) {
 		if (!NOT_ISSUE_KEYS.has(m[1])) {
 			return true;
 		}
@@ -262,12 +258,11 @@ function declaredStatus(statusBody) {
  * @param {string} [kind]
  * @returns {string[]}
  */
-function auditScripts(html, kind) {
+function auditScripts(html, _kind) {
 	/** @type {string[]} */
 	const errors = [];
 	const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-	let m;
-	while ((m = re.exec(html)) !== null) {
+	for (let m = re.exec(html); m !== null; m = re.exec(html)) {
 		const attrs = m[1];
 		const body = m[2];
 		const typeAttr = attrs.match(/\btype="([^"]+)"/i);
@@ -282,7 +277,6 @@ function auditScripts(html, kind) {
 				);
 			}
 		} else if (/mermaid/i.test(body)) {
-			continue;
 		} else {
 			errors.push(
 				'Inline <script> is not the Mermaid initializer — living plan HTML must stay static',
@@ -570,7 +564,7 @@ function main() {
 		kind = present[0];
 	}
 	assertOrExit(
-		Object.prototype.hasOwnProperty.call(KINDS, kind),
+		Object.hasOwn(KINDS, kind),
 		`Invalid --kind "${kind}". Use arch, ux, security, or handoff.`,
 	);
 

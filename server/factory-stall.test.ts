@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
-import { sliceDir, writeSliceState } from "./factory-layout";
+import { sliceDir } from "./factory-layout";
 import {
   BUILD_DONE,
   STALL_MINUTES,
@@ -16,7 +16,6 @@ import {
   stallTimedOut,
 } from "./factory-phases";
 import type { TickPaseo } from "./factory-tick";
-import { writeFrontmatter } from "./harness-layout";
 
 const roots: string[] = [];
 afterEach(() => {

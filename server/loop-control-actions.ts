@@ -120,7 +120,11 @@ export function createLoopControlHandlers(notConnected: string) {
       const now = (ctx.now?.() ?? new Date()).getTime();
       const token = randomUUID();
       // Undo puts the override back as it was (a number, or none), without asking.
-      addUndo(token, { run: async () => (saveParallel(stateFile, state.parallel), phaseResult({ error: null, held: false })), expiresAt: now + UNDO_MS }, now);
+      const run = async () => {
+        saveParallel(stateFile, state.parallel);
+        return phaseResult({ error: null, held: false });
+      };
+      addUndo(token, { run, expiresAt: now + UNDO_MS }, now);
       return phaseResult({ error: null, held: false }, { token, expiresAt: new Date(now + UNDO_MS).toISOString() });
     },
     // Pause loop only writes initiative.md, so it works when not connected. Its undo resumes, which needs Paseo.

@@ -1,16 +1,16 @@
 import type { RpcOutput } from "@getpaseo/plugin";
-import {
+import type {
   getJiraBoard,
   listJiraBoards,
   listJiraPullRequests,
   listOrchestrationStandupWork,
   moveJiraIssue,
-  type JiraBoardColumn,
-  type JiraBoardOption,
-  type JiraIssue,
-  type JiraPullRequest,
-  type JiraSprint,
-  type StandupWorkItem,
+  JiraBoardColumn,
+  JiraBoardOption,
+  JiraIssue,
+  JiraPullRequest,
+  JiraSprint,
+  StandupWorkItem,
 } from "../shared/orchestration";
 import { readAtlassianMcpEnv } from "./host-mcp";
 

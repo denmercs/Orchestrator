@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { buildRepoPicker, createRepoResolver, mainRepoOf, pathKey, type PickerAgent } from "./repo-picker";
 
 const cleanups: (() => void)[] = [];
-after(() => cleanups.forEach((clean) => clean()));
+after(() => cleanups.forEach((clean) => { clean(); }));
 
 const temp = (prefix: string) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -90,7 +90,10 @@ test("the resolver runs git once per cwd until the cache expires, and skips a cw
   let calls = 0;
   let now = 0;
   const cwd = temp("picker-cache-");
-  const resolveRepo = createRepoResolver({ commonDir: async () => (calls++, join(cwd, ".git")), ttlMs: 1000, now: () => now });
+  const resolveRepo = createRepoResolver({ commonDir: async () => {
+    calls++;
+    return join(cwd, ".git");
+  }, ttlMs: 1000, now: () => now });
 
   await resolveRepo(cwd);
   await resolveRepo(cwd);

@@ -159,7 +159,7 @@ test("the rendered page makes no network requests", async () => {
 });
 
 const readerOf = (html: string) => {
-  const match = /<script type="application\/json" id="debrief-data">([^]*?)<\/script>/.exec(html);
+  const match = /<script type="application\/json" id="debrief-data">([\s\S]*?)<\/script>/.exec(html);
   assert.ok(match);
   return JSON.parse(match[1]!).reader;
 };
@@ -170,7 +170,7 @@ const readerRepo = () => {
   git(worktree, "init", "-q", "-b", "main");
   const top = ["export function alpha(): number {", "  return 1;", "}", "export class Beta {}", "export const gamma = 3;", "export type Delta = string;"];
   const modAt = (limit: number) =>
-    [...top, ...Array.from({ length: 8 }, (_, i) => `// filler ${i + 7}`), `const limit = ${limit};`, ...Array.from({ length: 15 }, (_, i) => `// filler ${i + 16}`)].join("\n") + "\n";
+    `${[...top, ...Array.from({ length: 8 }, (_, i) => `// filler ${i + 7}`), `const limit = ${limit};`, ...Array.from({ length: 15 }, (_, i) => `// filler ${i + 16}`)].join("\n")}\n`;
   writeFileSync(join(worktree, "mod.ts"), modAt(1));
   writeFileSync(join(worktree, "gone.ts"), "export function removed() {}\n");
   git(worktree, "add", "-A");
@@ -320,8 +320,8 @@ const flow = [
   "export function mid(x: number) {", "  const b = leaf(x);", "  return b;", "}",
   "export function leaf(x: number) {", "  return x > 1 ? 2 : 3;", "}", "",
 ].join("\n");
-const pad = Array.from({ length: 12 }, (_, i) => `export function p${i}() { return ${i}; }`).join("\n") + "\n";
-const graphOf = (html: string) => JSON.parse(/<script type="application\/json" id="debrief-data">([^]*?)<\/script>/.exec(html)![1]!).graph;
+const pad = `${Array.from({ length: 12 }, (_, i) => `export function p${i}() { return ${i}; }`).join("\n")}\n`;
+const graphOf = (html: string) => JSON.parse(/<script type="application\/json" id="debrief-data">([\s\S]*?)<\/script>/.exec(html)![1]!).graph;
 const renderGraph = async (body: unknown = pickNotes) => {
   const { worktree, head } = pickRepo({ "src/flow.ts": flow, "src/pad.ts": pad });
   const run = async () => {

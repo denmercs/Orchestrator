@@ -11,7 +11,7 @@ export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?
 const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*)?$/;
 
 // Colour and cursor codes (CSI sequences) from the runner's output.
-const ansi = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
 const stripAnsi = (text: string) => text.replace(ansi, "");
 
 // The message's first line without colour, a trailing "// note" and extra spaces: what makes one assertion differ from another.

@@ -13,7 +13,9 @@ const BOARD = boardKey({ repo: "/r", initiative: "init" });
 const ref = { repo: "/r", initiative: "init", storyId: "V1" };
 
 let dir: string;
-beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "control-actions-"))));
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "control-actions-"));
+});
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 // A fake GatePort over one story; every call is recorded so a test can say what ran.
@@ -530,7 +532,10 @@ test("rerun-tests runs without Paseo and refuses a snapshot with 'worktree archi
   writeFileSync(join(repo, ".harness", "initiatives", "init", "coverage", "V1.json"), JSON.stringify({ version: 1, storyId: "V1", files: [] }));
   const started: string[][] = [];
   const registry: RerunRegistry = {
-    start: (checkout, base) => (started.push([checkout, base]), { ok: true }),
+    start: (checkout, base) => {
+      started.push([checkout, base]);
+      return { ok: true };
+    },
     status: () => ({ state: "idle" }),
     hasScript: () => true,
   };
@@ -588,7 +593,10 @@ test("recheck-compat answers with a note and writes one global decision line wit
   const repo = join(dir, "my-repo");
   const asked: string[] = [];
   const activityFile = join(dir, "global.jsonl");
-  const compat = { recheck: async (r: string) => (asked.push(r), { ok: true as const, view: { score: 70, commit: "abcdef1234567890", failing: [] } }) };
+  const compat = { recheck: async (r: string) => {
+    asked.push(r);
+    return { ok: true as const, view: { score: 70, commit: "abcdef1234567890", failing: [] } };
+  } };
   const ctx = { ...pluginOnlyContext({ connected: async () => false, activityFile }), compat, now: () => new Date("2026-01-02T03:04:05.000Z") };
   // Act
   const result = await dispatch({ action: "recheck-compat", repo }, ctx);

@@ -32,7 +32,7 @@ if (dump) {
   };
   const fullName = (task) => {
     const names = [task.name];
-    for (let suite = task.suite; suite && suite.name; suite = suite.suite) names.unshift(suite.name);
+    for (let suite = task.suite; suite?.name; suite = suite.suite) names.unshift(suite.name);
     return names.join(" ");
   };
 

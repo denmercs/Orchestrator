@@ -127,7 +127,10 @@ function wired(
   const server = new Proxy({} as PluginServerContext, {
     get: (_target, key) => {
       if (key === "handle") return (rpc: { name: string }, h: never) => void handlers.set(rpc.name, h);
-      if (key === "on") return (name: string, h: never) => (listeners.set(name, h), noop);
+      if (key === "on") return (name: string, h: never) => {
+        listeners.set(name, h);
+        return noop;
+      };
       if (key === "registerProvider") return (provider: { connect(): Promise<unknown> }) => void providers.push(provider);
       if (key === "registerSettings") {
         return () => new Proxy({}, { get: (_t, k) => (k === "read" ? async () => ({ status: "loading" }) : () => noop) });
@@ -144,7 +147,7 @@ function repoWithCorpus(rows: object[] | null): string {
   const root = mkdtempSync(join(tmpdir(), "replay-root-"));
   if (rows) {
     mkdirSync(join(root, ".harness", "replay"), { recursive: true });
-    writeFileSync(join(root, ".harness", "replay", "corpus.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    writeFileSync(join(root, ".harness", "replay", "corpus.jsonl"), `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`);
   }
   return root;
 }
@@ -217,7 +220,10 @@ test("a memory-replay turn end reaches the runner and not the initiative loop", 
   const onTurn = listeners.get("agent.turn_ended");
   assert.ok(onTurn);
   let looked = 0;
-  const paseo = { agents: { ref: () => (looked++, { refresh: async () => null }), list: noSessions } };
+  const paseo = { agents: { ref: () => {
+    looked++;
+    return { refresh: async () => null };
+  }, list: noSessions } };
   const agent = (id: string) => ({ id, workspaceId: null, parentAgentId: null, provider: "claude", cwd: "/x", title: null });
   const end = (id: string, outcome: object) => onTurn({ agent: agent(id), turnId: null, outcome, timeline: [] }, { paseo });
   await end("replay-1", { kind: "completed" });
@@ -795,7 +801,10 @@ test("the Control Room board asks Paseo for project roots once per 30 s, however
   const { handlers, stop } = wired([], true, undefined, undefined, { ...files, controlPort: 0, initiativeLoopsFile: loops });
   try {
     const paseo = {
-      projects: { list: async () => (listed += 1, { projects: [{ projectRootPath: root }] }) },
+      projects: { list: async () => {
+        listed += 1;
+        return { projects: [{ projectRootPath: root }] };
+      } },
       agents: { ref: () => ({ refresh: async () => null }), list: noSessions },
     };
     const badge = handlers.get("orchestration.control.badge")!;

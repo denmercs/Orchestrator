@@ -76,7 +76,7 @@ const EXPECTED_RPC_NAMES: string[] = [
 ];
 
 const madeDirs: string[] = [];
-after(() => madeDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+after(() => madeDirs.forEach((dir) => { rmSync(dir, { recursive: true, force: true }); }));
 
 function registeredRpcNames(): string[] {
   const names: string[] = [];

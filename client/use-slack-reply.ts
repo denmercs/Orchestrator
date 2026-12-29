@@ -104,6 +104,7 @@ export function useSlackReply(items: readonly SlackItem[]) {
   );
 
   // After a refresh or a text change: an empty draft whose row is gone closes; one with text stays, detached; a returning row clears detached.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `flow.text` is the trigger: a text change re-prunes the draft, though the body never reads it
   useEffect(() => {
     const now = store.get();
     if (!now) return;

@@ -142,7 +142,7 @@ test("an unknown host is skipped with the --host hint and writes nothing", async
 });
 
 // A fake link-kit: replays the given output lines instead of touching the home folder.
-const fakeLinker = (lines) => (argv, { log }) => lines.forEach(log);
+const fakeLinker = (lines) => (_argv, { log }) => lines.forEach(log);
 
 test("link step: linked lines count as done and the home/kit flags pass through", async () => {
   await withRepo(null, async (repo) => {

@@ -103,7 +103,10 @@ function prRepo() {
   const created = () =>
     existsSync(ghCreates) ? readFileSync(ghCreates, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]) : [];
   const flag = (args: string[], name: string) => args[args.indexOf(name) + 1];
-  return { ...r, created, flag, done: () => (r.done(), rmSync(remote, { recursive: true, force: true })) };
+  return { ...r, created, flag, done: () => {
+    r.done();
+    return rmSync(remote, { recursive: true, force: true });
+  } };
 }
 
 const prCases = [
@@ -229,7 +232,10 @@ test("a branch whose commits touch .harness/ is refused before any push", async 
     commitFiles(dir, git, ["search.ts", ".harness/state.md"]);
     let asked = false;
     await assert.rejects(
-      openStoryPr(dir, prInput, async () => ((asked = true), true)),
+      openStoryPr(dir, prInput, async () => {
+        asked = true;
+        return true;
+      }),
       /Refusing to push: .*\.harness\/state\.md/,
     );
     assert.equal(asked, false);

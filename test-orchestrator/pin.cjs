@@ -92,7 +92,7 @@ function pin(controls) {
     if (realTz === undefined) delete process.env.TZ;
     else process.env.TZ = realTz;
     for (const name of Object.keys(realIntl)) intl[name] = realIntl[name];
-    methods.forEach(([target, name], index) => (target[name] = realMethods[index]));
+    methods.forEach(([target, name], index) => { (target[name] = realMethods[index]); });
   };
   restore = unpin;
   return unpin;

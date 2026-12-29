@@ -26,7 +26,7 @@ test("planFilesIn gives no paths when there is no Files list", () => {
 });
 
 test("scopeChanges keeps bullets with a reason after a dash, hyphen or colon", () => {
-  const text = state("") + "\n## Scope changes\n- `./a.ts` — needed by b\n- `b.ts` - because\n- `c.ts`: why\n";
+  const text = `${state("")}\n## Scope changes\n- \`./a.ts\` — needed by b\n- \`b.ts\` - because\n- \`c.ts\`: why\n`;
   assert.deepEqual(scopeChanges(text), [
     { path: "a.ts", reason: "needed by b" },
     { path: "b.ts", reason: "because" },
@@ -36,7 +36,7 @@ test("scopeChanges keeps bullets with a reason after a dash, hyphen or colon", (
 
 test("scopeChanges reads a bullet with a short note in parentheses after the path", () => {
   // Plans often write "(new)" or "(moved)" after the path; the reason must still be read.
-  const text = state("") + "\n## Scope changes\n- `a.ts` (new): reason\n- `b.ts` (moved) — reason\n";
+  const text = `${state("")}\n## Scope changes\n- \`a.ts\` (new): reason\n- \`b.ts\` (moved) — reason\n`;
   assert.deepEqual(scopeChanges(text), [
     { path: "a.ts", reason: "reason" },
     { path: "b.ts", reason: "reason" },
@@ -44,12 +44,12 @@ test("scopeChanges reads a bullet with a short note in parentheses after the pat
 });
 
 test("scopeChanges drops a bullet with no reason, and ignores bullets in other sections", () => {
-  const text = state("- `other.ts` — not here") + "\n## Scope changes\n- `a.ts` —   \n- `b.ts`\n- `c.ts` — real\n\n## Next\n- `d.ts` — late\n";
+  const text = `${state("- `other.ts` — not here")}\n## Scope changes\n- \`a.ts\` —   \n- \`b.ts\`\n- \`c.ts\` — real\n\n## Next\n- \`d.ts\` — late\n`;
   assert.deepEqual(scopeChanges(text), [{ path: "c.ts", reason: "real" }]);
 });
 
 test("scopeInputOf has files null when there is no Files list, and still returns explained paths", () => {
-  const dir = worktreeWith(state("**Calls:**\n- `x.ts`") + "\n## Scope changes\n- `a.ts` — why\n");
+  const dir = worktreeWith(`${state("**Calls:**\n- `x.ts`")}\n## Scope changes\n- \`a.ts\` — why\n`);
   assert.deepEqual(scopeInputOf(dir), { files: null, explained: [{ path: "a.ts", reason: "why" }], unreadable: [] });
 });
 
@@ -58,7 +58,7 @@ test("scopeInputOf has files null and nothing explained when there is no state.m
 });
 
 test("scopeInputOf returns the planned files and the explained list; planFiles agrees", () => {
-  const dir = worktreeWith(state("**Files:**\n- `a.ts` — new") + "\n## Scope changes\n- `b.ts` — why\n");
+  const dir = worktreeWith(`${state("**Files:**\n- `a.ts` — new")}\n## Scope changes\n- \`b.ts\` — why\n`);
   assert.deepEqual(scopeInputOf(dir), { files: ["a.ts"], explained: [{ path: "b.ts", reason: "why" }], unreadable: [] });
   assert.deepEqual(planFiles(dir), ["a.ts"]);
 });
@@ -73,7 +73,7 @@ test("unreadableScopeNotes lists bullets that do not parse or have no reason, no
   assert.deepEqual(scopeChanges(text), [{ path: "a.ts", reason: "fine" }]);
 });
 
-const scoped = (bullets: string) => state("") + `\n## Scope changes\n${bullets}\n`;
+const scoped = (bullets: string) => `${state("")}\n## Scope changes\n${bullets}\n`;
 
 test("scopeChanges reads bare paths, one per bullet, with a colon or a parenthetical note (T15, T7)", () => {
   // Fix agents wrote these without backticks; Verify blocked on them until a manager rewrote the bullet.

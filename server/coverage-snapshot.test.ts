@@ -181,9 +181,9 @@ test("resolveCoverage refuses a repo that is not listed, and with a path returns
   assert.equal(file.files[0].path, "src/shop.ts");
   assert.ok(file.files[0].lines!.length > 5);
   // A path outside the checkout is refused with a reason and no lines
-  const escape = await resolveCoverage({ repos: [dir], repo: dir, initiative: "init", story: "H8", path: "../../etc/passwd" });
-  assert.equal(escape.reason, "path is outside the checkout");
-  assert.deepEqual(escape.files, []);
+  const escaped = await resolveCoverage({ repos: [dir], repo: dir, initiative: "init", story: "H8", path: "../../etc/passwd" });
+  assert.equal(escaped.reason, "path is outside the checkout");
+  assert.deepEqual(escaped.files, []);
 }));
 
 test("the file route marks a file stale after the map's commit", withStory("code", async ({ dir, data, head }) => {

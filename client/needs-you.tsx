@@ -124,6 +124,7 @@ export function StatsStrip({
                 {row.plan ? <Text style={styles.statSub}>{` ${row.plan}`}</Text> : null}
                 {row.meters.map((meter, index) => (
                   <Text
+                    // biome-ignore lint/suspicious/noArrayIndexKey: two meters on one row can share a label and have no id, and the row is rebuilt whole from the row data
                     key={`${meter.label}-${index}`}
                     style={meter.tone === "danger" ? styles.danger : meter.tone === "warning" ? styles.warning : null}
                   >{`  ${meterText(meter)}`}</Text>

@@ -279,7 +279,10 @@ const recorded = (dataDir: string, diff?: (root: string, base?: string) => Promi
     root: jestRoot,
     dataDir,
     diff,
-    adapters: [jestAdapter({ spawn: async (r) => (requests.push(r), jestReplay(r)) })],
+    adapters: [jestAdapter({ spawn: async (r) => {
+      requests.push(r);
+      return jestReplay(r);
+    } })],
     env: {},
     git: fakeGit(),
   });

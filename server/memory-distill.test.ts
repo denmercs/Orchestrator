@@ -28,8 +28,8 @@ test("parseAnswer accepts confirm, rewrite and supersede, fenced or bare", () =>
 
   // Act + Assert
   assert.deepEqual(parseAnswer(JSON.stringify(confirm)), confirm);
-  assert.deepEqual(parseAnswer("```json\n" + JSON.stringify(rewrite) + "\n```"), rewrite);
-  assert.deepEqual(parseAnswer("```\n" + JSON.stringify(supersede) + "\n```"), supersede);
+  assert.deepEqual(parseAnswer(`\`\`\`json\n${JSON.stringify(rewrite)}\n\`\`\``), rewrite);
+  assert.deepEqual(parseAnswer(`\`\`\`\n${JSON.stringify(supersede)}\n\`\`\``), supersede);
 });
 
 test("parseAnswer returns null for anything that is not a well-formed answer", () => {

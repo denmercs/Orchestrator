@@ -102,8 +102,14 @@ const withTimeout = <T>(work: Promise<T>, ms: number, what: string) =>
   new Promise<T>((done, fail) => {
     const timer = setTimeout(() => fail(new Error(`${what}: no answer in ${ms / 1000}s`)), ms);
     work.then(
-      (value) => (clearTimeout(timer), done(value)),
-      (error) => (clearTimeout(timer), fail(error)),
+      (value) => {
+        clearTimeout(timer);
+        done(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        fail(error);
+      },
     );
   });
 
@@ -121,7 +127,11 @@ export function createAlerts(deps: AlertsDeps) {
     if (url && !phoneBarred) enabled.push("ntfy");
     if (deps.host()) enabled.push("host");
     const state = readState(file) ?? { sent: {} };
-    const story = (state.sent[alert.story] ??= {});
+    let story = state.sent[alert.story];
+    if (story == null) {
+      story = {};
+      state.sent[alert.story] = story;
+    }
     const done = new Set(story[alert.key] ?? []);
     const todo = enabled.filter((adapter) => !done.has(adapter));
     if (!todo.length) return;
@@ -169,7 +179,14 @@ export function createAlerts(deps: AlertsDeps) {
     // No record to trust: what is blocked now counts as told, so a first run or a lost file is no burst.
     if (readState(file) === null) {
       const state: AlertState = { sent: {} };
-      for (const event of events) (state.sent[event.story] ??= {})[event.key] = ["ntfy", "host"];
+      for (const event of events) {
+        let sent = state.sent[event.story];
+        if (sent == null) {
+          sent = {};
+          state.sent[event.story] = sent;
+        }
+        sent[event.key] = ["ntfy", "host"];
+      }
       writeState(file, state);
       return;
     }
@@ -180,7 +197,7 @@ export function createAlerts(deps: AlertsDeps) {
     send,
     // Starts a pass and returns at once-ish (a pass already running makes it a no-op); it never rejects, so the tick is safe.
     schedule(targets: AlertTarget[], breaches?: BreachProducer): Promise<void> {
-      if (running) return running;
+      if (running !== null) return running;
       running = pass(targets, breaches)
         .catch((error) => console.warn("orchestrator: alerts pass failed", error))
         .finally(() => {

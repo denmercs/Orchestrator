@@ -9,7 +9,7 @@ import { evidenceCheckOn } from "./factory-evidence";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { sliceHarnessStateFile } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { missionModelsApply, QUICKPRESS_REA_MISSION } from "./mission-models";
+import { missionModelsApply } from "./mission-models";
 import type { TickPaseo } from "./factory-tick";
 
 const execFileAsync = promisify(execFile);
@@ -152,7 +152,7 @@ export async function listedSeatAgent(
   const statuses = new Set(["running", "initializing", ...(match.idle ? ["idle"] : [])]);
   const found = entries.find(({ agent }) => {
     const labels = agent.labels;
-    if (!labels || labels.kind !== "factory-seat" || skip.has(agent.id) || agent.archivedAt || !statuses.has(agent.status ?? "")) return false;
+    if (labels?.kind !== "factory-seat" || skip.has(agent.id) || agent.archivedAt || !statuses.has(agent.status ?? "")) return false;
     if ((labels["factory-slice"] ?? labels.slice) !== slice.id) return false;
     const mission = labels["factory-mission"] ?? labels.mission;
     if (mission && mission !== slice.mission) return false;

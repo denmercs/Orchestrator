@@ -125,7 +125,7 @@ function readBase(harness) {
 }
 
 function writeBase(harness, commit, hash = hashTree(harness)) {
-  writeFileSync(join(harness, BASE_FILE), JSON.stringify({ commit, hash }) + "\n");
+  writeFileSync(join(harness, BASE_FILE), `${JSON.stringify({ commit, hash })}\n`);
 }
 
 // A project's folder in the remote is its origin repo name, so every worktree of one repo shares one stored state.
@@ -144,7 +144,7 @@ function defaultIsPrivate(remote) {
 }
 
 // An existing clone follows the remote it is asked for, not the one it was first cloned from.
-function useRemote(cloneDir, remote) {
+function pointAtRemote(cloneDir, remote) {
   if (git(cloneDir, "remote", "get-url", "origin") !== remote) git(cloneDir, "remote", "set-url", "origin", remote);
 }
 
@@ -153,7 +153,7 @@ function openClone(cloneDir, remote) {
     mkdirSync(cloneDir, { recursive: true });
     execFileSync("git", ["clone", "--quiet", remote, cloneDir], { stdio: "pipe" });
   }
-  useRemote(cloneDir, remote);
+  pointAtRemote(cloneDir, remote);
   git(cloneDir, "fetch", "--quiet", "origin");
   const hasRemoteBranch = git(cloneDir, "branch", "-r", "--list", `origin/${BRANCH}`) !== "";
   if (hasRemoteBranch) git(cloneDir, "checkout", "--quiet", "-B", BRANCH, `origin/${BRANCH}`);
@@ -167,7 +167,7 @@ function fetchRemote(cloneDir, remote) {
     mkdirSync(cloneDir, { recursive: true });
     execFileSync("git", ["clone", "--quiet", "--no-checkout", remote, cloneDir], { stdio: "pipe" });
   }
-  useRemote(cloneDir, remote);
+  pointAtRemote(cloneDir, remote);
   git(cloneDir, "fetch", "--prune", "--quiet", "origin");
   try {
     return git(cloneDir, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${BRANCH}`);
@@ -188,7 +188,7 @@ export function acquireLock(harness, { staleMs = LOCK_STALE_MS, now = Date.now }
   const token = `${hostname()}:${process.pid}:${now()}:${Math.random().toString(36).slice(2)}`;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      writeFileSync(file, JSON.stringify({ token, at: new Date(now()).toISOString() }) + "\n", { flag: "wx" });
+      writeFileSync(file, `${JSON.stringify({ token, at: new Date(now()).toISOString() })}\n`, { flag: "wx" });
       return () => {
         try {
           if (JSON.parse(readFileSync(file, "utf8")).token === token) rmSync(file, { force: true });
@@ -270,7 +270,7 @@ function readBlobs(cloneDir, shas) {
   const out = new Map();
   const want = [...new Set(shas)];
   if (want.length === 0) return out;
-  const raw = gitRaw(cloneDir, ["cat-file", "--batch"], want.join("\n") + "\n");
+  const raw = gitRaw(cloneDir, ["cat-file", "--batch"], `${want.join("\n")}\n`);
   let pos = 0;
   while (pos < raw.length) {
     const end = raw.indexOf(10, pos);
@@ -448,7 +448,7 @@ function syncMerge(opts, { log, now, device, beforePush }) {
       const stamp = new Date(at).toISOString().replace(/[:.]/g, "-");
       const changes = new Map([...plan.remoteWrites].map(([rel, buf]) => [`${project}/${rel}`, buf]));
       for (const conflict of plan.conflicts) changes.set(`${project}/${CONFLICTS_DIR}/${stamp}/${conflict.rel}`, conflict.loser);
-      changes.set(`${project}/${META_FILE}`, Buffer.from(JSON.stringify({ device, at: new Date(at).toISOString() }, null, 2) + "\n"));
+      changes.set(`${project}/${META_FILE}`, Buffer.from(`${JSON.stringify({ device, at: new Date(at).toISOString() }, null, 2)}\n`));
       const how = plan.merged.length + plan.conflicts.length > 0 ? ` (merged ${plan.merged.length}, conflicts ${plan.conflicts.length})` : "";
       head = commitChanges(cloneDir, { parent: remoteHead, message: `Sync ${project} .harness from ${device}${how}`, at, changes });
       beforePush?.(attempt);
@@ -521,7 +521,7 @@ function copySync(opts, { harness, project, cloneDir, log, now, device }) {
     }
     mkdirSync(stored, { recursive: true });
     replaceTree(harness, stored);
-    writeFileSync(join(stored, META_FILE), JSON.stringify({ device, at: now().toISOString() }, null, 2) + "\n");
+    writeFileSync(join(stored, META_FILE), `${JSON.stringify({ device, at: now().toISOString() }, null, 2)}\n`);
     git(cloneDir, "add", "-A", project);
     if (git(cloneDir, "status", "--porcelain") === "") {
       log("already up to date");

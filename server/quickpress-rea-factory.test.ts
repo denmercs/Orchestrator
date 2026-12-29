@@ -184,7 +184,6 @@ test("quickpressReaMissionQaFailCap reads mission.md", () => {
 });
 import { seatPrompt } from "./factory-tick";
 import {
-  checkSliceReaPack,
   quickpressProofGuard,
   quickpressReaGateApplies,
   quickpressReaReviewGate,
@@ -218,7 +217,7 @@ function writeSlice(
   writeFileSync(join(dir, "proof.md"), files.proof ?? "", "utf8");
 }
 
-function writePassingPack(packDir: string, ev = "ev_" + "ab".repeat(32)) {
+function writePassingPack(packDir: string, ev = `ev_${"ab".repeat(32)}`) {
   mkdirSync(join(packDir, "screenshots"), { recursive: true });
   const shot = `${ev}__builder-ready.png`;
   writeFileSync(join(packDir, "screenshots", shot), "png", "utf8");
@@ -272,7 +271,7 @@ test("checkReaEvidencePack fails a missing sign-off and missing ev", () => {
   roots.push(root);
   const pack = join(root, "pack");
   mkdirSync(pack, { recursive: true });
-  writeFileSync(join(pack, "contract.md"), "Cites ev_" + "cd".repeat(32) + " but has no sign-off.\n", "utf8");
+  writeFileSync(join(pack, "contract.md"), `Cites ev_${"cd".repeat(32)} but has no sign-off.\n`, "utf8");
   writeFileSync(join(pack, "rea-evidence-bundle.json"), JSON.stringify({ records: [] }), "utf8");
   const result = checkReaEvidencePack({ packDir: pack });
   assert.equal(result.ok, false);

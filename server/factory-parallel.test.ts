@@ -70,7 +70,10 @@ test("a loop at its parallel cap of 1 starts nothing, and the factory still star
       }),
       list: async () => ({ entries: [{ agent: { id: "busy-1", status: "running", labels: {} } }] }),
     },
-    workspaces: { ref: (workspace: string) => ({ agents: { create: async () => (started.push(workspace), { id: "loop-new" }) } }) },
+    workspaces: { ref: (workspace: string) => ({ agents: { create: async () => {
+      started.push(workspace);
+      return { id: "loop-new" };
+    } } }) },
   } as unknown as PaseoApi;
   const factoryPaseo: TickPaseo = {
     commit: async () => true,

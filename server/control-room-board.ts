@@ -71,7 +71,7 @@ export const pauseOver = (meta: Record<string, string>, now: number) =>
 
 // A green PR is ready to merge only when Verify allows its head (the commit Verify last named); an absent gate keeps the old rule.
 // The second Review's hold is its own card, so this asks Verify alone.
-const mergeReady = (gate: VerifyGate | undefined) => !gate || !gate.configured || (gate.verifySha !== null && mergeAllowed({ ...gate, secondReview: null }, gate.verifySha).ok);
+const mergeReady = (gate: VerifyGate | undefined) => !gate?.configured || (gate.verifySha !== null && mergeAllowed({ ...gate, secondReview: null }, gate.verifySha).ok);
 
 // The second Review holds the merge: high-risk files changed since it (or this head was not compared yet).
 const secondHeld = (gate: VerifyGate | undefined) => !!gate?.secondReview && (gate.secondReview.stale === null || gate.secondReview.stale.length > 0);
@@ -128,7 +128,7 @@ const NEEDS_PASEO = new Set<ButtonView["action"]>(["approve", "nudge", "restart"
 // The one card for merged stories the loaded plugin does not contain yet; null when live, unknown or nothing is behind.
 // It has no story, and its buttons take no story ref: they only run git on the plugin checkout.
 export function notLiveCard(live: LiveView | null | undefined): CardView | null {
-  if (!live || live.state !== "behind" || live.notLive.length === 0) return null;
+  if (live?.state !== "behind" || live.notLive.length === 0) return null;
   const n = live.notLive.length;
   const plugin = (action: ButtonView["action"], label: string, primary: boolean): ButtonView => ({ action, label, primary, confirm: null, disabled: null, input: {} });
   return {

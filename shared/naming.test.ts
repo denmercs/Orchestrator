@@ -50,7 +50,7 @@ test("branchName: no initials gives no prefix", () => {
 });
 
 test("branchName: slug is cut at 48 chars without a trailing dash", () => {
-  const slug = branchName({ initials: null, title: "a".repeat(47) + " bcd" });
+  const slug = branchName({ initials: null, title: `${"a".repeat(47)} bcd` });
   assert.equal(slug, "a".repeat(47));
 });
 

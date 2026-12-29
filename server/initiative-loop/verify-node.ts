@@ -7,7 +7,7 @@ import { commitStory } from "../story-git";
 import { readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { ingestVerify, repoVerify, startStoryVerify, verifyFailureReport } from "../verify-gate";
 import { readVerifyRuns } from "../verify-store";
-import { PASS, STAY, type Initiative, type Outcome, type StoryFile, block, isCheckout, readText, stateFile } from "./common";
+import { PASS, STAY, type Initiative, type Outcome, type StoryFile, isCheckout, readText, stateFile } from "./common";
 import type { LoopContext } from "./context";
 
 const reread = (phaseDir: string, story: StoryFile) => readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
@@ -18,14 +18,14 @@ export const VERIFY_RETRIES = 2;
 // Puts the newest failure under `## Verify failures`: replaces the section, or adds it before `## Evidence` (else at the end).
 export function writeVerifyFailures(file: string, text: string) {
   const state = readText(file);
-  const section = "## Verify failures\n" + text.trim() + "\n\n";
+  const section = `## Verify failures\n${text.trim()}\n\n`;
   const existing = /^##[ \t]+Verify failures[ \t]*\r?\n[\s\S]*?(?=^##\s|(?![\s\S]))/m;
   const evidence = /^##[ \t]+Evidence[ \t]*$/m;
   const next = existing.test(state)
     ? state.replace(existing, () => section)
     : evidence.test(state)
       ? state.replace(evidence, (heading) => section + heading)
-      : state.trimEnd() + "\n\n" + section;
+      : `${state.trimEnd()}\n\n${section}`;
   writeFileSync(file, next, "utf8");
 }
 

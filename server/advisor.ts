@@ -192,7 +192,7 @@ export const ADVISOR_TIMEOUT_MS = 30 * 60_000;
 // The supervision tick's look at a story that is waiting on its advisor (its Implement turn was stopped on
 // purpose, so it is never nudged or restarted). A session that is confirmed gone, or an advisor past its time,
 // blocks the story with the alert; a host that doesn't answer, or a live advisor within its time, changes nothing.
-export async function checkAdvisor(ctx: LoopContext, loopHost: LoopHost, story: StoryFile) {
+export async function checkAdvisor(_ctx: LoopContext, loopHost: LoopHost, story: StoryFile) {
   const id = story.meta.advisor_agent;
   if (!id) return;
   const session = await loopHost.refreshSession(id);

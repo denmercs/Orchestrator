@@ -173,7 +173,10 @@ test("poller: a failed check reports the reason and keeps the poller usable", as
 test("poller: outside work hours it pauses instead of running", async () => {
   let runs = 0;
   const poller = new SlackDrawerPoller({
-    run: async () => (runs++, cliReply([])),
+    run: async () => {
+      runs++;
+      return cliReply([]);
+    },
     storeFile: storeFile(),
     now: () => new Date(2026, 11, 5, 10), // Saturday
   });

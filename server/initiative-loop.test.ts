@@ -19,7 +19,7 @@ import { gatesOf } from "../shared/gates";
 import type { TelemetryRow } from "./context-telemetry";
 import { worktreeFingerprint } from "./turn-progress";
 import { frontmatter, readStories, writeFrontmatter } from "./harness-layout";
-import { STUCK_CLEAR, nudgePrompt } from "./story-steps";
+import { nudgePrompt } from "./story-steps";
 import { sourceId } from "./skill-sources";
 import { activityFile, readActivity } from "./activity-log";
 import { nodeStub } from "../test-support/platform.mjs";
@@ -2034,7 +2034,7 @@ test("a story granted one extra round gets a fix round at the base limit and blo
 
   // Assert: now the extended limit is reached and the story blocks.
   assert.equal(storyMeta(story).status, "blocked");
-  assert.match(storyMeta(story).blocked_reason ?? "", new RegExp("after " + (base + 1) + " rounds"));
+  assert.match(storyMeta(story).blocked_reason ?? "", new RegExp(`after ${base + 1} rounds`));
 });
 
 test("an open PR's failing head gets one Fix CI agent; a new failing head gets the next; past maxFixes it blocks", async (t) => {

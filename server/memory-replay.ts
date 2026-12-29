@@ -51,7 +51,7 @@ export type ReplayPorts = {
     removeWorktree(root: string, dir: string): Promise<void>;
     changedPaths(root: string, base: string, commit: string): Promise<string[]>;
   };
-  analyze: (root: string, opts: Parameters<typeof analyzeRepo>[1]) => Promise<{ spentUsd?: number } | void>;
+  analyze: (root: string, opts: Parameters<typeof analyzeRepo>[1]) => Promise<{ spentUsd?: number } | undefined>;
   // Replay agents of the run still alive in Paseo, left by a plugin that died mid-run. Optional: without it only worktrees are swept.
   strays?: (run: string) => Promise<{ agentId: string; workspaceId: string | null }[]>;
   // The brief for one arm, from the memory built under `memoryRoot`. Defaults to `armBrief` over `readMemory`.
@@ -152,7 +152,7 @@ export function createMemoryReplay(ports: ReplayPorts) {
       built = ports
         .analyze(ctx.root, { asOf: row.asOf, excludeStory: row.story, memoryRoot, costCap: left })
         .then((result) => {
-          const spent = (result && result.spentUsd) || 0;
+          const spent = result?.spentUsd || 0;
           spentDone += spent;
           if (spent > 0) log(ctx, `memory for ${row.story}: classifier spent ${usd(spent)}`);
           return memoryRoot;

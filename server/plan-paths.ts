@@ -33,7 +33,10 @@ export function planPaths(plan: string): PlanPath[] {
       }
       last = undefined;
       const path = asPath(quoted ?? token, quoted !== undefined);
-      if (path) paths.push((last = { path, isNew: false }));
+      if (path) {
+        last = { path, isNew: false };
+        paths.push(last);
+      }
     }
   }
   return paths;

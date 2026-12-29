@@ -400,7 +400,10 @@ test("dependencies: no lockfile and no install command means no install; an expl
 function launcher(h: { home: string; tmp: string }, over: Partial<VerifyLauncherPorts> = {}) {
   const spawned: { job: VerifyRunJob; log: string }[] = [];
   const alive = new Set<number>();
-  const ports: VerifyLauncherPorts = { home: h.home, tmp: h.tmp, now: () => Date.now(), spawn: (job, log) => (spawned.push({ job, log }), 700 + spawned.length), alive: (pid) => alive.has(pid), ...over };
+  const ports: VerifyLauncherPorts = { home: h.home, tmp: h.tmp, now: () => Date.now(), spawn: (job, log) => {
+    spawned.push({ job, log });
+    return 700 + spawned.length;
+  }, alive: (pid) => alive.has(pid), ...over };
   return { ports, spawned, alive };
 }
 const startJob = (over: Partial<VerifyJob> = {}): VerifyJob => ({ repo: REPO, sha: SHA, base: "origin/main", config: config(), storyId: "T2", trigger: "pr", ...over });
@@ -553,7 +556,10 @@ test("readVerify: a runner that writes its result and exits between the two read
   const { jobId } = (await startVerify(startJob(), l.ports)) as { jobId: string };
   const result: VerifyResult = { sha: SHA, tree: "t", ok: true, commands: [], reason: null, scope: "off" };
   // The pid check is where the runner finishes: the result appears just as it reports the process gone
-  const racing: VerifyLauncherPorts = { ...l.ports, alive: () => (writeFileSync(resultFile(h, jobId), JSON.stringify(result)), false) };
+  const racing: VerifyLauncherPorts = { ...l.ports, alive: () => {
+    writeFileSync(resultFile(h, jobId), JSON.stringify(result));
+    return false;
+  } };
   assert.deepEqual(readVerify(jobId, racing), { state: "done", result });
 });
 

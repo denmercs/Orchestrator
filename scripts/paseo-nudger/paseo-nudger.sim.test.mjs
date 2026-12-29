@@ -38,7 +38,7 @@ function slice(w, id, fm, ageMin) {
   const dir = join(w.root, ".harness", "factory", "missions", "m1", "slices", id);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "state.md");
-  writeFileSync(file, "---\n" + Object.entries(fm).map(([k, v]) => k + ": " + v).join("\n") + "\n---\n");
+  writeFileSync(file, `---\n${Object.entries(fm).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n`);
   const t = new Date(Date.now() - ageMin * MIN);
   utimesSync(file, t, t);
 }
@@ -221,7 +221,7 @@ test("dedupe: stall outbound sends once; quiet holds repeat until state changes"
 function mission(w, fm) {
   const file = join(w.root, ".harness", "factory", "missions", "m1", "mission.md");
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, "---\n" + Object.entries(fm).map(([k, v]) => k + ": " + v).join("\n") + "\n---\nOutcome.\n");
+  writeFileSync(file, `---\n${Object.entries(fm).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\nOutcome.\n`);
 }
 
 test("stuck: a held slice the manager turned back on is switched off again, and is not reported as a stall", () => {
@@ -413,7 +413,7 @@ function productRepo(w) {
   git("-c", "user.name=sim", "-c", "user.email=sim@example.invalid", "commit", "-qm", "init");
   const missionDir = join(w.root, ".harness", "factory", "missions", "m1");
   mkdirSync(missionDir, { recursive: true });
-  writeFileSync(join(missionDir, "mission.md"), "---\nrepo: " + repo.replace(/\\/g, "/") + "\n---\n");
+  writeFileSync(join(missionDir, "mission.md"), `---\nrepo: ${repo.replace(/\\/g, "/")}\n---\n`);
   return repo;
 }
 
@@ -515,5 +515,5 @@ test("setup-blocked: a slice the plugin holds on its setup reaches the Grok bot 
 
 test.after(() => {
   console.log("\nPROOF TABLE (detector | simulated stall | alert produced | expected)");
-  for (const p of proof) console.log("  " + p.detector.padEnd(34) + " | " + p.stall.padEnd(62) + " | " + p["alert produced"].padEnd(3) + " | " + p.expected);
+  for (const p of proof) console.log(`  ${p.detector.padEnd(34)} | ${p.stall.padEnd(62)} | ${p["alert produced"].padEnd(3)} | ${p.expected}`);
 });

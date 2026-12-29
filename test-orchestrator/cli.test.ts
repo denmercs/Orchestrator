@@ -117,7 +117,10 @@ test("runCli(['test','--platforms','ios,android']) passes the platforms to testC
 test("a well-formed but out-of-range --seed exits 2 with the config error and runs nothing", async () => {
   // Arrange: the real orchestrator, whose adapter would record a run.
   let ran = false;
-  const adapter = { name: "spy", layer: "unit" as const, detect: async () => true, run: async () => ((ran = true), { results: [] }) };
+  const adapter = { name: "spy", layer: "unit" as const, detect: async () => true, run: async () => {
+    ran = true;
+    return { results: [] };
+  } };
   const real = createOrchestrator({ root, dataDir: tempDir(), adapters: [adapter], env });
 
   // Act: 2^32 parses as a number but is past the seed range.

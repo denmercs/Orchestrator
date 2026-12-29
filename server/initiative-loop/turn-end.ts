@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { sliceStory } from "../factory-slice-story";
 import { writeSliceState } from "../factory-layout";
 import { APPROVE_MESSAGE } from "../gate-actions";
-import { type LoopConfig } from "../../shared/initiative-loop";
+import type { LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost, LoopPermissionRequested, LoopPermissionResolved, LoopTurnEnded } from "../../shared/loop-host";
 import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
@@ -22,7 +22,7 @@ import { carryStuck, turnItems } from "../stuck-carry";
 import { clearStuckTally, recover } from "../recovery";
 import { causeOf } from "../block-cause";
 import { endStep } from "../step-telemetry";
-import { nudgePrompt, planMissing } from "../story-steps";
+import { planMissing } from "../story-steps";
 import { prepareFeatureMap, featureMapFailure } from "../feature-map";
 import { prepareStepRuntime, runtimeFailure } from "../runtime-evidence";
 import { retryBadOutput, stepOutputProblems } from "../step-output";
@@ -79,7 +79,7 @@ export async function roundNudge(ctx: LoopContext, init: Initiative, story: Stor
 
 // Moves an in-flight story to its next step from the marker its current step wrote. True when the step's output was
 // malformed and its agent was sent back to fix it (or the story was blocked); false when the nudge could not be sent.
-export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, given: StoryFile, turnEnded: boolean): Promise<boolean | void> {
+export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: LoopConfig, init: Initiative, phaseDir: string, given: StoryFile, turnEnded: boolean): Promise<boolean | undefined> {
   const story = resumeLateAnswer(ctx, phaseDir, given);
   const { meta } = story;
   if (!meta.worktree || !ACTIVE.has(meta.status ?? "") || meta.status === "pr-open") return;
@@ -231,7 +231,7 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
 
 // The loop gave up on a step whose session was still working: once that step writes its answer,
 // put the story back where it was so reconcile acts on it.
-export function resumeLateAnswer(ctx: LoopContext, phaseDir: string, story: StoryFile) {
+export function resumeLateAnswer(_ctx: LoopContext, phaseDir: string, story: StoryFile) {
   const { meta } = story;
   if (meta.status !== "blocked" || !gaveUp(meta) || !meta.worktree) return story;
   const marker = readMarker(readText(stateFile(meta.worktree))).marker ?? "";

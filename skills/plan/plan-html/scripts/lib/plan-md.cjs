@@ -3,7 +3,6 @@
  * Agents edit .md; humans open derived .html (via render-plan-html.cjs).
  */
 
-const fs = require('node:fs');
 const path = require('node:path');
 
 /** @type {Record<string, string>} */
@@ -391,7 +390,7 @@ function renderMarkdownBlock(md, opts = {}) {
 				);
 				for (const row of bodyRows) {
 					out.push(
-						'<tr>' + row.map((c) => `<td>${renderInline(c)}</td>`).join('') + '</tr>',
+						`<tr>${row.map((c) => `<td>${renderInline(c)}</td>`).join('')}</tr>`,
 					);
 				}
 				out.push('</table>');
@@ -679,7 +678,7 @@ function renderPlanMarkdown(mdSource, kind, opts = {}) {
  */
 function applyMdTokens(templateMd, vars) {
 	return templateMd.replace(/\{\{(\w+)\}\}/g, (_, key) =>
-		Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : `{{${key}}}`,
+		Object.hasOwn(vars, key) ? vars[key] : `{{${key}}}`,
 	);
 }
 

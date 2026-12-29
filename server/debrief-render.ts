@@ -35,7 +35,7 @@ async function realTarget(path: string): Promise<string> {
 
 export async function insideWorktree(worktree: string, outDir: string) {
   const rel = relative(await realpath(worktree), await realTarget(outDir));
-  return rel === "" || (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 async function readNotes(notesFile: string): Promise<{ raw?: unknown; problem?: string }> {

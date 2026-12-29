@@ -181,7 +181,7 @@ function markCopied(store: ReplyStore, copied: ReplyDraft): boolean {
 /** Copies the text. Rejects when the clipboard fails; Copied is set only on success and only on the same draft. */
 export async function copyDraft(store: ReplyStore, effects: Pick<ReplyEffects, "copy">): Promise<"copied" | "stale" | "noop"> {
   const draft = store.get();
-  if (!draft || !draft.text.trim()) return "noop";
+  if (!draft?.text.trim()) return "noop";
   await effects.copy(draft.text);
   return markCopied(store, draft) ? "copied" : "stale";
 }
@@ -196,7 +196,7 @@ export async function openDraftInSlack(
   effects: ReplyEffects,
 ): Promise<"opened" | "stale" | "noop" | "copy-failed" | "bad-link" | "bad-link-after-copy" | "open-failed"> {
   const draft = store.get();
-  if (!draft || !draft.permalink || !draft.text.trim()) return "noop";
+  if (!draft?.permalink || !draft.text.trim()) return "noop";
   if (!isHttps(draft.permalink)) return "bad-link";
   try {
     await effects.copy(draft.text);

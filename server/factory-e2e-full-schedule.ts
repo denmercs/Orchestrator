@@ -42,7 +42,7 @@ export function weeklyFullDue(weekly: string, tz: string, now: Date, lastWeekKey
 
 function isoWeek(now: Date, tz: string): string {
   const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  const d = new Date(fmt + "T12:00:00Z");
+  const d = new Date(`${fmt}T12:00:00Z`);
   const onejan = new Date(d.getUTCFullYear(), 0, 1);
   const week = Math.ceil(((d.getTime() - onejan.getTime()) / 86400000 + onejan.getUTCDay() + 1) / 7);
   return String(week).padStart(2, "0");
@@ -66,7 +66,12 @@ function groupBySpec(tests: string[]): Record<string, string[]> {
   const groups: Record<string, string[]> = {};
   for (const t of tests) {
     const spec = t.split(" › ")[0]?.trim() || "unknown";
-    (groups[spec] ??= []).push(t);
+    let group = groups[spec];
+    if (group == null) {
+      group = [];
+      groups[spec] = group;
+    }
+    group.push(t);
   }
   return groups;
 }

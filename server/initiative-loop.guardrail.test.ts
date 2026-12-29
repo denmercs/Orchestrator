@@ -73,7 +73,7 @@ function assertGuardrailBlock(f: ReturnType<typeof fixture>, model: string) {
 
 test("a step whose provider the policy excludes is not started: the story blocks as a guardrail", async () => {
   // Arrange: the policy allows a provider other than the step's
-  const f = fixture(["not-" + provider]);
+  const f = fixture([`not-${provider}`]);
 
   // Act
   const started = await startStep(f.ctx, f.fake.host, DEFAULT_LOOP_CONFIG, f.init, f.phaseDir, f.story(), "implement", 1);
@@ -112,7 +112,7 @@ test("a step on an allowed provider still starts", async () => {
 
 test("the advisor is refused when the policy excludes its provider, and the story blocks as a guardrail", async () => {
   // Arrange
-  const f = fixture(["not-" + provider]);
+  const f = fixture([`not-${provider}`]);
   const failure = { reason: "Same tests failing", kind: "stuck" as const, loop: { init: f.init, phaseDir: f.phaseDir } };
 
   // Act
@@ -197,7 +197,10 @@ function verifyFixture(command: string) {
   writeFileSync(guardrailsFile(dirname(dirname(f.ctx.registryFile))), JSON.stringify({ repos: [{ match: [root.replaceAll("\\", "/")], deniedCommands: ["npm publish*"] }] }), "utf8");
   const started: VerifyJob[] = [];
   f.ctx.verify = {
-    start: async (job) => (started.push(job), { jobId: "job-1" }),
+    start: async (job) => {
+      started.push(job);
+      return { jobId: "job-1" };
+    },
     read: () => ({ state: "running" }),
     finish: async () => {},
     snapshot: async () => null,
@@ -248,7 +251,7 @@ async function alertRig(f: ReturnType<typeof fixture>) {
 
 test("a provider violation gives one host alert naming the rule and the model, and a further tick neither retries nor alerts again", async () => {
   // Arrange
-  const f = fixture(["not-" + provider]);
+  const f = fixture([`not-${provider}`]);
   const rig = await alertRig(f);
 
   // Act: the violating start, then the alerts pass
@@ -325,9 +328,9 @@ test("a denied Verify command gives one host alert naming the rule and the comma
 
 test("a repo with phonePush off gets the host alert but no ntfy POST, through the real policy file", async () => {
   // Arrange: a blocked story, ntfy configured, ntfyAllowed wired as index.server.ts does
-  const f = fixture(["not-" + provider]);
+  const f = fixture([`not-${provider}`]);
   const home = dirname(dirname(f.ctx.registryFile));
-  writeFileSync(guardrailsFile(home), JSON.stringify({ repos: [{ match: [f.init.root.replaceAll("\\", "/")], providers: ["not-" + provider], phonePush: false }] }), "utf8");
+  writeFileSync(guardrailsFile(home), JSON.stringify({ repos: [{ match: [f.init.root.replaceAll("\\", "/")], providers: [`not-${provider}`], phonePush: false }] }), "utf8");
   const toasts: Toast[] = [];
   const posts: string[] = [];
   const alerts = createAlerts({
@@ -335,7 +338,10 @@ test("a repo with phonePush off gets the host alert but no ntfy POST, through th
     ntfy: () => "http://ntfy.invalid/topic",
     host: () => true,
     notify: (toast) => toasts.push(toast),
-    fetch: (async (url: string) => (posts.push(url), { ok: true })) as never,
+    fetch: (async (url: string) => {
+      posts.push(url);
+      return { ok: true };
+    }) as never,
     ntfyAllowed: (alert) => ntfyAllowed(alert.story, home),
   });
   const pass = async () => {

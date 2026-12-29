@@ -349,7 +349,7 @@ function fixtureRoot(root, { findings = true } = {}) {
   const d = runDir(root);
   mkdirSync(d, { recursive: true });
   const rs = ["none", "facts", "facts+corrections"].map((a) => row("S1", 1, "failed", a, out(["a"], [], a === "facts" ? ["brand new"] : [])));
-  writeFileSync(join(d, "results.jsonl"), rs.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  writeFileSync(join(d, "results.jsonl"), `${rs.map((r) => JSON.stringify(r)).join("\n")}\n`);
   if (findings) writeFileSync(join(d, "new-findings.md"), "- [x] yes \u2014 S1 r1 facts: brand new\n");
   const mem = join(d, "memory", "i-S1", ".harness", "memory", "corrections", "testing");
   mkdirSync(mem, { recursive: true });
@@ -382,8 +382,8 @@ test("main: control sources come from the corpus.jsonl beside the run dir", () =
   fixtureRoot(repo);
   // A complete control round for S2 (every arm), tagged final-pass in the corpus.
   const controls = ["none", "facts", "facts+corrections"].map((a) => JSON.stringify(row("S2", 1, "control", a, out([], [], []))));
-  appendFileSync(join(runDir(repo), "results.jsonl"), controls.join("\n") + "\n");
-  writeFileSync(join(repo, ".harness", "replay", "corpus.jsonl"), JSON.stringify({ initiative: "i", story: "S2", round: 1, kind: "control", source: "final-pass" }) + "\n");
+  appendFileSync(join(runDir(repo), "results.jsonl"), `${controls.join("\n")}\n`);
+  writeFileSync(join(repo, ".harness", "replay", "corpus.jsonl"), `${JSON.stringify({ initiative: "i", story: "S2", round: 1, kind: "control", source: "final-pass" })}\n`);
   main([], { out: outFile, repoRoot: repo, log: () => {} });
   const text = readFileSync(outFile, "utf8");
   assert.match(text, /- final-pass: 1 — /);

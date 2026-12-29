@@ -36,7 +36,7 @@ const wrapperConfig = (root: string, repoConfig: string | undefined, setupFiles:
     `import { pathToFileURL } from "node:url";`,
     `import fs from "node:fs";`,
     `import path from "node:path";`,
-    `const rootRequire = createRequire(${JSON.stringify(posix(root) + "/")});`,
+    `const rootRequire = createRequire(${JSON.stringify(`${posix(root)}/`)});`,
     `const { mergeConfig } = rootRequire("vitest/config");`,
     `const vite = await import(pathToFileURL(createRequire(rootRequire.resolve("vitest/package.json")).resolve("vite")).href);`,
     `const { loadConfigFromFile, runnerImport } = vite.loadConfigFromFile ? vite : vite.default;`,

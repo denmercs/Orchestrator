@@ -30,7 +30,7 @@ if (!repo) {
 
 mkdirSync(dirname(file), { recursive: true });
 rmSync(resultFile, { force: true });
-writeFileSync(file, JSON.stringify({ action: "tick", repo }, null, 2) + "\n");
+writeFileSync(file, `${JSON.stringify({ action: "tick", repo }, null, 2)}\n`);
 
 const deadline = Date.now() + 45_000;
 while (Date.now() < deadline) {

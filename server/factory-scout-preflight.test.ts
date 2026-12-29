@@ -32,10 +32,10 @@ const put = (file: string, text: string | Buffer) => {
   writeFileSync(file, text);
 };
 
-const EV = "ev_" + "a".repeat(64);
-const EV2 = "ev_" + "b".repeat(64);
-const UNK = "unk_" + "c".repeat(64);
-const UNK_STRAY = "unk_" + "d".repeat(64);
+const EV = `ev_${"a".repeat(64)}`;
+const EV2 = `ev_${"b".repeat(64)}`;
+const UNK = `unk_${"c".repeat(64)}`;
+const UNK_STRAY = `unk_${"d".repeat(64)}`;
 
 // A PNG header of the given size (enough for the size check).
 function png(width: number, height: number): Buffer {
@@ -248,7 +248,7 @@ test("a scout that proves no gap goes to review without an evidence pack", async
 
 test("a scout test-done is processed after the QA agent is cleared so the tick does not respawn another Test seat", async () => {
   const packDir = pack({ contractText: contract({ b1: "pass | default export matches the scaffold" }) });
-  const { root, worktree, dir, stateFile } = factory({
+  const { root, worktree } = factory({
     phase: "test",
     state: `evidence: ${packDir}\nbuild_done_seen: 1\nhead: abc111`,
     proof: "build-done\nQA round.\n",
@@ -560,7 +560,7 @@ test("capture stamps: a hand edit after capture, or a typed file, fails and is n
   stamp(edited, "settings-after.json", { settings: { _cssId: "captured" } });
   stampBundle(edited);
   writeFileSync(join(edited, "settings-after.json"), JSON.stringify({ settings: { _cssId: "typed-by-hand" } }));
-  writeFileSync(join(edited, "rea-evidence-bundle.json"), JSON.stringify({ records: [{ evidence_id: EV }, { evidence_id: EV2 }, { evidence_id: "ev_" + "e".repeat(64) }] }));
+  writeFileSync(join(edited, "rea-evidence-bundle.json"), JSON.stringify({ records: [{ evidence_id: EV }, { evidence_id: EV2 }, { evidence_id: `ev_${"e".repeat(64)}` }] }));
   const reasons = checkReaEvidencePack({ packDir: edited }).reasons.join("\n");
   assert.match(reasons, /settings-after\.json no longer matches its stamp in capture-manifest\.json \(edited after capture\)/);
   assert.match(reasons, /rea-evidence-bundle\.json no longer matches its stamp in capture-manifest\.json \(edited after export\)/);
@@ -792,7 +792,9 @@ function guardPorts() {
     alive: (pid) => live.has(pid),
     now: () => clock,
   };
-  return { ports, spawned, live, advance: (ms: number) => void (clock += ms) };
+  return { ports, spawned, live, advance: (ms: number) => {
+    clock += ms;
+  } };
 }
 const resultFile = (f: { dir: string }) => join(f.dir, "logs", "pack-guard.json");
 const readResultFile = (f: { dir: string }) => JSON.parse(readFileSync(resultFile(f), "utf8")) as Record<string, unknown>;

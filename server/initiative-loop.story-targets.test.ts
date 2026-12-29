@@ -116,7 +116,7 @@ test("with no readCost (headless loop) expected still reads the telemetry file",
   const run = planDone(5, state(FILES_2));
   mkdirSync(join(home, ".orchestrator"), { recursive: true });
   const lines = [0, 1, 2, 3, 4].map((i) => ({ at: `2026-12-0${i + 1}T10:00:00.000Z`, agentId: "x", provider: "claude", step: "implement", used: 1, max: 2, event: "turn", initiative: "demo", story: `M${i}`, turnCostUsd: 3 }));
-  writeFileSync(join(home, ".orchestrator", "context-telemetry.jsonl"), lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf8");
+  writeFileSync(join(home, ".orchestrator", "context-telemetry.jsonl"), `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`, "utf8");
 
   // Act
   await recordExpected({} as never, { root: run.root, slug: "demo", dir: "" }, { id: "S1", path: run.story } as never, state(FILES_2));

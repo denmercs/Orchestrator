@@ -73,7 +73,12 @@ function unrunBlocks(tests: TestMap["tests"], functions: TestMap["functions"]): 
     const ran = around ? (ranBy.get(`${file}#${around.name}`) ?? []) : entries.filter((t) => t.blocks.has(id));
     if (!ran.length || !ran.every((t) => t.blocks.has(id))) continue;
     // Flags: 1 when the first line ran partly (the block starts after code on it), 2 when the last line did.
-    (out[file] ??= []).push(bits ? [start, end, bits] : [start, end]);
+    let spans = out[file];
+    if (spans == null) {
+      spans = [];
+      out[file] = spans;
+    }
+    spans.push(bits ? [start, end, bits] : [start, end]);
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -91,7 +96,7 @@ export async function loadMap(dataDir: string): Promise<LoadResult> {
   } catch {
     return { reason: "test map corrupt (invalid JSON)" };
   }
-  if (!data || data.version !== 1) return { reason: "test map has a wrong version" };
+  if (data?.version !== 1) return { reason: "test map has a wrong version" };
   if (!data.tests || !data.functions) return { reason: "test map corrupt (missing fields)" };
   return { map: data as TestMap };
 }
@@ -99,5 +104,5 @@ export async function loadMap(dataDir: string): Promise<LoadResult> {
 /** Writes the map; `stamp` records the commit and time it was built so readers can judge its freshness. */
 export async function saveMap(dataDir: string, map: TestMap, stamp?: { commit: string | null; builtAt: string }): Promise<void> {
   await mkdir(dataDir, { recursive: true });
-  await writeFile(join(dataDir, FILE), JSON.stringify(stamp ? { ...map, ...stamp } : map, null, 2) + "\n");
+  await writeFile(join(dataDir, FILE), `${JSON.stringify(stamp ? { ...map, ...stamp } : map, null, 2)}\n`);
 }

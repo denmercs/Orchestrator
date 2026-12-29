@@ -61,7 +61,7 @@ export async function motionBrief({ worktree, base, head, outDir }: MotionBriefI
   if (raw === undefined) return none("motion.json: the writer's reply is not valid JSON", trimmed.cut);
 
   await mkdir(outDir, { recursive: true });
-  await writeFile(join(outDir, "motion.json"), JSON.stringify(raw, null, 2) + "\n");
+  await writeFile(join(outDir, "motion.json"), `${JSON.stringify(raw, null, 2)}\n`);
   const { motion, problems } = checkMotion(raw, files);
   const file = join(outDir, "motion.md");
   if (!motion) {

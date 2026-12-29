@@ -37,7 +37,7 @@ test("parses the reply, tolerates a json fence, skips entries without an id or p
     { category: "types", area: null, phrase: "no id" },
     { id: "c3", category: "types", area: null },
   ];
-  const { ask } = fakeAsk("```json\n" + JSON.stringify({ filings }) + "\n```", 0.0045);
+  const { ask } = fakeAsk(`\`\`\`json\n${JSON.stringify({ filings })}\n\`\`\``, 0.0045);
   const result = await haikuClassifier(ask)(batch, context);
   assert.deepEqual(result.filings, [filings[0], filings[1]]);
   assert.equal(result.costUsd, 0.0045);
@@ -85,7 +85,7 @@ test("the matcher keys answers by category, area and phrase, tolerates a fence, 
     { category: "types", area: null, phrase: "stop using any", match: null },
     { category: "types", area: null, match: "avoid any" },
   ];
-  const { ask } = fakeAsk("```json\n" + JSON.stringify({ matches }) + "\n```", 0.0031);
+  const { ask } = fakeAsk(`\`\`\`json\n${JSON.stringify({ matches })}\n\`\`\``, 0.0031);
   const result = await haikuMatcher(ask)(buckets);
   assert.deepEqual(result.matches, { "testing|server|add a test for parse": "write a regression test", "types||stop using any": null });
   assert.equal(result.costUsd, 0.0031);

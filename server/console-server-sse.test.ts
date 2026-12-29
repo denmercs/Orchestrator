@@ -65,7 +65,7 @@ function connect(port: number, path: string) {
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => {
         text += chunk;
-        waiters.splice(0).forEach((w) => w());
+        waiters.splice(0).forEach((w) => { w(); });
       });
       resolve(res);
     });

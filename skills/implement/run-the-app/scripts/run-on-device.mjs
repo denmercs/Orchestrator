@@ -17,7 +17,7 @@ export function parseDeviceLog(platform, text) {
 	for (const line of text.split(/\r?\n/)) {
 		if (platform === 'android') {
 			const m = ANDROID_LINE.exec(line);
-			if (!m || m[1] !== 'E' || !ANDROID_TAGS.has(m[2])) continue;
+			if (m?.[1] !== 'E' || !ANDROID_TAGS.has(m[2])) continue;
 			const msg = m[3];
 			if (m[2] !== 'AndroidRuntime') {
 				if (/^Warning:/.test(msg) && !/LogBox|RedBox/.test(msg)) continue;
@@ -128,7 +128,7 @@ export async function runOnDevice(opts, root, evidence, probe = realProbe, runne
 			const begin = await runner.clock(opts.platform, device);
 			if (!begin) throw new Error('the device returned no clock');
 			mkdirSync(dir, { recursive: true });
-			writeFileSync(beginFile, JSON.stringify({ platform: opts.platform, begin }) + '\n');
+			writeFileSync(beginFile, `${JSON.stringify({ platform: opts.platform, begin })}\n`);
 		} catch (error) {
 			evidence.step = 'begin';
 			evidence.reason = `begin: ${error.message}`;

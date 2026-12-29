@@ -52,6 +52,7 @@ export function HarnessPicker({
   // One repo's initiatives, or every repo's when null.
   const [repoFilter, setRepoFilter] = useState<string | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reload` is the trigger: bumping it refetches the initiative list, though the body never reads it
   useEffect(() => {
     let cancelled = false;
     void (async () => {
