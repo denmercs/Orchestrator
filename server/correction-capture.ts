@@ -106,7 +106,8 @@ export async function captureCorrections(options: CaptureOptions): Promise<numbe
 
   const union = (...lists: string[][]) => [...new Set(lists.flat())];
   const phraseOf = (n: Note) => n.body.split("\n")[0].trim();
-  const live = (n: Note) => n.type === "correction" && n.status !== "expired";
+  // A promoted correction (superseded) is gone from memory: a repeat of its phrase starts a fresh candidate.
+  const live = (n: Note) => n.type === "correction" && n.status !== "expired" && n.status !== "superseded";
   const sameBucket = (n: Note, filing: Filing) => live(n) && n.category === filing.category && n.area === filing.area;
   const today = context.date.slice(0, 10);
 
