@@ -78,6 +78,25 @@ test("readVerdict falls back to the newest text, and is null when the turn said 
   assert.equal(readVerdict(turn()), null);
 });
 
+test("readVerdict on a projected history of two earlier turns returns this turn's verdict", () => {
+  // Arrange: Paseo returns the whole history oldest first; the older turns reached other verdicts
+  const history = {
+    agentId: "a1",
+    outcome: { kind: "completed" },
+    timeline: [
+      { type: "user_message", text: "check 1" },
+      message("Result: gaps\n- Gap: Old one — stale"),
+      { type: "user_message", text: "check 2" },
+      message("Result: gaps\n- Gap: Old two — stale"),
+      { type: "user_message", text: "check 3" },
+      message("Result: pass"),
+    ],
+  } as LoopTurnEnded;
+
+  // Act, Assert: this turn's verdict, not an older gap
+  assert.equal(readVerdict(history)?.trim(), "Result: pass");
+});
+
 // --- No plan tool -----------------------------------------------------------------------------------------------
 
 // A loop context over a fake host, for the runs that start (or must not start) the acceptance agent.

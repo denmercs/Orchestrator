@@ -1,4 +1,4 @@
-// size-ceiling: 5070
+// size-ceiling: 5135
 import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -1402,6 +1402,74 @@ test("an edit after the nudge clears it instead of blocking", async () => {
   assert.equal(meta.status, "implementing");
   assert.equal(meta.cause_tally, undefined);
   assert.equal(meta.idle_turns, undefined);
+});
+
+test("on a projected history, an Implement turn with an edit resets idle_turns even though an older turn had none", async () => {
+  // Arrange: Paseo returns the whole history, oldest first; the older turn only read, this turn edits
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, { idle_turns: 2 });
+  const { api, sent } = fakePaseo([{ id: "a1", labels }]);
+  const edit = { type: "tool_call", status: "completed", detail: { type: "edit", filePath: "src/a.ts", newString: "x" } };
+  const timeline = [{ type: "user_message", text: "first" }, readCall, { type: "user_message", text: "this turn" }, edit];
+
+  // Act
+  await stuckLoop().onTurnEnded(api, ended("a1", { kind: "completed" }, timeline));
+
+  // Assert: this turn's edit clears the count, with no nudge
+  assert.equal(storyMeta(story).idle_turns, undefined);
+  assert.deepEqual(sent, []);
+});
+
+test("on a projected history, an older turn's edit does not hide that this Implement turn made none", async () => {
+  // Arrange: the older turn edited, this turn only read
+  const { story, labels } = fixture("a1");
+  writeFrontmatter(story, { idle_turns: 2 });
+  const { api } = fakePaseo([{ id: "a1", labels }]);
+  const edit = { type: "tool_call", status: "completed", detail: { type: "edit", filePath: "src/a.ts", newString: "x" } };
+  const timeline = [{ type: "user_message", text: "first" }, edit, { type: "user_message", text: "this turn" }, readCall];
+
+  // Act
+  await stuckLoop().onTurnEnded(api, ended("a1", { kind: "completed" }, timeline));
+
+  // Assert: the count goes up
+  assert.equal(storyMeta(story).idle_turns, "3");
+});
+
+test("on a projected history whose last reply is the usage-limit notice, the story pauses", async () => {
+  // Arrange: an older turn ended with an ordinary reply; this turn ends on the notice
+  const { story, labels } = fixture("a1");
+  const { api } = fakePaseo([{ id: "a1", labels }]);
+  const timeline = [
+    { type: "user_message", text: "first" },
+    { type: "assistant_message", text: "Cycle 1 done." },
+    { type: "user_message", text: "this turn" },
+    { type: "assistant_message", text: "You've hit your session limit · resets 2:30am (America/Chicago)" },
+  ];
+
+  // Act
+  await loop().onTurnEnded(api, ended("a1", { kind: "completed" }, timeline));
+
+  // Assert: paused, not stalled
+  assert.ok(Date.parse(storyMeta(story).paused_until ?? "") > Date.now());
+  assert.equal(storyMeta(story).stalled, undefined);
+});
+
+test("on a projected history, an older turn that ended on the usage-limit notice does not pause this turn", async () => {
+  // Arrange: the older turn hit the limit; this turn ends on an ordinary reply
+  const { story, labels } = fixture("a1");
+  const { api } = fakePaseo([{ id: "a1", labels }]);
+  const timeline = [
+    { type: "user_message", text: "first" },
+    { type: "assistant_message", text: "You've hit your session limit · resets 2:30am (America/Chicago)" },
+    { type: "user_message", text: "this turn" },
+    { type: "assistant_message", text: "Cycle 1 done." },
+  ];
+
+  // Act
+  await loop().onTurnEnded(api, ended("a1", { kind: "completed" }, timeline));
+
+  // Assert: not paused by the old notice
+  assert.equal(storyMeta(story).paused_until, undefined);
 });
 
 test("a no-marker turn with no stuck evidence still stalls and counts a retry", async () => {

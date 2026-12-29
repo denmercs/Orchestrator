@@ -182,11 +182,11 @@ async function advised(state = "# Story\n\n## Plan\n\nPlan text.\n\n## Cycles\n\
     "utf8",
   );
   await adviseOnce(setup.ctx, setup.story(), setup.failure, gather);
-  const finish = (event: { agentId?: string; outcome: { kind: "completed" } | { kind: "failed"; message: string } | { kind: "canceled" }; reply?: string }) =>
+  const finish = (event: { agentId?: string; outcome: { kind: "completed" } | { kind: "failed"; message: string } | { kind: "canceled" }; reply?: string; timeline?: object[] }) =>
     finishAdvice(setup.ctx, setup.host, setup.failure.loop.init, setup.failure.loop.phaseDir, setup.story(), {
       agentId: event.agentId ?? "n1",
       outcome: event.outcome,
-      timeline: [{ type: "user_message" }, ...(event.reply === undefined ? [] : [{ type: "assistant_message", text: event.reply }])],
+      timeline: event.timeline ?? [{ type: "user_message" }, ...(event.reply === undefined ? [] : [{ type: "assistant_message", text: event.reply }])],
     });
   return { ...setup, finish, state: () => readFileSync(join(setup.story().meta.worktree, ".harness", "state.md"), "utf8") };
 }
@@ -234,6 +234,26 @@ test("a good reply is written under ## Advisor, the stuck counters clear and Imp
   assert.equal(implement.labels["loop-advised"], "1");
   assert.equal(implement.labels["loop-cycle"], "3");
   assert.match(implement.prompt ?? "", /^Read `## Advisor` in `\.harness\/state\.md` first/);
+});
+
+test("on a projected history of two earlier turns, the advice written is this turn's reply, not an older one", async () => {
+  // Arrange: Paseo hands back the whole history, oldest first; the advisor's older turns answered differently
+  const { finish, state } = await advised();
+  const timeline = [
+    { type: "user_message", text: "first ask" },
+    { type: "assistant_message", text: "Cause: OLD-ONE." },
+    { type: "user_message", text: "second ask" },
+    { type: "assistant_message", text: "Cause: OLD-TWO." },
+    { type: "user_message", text: "this turn's ask" },
+    { type: "assistant_message", text: "Cause: THIS-TURN." },
+  ];
+
+  // Act
+  await finish({ outcome: { kind: "completed" }, timeline });
+
+  // Assert: only this turn's reply is under ## Advisor
+  assert.match(state(), /## Advisor\n\nCause: THIS-TURN\./);
+  assert.doesNotMatch(state(), /OLD-ONE|OLD-TWO/);
 });
 
 test("a reply with nothing in it blocks the story with the alert and clears the advisor", async () => {
