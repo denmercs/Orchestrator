@@ -323,7 +323,7 @@ export function briefFor(memory: Memory, query: { step: string; paths: string[] 
   ].slice(0, cap);
 }
 
-const STEP_CAPS: Record<string, number> = { plan: 8, implement: 12, review: 12, fix: 8 };
+export const STEP_CAPS: Record<string, number> = { plan: 8, implement: 12, review: 12, fix: 8 };
 const DEFAULT_CAP = 8;
 const MAX_LINE = 200;
 
@@ -333,8 +333,7 @@ export type Flag = { note: string; citation: string; reason: "moved" | "missing"
 export function liveBrief(
   memory: Memory,
   query: { step: string; paths: string[]; terms?: string[] },
-  read: (path: string) => string[] | null,
-  opts: { cap?: number } = {},
+  { read, cap: capOverride }: { read: (path: string) => string | null; cap?: number },
 ): { lines: string[]; loaded: string[]; flagged: Flag[] } {
   const terms = query.terms ?? [];
   const eligible = (n: Note) => LIVE.includes(n.status) && !n.extra.vetoed;
@@ -364,31 +363,33 @@ export function liveBrief(
 
   const cache = new Map<string, string[] | null>();
   const lookup = (path: string) => {
-    if (!cache.has(path)) cache.set(path, read(path));
+    if (!cache.has(path)) cache.set(path, read(path)?.split("\n") ?? null);
     return cache.get(path) ?? null;
   };
-  // The first citation or file that no longer holds, or null when the note is still good.
-  const broken = (n: Note): Flag | null => {
+  // Every citation or file that no longer holds; empty when the note is still good.
+  const broken = (n: Note): Flag[] => {
+    const flags: Flag[] = [];
     for (const c of n.citations) {
       const lines = lookup(c.path);
-      if (lines === null) return { note: noteId(n), citation: formatCitation(c), reason: "missing" };
-      if (c.to > lines.length || citationHash(lines.slice(c.from - 1, c.to)) !== c.hash) {
-        return { note: noteId(n), citation: formatCitation(c), reason: "moved" };
+      if (lines === null) flags.push({ note: noteId(n), citation: formatCitation(c), reason: "missing" });
+      else if (c.to > lines.length || citationHash(lines.slice(c.from - 1, c.to)) !== c.hash) {
+        flags.push({ note: noteId(n), citation: formatCitation(c), reason: "moved" });
       }
     }
-    if (n.citations.length > 0) return null;
-    const file = n.files.find((f) => lookup(f) === null);
-    return file === undefined ? null : { note: noteId(n), citation: file, reason: "missing" };
+    if (n.citations.length === 0) {
+      for (const f of n.files) if (lookup(f) === null) flags.push({ note: noteId(n), citation: f, reason: "missing" });
+    }
+    return flags;
   };
   const flagged: Flag[] = [];
   const kept = notes.filter((n) => {
-    const flag = broken(n);
-    if (flag) flagged.push(flag);
-    return flag === null;
+    const flags = broken(n);
+    flagged.push(...flags);
+    return flags.length === 0;
   });
 
   // Fill greedily: a note costs a line, plus its area's line the first time that area is used.
-  const cap = opts.cap ?? STEP_CAPS[query.step] ?? DEFAULT_CAP;
+  const cap = capOverride ?? STEP_CAPS[query.step] ?? DEFAULT_CAP;
   const pointers = (n: Note) => (n.citations.length > 0 ? n.citations.map((c) => `${c.path}:${c.from}-${c.to}`) : n.files);
   const usedAreas: Note[] = [];
   const shown: Note[] = [];
@@ -401,7 +402,7 @@ export function liveBrief(
     if (needsArea) usedAreas.push(area);
     shown.push(n);
   }
-  const cut = (line: string) => line.slice(0, MAX_LINE);
+  const cut = (line: string) => (line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1)}…` : line);
   return {
     lines: [
       ...usedAreas.map((a) => cut(`area ${a.slug}: ${a.globs.join(", ")}`)),
