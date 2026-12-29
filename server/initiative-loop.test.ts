@@ -2766,7 +2766,7 @@ test("after merge and archive, the story file alone shows the rounds, findings, 
   );
   assert.match(text, /### Review round 1\n- server\/x\.ts:12 — wrong — fix it/);
   assert.match(text, /### CI fix attempt 1\n- failing: test\n/);
-  assert.match(text, /### Merged\n- 2 review rounds, 1 CI fix attempt\n$/);
+  assert.match(text, /### Merged\n- 2 review rounds, 1 CI fix attempt\n/);
   assert.deepEqual(archived, ["ws1"]);
 });
 

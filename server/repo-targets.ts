@@ -84,12 +84,12 @@ export type Breach = { since: string; stories: string[]; actuals: number[] };
 export type MetricTarget = { target: number | null; actual: number | null; breach: Breach | null };
 export type RepoTargets = Record<MetricKey, MetricTarget>;
 
-const WINDOW = 20;
-const MIN_STORIES = 5;
+export const WINDOW = 20;
+export const MIN_STORIES = 5;
 const BREACH_RUN = 3;
 const BREACH_FACTOR = 1.5;
 
-function median(values: number[]): number {
+export function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = sorted.length >> 1;
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;

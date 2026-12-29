@@ -54,6 +54,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Attention list** · docs/context/loop.md · What a person should look at, as items (blocked, alert, over-cap, scope, untested, advisor) built from decision lines, the latest Verify run, the coverage snapshot and frontmatter. Names: attentionFor, attentionStories, AttentionItem.
 - **Phase summary** · docs/context/loop.md · The `## Summary` written into `phase.md` (and `initiative.md` once every phase passed) when acceptance passes: shipped stories and PRs, gap rows changed, spend vs caps, Attention.
 - **Guardrails** · docs/context/loop.md · One org policy file (`~/.orchestrator/guardrails.json`) and the check `guard` runs before a model start, push, Verify command or phone push.
+- **Story targets** · docs/context/loop.md · A story's expected result (`planned_files`, `expected`) written at plan approval and its `variance` plus `### Actual vs expected` Outcome entry written at merge. Names: recordExpected, recordVariance, expectedFor, storyActuals, varianceOf.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.
 - **Tighten** · docs/context/context-and-usage.md · The user-facing name of the rephrase feature (code still says Rephrase).
 - **Start input** · docs/context/board.md · The Initiatives tab input and the route pill (Jira ticket, URL, free text).
