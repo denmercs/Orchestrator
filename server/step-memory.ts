@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { assignArm, memoryArm } from "./holdout";
 import { liveBrief, MEMORY_DIR, readMemory, type Flag, type Memory } from "./memory";
 import { changedPaths } from "./second-review";
 import { planTerms, stepPaths } from "./step-paths";
@@ -129,9 +130,21 @@ export async function stepMemory({
   },
   loadMemory = readMemory,
 }: StepMemoryInput): Promise<{ brief: string[]; warnings: string[] }> {
-  const warnings = (await ensureMemory(root, seed, inflight)).warnings;
+  // The holdout arm skips the whole pass: no seed, read, diff or record. An arm that can't be written only
+  // warns; the computed arm is used for this step.
+  const armWarnings: string[] = [];
+  let arm: ReturnType<typeof memoryArm>;
+  try {
+    arm = assignArm(storyFile, story, (error) => armWarnings.push(`memory arm failed: ${message(error)}`));
+  } catch (error) {
+    arm = memoryArm(story);
+    armWarnings.push(`memory arm failed: ${message(error)}`);
+  }
+  if (arm === "holdout") return { brief: [], warnings: armWarnings };
+  const ensured = (await ensureMemory(root, seed, inflight)).warnings;
+  const warnings = [...armWarnings, ...ensured];
   const failed = (stage: string, error: unknown) => ({ brief: [], warnings: [...warnings, `memory ${stage} failed: ${message(error)}`] });
-  if (warnings.length) return { brief: [], warnings };
+  if (ensured.length) return { brief: [], warnings };
   let memory: Memory;
   try {
     memory = loadMemory(root);

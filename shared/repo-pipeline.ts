@@ -53,6 +53,9 @@ export const repoPipelineFile = z.object({
   // Merge a story PR once Review has passed and every check on its head is green. Absent or false leaves the
   // merge to you. The initiative loop reads it from the repo's own checkout, so turning it on takes no new story.
   autoMerge: z.boolean().optional(),
+  // The command that lints this repo, such as `npx biome check`. Promoting a repeated convention correction names it
+  // in the story it files; nothing runs it here.
+  lint: z.string().trim().min(1).optional(),
   // How this repo proves a story's work (nothing reads it until the verify runner): commands run in order in the
   // story's worktree. `scope` is how a change outside the story's planned files is treated; strict by default.
   // Strict, so a misspelt key is refused rather than ignored.
@@ -110,6 +113,11 @@ export function rulesOf(override: RepoPipeline | null): string[] {
 // A repo-only setting: the host never merges for you, so a repo that sets none waits for your merge.
 export function autoMergeOf(override: RepoPipeline | null): boolean {
   return override?.autoMerge ?? false;
+}
+
+// A repo-only setting: the lint command, or null when the repo has none.
+export function lintOf(override: RepoPipeline | null): string | null {
+  return override?.lint ?? null;
 }
 
 // A repo-only setting: the verify block with defaults filled in (20 minutes, strict scope, no GitHub status), or null

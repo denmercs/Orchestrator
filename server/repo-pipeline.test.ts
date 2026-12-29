@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "../shared/pipeline";
-import { repoAutoMerge, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode } from "./repo-pipeline";
+import { repoAutoMerge, repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode } from "./repo-pipeline";
 
 const host: PipelineConfig = { enabled: true, phases: DEFAULT_PHASES, reviewRounds: 3, maxFixes: 3, closeOnMerge: true, sources: [] };
 
@@ -114,4 +114,17 @@ test("repoPipelineErrors reports the read error when the pipeline file cannot be
   assert.equal(result.length, 1);
   assert.equal(result[0].repo, "unreadable-repo");
   assert.ok(result[0].error.length > 0);
+});
+
+test("repoLint reads the lint command from the repo's checkout", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "repo-pipeline-"));
+  assert.equal(repoLint(null), null);
+  assert.equal(repoLint(cwd), null);
+  mkdirSync(join(cwd, ".orchestrator"));
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ reviewRounds: 3 }));
+  assert.equal(repoLint(cwd), null);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ lint: "npx biome check" }));
+  assert.equal(repoLint(cwd), "npx biome check");
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
+  assert.equal(repoLint(cwd), null);
 });
