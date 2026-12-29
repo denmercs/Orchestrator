@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { frontmatter, readStoryFiles } from "./harness-layout";
-import { guardrailsFile } from "./guardrails";
-import { guardCommands, guardHome, guardPush, hasRules, ntfyAllowed, storyAddedLines } from "./guardrail-calls";
+import { guardrailsFile, violationAt } from "./guardrails";
+import { commandViolation, guardCommands, guardHome, guardPush, hasRules, ntfyAllowed, providerViolation, storyAddedLines } from "./guardrail-calls";
 import type { LoopContext } from "./initiative-loop/context";
 
 const freshHome = () => mkdtempSync(join(tmpdir(), "guardrail-calls-home-"));
@@ -79,11 +79,11 @@ test("guardPush blocks on a secret line and allows a clean push", async () => {
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "clean");
   // Act, Assert: clean
-  assert.equal(await guardPush(ctxFor(home), story(), root, base), true);
+  assert.equal(await guardPush(home, story(), root, base), true);
   writeFileSync(join(root, "key.txt"), "-----BEGIN RSA PRIVATE KEY-----\n", "utf8");
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "leak");
-  assert.equal(await guardPush(ctxFor(home), story(), root, base), false);
+  assert.equal(await guardPush(home, story(), root, base), false);
   assert.equal(meta().block_cause, "guardrail");
 });
 
@@ -93,7 +93,7 @@ test("guardCommands stops at the first denied command", async () => {
   policyFile(home, JSON.stringify({ repos: [{ match: ["github.com/example-org/*"], deniedCommands: ["rm *", "curl *"] }] }));
   const { story, meta } = repoWithStory();
   // Act
-  const allowed = await guardCommands(ctxFor(home), story(), ["npm test", "rm -rf x", "curl y"]);
+  const allowed = await guardCommands(home, story(), ["npm test", "rm -rf x", "curl y"]);
   // Assert: the block names rm, and curl was never reached
   assert.equal(allowed, false);
   assert.match(meta().blocked_reason ?? "", /command rm -rf x/);
@@ -103,7 +103,7 @@ test("guardCommands stops at the first denied command", async () => {
 test("with no policy file every guard helper allows straight away", async () => {
   // Arrange: a path that is not a git repo, so any git call would fail closed
   const { story, meta } = repoWithStory();
-  const ctx = ctxFor(freshHome());
+  const ctx = freshHome();
   // Act, Assert
   assert.equal(await guardCommands(ctx, story(), ["rm -rf /"]), true);
   assert.equal(await guardPush(ctx, story(), tmpdir(), "nope"), true);
@@ -134,4 +134,33 @@ test("ntfyAllowed matches a repo named only by its origin URL, as guard does", a
   // Act, Assert: the matching origin is barred, another origin is not
   assert.equal(await ntfyAllowed(root, home), false);
   assert.equal(await ntfyAllowed(other, home), true);
+});
+
+test("violationAt finds the repo's rule from a worktree's story file and from its state file", async () => {
+  // Arrange: a worktree-style repo whose story file is .harness/story.md, not under initiatives/
+  const home = freshHome();
+  policyFile(home, JSON.stringify({ repos: [{ match: ["github.com/example-org/*"], providers: ["claude"] }] }));
+  const { root } = repoWithStory();
+  // Act
+  const fromStory = await violationAt(join(root, ".harness", "story.md"), { kind: "model", provider: "cursor" }, home);
+  const fromState = await violationAt(join(root, ".harness", "state.md"), { kind: "model", provider: "cursor" }, home);
+  const allowed = await violationAt(join(root, ".harness", "story.md"), { kind: "model", provider: "claude" }, home);
+  // Assert: the rule is found by cutting at /.harness/, and the reason names the action
+  assert.equal(fromStory?.rule, "providers");
+  assert.match(fromStory?.reason ?? "", /^model cursor: /);
+  assert.deepEqual(fromState, fromStory);
+  assert.equal(allowed, null);
+});
+
+test("providerViolation and commandViolation take the home string and name the first violation", async () => {
+  // Arrange
+  const home = freshHome();
+  policyFile(home, JSON.stringify({ repos: [{ match: ["github.com/example-org/*"], providers: ["claude"], deniedCommands: ["rm *"] }] }));
+  const { root } = repoWithStory();
+  const path = join(root, ".harness", "story.md");
+  // Act, Assert
+  assert.match((await providerViolation(home, path, "cursor/grok-4.7"))?.reason ?? "", /model cursor/);
+  assert.equal(await providerViolation(home, path, "claude/opus"), null);
+  assert.match((await commandViolation(home, path, ["npm test", "rm -rf x"]))?.reason ?? "", /command rm -rf x/);
+  assert.equal(await providerViolation(freshHome(), path, "cursor"), null);
 });

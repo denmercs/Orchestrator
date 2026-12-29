@@ -48,7 +48,7 @@ export function startTimers(deps: TimersDeps) {
     void pollTick(loop, initiativeLoop);
     const paseo = handles.pipeline;
     if (paseo) {
-      void watchPipelinePrs(paseo, readPipeline, readAgentConfig).catch((error) => {
+      void watchPipelinePrs(paseo, readPipeline, readAgentConfig, rpc.guardrails).catch((error) => {
         console.warn("orchestrator: pipeline CI watch failed", error);
       });
       void readHarness()
@@ -98,6 +98,7 @@ export function startTimers(deps: TimersDeps) {
     closeOnMerge: async (cwd) => repoPipelineConfig((await readPipelineValues()) ?? pipelineSettings.schema.parse({}), cwd).closeOnMerge,
     send: (agentId, text) => paseo.agents.ref(agentId).send(text),
     host: paseoLoopHost(paseo),
+    guardrails: rpc.guardrails,
   });
   const paseoNow = () => connection.paseo() ?? handles.pipeline;
   const replayStartTimer = setInterval(() => {

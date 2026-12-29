@@ -55,7 +55,9 @@ import {
   stallTimedOut,
   startSeat,
   touchIdleSince,
+  blockSliceOnGuardrail,
 } from "./factory-phases";
+import { GuardrailRefusal, type GuardrailPorts } from "./guardrail-calls";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { cleanFinishedWpEnvs } from "./factory-wp-env";
 import { setupGate } from "./factory-preflight";
@@ -111,10 +113,10 @@ export type TickPaseo = {
   // Commits a finished Implement's work (`commitStory` when absent).
   commit?: (cwd: string, message: string) => Promise<boolean>;
   // The ship phase's git and gh, each defaulting to the real one (`openStoryPr`, `prStatus`, `failureReport`, `pushStoryFix`). There is no merge port: the tick never merges.
-  openPr?: (cwd: string, input: { id: string; title: string; jira: boolean; branch: string; base: string; subject?: string; unfixed?: string[]; draft?: boolean }) => Promise<OpenedPr | null>;
+  openPr?: (cwd: string, input: { id: string; title: string; jira: boolean; branch: string; base: string; subject?: string; unfixed?: string[]; draft?: boolean }, beforePush?: () => Promise<boolean>) => Promise<OpenedPr | null>;
   prStatus?: (cwd: string, pr: number | string) => Promise<PrStatus | null>;
   failureReport?: (cwd: string, failing: FailingCheck[]) => Promise<string>;
-  push?: (cwd: string, message: string) => Promise<unknown>;
+  push?: (cwd: string, message: string, beforePush?: () => Promise<boolean>) => Promise<unknown>;
   // The home folder slice Debrief folders live under, deleted when a slice ends; absent, nothing is deleted.
   debriefHome?: string;
   // Closes a Jira issue when a slice's PR merges (`closeIssue` in the real wiring), reporting failure instead of throwing. Absent: no ticket is closed.
@@ -146,6 +148,9 @@ export type TickPaseo = {
   noteAgents?: (root: string) => void;
   // The build gate before QA (`buildGateProblems` when absent): every problem, empty when the build may go to QA.
   buildGate?: (root: string, slice: FactorySlice) => Promise<string[]>;
+  // The org policy: `home` holds `.orchestrator/guardrails.json`, `alert` sends one alert (`alerts.send` in the real wiring).
+  // Absent: nothing is guarded.
+  guardrails?: GuardrailPorts;
   agents: {
     ref(id: string): {
       refresh(): Promise<{
@@ -848,6 +853,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
       if (existsSync(seatFile)) writeFrontmatter(seatFile, { agent: id });
       return { kind: "restarted", slice: slice.id, agent: id };
     } catch (error) {
+      // The policy refused this provider: block the slice instead of trying the next fallback.
+      if (error instanceof GuardrailRefusal) return blockSliceOnGuardrail(root, slice, ports, error.violation);
       failure = error;
     }
   }
