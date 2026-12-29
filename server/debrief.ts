@@ -48,7 +48,8 @@ export async function resolveDebriefTarget(target: DebriefTarget, readFactoryRoo
     meta = frontmatter(readFileSync(target.path, "utf8"));
     const inside = INITIATIVE.exec(target.path);
     repoRoot = inside ? inside[1] : dirname(target.path);
-    key = inside ? `${inside[2]}-${meta.id}` : meta.jira || meta.id;
+    const id = meta.id || basename(target.path).replace(/\.md$/, "");
+    key = inside ? `${inside[2]}-${id}` : meta.jira || id;
     worktree = meta.worktree || "";
   } else {
     return fail("That story was not found.");
@@ -89,43 +90,56 @@ export function debriefTargetFromLabels(labels: Record<string, string>): Debrief
   return labels["debrief-path"] ? { path: labels["debrief-path"] } : null;
 }
 
+// Debrief folders with a start in flight, before `running.json` exists.
+const starting = new Set<string>();
+
 // Starts one fresh Debrief agent in the target's worktree and records it in `running.json`. Refused while an earlier
 // agent for the same key is still running; a file left by a dead agent doesn't block.
 export async function startDebrief(target: DebriefTarget, deps: StartDeps): Promise<DebriefStart> {
   const fail = (error: string): DebriefStart => ({ ok: false, error, agentId: null, url: null });
   const resolved = await resolveDebriefTarget(target, deps.readFactoryRoot);
   if (!resolved.ok) return fail(resolved.error);
-  const { repo, key, worktree, base, branch, repoRoot } = resolved.target;
+  const { repo, key, worktree, base, branch, repoRoot, workspace: storyWorkspace } = resolved.target;
   const dir = debriefDir(deps.home, repo, key);
-  const running = join(dir, "running.json");
+  // Claim the key before the first await past the check, so two requests in flight can't both start an agent.
+  if (starting.has(dir)) return fail(`A Debrief for ${key} is already running.`);
+  starting.add(dir);
   try {
-    const earlier = (JSON.parse(readText(running) || "{}") as { agentId?: string }).agentId;
-    if (earlier) {
-      const status = (await deps.host.refreshSession(earlier))?.status;
-      if (status === "running" || status === "initializing") return fail(`A Debrief for ${key} is already running.`);
-    }
-  } catch {
-    // A running.json that can't be read is as good as none.
+    return await begin();
+  } finally {
+    starting.delete(dir);
   }
-  const config = await deps.readConfig(worktree, repoRoot);
-  if (!config) return fail("Couldn't read the agent config.");
-  try {
-    const state = readText(join(worktree, ".harness", "state.md"));
-    const workspace =
-      resolved.target.workspace ||
-      (await deps.host.listWorkspaces()).find((item) => item.directory === worktree)?.id ||
-      (await deps.host.adoptStoryWorkspace({ title: basename(worktree), directory: worktree })).id;
-    const agent = await deps.host.startStepAgent(workspace, {
-      title: `Debrief — ${key}`.slice(0, 60),
-      config,
-      prompt: debriefPrompt({ base, branch, plan: readSection(state, "Plan"), findings: readSection(state, "Review findings") }),
-      labels: labelsFor(target),
-    });
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(running, JSON.stringify({ agentId: agent.id }));
-    return { ok: true, error: null, agentId: agent.id, url: pageUrl(dir) };
-  } catch (error) {
-    return fail(error instanceof Error ? error.message : String(error));
+  async function begin(): Promise<DebriefStart> {
+    const running = join(dir, "running.json");
+    try {
+      const earlier = (JSON.parse(readText(running) || "{}") as { agentId?: string }).agentId;
+      if (earlier) {
+        const status = (await deps.host.refreshSession(earlier))?.status;
+        if (status === "running" || status === "initializing") return fail(`A Debrief for ${key} is already running.`);
+      }
+    } catch {
+      // A running.json that can't be read is as good as none.
+    }
+    const config = await deps.readConfig(worktree, repoRoot);
+    if (!config) return fail("Couldn't read the agent config.");
+    try {
+      const state = readText(join(worktree, ".harness", "state.md"));
+      const workspace =
+        storyWorkspace ||
+        (await deps.host.listWorkspaces()).find((item) => item.directory === worktree)?.id ||
+        (await deps.host.adoptStoryWorkspace({ title: basename(worktree), directory: worktree })).id;
+      const agent = await deps.host.startStepAgent(workspace, {
+        title: `Debrief — ${key}`.slice(0, 60),
+        config,
+        prompt: debriefPrompt({ base, branch, plan: readSection(state, "Plan"), findings: readSection(state, "Review findings") }),
+        labels: labelsFor(target),
+      });
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(running, JSON.stringify({ agentId: agent.id }));
+      return { ok: true, error: null, agentId: agent.id, url: pageUrl(dir) };
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error));
+    }
   }
 }
 
@@ -137,7 +151,9 @@ export type FinishDeps = {
 
 // The agent's turn has ended: render the page at the worktree's head now (the notes may be missing or bad, which the
 // renderer lists as problems) and clear `running.json`. `url` is null only when nothing could be rendered.
-export async function finishDebrief(target: DebriefTarget, deps: FinishDeps): Promise<{ url: string | null; problems: string[] }> {
+// `agentId` is the agent whose turn ended: `running.json` is cleared only when it names that agent, so a stray turn from an
+// older agent can't lift a newer one's guard.
+export async function finishDebrief(target: DebriefTarget, deps: FinishDeps, agentId?: string): Promise<{ url: string | null; problems: string[] }> {
   const resolved = await resolveDebriefTarget(target, deps.readFactoryRoot);
   if (!resolved.ok) return { url: null, problems: [resolved.error] };
   const { repo, key, worktree, base } = resolved.target;
@@ -150,6 +166,19 @@ export async function finishDebrief(target: DebriefTarget, deps: FinishDeps): Pr
   } catch (error) {
     return { url: null, problems: [error instanceof Error ? error.message : String(error)] };
   } finally {
-    rmSync(join(dir, "running.json"), { force: true });
+    const running = join(dir, "running.json");
+    let owner: string | undefined;
+    try {
+      owner = (JSON.parse(readText(running) || "{}") as { agentId?: string }).agentId;
+    } catch {
+      // Unreadable: nobody owns it.
+    }
+    if (!agentId || !owner || owner === agentId) rmSync(running, { force: true });
   }
+}
+
+// The turn-end decision: a session labelled `kind: debrief` renders its page; any other session does nothing (null).
+export async function debriefTurnEnded(session: { id: string; labels: Record<string, string> } | null | undefined, deps: FinishDeps) {
+  const target = session ? debriefTargetFromLabels(session.labels) : null;
+  return session && target ? finishDebrief(target, deps, session.id) : null;
 }

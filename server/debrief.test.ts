@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import type { LoopHost, StepAgentCreate } from "../shared/loop-host";
 import type { RenderDebriefInput } from "./debrief-render";
-import { debriefDir, debriefTargetFromLabels, finishDebrief, labelsFor, resolveDebriefTarget, startDebrief } from "./debrief";
+import { debriefDir, debriefTargetFromLabels, debriefTurnEnded, finishDebrief, labelsFor, resolveDebriefTarget, startDebrief } from "./debrief";
 
 const made: string[] = [];
 const scratch = (prefix: string) => {
@@ -190,4 +190,58 @@ test("finish reports a render failure as a problem with no url", async () => {
 test("the labels start gives an agent read back as the same target", () => {
   assert.deepEqual(debriefTargetFromLabels(labelsFor({ slice: { mission: "m1", id: "sl-3" } })), { slice: { mission: "m1", id: "sl-3" } });
   assert.equal(debriefTargetFromLabels({ kind: "loop" }), null);
+});
+
+test("a stray turn from an older agent leaves a newer agent's guard in place", async () => {
+  const { repo, worktree, storyPath } = fixture();
+  commit(worktree);
+  const home = scratch("debrief-home-");
+  const dir = join(home, ".orchestrator", "debriefs", "orch", "debrief-S1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "running.json"), JSON.stringify({ agentId: "agent-2" }));
+  const render = async (input: RenderDebriefInput) => ({ file: join(input.outDir, "debrief.html"), problems: [] as string[] });
+  const deps = { render, home, readFactoryRoot: async () => repo };
+  // Act: the older agent ends a turn, then the newer one does.
+  await finishDebrief({ path: storyPath }, deps, "agent-1");
+  assert.equal(existsSync(join(dir, "running.json")), true);
+  await finishDebrief({ path: storyPath }, deps, "agent-2");
+  assert.equal(existsSync(join(dir, "running.json")), false);
+});
+
+test("two starts in flight at once start one agent", async () => {
+  const { repo, storyPath } = fixture();
+  const { host, started } = fakeHost();
+  const slow = { ...host, startStepAgent: async (...args: Parameters<LoopHost["startStepAgent"]>) => (await new Promise((done) => setTimeout(done, 20)), host.startStepAgent(...args)) } as LoopHost;
+  const deps = { host: slow, home: scratch("debrief-home-"), readFactoryRoot: async () => repo, readConfig: async () => config };
+  const results = await Promise.all([startDebrief({ path: storyPath }, deps), startDebrief({ path: storyPath }, deps)]);
+  assert.deepEqual(results.map((item) => item.ok).sort(), [false, true]);
+  assert.match(results.find((item) => !item.ok)?.error ?? "", /already running/i);
+  assert.equal(started.length, 1);
+});
+
+test("a story with no id keys by its file name, not undefined", async () => {
+  const { repo, worktree } = fixture();
+  const noId = join(repo, ".harness", "initiatives", "debrief", "phases", "2-v1", "stories", "05-loose.md");
+  write(noId, `---\nworktree: ${worktree}\n---\n`);
+  const inside = await resolveDebriefTarget({ path: noId }, async () => repo);
+  assert.equal(inside.ok && inside.target.key, "debrief-05-loose");
+  const outside = join(repo, "notes", "bare.md");
+  write(outside, `---\nworktree: ${worktree}\n---\n`);
+  assert.equal((await resolveDebriefTarget({ path: outside }, async () => repo)).ok && "bare", "bare");
+  const loose = await resolveDebriefTarget({ path: outside }, async () => repo);
+  assert.equal(loose.ok && loose.target.key, "bare");
+});
+
+test("the turn-end decision renders a debrief session and ignores any other", async () => {
+  const { repo, worktree, storyPath } = fixture();
+  const head = commit(worktree);
+  const calls: RenderDebriefInput[] = [];
+  const render = async (input: RenderDebriefInput) => (calls.push(input), { file: join(input.outDir, "debrief.html"), problems: [] as string[] });
+  const deps = { render, home: scratch("debrief-home-"), readFactoryRoot: async () => repo };
+  const done = await debriefTurnEnded({ id: "agent-1", labels: labelsFor({ path: storyPath }) }, deps);
+  assert.match(done?.url ?? "", /debrief-S1\/debrief\.html$/);
+  assert.equal(calls[0].head, head);
+  assert.equal(await debriefTurnEnded({ id: "agent-9", labels: { kind: "loop" } }, deps), null);
+  assert.equal(await debriefTurnEnded(null, deps), null);
+  assert.equal(calls.length, 1);
 });
