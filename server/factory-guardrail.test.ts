@@ -8,7 +8,7 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
-import type { AlertEvent } from "./alerts";
+import { alertEvents, createAlerts, type AlertEvent } from "./alerts";
 import { storyDecisions } from "./decision-log";
 import { readFactory, sliceDir } from "./factory-layout";
 import { blockSliceOnGuardrail } from "./factory-phases";
@@ -93,7 +93,23 @@ describe("a slice guardrail block", () => {
     assert.match(fake.alerts[0]!.ntfyBody, /Guardrail providers/);
   });
 
-  test("with no guardrails port the slice is still blocked and no alert is attempted", async () => {
+  test("the loop's own sweep of the blocked initiative story sends nothing more through the real alert record", async () => {
+    // Arrange: the real alerts send, with a recording host notification and its own record file
+    const { root, story, slice } = factory(true);
+    const dir = mkdtempSync(join(tmpdir(), "factory-guardrail-alerts-"));
+    roots.push(dir);
+    const toasts: unknown[] = [];
+    const alerts = createAlerts({ file: join(dir, "alerts.json"), ntfy: () => "", host: () => true, notify: (toast) => void toasts.push(toast) });
+    await blockSliceOnGuardrail(root, slice(), { steer: async () => {}, guardrails: { home: "/unused", alert: alerts.send } }, VIOLATION);
+    // Act: the sweep builds its events from the story file the block wrote
+    const sweep = alertEvents("demo", { id: "S1", path: story, meta: frontmatter(readFileSync(story, "utf8")) }, "");
+    for (const event of sweep) await alerts.send(event);
+    // Assert: the factory's alert already used the sweep's key
+    assert.equal(sweep.length, 1);
+    assert.equal(toasts.length, 1);
+  });
+
+  test("with no guardrails port the slice is still blocked", async () => {
     // Arrange
     const { root, stateFile, slice } = factory(false);
     // Act

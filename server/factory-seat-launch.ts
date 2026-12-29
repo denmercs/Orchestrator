@@ -177,63 +177,68 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
     }
     // The head this step starts on, so a verdict written after the branch moved on is not taken for the current head.
     await noteSeatStart(root, slice, seat);
-    const agent = await launchStep({
-      api: steps.api,
-      storyFile: state.story,
-      worktree: state.worktree,
-      ctx,
-      step,
-      round,
-      labels: {
-        kind: "factory-seat",
-        seat,
-        "factory-slice": id,
-        "factory-mission": mission,
-        "loop-initiative": spend.initiative,
-        "loop-story": spend.story,
-        "loop-step": step,
-        "loop-round": String(round),
-        ...(extra.cycles ? { "loop-cycles": "subagents" } : {}),
-      },
-      readPipeline: steps.readPipeline,
-      readAgentConfig: () => steps.readAgentConfig(step, mission),
-      create: (spec) => {
-        // Honor the wiscodes-quickpress Review r2 step-down from Neon to Helium over pipeline.json's pinned reviewer model.
-        const reviewR2Helium =
-          mission === WISCODES_QUICKPRESS_MISSION &&
-          step === "review" &&
-          round >= 2 &&
-          spec.config.provider === "antigravity/gemini-helium";
-        return startSeat(slice, ports, {
-          config: reviewR2Helium ? spec.config : (pinned?.config ?? spec.config),
-          prompt: [
-            spec.prompt,
-            ...(step === "implement"
-              ? [
-                  extra.cycle
-                    ? "When this cycle is done, commit your work on the slice branch (or let the plugin commit on `implement-done`) and set `## Status` to `implement-done` in `.harness/state.md`. Do not write `build-done` in `proof.md` while other cycles remain."
-                    : "When done, commit your work on the slice branch (or let the plugin commit on `implement-done`), set `## Status` to `implement-done` in `.harness/state.md`, and write `build-done` in this slice's `proof.md`.",
-                  UNDO_GUARD,
-                ]
-              : []),
-            ...(extra.attempt ? refocusLines(outcome, factory.project) : []),
-            ...(seat === "builder" && extra.failing ? [DIAGNOSIS_LINE] : []),
-            ...(seat === "reviewer" ? deltaReviewLines(sliceDir(root, mission, id)) : []),
-            ...quickpressSeatLines(slice, seat, Boolean(missionE2e(root, mission))),
-            ...shipProvenLines(readText(join(sliceDir(root, mission, id), "state.md")), seat, Boolean(missionE2e(root, mission))),
-          ].join("\n"),
-          title: spec.title,
-          labels: spec.labels,
-        });
-      },
-      cycle: extra.cycle,
-      cycles: extra.cycles,
-      failing: extra.failing,
-      attempt: extra.attempt,
-      ...(extra.reviewMode ? { reviewMode: extra.reviewMode } : {}),
-    }).catch((error) => (error instanceof GuardrailRefusal ? error : Promise.reject(error)));
-    // The policy refused this seat's provider: the slice is blocked, with no retry and no restart counted.
-    if (agent instanceof GuardrailRefusal) return blockSliceOnGuardrail(root, slice, ports, agent.violation);
+    // The policy refusing this seat's provider blocks the slice, with no retry and no restart counted.
+    let agent: string;
+    try {
+      agent = await launchStep({
+        api: steps.api,
+        storyFile: state.story,
+        worktree: state.worktree,
+        ctx,
+        step,
+        round,
+        labels: {
+          kind: "factory-seat",
+          seat,
+          "factory-slice": id,
+          "factory-mission": mission,
+          "loop-initiative": spend.initiative,
+          "loop-story": spend.story,
+          "loop-step": step,
+          "loop-round": String(round),
+          ...(extra.cycles ? { "loop-cycles": "subagents" } : {}),
+        },
+        readPipeline: steps.readPipeline,
+        readAgentConfig: () => steps.readAgentConfig(step, mission),
+        create: (spec) => {
+          // Honor the wiscodes-quickpress Review r2 step-down from Neon to Helium over pipeline.json's pinned reviewer model.
+          const reviewR2Helium =
+            mission === WISCODES_QUICKPRESS_MISSION &&
+            step === "review" &&
+            round >= 2 &&
+            spec.config.provider === "antigravity/gemini-helium";
+          return startSeat(slice, ports, {
+            config: reviewR2Helium ? spec.config : (pinned?.config ?? spec.config),
+            prompt: [
+              spec.prompt,
+              ...(step === "implement"
+                ? [
+                    extra.cycle
+                      ? "When this cycle is done, commit your work on the slice branch (or let the plugin commit on `implement-done`) and set `## Status` to `implement-done` in `.harness/state.md`. Do not write `build-done` in `proof.md` while other cycles remain."
+                      : "When done, commit your work on the slice branch (or let the plugin commit on `implement-done`), set `## Status` to `implement-done` in `.harness/state.md`, and write `build-done` in this slice's `proof.md`.",
+                    UNDO_GUARD,
+                  ]
+                : []),
+              ...(extra.attempt ? refocusLines(outcome, factory.project) : []),
+              ...(seat === "builder" && extra.failing ? [DIAGNOSIS_LINE] : []),
+              ...(seat === "reviewer" ? deltaReviewLines(sliceDir(root, mission, id)) : []),
+              ...quickpressSeatLines(slice, seat, Boolean(missionE2e(root, mission))),
+              ...shipProvenLines(readText(join(sliceDir(root, mission, id), "state.md")), seat, Boolean(missionE2e(root, mission))),
+            ].join("\n"),
+            title: spec.title,
+            labels: spec.labels,
+          });
+        },
+        cycle: extra.cycle,
+        cycles: extra.cycles,
+        failing: extra.failing,
+        attempt: extra.attempt,
+        ...(extra.reviewMode ? { reviewMode: extra.reviewMode } : {}),
+      });
+    } catch (error) {
+      if (error instanceof GuardrailRefusal) return blockSliceOnGuardrail(root, slice, ports, error.violation);
+      throw error;
+    }
     // The agent this one replaces is done with the slice; the spawn guard must not take it back.
     if (state.agent && state.agent !== agent) retireAgent(root, slice, state.agent);
     writeSliceState(root, mission, id, { seat, agent, attempt: state.attempt + (extra.attempt ? 1 : 0) });

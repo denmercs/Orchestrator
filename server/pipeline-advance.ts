@@ -50,7 +50,7 @@ import { prepareTestingSkill } from "./testing-skill";
 import { commitStory, currentBranch, failureText, openStoryPr, PushRefused, pushStoryFix } from "./story-git";
 import type { Violation } from "../shared/guardrails";
 import { alertEvents } from "./alerts";
-import { GuardrailRefusal, providerViolation, pushViolation, type GuardrailPorts } from "./guardrail-calls";
+import { GuardrailRefusal, hasRules, providerViolation, pushViolation, type GuardrailPorts } from "./guardrail-calls";
 import { createAgentInFolder } from "../shared/folder-agent";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -79,12 +79,13 @@ function setMarker(cwd: string, marker: string) {
 
 // A policy refusal stops the story: the marker is `guardrail-blocked` (no step advances on it) and one alert goes out, built from
 // the state file the way the loop builds its own. The reason carries "by policy", the pipeline's record of who decided.
-async function recordRefusal(cwd: string, ticket: Ticket, violation: Violation, guardrails: GuardrailPorts) {
+async function recordRefusal(cwd: string | null, ticket: Ticket, violation: Violation, guardrails: GuardrailPorts) {
   const why = `Guardrail ${violation.rule}: ${violation.reason} (by policy)`;
-  setMarker(cwd, `guardrail-blocked\n${why}`);
+  // With no folder there is no state file to mark; the alert is then keyed by the ticket.
+  if (cwd) setMarker(cwd, `guardrail-blocked\n${why}`);
   const meta = { title: ticket.title, status: "blocked", alert: "guardrail", blocked_reason: why, blocked_at: new Date().toISOString() };
   try {
-    for (const event of alertEvents("pipeline", { id: ticket.key, path: stateFile(cwd), meta }, "")) await guardrails.alert(event);
+    for (const event of alertEvents("pipeline", { id: ticket.key, path: cwd ? stateFile(cwd) : `pipeline:${ticket.key}`, meta }, "")) await guardrails.alert(event);
   } catch (error) {
     console.warn("orchestrator: guardrail alert failed", ticket.key, error);
   }
@@ -463,8 +464,15 @@ async function startPhase(
       }
     }
     // The policy's model check on the provider this agent would start on: a refusal stops the story before any agent exists.
-    const refused = guardrails && cwd && (await providerViolation(guardrails.home, cwd, agentConfig.provider ?? null));
-    if (refused) {
+    // With no folder there is no repo to find the rules for, so with a policy in force the start is refused, not skipped.
+    const refused = !guardrails
+      ? null
+      : cwd
+        ? await providerViolation(guardrails.home, cwd, agentConfig.provider ?? null)
+        : hasRules(guardrails.home)
+          ? { rule: "policy-unreadable", reason: "model: no folder to find the repo's rules for" }
+          : null;
+    if (refused && guardrails) {
       await recordRefusal(cwd, ticket, refused, guardrails);
       throw new GuardrailRefusal(refused);
     }

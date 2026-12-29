@@ -57,7 +57,7 @@ import {
   touchIdleSince,
   blockSliceOnGuardrail,
 } from "./factory-phases";
-import { GuardrailRefusal } from "./guardrail-calls";
+import { GuardrailRefusal, type GuardrailPorts } from "./guardrail-calls";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { cleanFinishedWpEnvs } from "./factory-wp-env";
 import { setupGate } from "./factory-preflight";
@@ -150,7 +150,7 @@ export type TickPaseo = {
   buildGate?: (root: string, slice: FactorySlice) => Promise<string[]>;
   // The org policy: `home` holds `.orchestrator/guardrails.json`, `alert` sends one alert (`alerts.send` in the real wiring).
   // Absent: nothing is guarded.
-  guardrails?: import("./guardrail-calls").GuardrailPorts;
+  guardrails?: GuardrailPorts;
   agents: {
     ref(id: string): {
       refresh(): Promise<{

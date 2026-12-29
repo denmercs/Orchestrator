@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_PHASES, PIPELINE_LABEL, type PipelineConfig } from "../shared/pipeline";
@@ -20,9 +20,15 @@ const readAgentConfig = async () => FALLBACK_AGENT_CONFIG;
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const status = (cwd: string) => readFileSync(join(cwd, ".harness", "state.md"), "utf8").split("## Status\n")[1]!.split("\n## ")[0]!.trim();
 
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
 // A story worktree on a branch off `origin/main`, with `marker` in its state file, and a policy home that bars what `rule` says.
 function story(marker: string, rule: Record<string, unknown>) {
   const root = mkdtempSync(join(tmpdir(), "pipeline-guardrail-"));
+  dirs.push(root);
   const cwd = join(root, "wt");
   const origin = join(root, "origin.git");
   execFileSync("git", ["init", "-q", "--bare", origin]);
@@ -39,6 +45,7 @@ function story(marker: string, rule: Record<string, unknown>) {
   git(cwd, "fetch", "-q", "origin");
   writeFileSync(join(cwd, ".harness", "state.md"), `# ABC-1 — Demo\n\n## Status\n${marker}\n\n## Review findings\n`, "utf8");
   const home = mkdtempSync(join(tmpdir(), "pipeline-guardrail-home-"));
+  dirs.push(home);
   mkdirSync(join(home, ".orchestrator"), { recursive: true });
   writeFileSync(join(home, ".orchestrator", "guardrails.json"), JSON.stringify({ repos: [{ match: [cwd.replace(/\\/g, "/").toLowerCase()], ...rule }] }), "utf8");
   const alerts: AlertEvent[] = [];
@@ -129,6 +136,21 @@ test("a secret in a Fix CI change stops its push", async () => {
   assert.match(status(cwd), /^guardrail-blocked\nGuardrail secrets: push: /);
   assert.equal(alerts.length, 1);
   assert.equal(git(origin, "log", "-1", "--format=%s", "feature/abc-1"), "start");
+});
+
+test("with a policy in force and a workspace that has no folder, the Plan start is refused, not skipped", async () => {
+  // Arrange: a workspace that reports no directory, and a policy home that has rules
+  const { cwd, guardrails, alerts } = story("", { providers: ["claude"] });
+  const { api, created } = fakePaseo(cwd);
+  const workspaces = { ref: () => ({ directory: undefined, refresh: async () => null, agents: { create: async (spec: unknown) => (created.push(spec), { id: "n1" }) } }) };
+  const noFolder = { ...api, workspaces } as unknown as PaseoApi;
+  // Act
+  const started = startStory(noFolder, config, { workspaceId: `ws-${randomUUID()}`, key: "ABC-1", title: "Demo", url: null }, { provider: "claude/sonnet" }, guardrails);
+  // Assert: no agent is created, and one alert says why
+  await assert.rejects(started, GuardrailRefusal);
+  assert.equal(created.length, 0);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0]!.ntfyBody, /policy-unreadable/);
 });
 
 test("without guardrails the pipeline guards nothing", async () => {
