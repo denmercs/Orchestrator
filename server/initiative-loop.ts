@@ -23,7 +23,7 @@ import { register, initiativeAt } from "./initiative-loop/registry";
 import { captureCorrections as capture } from "./correction-capture";
 import { haikuClassifier } from "./correction-classifier";
 
-const realCaptureCorrections: NonNullable<LoopContext["captureCorrections"]> = (input) =>
+export const realCaptureCorrections: NonNullable<LoopContext["captureCorrections"]> = (input) =>
   capture({
     ...input,
     classify: haikuClassifier(),
@@ -112,8 +112,8 @@ export function createInitiativeLoop(
   storyRecord?: LoopContext["storyRecord"],
   // The home folder a merged story's Debrief folder is deleted from. Absent, nothing is deleted.
   debriefHome?: string,
-  // Correction capture for a merged story. Absent, the real one: Haiku files the story's mistakes as candidate notes.
-  captureCorrections: LoopContext["captureCorrections"] = realCaptureCorrections,
+  // Correction capture for a merged story. Absent, nothing is captured; production passes `realCaptureCorrections` (Haiku files the story's mistakes as candidate notes).
+  captureCorrections?: LoopContext["captureCorrections"],
 ) {
   const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome, captureCorrections });
 

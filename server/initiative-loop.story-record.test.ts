@@ -226,3 +226,26 @@ test("a capture hook that throws or rejects never undoes the merge", async () =>
     }
   }
 });
+
+test("a context built without a capture hook merges a story with no capture at all", async () => {
+  // Arrange: nothing passed for capture; a fake `claude` on PATH leaves a mark if it is ever run.
+  const bin = mkdtempSync(join(tmpdir(), "loop-no-capture-bin-"));
+  made.push(bin);
+  const mark = join(bin, "ran");
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\ntouch ${mark}\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  const { ctx, init, host, story } = fixture(spy().records);
+
+  try {
+    // Act
+    await recordMerged(ctx, host, init, story(), pr);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // Assert
+    assert.equal(story().meta.status, "merged");
+    assert.equal(existsSync(mark), false);
+  } finally {
+    process.env.PATH = path;
+  }
+});

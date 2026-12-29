@@ -15,7 +15,7 @@ import { loadRunnerConfig, loadStepConfig } from "./server/agent-runner";
 import { stopPlanServer } from "./server/plan-server";
 import { closeMergedStories } from "./server/pipeline-advance";
 import { createLoopAdvance } from "./server/loop-advance";
-import { createInitiativeLoop, type ReadCost } from "./server/initiative-loop";
+import { createInitiativeLoop, realCaptureCorrections, type ReadCost } from "./server/initiative-loop";
 import { createLoopTrees } from "./server/loop-trees";
 import { repoPipelineConfig } from "./server/repo-pipeline";
 import { createManagerPush, managerPushFile } from "./server/manager-push";
@@ -211,6 +211,7 @@ export default function contribute(
     // Story records: a merged or given-up story's decisions and links, under ~/.orchestrator/stories, pruned after 90 days.
     createStoryRecords(),
     deps.debriefHome ?? homedir(),
+    realCaptureCorrections,
   );
   // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
   const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });
