@@ -17,7 +17,7 @@ import { sweep, supervisionMethods } from "./initiative-loop/supervision";
 import { type Initiative, type ReadCost } from "./initiative-loop/common";
 import { prMethods } from "./initiative-loop/pr";
 import { controlMethods } from "./initiative-loop/controls";
-import { refreshLimits } from "./initiative-loop/steps";
+import { refreshLimits, stepAgentConfig } from "./initiative-loop/steps";
 import { register, initiativeAt } from "./initiative-loop/registry";
 
 // The initiative loop, driven by Paseo events rather than a long-running process:
@@ -103,6 +103,11 @@ export function createInitiativeLoop(
   const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord });
 
   return {
+    // Review's agent config for a worktree (the profile acceptance uses); null when the runner config can't be read.
+    async reviewConfig(loopHost: LoopHost, worktree: string, repoRoot: string) {
+      return stepAgentConfig(ctx, loopHost, await readConfig(), "review", worktree, repoRoot);
+    },
+
     rememberHost(next: LoopHost) {
       ctx.host = next;
     },

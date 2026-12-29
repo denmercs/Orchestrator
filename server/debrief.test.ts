@@ -1,0 +1,193 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { after, test } from "node:test";
+import type { AgentCreateConfig } from "../shared/agent-runner";
+import type { LoopHost, StepAgentCreate } from "../shared/loop-host";
+import type { RenderDebriefInput } from "./debrief-render";
+import { debriefDir, debriefTargetFromLabels, finishDebrief, labelsFor, resolveDebriefTarget, startDebrief } from "./debrief";
+
+const made: string[] = [];
+const scratch = (prefix: string) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+};
+after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+const write = (file: string, text: string) => {
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, text);
+};
+
+// A repo with one harness story and one factory slice, both pointing at a real worktree folder.
+function fixture() {
+  const repo = join(scratch("debrief-"), "orch");
+  const worktree = scratch("debrief-wt-");
+  const storyPath = join(repo, ".harness", "initiatives", "debrief", "phases", "2-v1", "stories", "01-s1.md");
+  write(storyPath, `---\nid: S1\ntitle: On demand\nworktree: ${worktree}\nworkspace: ws-1\nbase: origin/main\njira: ABC-12\nbranch: s1-branch\n---\nBody\n`);
+  const slicePath = join(repo, ".harness", "factory", "missions", "m1", "slices", "sl-3");
+  write(join(slicePath, "state.md"), `---\nworktree: ${worktree}\nstory: ${storyPath}\n---\n`);
+  write(join(repo, ".harness", "factory", "missions", "m1", "mission.md"), "---\nmanager: x\n---\nOutcome\n");
+  return { repo, worktree, storyPath };
+}
+
+test("a story path under an initiative keys as <slug>-<id> and names its worktree, workspace and base", async () => {
+  const { repo, worktree, storyPath } = fixture();
+  const found = await resolveDebriefTarget({ path: storyPath }, async () => repo);
+  assert.deepEqual(found, { ok: true, target: { repo: "orch", key: "debrief-S1", worktree, base: "origin/main", workspace: "ws-1", branch: "s1-branch", repoRoot: repo } });
+});
+
+test("a story outside an initiative keys as its ticket", async () => {
+  const { repo, worktree } = fixture();
+  const loose = join(repo, "notes", "story.md");
+  write(loose, `---\nid: S9\nworktree: ${worktree}\njira: ABC-77\n---\n`);
+  const found = await resolveDebriefTarget({ path: loose }, async () => repo);
+  assert.equal(found.ok && found.target.key, "ABC-77");
+  assert.equal(found.ok && found.target.base, "origin/main");
+});
+
+test("a factory slice keys as its id and takes the worktree from its state", async () => {
+  const { repo, worktree } = fixture();
+  const found = await resolveDebriefTarget({ slice: { mission: "m1", id: "sl-3" } }, async () => repo);
+  assert.equal(found.ok && found.target.key, "sl-3");
+  assert.equal(found.ok && found.target.worktree, worktree);
+  assert.equal(found.ok && found.target.workspace, "ws-1");
+});
+
+test("a target whose worktree is not on disk is refused with a message", async () => {
+  const { repo } = fixture();
+  const gone = join(repo, "gone.md");
+  write(gone, `---\nid: S2\nworktree: ${join(repo, "no-such-worktree")}\n---\n`);
+  const found = await resolveDebriefTarget({ path: gone }, async () => repo);
+  assert.equal(found.ok, false);
+  assert.match(found.ok ? "" : found.error, /no worktree/i);
+  const missing = await resolveDebriefTarget({ slice: { mission: "m1", id: "nope" } }, async () => repo);
+  assert.equal(missing.ok, false);
+});
+
+test("the debrief folder is <home>/.orchestrator/debriefs/<repo>/<key>", () => {
+  assert.equal(debriefDir("/h", "orch", "sl-3"), join("/h", ".orchestrator", "debriefs", "orch", "sl-3"));
+  assert.equal(basename(debriefDir("/h", "orch", "k")), "k");
+});
+
+// ---- start ----
+
+const config = { provider: "claude" } as unknown as AgentCreateConfig;
+
+// A host that records the agent it starts and reports a session's status by id.
+function fakeHost(statuses: Record<string, string> = {}) {
+  const started: { workspaceId: string; input: StepAgentCreate }[] = [];
+  let next = 0;
+  const host = {
+    startStepAgent: async (workspaceId: string, input: StepAgentCreate) => {
+      started.push({ workspaceId, input });
+      return { id: `agent-${++next}` };
+    },
+    refreshSession: async (id: string) => (id in statuses ? { id, status: statuses[id], labels: {} } : null),
+    listWorkspaces: async () => [],
+    adoptStoryWorkspace: async () => ({ id: "adopted", directory: "" }),
+  } as unknown as LoopHost;
+  return { host, started, statuses };
+}
+
+test("start gives the agent Review's config, the debrief prompt and labels that carry the target", async () => {
+  const { repo, worktree, storyPath } = fixture();
+  const home = scratch("debrief-home-");
+  const { host, started } = fakeHost();
+  const reviewed: string[] = [];
+  const result = await startDebrief({ path: storyPath }, {
+    host,
+    home,
+    readFactoryRoot: async () => repo,
+    readConfig: async (cwd, root) => (reviewed.push(cwd, root), config),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.agentId, "agent-1");
+  assert.equal(result.url, pathToFileURL(join(home, ".orchestrator", "debriefs", "orch", "debrief-S1", "debrief.html")).href);
+  assert.deepEqual(reviewed, [worktree, repo]);
+  const [{ workspaceId, input }] = started;
+  assert.equal(workspaceId, "ws-1");
+  assert.equal(input.config, config);
+  assert.match(input.prompt, /\.harness\/debrief\/notes\.json/);
+  assert.match(input.prompt, /git diff origin\/main\.\.\.HEAD/);
+  assert.equal(input.labels.kind, "debrief");
+  assert.deepEqual(debriefTargetFromLabels(input.labels), { path: storyPath });
+  assert.deepEqual(JSON.parse(readFileSync(join(home, ".orchestrator", "debriefs", "orch", "debrief-S1", "running.json"), "utf8")), { agentId: "agent-1" });
+});
+
+test("a second start is refused while the first agent runs and allowed once it has ended", async () => {
+  const { repo, storyPath } = fixture();
+  const home = scratch("debrief-home-");
+  const { host, started, statuses } = fakeHost();
+  const deps = { host, home, readFactoryRoot: async () => repo, readConfig: async () => config };
+  assert.equal((await startDebrief({ path: storyPath }, deps)).ok, true);
+  statuses["agent-1"] = "running";
+  const refused = await startDebrief({ path: storyPath }, deps);
+  assert.equal(refused.ok, false);
+  assert.match(refused.error ?? "", /already running/i);
+  assert.equal(started.length, 1);
+  statuses["agent-1"] = "idle";
+  assert.equal((await startDebrief({ path: storyPath }, deps)).agentId, "agent-2");
+});
+
+test("start refuses a target with no worktree and starts nothing", async () => {
+  const { repo } = fixture();
+  const { host, started } = fakeHost();
+  const result = await startDebrief({ path: join(repo, "missing.md") }, { host, home: scratch("debrief-home-"), readFactoryRoot: async () => repo, readConfig: async () => config });
+  assert.equal(result.ok, false);
+  assert.equal(started.length, 0);
+});
+
+// ---- finish ----
+
+// The fixture's worktree becomes a git repo with one commit, so finish can read its head.
+function commit(worktree: string) {
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: worktree, encoding: "utf8" });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "first");
+  return git("rev-parse", "HEAD").trim();
+}
+
+test("finish renders at the worktree's head into the debrief folder and returns the page url", async () => {
+  const { repo, worktree, storyPath } = fixture();
+  const head = commit(worktree);
+  const home = scratch("debrief-home-");
+  const dir = join(home, ".orchestrator", "debriefs", "orch", "debrief-S1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "running.json"), JSON.stringify({ agentId: "agent-1" }));
+  const calls: unknown[] = [];
+  const render = async (input: RenderDebriefInput) => (calls.push(input), { file: join(input.outDir, "debrief.html"), problems: [] as string[] });
+  const result = await finishDebrief({ path: storyPath }, { render, home, readFactoryRoot: async () => repo });
+  assert.deepEqual(calls, [{ worktree, base: "origin/main", head, notesFile: join(worktree, ".harness", "debrief", "notes.json"), outDir: dir }]);
+  assert.deepEqual(result, { url: pathToFileURL(join(dir, "debrief.html")).href, problems: [] });
+  assert.equal(existsSync(join(dir, "running.json")), false);
+});
+
+test("finish passes the renderer's problems through, so bad notes still give a page", async () => {
+  const { repo, worktree, storyPath } = fixture();
+  commit(worktree);
+  const render = async (input: RenderDebriefInput) => ({ file: join(input.outDir, "debrief.html"), problems: ["notes.json: file not found"] });
+  const result = await finishDebrief({ path: storyPath }, { render, home: scratch("debrief-home-"), readFactoryRoot: async () => repo });
+  assert.match(result.url ?? "", /debrief\.html$/);
+  assert.deepEqual(result.problems, ["notes.json: file not found"]);
+});
+
+test("finish reports a render failure as a problem with no url", async () => {
+  const { repo, worktree, storyPath } = fixture();
+  commit(worktree);
+  const render = async () => {
+    throw new Error("outDir is inside the worktree");
+  };
+  const result = await finishDebrief({ path: storyPath }, { render, home: scratch("debrief-home-"), readFactoryRoot: async () => repo });
+  assert.equal(result.url, null);
+  assert.deepEqual(result.problems, ["outDir is inside the worktree"]);
+});
+
+test("the labels start gives an agent read back as the same target", () => {
+  assert.deepEqual(debriefTargetFromLabels(labelsFor({ slice: { mission: "m1", id: "sl-3" } })), { slice: { mission: "m1", id: "sl-3" } });
+  assert.equal(debriefTargetFromLabels({ kind: "loop" }), null);
+});

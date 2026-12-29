@@ -10,6 +10,7 @@ import {
   conflictBlock,
   conflictFixerPrompt,
   conflictReason,
+  debriefPrompt,
   commitSubject,
   finishedCycles,
   formatSkills,
@@ -881,4 +882,14 @@ test("implement with advised set starts with a line to read ## Advisor in state.
   assert.match(advised.split("\n")[0], /advisor/i);
   assert.doesNotMatch(plain, /## Advisor/);
   assert.doesNotMatch(stepPrompt("review", story, { round: 1, advised: true }), /## Advisor/);
+});
+
+test("debriefPrompt writes only notes.json, from the diff and the plan, with unfixed findings as Watch notes", () => {
+  const prompt = debriefPrompt({ base: "origin/main", branch: "feature/s1", plan: "Plan body here", findings: "- [ ] nit" });
+  assert.match(prompt, /\.harness\/debrief\/notes\.json/);
+  assert.match(prompt, /only file you write/i);
+  assert.match(prompt, /git diff origin\/main\.\.\.HEAD/);
+  assert.match(prompt, /Plan body here/);
+  assert.match(prompt, /- \[ \] nit/);
+  assert.match(prompt, /non-blocking[^\n]*Watch/i);
 });

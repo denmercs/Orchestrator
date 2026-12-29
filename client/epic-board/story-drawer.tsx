@@ -5,6 +5,7 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/react-native";
 import type { EpicBoardState, EpicStory } from "../../shared/orchestration";
 import { gateAct } from "../../shared/gates";
+import { debriefStartRpc } from "../../shared/orchestration";
 import { SessionLog } from "../session-log";
 import { SessionMap } from "../session-map";
 import { labelOf, toneOf, type Theme } from "../epic-board-model";
@@ -39,8 +40,11 @@ export function StoryDrawerView({
   const neededBy = state.stories.filter((item) => item.dependsOn.includes(story.id));
   const prUrl = story.pr && state.repoUrl ? `${state.repoUrl}/pull/${story.pr}` : "";
   const gate = useRpc(gateAct);
+  const startDebrief = useRpc(debriefStartRpc);
   const toast = useToast();
   const [retrying, setRetrying] = useState(false);
+  const [debriefing, setDebriefing] = useState(false);
+  const debriefable = Boolean(story.workspace && story.path);
   const blocked = story.status === "blocked";
 
   // Retry a blocked story (see CONTEXT.md, "Gate action"), then re-read the boards.
@@ -56,6 +60,21 @@ export function StoryDrawerView({
     } finally {
       setRetrying(false);
       onChanged();
+    }
+  }
+
+  // Ask for a Debrief of this story's worktree; the page is rendered once its agent's turn ends.
+  async function debrief() {
+    if (debriefing || !story.path) return;
+    setDebriefing(true);
+    try {
+      const result = await startDebrief({ path: story.path });
+      if (!result.ok) toast.error(result.error ?? "Could not start the Debrief.");
+      else toast.show(`Debrief started; the page will be at ${result.url}`, { variant: "success" });
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Could not start the Debrief.");
+    } finally {
+      setDebriefing(false);
     }
   }
 
@@ -78,7 +97,7 @@ export function StoryDrawerView({
           {story.status === "awaiting-approval" ? (
             <Text style={styles.muted}>The plan is ready. Open its session to ask questions, push back, or approve it.</Text>
           ) : null}
-          {blocked || prUrl || (navigation && (story.agent || story.workspace)) ? (
+          {blocked || prUrl || debriefable || (navigation && (story.agent || story.workspace)) ? (
             <View style={styles.actions}>
               {blocked ? (
                 <Button label={retrying ? "Retrying…" : "Retry"} disabled={retrying} styles={styles} onPress={() => void retry()} />
@@ -89,6 +108,9 @@ export function StoryDrawerView({
               {/* Opening the session already opens its workspace, so this only shows before a session exists. */}
               {navigation && !story.agent && story.workspace && story.status !== "merged" ? (
                 <Button label="Open workspace" styles={styles} onPress={() => navigation.openWorkspace({ workspaceId: story.workspace })} />
+              ) : null}
+              {debriefable ? (
+                <Button label={debriefing ? "Starting Debrief…" : "Debrief"} disabled={debriefing} styles={styles} onPress={() => void debrief()} />
               ) : null}
               {prUrl ? (
                 <Button

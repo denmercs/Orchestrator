@@ -1,6 +1,6 @@
 # Debrief
 
-A step between Review and PR. It helps the person steering the agents understand the code before it ships, so they don't lose touch with their own codebase.
+On demand, never a step in the pipeline. It helps the person steering the agents understand the code before it ships, so they don't lose touch with their own codebase.
 
 `debrief-mockup.html` is the target design. Open it in a browser and turn on **show spec notes** for the rules behind each section. The story and code in it are made up.
 

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import type { RpcInput } from "@getpaseo/plugin";
 import { registerMcpScope } from "../mcp-scope";
@@ -6,6 +7,7 @@ import { deleteInitiative, loadHarnessBoards } from "../harness-board";
 import { startPhaseArchitect } from "../harness-architect";
 import { openPhasePlan, refreshPhasePlan } from "../phase-plan";
 import { createHarnessEpic, listHarness } from "../harness-layout";
+import { startDebrief } from "../debrief";
 import { paseoLoopHost } from "../loop-host-paseo";
 import { startLocalTicket, startTicket } from "../ticket-start";
 import { type Filed, fileInitiative, fileSlice } from "../factory-file";
@@ -16,6 +18,7 @@ import { fileInitiativeRpc, fileSliceRpc } from "../../shared/factory-file";
 import { startInitiativeLoop, stopInitiativeLoop } from "../../shared/initiative-loop";
 import {
   createHarnessEpicRpc,
+  debriefStartRpc,
   startTicketRpc,
   deleteEpicInitiative,
   getEpicBoards,
@@ -45,6 +48,17 @@ export function registerLoop(server: PluginServerContext, deps: RpcDeps) {
     return loadHarnessBoards(repos, await readHarness());
   });
   server.handle(deleteEpicInitiative, deleteInitiative);
+  // An on-demand Debrief: starts its agent and returns; the page is rendered when the agent's turn ends (plugin/events.ts).
+  server.handle(debriefStartRpc, async (input, { paseo }) => {
+    const host = paseoLoopHost(paseo);
+    connection.rememberPaseo(paseo);
+    return startDebrief(input, {
+      host,
+      home: homedir(),
+      readFactoryRoot: async () => (await readHarness()).repo || null,
+      readConfig: (worktree, repoRoot) => initiativeLoop.reviewConfig(host, worktree, repoRoot),
+    });
+  });
   server.handle(listHarnessInitiatives, ({ repos }) => listHarness(repos));
   // New phase, from the Initiatives tab or `/orbit plan`: the phase's files, then its architecture session.
   const createPhase = async (input: RpcInput<typeof createHarnessEpicRpc>, paseo: PluginHandlerContext["paseo"]) => {

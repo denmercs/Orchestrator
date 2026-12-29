@@ -144,12 +144,13 @@ test("registerToday registers the verse, prod pulse, standup, Obsidian, template
   assert.equal(unsubscribed, 1);
 });
 
-test("registerLoop registers the 21 initiative, phase, loop-tree, start/stop, filing and phase plan RPCs and returns what the timers use", () => {
+test("registerLoop registers the 22 initiative, phase, loop-tree, start/stop, filing and phase plan RPCs and returns what the timers use", () => {
   let returned: unknown;
   const names = namesRegisteredBy((server, deps) => {
     returned = registerLoop(server, deps);
   });
   assert.deepEqual(names, [
+    "orchestration.debrief.start",
     "orchestration.epic-boards",
     "orchestration.epic-delete-initiative",
     "orchestration.factory.file-initiative",

@@ -7,6 +7,9 @@ import { applyFactoryManager } from "../factory-manager";
 import { advancePipeline } from "../pipeline-advance";
 import { factorySeatTurnEnded } from "../factory-slice-stuck";
 import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLoopHost } from "../loop-host-paseo";
+import { homedir } from "node:os";
+import { debriefTargetFromLabels, finishDebrief } from "../debrief";
+import { renderDebrief } from "../debrief-render";
 import { fetchTimeline, withTimeline } from "../turn-timeline";
 
 export type EventsDeps = {
@@ -65,6 +68,18 @@ export function registerEvents(server: PluginServerContext, { rpc, memoryReplay,
         .catch((error) => console.warn("orchestrator: memory replay failed", error));
       return;
     }
+    // An on-demand Debrief's agent: render its page now. The event carries no labels, so they are read from the session.
+    // The loop and the pipeline ignore these agents (their labels name no story), so they run as before.
+    void paseoLoopHost(paseo)
+      .refreshSession(event.agent.id)
+      .then((session) => {
+        const debrief = session ? debriefTargetFromLabels(session.labels) : null;
+        if (!debrief) return;
+        return finishDebrief(debrief, { render: renderDebrief, home: homedir(), readFactoryRoot: async () => (await readHarness()).repo || null }).then(({ url, problems }) =>
+          console.info(`orchestrator: debrief ready at ${url ?? "(not rendered)"}${problems.length ? `; problems: ${problems.join("; ")}` : ""}`),
+        );
+      })
+      .catch((error) => console.warn("orchestrator: debrief failed", error));
     loop.rememberPaseo(paseo);
     handles.pipeline = paseo;
     void loop.onTurnEnded(event);
