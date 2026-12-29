@@ -95,7 +95,8 @@ test("a replayed Playwright run parses into e2e results that line up with the co
   assert.equal(outcome.results.length, 3);
   // The message says what the assertion said: no frames, no terminal colour codes.
   assert.match(failed?.message ?? "", /toHaveText\(expected\) failed/);
-  assert.doesNotMatch(failed?.message ?? "", new RegExp(`\\n\\s+at |${String.fromCharCode(27)}`));
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
+  assert.doesNotMatch(failed?.message ?? "", /\n\s+at |\u001b/);
   // The stack keeps the test's own frame and drops node_modules frames.
   assert.ok(failed?.stack?.some((frame) => frame.includes("e2e/shop.e2e.js:7")));
   assert.ok(failed?.stack?.every((frame) => !frame.includes("node_modules")));

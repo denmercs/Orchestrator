@@ -66,12 +66,8 @@ function groupBySpec(tests: string[]): Record<string, string[]> {
   const groups: Record<string, string[]> = {};
   for (const t of tests) {
     const spec = t.split(" › ")[0]?.trim() || "unknown";
-    let group = groups[spec];
-    if (group == null) {
-      group = [];
-      groups[spec] = group;
-    }
-    group.push(t);
+    groups[spec] ??= [];
+    groups[spec].push(t);
   }
   return groups;
 }

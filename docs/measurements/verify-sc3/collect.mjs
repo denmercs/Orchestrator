@@ -22,11 +22,8 @@ export function activityCounts(entries) {
     const verify = typeof e.text === "string" && e.text.startsWith("Verify failed on");
     if (!e.story || !e.initiative || (!fix && !verify)) continue;
     const rowKey = `${e.initiative}/${e.story}`;
-    let row = out[rowKey];
-    if (row == null) {
-      row = { fixCiStarted: 0, verifyFailed: 0 };
-      out[rowKey] = row;
-    }
+    out[rowKey] ??= { fixCiStarted: 0, verifyFailed: 0 };
+    const row = out[rowKey];
     if (fix) row.fixCiStarted++;
     else row.verifyFailed++;
   }

@@ -21,7 +21,8 @@ type PlaywrightReport = { config: { rootDir: string }; suites: Suite[]; errors?:
 
 const posix = (path: string) => path.replaceAll("\\", "/");
 // Terminal colour codes Playwright puts in its messages.
-const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
+const ansi = /\u001b\[[0-9;]*m/g;
 
 // The entries the shim attached as a `testorch-runtime` annotation; anything unusable is dropped.
 function runtimeOf(annotations: { type: string; description?: string }[] | undefined): RuntimeEntry[] {

@@ -2,7 +2,8 @@
 // then the run summary. Self-contained (no imports, no module helpers) because `briefScript` embeds
 // its source in the standalone `.harness/bin/brief` script.
 export function pickLines(output: string, max = 80): string[] {
-  const lines = output.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g"), "").split("\n");
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
+  const lines = output.replace(/\u001b\[[0-9;]*m/g, "").split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
   const keep = ["location", "error", "expected", "actual", "operator"];
   const picked: string[] = [];

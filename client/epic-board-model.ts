@@ -266,12 +266,8 @@ export function layout(stories: EpicStory[]) {
   const cols: EpicStory[][] = [];
   for (const story of stories) {
     const at = depthOf(story.id);
-    let col = cols[at];
-    if (col == null) {
-      col = [];
-      cols[at] = col;
-    }
-    col.push(story);
+    cols[at] ??= [];
+    cols[at].push(story);
   }
   const row = new Map<string, number>();
   cols.forEach((col, ci) => {

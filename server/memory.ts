@@ -262,12 +262,8 @@ export function readMemory(root: string): Memory {
   }
 
   const link = (to: string, from: string, rel: Backlink["rel"]) => {
-    let backlinks = memory.backlinks[to];
-    if (backlinks == null) {
-      backlinks = [];
-      memory.backlinks[to] = backlinks;
-    }
-    return backlinks.push({ from, rel });
+    memory.backlinks[to] ??= [];
+    return memory.backlinks[to].push({ from, rel });
   };
   for (const note of [...memory.areas, ...memory.notes]) {
     const from = noteId(note);

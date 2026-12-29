@@ -127,11 +127,8 @@ export function createAlerts(deps: AlertsDeps) {
     if (url && !phoneBarred) enabled.push("ntfy");
     if (deps.host()) enabled.push("host");
     const state = readState(file) ?? { sent: {} };
-    let story = state.sent[alert.story];
-    if (story == null) {
-      story = {};
-      state.sent[alert.story] = story;
-    }
+    state.sent[alert.story] ??= {};
+    const story = state.sent[alert.story];
     const done = new Set(story[alert.key] ?? []);
     const todo = enabled.filter((adapter) => !done.has(adapter));
     if (!todo.length) return;
@@ -180,12 +177,8 @@ export function createAlerts(deps: AlertsDeps) {
     if (readState(file) === null) {
       const state: AlertState = { sent: {} };
       for (const event of events) {
-        let sent = state.sent[event.story];
-        if (sent == null) {
-          sent = {};
-          state.sent[event.story] = sent;
-        }
-        sent[event.key] = ["ntfy", "host"];
+        state.sent[event.story] ??= {};
+        state.sent[event.story][event.key] = ["ntfy", "host"];
       }
       writeState(file, state);
       return;

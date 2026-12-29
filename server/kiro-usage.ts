@@ -11,7 +11,8 @@ import { z } from "zod";
 
 const execFileAsync = promisify(execFile);
 
-const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
+const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const HEADER = /resets on (\d{4})-(\d{2})-(\d{2})\s*\|\s*(.+?)\s*$/m;
 const CREDITS = /Credits \(\s*([\d.]+) of ([\d.]+)/;
 
