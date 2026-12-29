@@ -22,6 +22,10 @@ import { refreshLimits, stepAgentConfig } from "./initiative-loop/steps";
 import { register, initiativeAt } from "./initiative-loop/registry";
 import { captureCorrections as capture } from "./correction-capture";
 import { haikuClassifier } from "./correction-classifier";
+import { analyze } from "./repo-analyzer";
+
+// A repo with no memory is analyzed once (capped at $3) before its first step.
+export const realSeedMemory: NonNullable<LoopContext["seedMemory"]> = (root) => analyze(root, { costCap: 3 }).then(() => undefined);
 
 export const realCaptureCorrections: NonNullable<LoopContext["captureCorrections"]> = (input) =>
   capture({
@@ -112,7 +116,7 @@ export function createInitiativeLoop(
   storyRecord?: LoopContext["storyRecord"],
   // The home folder a merged story's Debrief folder is deleted from. Absent, nothing is deleted.
   debriefHome?: string,
-  // Seeds a repo's memory when it has none; absent, no seed runs (tests and CLI loops never call the analyzer).
+  // Seeds a repo's memory when it has none; absent, no seed runs (tests that build the loop directly); the app and the CLI loops pass `realSeedMemory`.
   seedMemory?: LoopContext["seedMemory"],
   // Correction capture for a merged story. Absent, nothing is captured; production passes `realCaptureCorrections` (Haiku files the story's mistakes as candidate notes).
   captureCorrections?: LoopContext["captureCorrections"],

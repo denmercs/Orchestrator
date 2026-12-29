@@ -50,7 +50,7 @@ function setup() {
   writeFileSync(join(phase, "phase.md"), "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
   writeFileSync(join(phase, "stories", "01-story.md"), "---\nid: S1\ntitle: Add search\nstatus: todo\n---\n\n## Goal\n\nShip it.\n", "utf8");
   writeFileSync(join(phase, "stories", "02-story.md"), "---\nid: S2\ntitle: Add filters\nstatus: todo\n---\n\n## Goal\n\nFilter it.\n", "utf8");
-  return { root, repo, mcp: createLoopMcp({ repo, home, worktrees: join(root, "worktrees") }) };
+  return { root, repo, mcp: createLoopMcp({ repo, home, worktrees: join(root, "worktrees"), seedMemory: async () => {} }) };
 }
 
 test("loopStatus lists the initiative, its phase and each story's status", async () => {
