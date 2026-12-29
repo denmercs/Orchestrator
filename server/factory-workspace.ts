@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import type { LoopHost } from "../shared/loop-host";
+import { removeDebrief } from "./debrief";
 import { factoryDir, readFactory, writeSliceState } from "./factory-layout";
 import { configuredRepoFolders } from "./factory-repo";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -44,6 +45,7 @@ export async function closeSlices(root: string, ports: TickPaseo) {
           continue;
         }
         await host.archiveStoryWorkspace(workspace);
+        if (ports.debriefHome) await removeDebrief({ slice: { mission: mission.id, id: slice.id } }, { home: ports.debriefHome, readFactoryRoot: async () => root });
         writeSliceState(root, mission.id, slice.id, { archived: true, archive_held: null });
       } catch {
         // Ignored: the slice is not blocked by a workspace that would not archive.

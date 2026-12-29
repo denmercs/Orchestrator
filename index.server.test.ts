@@ -6,12 +6,13 @@ import { startMemoryReplay } from "./shared/replay-rpc";
 import { defaultTree } from "./shared/loop-tree";
 import { pipelineSettings } from "./shared/pipeline";
 import { rephraseText } from "./shared/rephrase";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readFactory } from "./server/factory-layout";
 
 // Every plugin here gets its own initiative loop registry, so no tick sweeps (or start writes) ~/.orchestrator's.
+const tempHome = () => mkdtempSync(join(tmpdir(), "debrief-home-"));
 const tempLoops = () => join(mkdtempSync(join(tmpdir(), "loops-registry-")), "initiative-loops.json");
 
 function registeredSettingIds(): string[] {
@@ -26,7 +27,7 @@ function registeredSettingIds(): string[] {
           }
         : noop,
   });
-  contribute(server, { initiativeLoopsFile: tempLoops() });
+  contribute(server, { initiativeLoopsFile: tempLoops(), debriefHome: tempHome() });
   return ids;
 }
 
@@ -62,7 +63,7 @@ test("registers the plan usage RPC, which reads the daemon's provider usage", as
       return noop;
     },
   });
-  contribute(server, { initiativeLoopsFile: tempLoops() });
+  contribute(server, { initiativeLoopsFile: tempLoops(), debriefHome: tempHome() });
   const handler = handlers.get("orchestration.usage.plan");
   assert.ok(handler, "orchestration.usage.plan is handled");
   const paseo = { providers: { listUsage: async () => ({ fetchedAt: "", providers: [] }) } };
@@ -83,7 +84,7 @@ function usageSourceIds(host: Record<string, unknown>): string[] {
       return noop;
     },
   });
-  contribute(server, { initiativeLoopsFile: tempLoops() });
+  contribute(server, { initiativeLoopsFile: tempLoops(), debriefHome: tempHome() });
   return ids;
 }
 
@@ -135,7 +136,7 @@ function wired(
       return () => noop;
     },
   });
-  const stop = contribute(server, { initiativeLoopsFile: tempLoops(), replay: runner, askUnavailable: async () => (signedIn ? null : "Claude Code is not signed in."), replayStart, loopStart, orbit: { file: join(mkdtempSync(join(tmpdir(), "orbit-")), "orbit.json"), everyMs: 60_000 }, ...extra });
+  const stop = contribute(server, { initiativeLoopsFile: tempLoops(), debriefHome: tempHome(), replay: runner, askUnavailable: async () => (signedIn ? null : "Claude Code is not signed in."), replayStart, loopStart, orbit: { file: join(mkdtempSync(join(tmpdir(), "orbit-")), "orbit.json"), everyMs: 60_000 }, ...extra });
   return { handlers, listeners, providers, fake, stop };
 }
 
@@ -373,7 +374,7 @@ function createHook() {
       return () => noop;
     },
   });
-  contribute(server, { initiativeLoopsFile: tempLoops() });
+  contribute(server, { initiativeLoopsFile: tempLoops(), debriefHome: tempHome() });
   assert.ok(hook, "agent.create has a before hook");
   return hook;
 }
@@ -421,7 +422,7 @@ function loopTreeHandlers() {
   });
   // Never the real ~/.orchestrator: the store's file is a temp one.
   const file = join(mkdtempSync(join(tmpdir(), "loop-trees-")), "loop-trees.json");
-  contribute(server, { initiativeLoopsFile: tempLoops(), loopTreesFile: file });
+  contribute(server, { initiativeLoopsFile: tempLoops(), debriefHome: tempHome(), loopTreesFile: file });
   const call = async (name: string, input: unknown) => {
     const handler = handlers.get(name);
     assert.ok(handler, `${name} is handled`);
@@ -830,4 +831,32 @@ test("rerun-tests through the registered controlAct handler reaches the rerun po
   } finally {
     stop();
   }
+});
+
+test("starting the plugin sweeps a Debrief folder nobody has touched for over 14 days and keeps a fresh one", async () => {
+  // Arrange: a temp home with one stale and one fresh Debrief folder.
+  const home = tempHome();
+  const stale = join(home, ".orchestrator", "debriefs", "orch", "old-story");
+  const fresh = join(home, ".orchestrator", "debriefs", "orch", "new-story");
+  for (const dir of [stale, fresh]) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "debrief.html"), "<html></html>");
+  }
+  const old = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+  utimesSync(join(stale, "debrief.html"), old, old);
+  utimesSync(stale, old, old);
+  const noop = () => undefined;
+  const server = new Proxy({} as PluginServerContext, {
+    get: (_target, key) =>
+      key === "registerSettings" ? () => new Proxy({}, { get: (_t, k) => (k === "read" ? async () => ({ status: "loading" }) : () => noop) }) : () => noop,
+  });
+
+  // Act
+  const stop = contribute(server, { initiativeLoopsFile: tempLoops(), debriefHome: home });
+  for (let wait = 0; wait < 50 && existsSync(stale); wait++) await new Promise((resolve) => setTimeout(resolve, 20));
+  if (typeof stop === "function") stop();
+
+  // Assert
+  assert.equal(existsSync(stale), false);
+  assert.equal(existsSync(fresh), true);
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
@@ -10,6 +10,7 @@ import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { readStoryFiles } from "./harness-layout";
 import type { Initiative } from "./initiative-loop/common";
 import { createContext } from "./initiative-loop/context";
+import { debriefDir } from "./debrief";
 import { recordMerged } from "./initiative-loop/pr";
 import { tick } from "./initiative-loop/supervision";
 import { recover } from "./recovery";
@@ -22,7 +23,7 @@ afterEach(() => {
 });
 
 // A story in a repo of its own, and a loop context carrying whatever `storyRecord` the test gives it.
-function fixture(storyRecord: StoryRecords) {
+function fixture(storyRecord: StoryRecords, debriefHome?: string) {
   const root = mkdtempSync(join(tmpdir(), "loop-story-record-"));
   made.push(root);
   const dir = join(root, ".harness", "initiatives", "demo");
@@ -39,6 +40,7 @@ function fixture(storyRecord: StoryRecords) {
     readFactoryRoot: async () => null,
     registryFile: join(root, "registry.json"),
     storyRecord,
+    debriefHome,
   });
   ctx.host = fake.host;
   const init: Initiative = { root, slug: "demo", dir };
@@ -62,6 +64,24 @@ test("a merge writes the story record once, with outcome merged", async () => {
 
   // Assert
   assert.deepEqual(calls, [{ story: "S1", outcome: "merged", init }]);
+});
+
+test("a merge deletes the story's Debrief folder, and keeps it when no home is wired", async () => {
+  // Arrange: two checkouts of the same story, each with a debrief folder in its own home.
+  for (const wired of [true, false]) {
+    const home = mkdtempSync(join(tmpdir(), "loop-debrief-home-"));
+    made.push(home);
+    const { ctx, init, host, story } = fixture(spy().records, wired ? home : undefined);
+    const dir = debriefDir(home, basename(init.root), "demo-S1");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "debrief.html"), "<html></html>");
+
+    // Act
+    await recordMerged(ctx, host, init, story(), pr);
+
+    // Assert: the folder is gone only when the loop was given a home to clean.
+    assert.equal(existsSync(dir), !wired);
+  }
 });
 
 test("a throwing record writer leaves the story merged", async () => {

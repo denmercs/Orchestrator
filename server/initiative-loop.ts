@@ -99,8 +99,10 @@ export function createInitiativeLoop(
   alerts?: LoopContext["alerts"],
   // Story records (server/story-record.ts): written when a story merges or the loop gives up, pruned daily. Absent, nothing is written.
   storyRecord?: LoopContext["storyRecord"],
+  // The home folder a merged story's Debrief folder is deleted from. Absent, nothing is deleted.
+  debriefHome?: string,
 ) {
-  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord });
+  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome });
 
   return {
     // Review's agent config for a worktree (the profile acceptance uses); null when the runner config can't be read.

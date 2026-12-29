@@ -21,6 +21,8 @@ export type LoopContext = {
   onCostCap?: (agentId: string) => void;
   readAdopted: (init: Initiative) => Set<string> | Promise<Set<string>>;
   readFactoryRoot: () => Promise<string | null>;
+  // The home folder a story's Debrief folder lives under, deleted when the story merges; absent, nothing is deleted.
+  debriefHome?: string;
   onRoundNudge?: (agentId: string, line: string, spend?: string) => boolean | Promise<boolean>;
   registryFile: string;
   managerPush?: ManagerPush;

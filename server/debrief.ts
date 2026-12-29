@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AgentCreateConfig } from "../shared/agent-runner";
@@ -6,8 +6,9 @@ import type { LoopHost } from "../shared/loop-host";
 import { debriefPrompt, readSection } from "../shared/story-method";
 import { resolveCommit } from "./debrief-git";
 import type { RenderDebriefInput } from "./debrief-render";
+import { readFactory } from "./factory-layout";
 import { frontmatter } from "./harness-layout";
-import { sliceStory } from "./factory-slice-story";
+import { missionRoot, sliceStory } from "./factory-slice-story";
 
 // What one Debrief is about: a factory slice, or a harness story file. Either names a worktree on disk.
 export type DebriefTarget = { slice?: { mission: string; id: string }; path?: string };
@@ -30,6 +31,103 @@ export const debriefDir = (home: string, repo: string, key: string) => join(home
 
 const INITIATIVE = /^(.*)[\\/]\.harness[\\/]initiatives[\\/]([^\\/]+)[\\/]/;
 
+// A story file's repo root and folder key, from its path and frontmatter alone.
+function storyKey(path: string, meta: Record<string, string>) {
+  const inside = INITIATIVE.exec(path);
+  const id = meta.id || basename(path).replace(/\.md$/, "");
+  return { repoRoot: inside ? inside[1] : dirname(path), key: inside ? `${inside[2]}-${id}` : meta.jira || id };
+}
+
+// A target's repo and folder key without needing its worktree on disk, so a merged or dropped one still finds its folder.
+// Null when the story file or the slice's repo can't be found.
+export async function debriefKeyOf(target: DebriefTarget, readFactoryRoot: () => Promise<string | null>): Promise<{ repo: string; key: string } | null> {
+  if (target.slice) {
+    const root = await missionRoot(readFactoryRoot, target.slice.mission);
+    return root ? { repo: basename(root), key: target.slice.id } : null;
+  }
+  if (!target.path || !existsSync(target.path)) return null;
+  const { repoRoot, key } = storyKey(target.path, frontmatter(readFileSync(target.path, "utf8")));
+  return { repo: basename(repoRoot), key };
+}
+
+// Deletes a target's debrief folder; nothing when it has none. The one call a merge or a dropped slice makes.
+export async function removeDebrief(target: DebriefTarget, deps: { home: string; readFactoryRoot: () => Promise<string | null> }) {
+  const found = await debriefKeyOf(target, deps.readFactoryRoot);
+  if (found) rmSync(debriefDir(deps.home, found.repo, found.key), { recursive: true, force: true });
+}
+
+// A folder nobody has touched for this long goes, whatever state its story is in.
+export const DEBRIEF_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+// What a debrief folder records about itself: its target from the start, and the head it last rendered at.
+type DebriefRecord = { target?: DebriefTarget; head?: string };
+
+function readRecord(dir: string): DebriefRecord {
+  try {
+    return JSON.parse(readText(join(dir, "debrief.json")) || "{}") as DebriefRecord;
+  } catch {
+    return {};
+  }
+}
+
+// Records that a Debrief was read: one line (key, head sha, date) in `understanding/<repo>/debriefs.md`, which outlives the
+// debrief folder. A line already there for the same key and head isn't added again.
+export function debriefRead(home: string, repo: string, key: string, now = new Date()): { ok: boolean; error: string | null } {
+  const head = readRecord(debriefDir(home, repo, key)).head;
+  if (!head) return { ok: false, error: `${key} has no rendered Debrief to mark read.` };
+  const file = join(home, ".orchestrator", "understanding", repo, "debriefs.md");
+  try {
+    const text = readText(file);
+    if (text.split("\n").some((line) => line.startsWith(`- ${key} ${head} `))) return { ok: true, error: null };
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, `${text ? "" : "# Debriefs read\n\n"}- ${key} ${head} ${now.toISOString().slice(0, 10)}\n`);
+    return { ok: true, error: null };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+// Whether a recorded target is finished or gone, so its folder has no more use. A slice's state is only judged when the
+// factory root resolves.
+async function targetEnded(target: DebriefTarget, readFactoryRoot: () => Promise<string | null>) {
+  if (target.path) return !existsSync(target.path) || frontmatter(readFileSync(target.path, "utf8")).status === "merged";
+  if (!target.slice) return false;
+  const { mission, id } = target.slice;
+  const root = await missionRoot(readFactoryRoot, mission);
+  if (!root) return false;
+  const slice = readFactory(root).missions.find((item) => item.id === mission)?.slices.find((item) => item.id === id);
+  return !slice || Boolean(slice.state.merged || slice.state.close || slice.state.archived);
+}
+
+// The newest mtime of a folder and its top-level files.
+const touched = (dir: string) =>
+  readdirSync(dir).reduce((newest, name) => Math.max(newest, statSync(join(dir, name)).mtimeMs), statSync(dir).mtimeMs);
+
+const subfolders = (dir: string) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((item) => item.isDirectory()).map((item) => item.name) : []);
+
+// The startup sweep: deletes every debrief folder whose story is merged or gone, or that nobody has touched for 14 days.
+// Looks only under `debriefs/`, never at `understanding/`. Returns how many it removed.
+export async function cleanupDebriefs(now: number, deps: { home: string; readFactoryRoot: () => Promise<string | null> }): Promise<number> {
+  const root = join(deps.home, ".orchestrator", "debriefs");
+  let removed = 0;
+  for (const repo of subfolders(root)) {
+    for (const key of subfolders(join(root, repo))) {
+      const dir = join(root, repo, key);
+      try {
+        const { target } = readRecord(dir);
+        if (now - touched(dir) > DEBRIEF_MAX_AGE_MS || (target && (await targetEnded(target, deps.readFactoryRoot)))) {
+          rmSync(dir, { recursive: true, force: true });
+          removed += 1;
+        }
+      } catch {
+        // A folder that can't be judged stays; the next start tries again.
+      }
+    }
+    if (!readdirSync(join(root, repo)).length) rmSync(join(root, repo), { recursive: true, force: true });
+  }
+  return removed;
+}
+
 export async function resolveDebriefTarget(target: DebriefTarget, readFactoryRoot: () => Promise<string | null>): Promise<DebriefResolve> {
   const fail = (error: string): DebriefResolve => ({ ok: false, error });
   let meta: Record<string, string>;
@@ -46,10 +144,7 @@ export async function resolveDebriefTarget(target: DebriefTarget, readFactoryRoo
     worktree = found.slice.state.worktree || meta.worktree || "";
   } else if (target.path && existsSync(target.path)) {
     meta = frontmatter(readFileSync(target.path, "utf8"));
-    const inside = INITIATIVE.exec(target.path);
-    repoRoot = inside ? inside[1] : dirname(target.path);
-    const id = meta.id || basename(target.path).replace(/\.md$/, "");
-    key = inside ? `${inside[2]}-${id}` : meta.jira || id;
+    ({ repoRoot, key } = storyKey(target.path, meta));
     worktree = meta.worktree || "";
   } else {
     return fail("That story was not found.");
@@ -136,6 +231,7 @@ export async function startDebrief(target: DebriefTarget, deps: StartDeps): Prom
       });
       mkdirSync(dir, { recursive: true });
       writeFileSync(running, JSON.stringify({ agentId: agent.id }));
+      writeFileSync(join(dir, "debrief.json"), JSON.stringify({ target }));
       return { ok: true, error: null, agentId: agent.id, url: pageUrl(dir) };
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
@@ -162,6 +258,8 @@ export async function finishDebrief(target: DebriefTarget, deps: FinishDeps, age
     const head = await resolveCommit(worktree, "HEAD");
     if (!head) return { url: null, problems: [`${worktree} has no commit to debrief.`] };
     const { file, problems } = await deps.render({ worktree, base, head, notesFile: join(worktree, ".harness", "debrief", "notes.json"), outDir: dir });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "debrief.json"), JSON.stringify({ target, head }));
     return { url: pageUrl(dirname(file)), problems };
   } catch (error) {
     return { url: null, problems: [error instanceof Error ? error.message : String(error)] };
