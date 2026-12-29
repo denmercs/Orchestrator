@@ -10,7 +10,7 @@ import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { activityFile, readActivity } from "./activity-log";
 import { createContext } from "./initiative-loop/context";
-import { acceptancePrompt, finishAcceptance, gatherAcceptanceInputs, markAcceptanceDue, parseAcceptance, phaseAccepted, runAcceptance } from "./phase-acceptance";
+import { acceptancePrompt, finishAcceptance, gatherAcceptanceInputs, markAcceptanceDue, nextStoryFile, parseAcceptance, phaseAccepted, runAcceptance } from "./phase-acceptance";
 import { KIND, phaseMeta } from "./initiative-loop/common";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { readSection } from "../shared/story-method";
@@ -283,6 +283,24 @@ test("gaps are listed under Acceptance and filed as todo stories with the next n
   assert.equal("hold" in filed[0].meta, false);
   assert.match(readFileSync(filed[0].path, "utf8"), /detail 1/);
   assert.equal(phaseAccepted(phaseDir), false);
+});
+
+test("nextStoryFile gives the next NN and the next id in the phase's style, counting every phase of the initiative", () => {
+  // Arrange: S1 and S2 here, and an S9 in another phase that the new id must clear
+  const { phaseDir, init } = setup(["merged", "todo"]);
+  const other = join(init.dir, "phases", "2-q");
+  mkdirSync(join(other, "stories"), { recursive: true });
+  writeFileSync(join(other, "stories", "01-x.md"), "---\nid: S9\nstatus: todo\n---\n");
+
+  // Act
+  const next = nextStoryFile(init, phaseDir, "A new story");
+
+  // Assert: the id and file name are taken, and asking again before writing gives the same answer
+  assert.equal(next.id, "S10");
+  assert.equal(next.path, join(phaseDir, "stories", "03-a-new-story.md"));
+  writeFileSync(next.path, `---\nid: ${next.id}\nstatus: todo\n---\n`);
+  assert.equal(nextStoryFile(init, phaseDir, "Another").id, "S11");
+  assert.equal(nextStoryFile(init, phaseDir, "Another").path, join(phaseDir, "stories", "04-another.md"));
 });
 
 for (const [name, event, why] of [

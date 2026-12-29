@@ -152,16 +152,22 @@ export function parseAcceptance(text: string): Acceptance {
 
 const MAX_GAP_STORIES = 5;
 
-// Files each gap as a todo story: the next NN after the highest in the phase, and the next id in the phase's style (`S16` after `S15`).
-function fileGapStories(init: Initiative, phaseDir: string, gaps: { title: string; detail: string }[]) {
+// Where the next story of a phase goes: the next NN after the highest in the phase, and the next id in the phase's style
+// (`S16` after `S15`, counted across the whole initiative). Reads the disk, so write each story before asking for the next.
+export function nextStoryFile(init: Initiative, phaseDir: string, title: string): { id: string; path: string } {
   const here = readStoryFiles(phaseDir);
-  let nn = Math.max(0, ...here.map((s) => Number(/^(\d+)-/.exec(basename(s.path))?.[1]) || 0));
+  const nn = Math.max(0, ...here.map((s) => Number(/^(\d+)-/.exec(basename(s.path))?.[1]) || 0)) + 1;
   const prefix = /^(.*?)\d+$/.exec(here.at(-1)?.id ?? "")?.[1] ?? "S";
-  let n = Math.max(0, ...phaseDirs(init).flatMap((dir) => readStoryFiles(dir)).map((s) => (s.id.startsWith(prefix) ? Number(s.id.slice(prefix.length)) || 0 : 0)));
+  const n = Math.max(0, ...phaseDirs(init).flatMap((dir) => readStoryFiles(dir)).map((s) => (s.id.startsWith(prefix) ? Number(s.id.slice(prefix.length)) || 0 : 0))) + 1;
+  const id = `${prefix}${n}`;
+  return { id, path: join(phaseDir, "stories", `${String(nn).padStart(2, "0")}-${slugOf(title) || id.toLowerCase()}.md`) };
+}
+
+// Files each gap as a todo story.
+function fileGapStories(init: Initiative, phaseDir: string, gaps: { title: string; detail: string }[]) {
   for (const gap of gaps.slice(0, MAX_GAP_STORIES)) {
-    const id = `${prefix}${++n}`;
-    const body = `---\nid: ${id}\ntitle: ${gap.title.replace(/\n/g, " ")}\nstatus: todo\ndiscovered_from: acceptance\n---\n\n${gap.detail || gap.title}\n`;
-    writeFileSync(join(phaseDir, "stories", `${String(++nn).padStart(2, "0")}-${slugOf(gap.title) || id.toLowerCase()}.md`), body, "utf8");
+    const { id, path } = nextStoryFile(init, phaseDir, gap.title);
+    writeFileSync(path, `---\nid: ${id}\ntitle: ${gap.title.replace(/\n/g, " ")}\nstatus: todo\ndiscovered_from: acceptance\n---\n\n${gap.detail || gap.title}\n`, "utf8");
   }
 }
 

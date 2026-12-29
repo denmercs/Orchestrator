@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { frontmatter } from "./harness-layout";
-import { citationHash, formatCitation, noteId, type Memory, type Note, writeNote } from "./memory";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { memoryArm } from "./holdout";
+import { citationHash, formatCitation, noteId, type Memory, type Note, readMemory, writeNote } from "./memory";
 import { ensureMemory, recordBrief, stepBrief, stepMemory } from "./step-memory";
 
 function note(over: Partial<Note>): Note {
@@ -253,8 +254,10 @@ test("stepMemory: a failing diff, memory read or record each gives an empty brie
   // The story file is a directory, so writing memory_loaded throws.
   const record = await stepMemory({ ...stepInput(root, root) });
   assert.deepEqual(record.brief, []);
-  assert.equal(record.warnings.length, 1);
-  assert.match(record.warnings[0], /^memory record failed: /);
+  // The arm write fails on the same file (a warning only); the record failure is the one that empties the brief.
+  assert.equal(record.warnings.length, 2);
+  assert.match(record.warnings[0], /^memory arm failed: /);
+  assert.match(record.warnings[1], /^memory record failed: /);
 });
 
 test("stepMemory: a plan step skips the diff", async () => {
@@ -277,4 +280,85 @@ test("recordBrief overwrites memory_step_loaded with this step's ids and clears 
   fields = frontmatter(readFileSync(storyFile, "utf8"));
   assert.ok(!fields.memory_step_loaded);
   assert.equal(fields.memory_loaded, "a, b, c");
+});
+
+const neverCalled = (what: string) => () => {
+  throw new Error(`${what} ran`);
+};
+
+test("stepMemory: a holdout story gets no brief and never seeds, reads memory or diffs", async () => {
+  // Arrange: no memory yet, so a non-holdout story would seed; the story file says holdout.
+  const { root, storyFile } = repo(false);
+  writeFrontmatter(storyFile, { memory_arm: "holdout" });
+  let seeded = 0;
+
+  // Act
+  const result = await stepMemory({
+    ...stepInput(root, storyFile),
+    seed: async () => void seeded++,
+    loadMemory: neverCalled("loadMemory"),
+    diffPaths: neverCalled("diffPaths"),
+  });
+
+  // Assert: empty result, nothing seeded, no memory_loaded written, arm kept.
+  assert.deepEqual(result, { brief: [], warnings: [] });
+  assert.equal(seeded, 0);
+  assert.equal(existsSync(join(root, ".harness", "memory")), false);
+  const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.memory_arm, "holdout");
+  assert.equal(meta.memory_loaded, undefined);
+});
+
+test("stepMemory: a memory story records its arm and still gets the brief", async () => {
+  const { root, storyFile } = repo(false);
+  writeFixtureMemory(root);
+  writeFrontmatter(storyFile, { memory_arm: "memory" });
+  const result = await stepMemory(stepInput(root, storyFile));
+  assert.deepEqual(result.warnings, []);
+  assert.match(result.brief.join("\n"), /Server fact\./);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, "memory");
+});
+
+test("stepMemory: a story with no arm gets one written from its key", async () => {
+  const { root, storyFile } = repo(false);
+  writeFixtureMemory(root);
+  await stepMemory(stepInput(root, storyFile));
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, memoryArm("init/s1"));
+});
+
+test("stepMemory: an arm that can't be written only warns, and the computed arm is used", async () => {
+  // Arrange: the story file is a directory, so reading and writing the arm fail. One key per arm.
+  const { root } = repo(false);
+  writeFixtureMemory(root);
+  const key = (arm: string) => Array.from({ length: 50 }, (_, i) => `init/s${i}`).find((k) => memoryArm(k) === arm)!;
+
+  // Act
+  const held = await stepMemory({ ...stepInput(root, root), story: key("holdout"), loadMemory: neverCalled("loadMemory") });
+  const kept = await stepMemory({ ...stepInput(root, root), story: key("memory") });
+
+  // Assert: a held-out key still skips memory; a memory key goes on to the brief.
+  assert.equal(held.brief.length, 0);
+  assert.equal(held.warnings.length, 1);
+  assert.match(held.warnings[0], /^memory arm failed: /);
+  assert.match(kept.warnings[0], /^memory arm failed: /);
+  assert.match(kept.warnings[1], /^memory record failed: /);
+});
+
+test("stepMemory: a readable but unwritable story that loaded notes stays in the memory arm", async () => {
+  // Arrange: memory_loaded set, a key that hashes to holdout, and a story file that can't be written.
+  const { root, storyFile } = repo(false);
+  writeFixtureMemory(root);
+  const heldKey = Array.from({ length: 50 }, (_, i) => `init/s${i}`).find((k) => memoryArm(k) === "holdout")!;
+  writeFrontmatter(storyFile, { memory_loaded: "abc" });
+  chmodSync(storyFile, 0o444);
+
+  // Act
+  let loads = 0;
+  const loadMemory = (dir: string) => (loads++, readMemory(dir));
+  const result = await stepMemory({ ...stepInput(root, storyFile), story: heldKey, loadMemory });
+  chmodSync(storyFile, 0o644);
+
+  // Assert: the memory pass ran (not skipped as holdout); the failed write is only a warning.
+  assert.equal(loads, 1);
+  assert.match(result.warnings[0], /^memory arm failed: /);
 });

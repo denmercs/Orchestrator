@@ -9,6 +9,7 @@ import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
+import { memoryArm } from "./holdout";
 import { citationHash, type Note, writeNote } from "./memory";
 
 // A home folder of this run's own, so nothing touches the real one.
@@ -263,4 +264,32 @@ test("a failure while recording a reread is a skill_warnings warning, not a thro
   await run.end("a1");
 
   assert.match(frontmatter(readFileSync(run.storyFile, "utf8")).skill_warnings ?? "", /memory use tracking failed/);
+});
+
+test("a holdout story's Plan prompt has no memory brief and its story keeps memory_arm: holdout", async () => {
+  // Arrange: a repo with memory that would brief this story, but the story is marked holdout.
+  const { fake, start, storyFile } = fixture({ memory: true });
+  writeFrontmatter(storyFile, { memory_arm: "holdout" });
+
+  // Act
+  await start();
+
+  // Assert: the step still starts, with no brief, no label and no memory_loaded.
+  const [created] = fake.created;
+  assert.ok(created);
+  assert.doesNotMatch(created.prompt ?? "", /## Memory brief/);
+  assert.equal(created.labels["loop-brief"], undefined);
+  const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.memory_arm, "holdout");
+  assert.equal(meta.memory_loaded, undefined);
+});
+
+test("a story with no arm gets one written when its first step starts", async () => {
+  const { start, storyFile } = fixture({ memory: true });
+  // S3 lands in different arms as a bare id (holdout) and as `demo/S3` (memory), so the key is pinned.
+  writeFrontmatter(storyFile, { id: "S3" });
+  await start();
+  assert.equal(memoryArm("S3"), "holdout");
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, memoryArm("demo/S3"));
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, "memory");
 });
