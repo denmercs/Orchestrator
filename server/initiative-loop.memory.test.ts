@@ -218,22 +218,41 @@ test("a completed turn end that read a loaded note's file before editing writes 
   );
 });
 
-test("a turn end from another agent, a late read or a canceled turn writes no flag", async () => {
+test("a turn end from another agent writes no flag", async () => {
   const run = implementing();
-  // Positive control: the story's current agent does flag.
+
+  await run.end("a2");
+
+  assert.deepEqual(run.flags(), []);
+});
+
+test("a read after the first code edit writes no flag", async () => {
+  const run = implementing();
+  run.fake.live.find((a) => a.id === "a1")!.timeline = [run.edit("server/b.ts"), run.read("server/a.ts")];
+
   await run.end("a1");
-  assert.equal(run.flags().length, 1);
-  const fresh = implementing();
-  await fresh.end("a2");
-  assert.deepEqual(fresh.flags(), []);
-  // The read comes after the first code edit: outside the explore window.
-  const late = implementing();
-  late.fake.live.find((a) => a.id === "a1")!.timeline = [late.edit("server/b.ts"), late.read("server/a.ts")];
-  await late.end("a1");
-  assert.deepEqual(late.flags(), []);
-  const stopped = implementing();
-  await stopped.end("a1", "canceled");
-  assert.deepEqual(stopped.flags(), []);
+
+  assert.deepEqual(run.flags(), []);
+});
+
+test("a canceled turn writes no flag", async () => {
+  const run = implementing();
+
+  await run.end("a1", "canceled");
+
+  assert.deepEqual(run.flags(), []);
+});
+
+test("a step started without a brief clears the last step's loaded notes, so its turn end writes no flag", async () => {
+  // Arrange: a second Review start (no brief) over a story whose frontmatter still lists an earlier step's loaded note.
+  const run = fixture({ memory: true });
+  writeFrontmatter(run.storyFile, { memory_step_loaded: "notes/loader-fact" });
+
+  // Act
+  await run.start("review", { second: { profile: "other", paths: ["server/a.ts"] } });
+
+  // Assert
+  assert.equal(frontmatter(readFileSync(run.storyFile, "utf8")).memory_step_loaded ?? "", "");
 });
 
 test("a failure while recording a reread is a skill_warnings warning, not a thrown turn end", async () => {

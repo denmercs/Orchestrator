@@ -52,6 +52,7 @@ function trackRereads(init: Initiative, story: StoryFile, labels: Record<string,
     const read = exploredPaths(toolSteps((event.timeline ?? []) as readonly ToolItem[]), { step });
     const memory = readMemory(init.root);
     const ids = rereadNotes([...memory.areas, ...memory.notes], loaded, read, worktree);
+    // Fix keeps its Review's `step_started_at`; each fix follows a new Review, so the (story, step, started) dedupe still holds.
     recordRereads({ root: init.root, story: story.id, step, startedAt, ids });
   } catch (error) {
     const warning = `memory use tracking failed: ${error instanceof Error ? error.message : String(error)}`;
