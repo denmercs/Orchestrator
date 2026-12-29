@@ -115,9 +115,9 @@ export type TickPaseo = {
   prStatus?: (cwd: string, pr: number | string) => Promise<PrStatus | null>;
   failureReport?: (cwd: string, failing: FailingCheck[]) => Promise<string>;
   push?: (cwd: string, message: string) => Promise<unknown>;
-  // Closes a Jira issue when a slice's PR merges (`closeIssue` in the real wiring), reporting failure instead of throwing. Absent: no ticket is closed.
   // The home folder slice Debrief folders live under, deleted when a slice ends; absent, nothing is deleted.
   debriefHome?: string;
+  // Closes a Jira issue when a slice's PR merges (`closeIssue` in the real wiring), reporting failure instead of throwing. Absent: no ticket is closed.
   closeTicket?: (key: string) => Promise<{ ok: boolean; error: string | null }>;
   // Whether a merge closes its ticket, for the repo the slice's worktree is in (the user's `closeOnMerge` setting with the repo's override). Absent: no ticket is closed.
   closeOnMerge?: (cwd: string) => boolean | Promise<boolean>;

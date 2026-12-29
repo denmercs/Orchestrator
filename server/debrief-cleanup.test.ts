@@ -36,29 +36,38 @@ const folder = (home: string, repo: string, key: string) => {
 };
 
 test("removing a story's debrief deletes its folder even though its worktree is gone", async () => {
+  // Arrange
   const { storyPath, root } = fixture();
   const home = scratch("cleanup-home-");
   const dir = folder(home, "orch", "debrief-S1");
   const other = folder(home, "orch", "debrief-S2");
+  // Act
   await removeDebrief({ path: storyPath }, { home, readFactoryRoot: root });
+  // Assert
   assert.equal(existsSync(dir), false);
   assert.equal(existsSync(other), true);
 });
 
 test("removing a slice's debrief deletes its folder", async () => {
+  // Arrange
   const { root } = fixture();
   const home = scratch("cleanup-home-");
   const dir = folder(home, "orch", "sl-3");
+  // Act
   await removeDebrief({ slice: { mission: "m1", id: "sl-3" } }, { home, readFactoryRoot: root });
+  // Assert
   assert.equal(existsSync(dir), false);
 });
 
 test("removing a debrief that has no folder does nothing", async () => {
+  // Arrange
   const { storyPath, root } = fixture();
   const home = scratch("cleanup-home-");
   const other = folder(home, "orch", "debrief-S2");
+  // Act
   await removeDebrief({ path: storyPath }, { home, readFactoryRoot: root });
   await removeDebrief({ slice: { mission: "m1", id: "sl-9" } }, { home, readFactoryRoot: root });
+  // Assert
   assert.equal(existsSync(other), true);
 });
 
@@ -67,28 +76,37 @@ const record = (dir: string, body: object) => write(join(dir, "debrief.json"), J
 const understanding = (home: string, repo: string) => join(home, ".orchestrator", "understanding", repo, "debriefs.md");
 
 test("reading a debrief appends one line with its key, head and date, and a second read adds nothing", () => {
+  // Arrange
   const home = scratch("cleanup-home-");
   record(folder(home, "orch", "debrief-S1"), { target: { path: "/x" }, head: "abc123" });
+  // Act
   const first = debriefRead(home, "orch", "debrief-S1", new Date("2026-12-28T10:00:00Z"));
   const again = debriefRead(home, "orch", "debrief-S1", new Date("2026-12-29T10:00:00Z"));
+  // Assert
   assert.deepEqual([first, again], [{ ok: true, error: null }, { ok: true, error: null }]);
   assert.equal(readFileSync(understanding(home, "orch"), "utf8"), "# Debriefs read\n\n- debrief-S1 abc123 2026-12-28\n");
 });
 
 test("a new head is a new line", () => {
+  // Arrange
   const home = scratch("cleanup-home-");
   const dir = folder(home, "orch", "debrief-S1");
   record(dir, { target: { path: "/x" }, head: "abc123" });
+  // Act
   debriefRead(home, "orch", "debrief-S1", new Date("2026-12-28T10:00:00Z"));
   record(dir, { target: { path: "/x" }, head: "def456" });
   debriefRead(home, "orch", "debrief-S1", new Date("2026-12-30T10:00:00Z"));
+  // Assert
   assert.equal(readFileSync(understanding(home, "orch"), "utf8"), "# Debriefs read\n\n- debrief-S1 abc123 2026-12-28\n- debrief-S1 def456 2026-12-30\n");
 });
 
 test("reading a debrief with no record says so and writes nothing", () => {
+  // Arrange
   const home = scratch("cleanup-home-");
   folder(home, "orch", "debrief-S1");
+  // Act
   const result = debriefRead(home, "orch", "debrief-S1");
+  // Assert
   assert.equal(result.ok, false);
   assert.match(result.error ?? "", /debrief-S1/);
   assert.equal(existsSync(understanding(home, "orch")), false);
@@ -118,6 +136,7 @@ function liveSlice(repo: string, home: string, id: string, state: string) {
 }
 
 test("the sweep removes merged, dropped, archived and gone debriefs and keeps a live one", async () => {
+  // Arrange
   const { repo, root } = fixture();
   const home = scratch("cleanup-home-");
   const merged = liveStory(repo, home, "S1", "merged");
@@ -129,14 +148,17 @@ test("the sweep removes merged, dropped, archived and gone debriefs and keeps a 
   record(missing, { target: { slice: { mission: "m1", id: "sl-99" } } });
   const open = liveSlice(repo, home, "sl-20", "pr: 5");
 
+  // Act
   const removed = await cleanupDebriefs(Date.now(), { home, readFactoryRoot: root });
 
+  // Assert
   assert.equal(removed, 6);
   assert.deepEqual([merged.dir, gone.dir, missing, ...slices].map(existsSync), [false, false, false, false, false, false]);
   assert.deepEqual([live.dir, open].map(existsSync), [true, true]);
 });
 
 test("the sweep removes a folder untouched for over 14 days, with or without a record, and keeps a fresh one", async () => {
+  // Arrange
   const { repo, root } = fixture();
   const home = scratch("cleanup-home-");
   const stale = liveStory(repo, home, "S1", "in-progress");
@@ -145,40 +167,56 @@ test("the sweep removes a folder untouched for over 14 days, with or without a r
   age(stale.dir, 15);
   age(bare, 15);
   age(fresh.dir, 13);
+  // Act
   await cleanupDebriefs(Date.now(), { home, readFactoryRoot: root });
+  // Assert
   assert.deepEqual([stale.dir, bare, fresh.dir].map(existsSync), [false, false, true]);
 });
 
 test("the sweep keeps a folder whose files were touched lately even when the folder itself is old", async () => {
+  // Arrange
   const { repo, root } = fixture();
   const home = scratch("cleanup-home-");
   const live = liveStory(repo, home, "S1", "in-progress");
   const oldDate = new Date(Date.now() - 20 * DAY);
   utimesSync(live.dir, oldDate, oldDate);
+  // Act
   await cleanupDebriefs(Date.now(), { home, readFactoryRoot: root });
+  // Assert
   assert.equal(existsSync(live.dir), true);
 });
 
 test("the sweep leaves the understanding record alone, even when it is old", async () => {
+  // Arrange
   const { repo, root } = fixture();
   const home = scratch("cleanup-home-");
   liveStory(repo, home, "S1", "merged");
   const notes = understanding(home, "orch");
   write(notes, "# Debriefs read\n\n- debrief-S1 abc123 2026-01-01\n");
   utimesSync(notes, new Date(0), new Date(0));
+  // Act
   await cleanupDebriefs(Date.now(), { home, readFactoryRoot: root });
+  // Assert
   assert.equal(readFileSync(notes, "utf8"), "# Debriefs read\n\n- debrief-S1 abc123 2026-01-01\n");
 });
 
 test("the sweep does not judge a slice by its state when no factory root resolves", async () => {
+  // Arrange
   const { repo } = fixture();
   const home = scratch("cleanup-home-");
   const dir = liveSlice(repo, home, "sl-3", "merged: 2026-12-01");
-  assert.equal(await cleanupDebriefs(Date.now(), { home, readFactoryRoot: async () => null }), 0);
+  // Act
+  const removed = await cleanupDebriefs(Date.now(), { home, readFactoryRoot: async () => null });
+  // Assert
+  assert.equal(removed, 0);
   assert.equal(existsSync(dir), true);
 });
 
 test("the sweep with no debriefs folder removes nothing", async () => {
+  // Arrange
   const { root } = fixture();
-  assert.equal(await cleanupDebriefs(Date.now(), { home: scratch("cleanup-home-"), readFactoryRoot: root }), 0);
+  // Act
+  const removed = await cleanupDebriefs(Date.now(), { home: scratch("cleanup-home-"), readFactoryRoot: root });
+  // Assert
+  assert.equal(removed, 0);
 });

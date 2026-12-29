@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, test } from "node:test";
@@ -97,6 +97,25 @@ describe("Feature: archiving a slice's workspace when the slice ends", () => {
       await runFactoryTick(root, paseo);
       assert.deepEqual(archived, ["ws1"]);
       assert.equal(existsSync(dir), false);
+    });
+
+    test("a folder that will not delete still leaves the slice archived", async () => {
+      // Arrange: the repo's folder in the home is read-only, so removing the slice's folder inside it fails.
+      const { root, stateFile, paseo, archived, merged, dir } = withDebrief("phase: ship\nkind: ship\nready: ci\npr: 7");
+      merged.current = true;
+      const locked = join(dir, "..");
+      chmodSync(locked, 0o500);
+      try {
+        // Act
+        await runFactoryTick(root, paseo);
+
+        // Assert: the delete failed (the folder is still there), yet the workspace was archived and the slice marked, so it is not retried.
+        assert.equal(existsSync(dir), true);
+        assert.deepEqual(archived, ["ws1"]);
+        assert.equal(field(stateFile, "archived"), "on");
+      } finally {
+        chmodSync(locked, 0o700);
+      }
     });
 
     test("stays while the PR is open or closed unmerged", async () => {

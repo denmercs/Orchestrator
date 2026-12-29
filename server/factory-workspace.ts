@@ -45,7 +45,8 @@ export async function closeSlices(root: string, ports: TickPaseo) {
           continue;
         }
         await host.archiveStoryWorkspace(workspace);
-        if (ports.debriefHome) await removeDebrief({ slice: { mission: mission.id, id: slice.id } }, { home: ports.debriefHome, readFactoryRoot: async () => root });
+        // A failed delete never keeps the slice from being marked archived; the startup sweep catches what is left.
+        if (ports.debriefHome) await removeDebrief({ slice: { mission: mission.id, id: slice.id } }, { home: ports.debriefHome, readFactoryRoot: async () => root }).catch(() => undefined);
         writeSliceState(root, mission.id, slice.id, { archived: true, archive_held: null });
       } catch {
         // Ignored: the slice is not blocked by a workspace that would not archive.
