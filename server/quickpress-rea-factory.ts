@@ -556,7 +556,6 @@ export function quickpressReaUsesBuildSeat(root: string, slice: FactorySlice, st
 
 // A scout that proves there is no gap writes a `no-gap` line in proof.md. It has no evidence pack to check, so the pack
 // check and pack guard skip it and Review judges the no-gap claim from proof.md and logs/.
-export const SCOUT_NO_GAP = "no-gap";
 export function scoutProvesNoGap(proof: string): boolean {
   return proof.replace(/\r\n/g, "\n").split("\n").some((line) => /^no-gap\b/i.test(line.trim().replace(/^[-*]\s*/, "").replace(/^`|`$/g, "")));
 }

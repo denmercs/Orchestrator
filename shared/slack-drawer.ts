@@ -27,7 +27,6 @@ export const SlackItemSchema = z.object({
 export type SlackItem = z.infer<typeof SlackItemSchema>;
 
 export const DigestStatusSchema = z.enum(["idle", "running", "ok", "error", "paused"]);
-export type DigestStatus = z.infer<typeof DigestStatusSchema>;
 
 export const DigestSchema = z.object({
   status: DigestStatusSchema,

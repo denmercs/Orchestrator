@@ -1,7 +1,7 @@
 import { defineRpc, defineSettings, PluginAttachmentSearchPayloadSchema } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { LoopStep } from "./initiative-loop";
-import { readMarker, stepPrompt, type Cycle, type StoryContext } from "./story-method";
+import { stepPrompt, type Cycle, type StoryContext } from "./story-method";
 import type { EvidenceVerdict } from "./runtime-evidence";
 import type { FeatureVerdict } from "./feature-map";
 
@@ -288,10 +288,6 @@ export const PIPELINE_LABEL = "story";
 
 export type Ticket = { key: string; title: string; url: string | null };
 
-export function doneMarker(id: PhaseId) {
-  return `${id}-done`;
-}
-
 export function phaseTitle(key: string, title: string, phaseLabel: string) {
   const label = `${key} · ${phaseLabel} — ${title}`.trim();
   return label.length > 60 ? `${label.slice(0, 57)}...` : label;
@@ -422,10 +418,6 @@ export function fixPrompt(implement: Phase, ticket: Ticket, options: PhasePrompt
     failing: options.failing,
     skills: skillNames(implement),
   });
-}
-
-export function readStatus(stateMarkdown: string) {
-  return readMarker(stateMarkdown).marker;
 }
 
 // Repos whose `.orchestrator/pipeline.json` is ignored because it is broken, so the Pipeline drawer can say why.

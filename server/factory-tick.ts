@@ -182,9 +182,6 @@ export type TickResult =
   | { kind: "restarted"; slice: string; agent: string }
   | { kind: "fan-out"; results: TickResult[] };
 
-export const isDead = (session: { status?: string; archivedAt?: string | null } | undefined | null) =>
-  !session || Boolean(session.archivedAt) || session.status === "closed" || session.status === "error";
-
 // The QA seat's brief: run the checks the spec names (they're in the spec above), fill proof.md, and give a verdict where the
 // loop steps write theirs, the `## Status` of `.harness/state.md` in the worktree. The tick reads the verdict once the turn ends.
 const reviewLines = (statusRel: string) => [

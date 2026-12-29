@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { startMemoryReplay } from "../shared/replay-rpc";
-import { takeStartFile, tickStartFile, type StartResult as FileStartResult } from "./start-file";
+import { takeStartFile, tickStartFile } from "./start-file";
 
 export { resultFile, writeStartResult } from "./start-file";
 
@@ -15,7 +15,6 @@ export const REPLAY_START_POLL_MS = 5_000;
 
 type StartInput = RpcInput<typeof startMemoryReplay>;
 type Started = RpcOutput<typeof startMemoryReplay>;
-export type StartResult = FileStartResult<Started>;
 
 export const takeStartRequest = (file: string) => takeStartFile(file, startMemoryReplay.input);
 
