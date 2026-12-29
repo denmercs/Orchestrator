@@ -39,7 +39,8 @@ import { prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { failureReport, prStatus } from "./pr-checks";
 import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "./agent-runner";
-import { isOrchestratorRepo, orchestratorStepConfig, sliceRepoRoot, usesProductPlanReviewDefaults } from "./factory-manager";
+import { isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, sliceRepoRoot, usesProductPlanReviewDefaults } from "./factory-manager";
+import { tunedReviewRounds } from "./tuning";
 import type { LoopStep } from "../shared/story-method";
 import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
 import { installSkills } from "./skill-sources";
@@ -190,7 +191,7 @@ export async function advancePipeline(
     else await start(phase("review"), round);
   } else if (phaseId === "review" && (marker === MARKERS.reviewDone || marker === MARKERS.reviewFailed)) {
     // Open findings go back to a fresh Implement agent, up to the round limit; then blocking ones wait for you.
-    const after = afterReview(state, marker, round, reviewLimit(config.reviewRounds, labels["extra-rounds"]));
+    const after = afterReview(state, marker, round, reviewLimit(tunedReviewRounds(loopRepoRoot(cwd, labels["loop-repo"]), config.reviewRounds), labels["extra-rounds"]));
     if (after.kind === "fix") await start(phase("implement"), round + 1);
     else if (after.kind === "blocked") setMarker(cwd, `review-blocked\n${after.reason}`);
     else await openPr(cwd, ticket, commitSubject(state, "Commit remaining changes"), after.unfixed);

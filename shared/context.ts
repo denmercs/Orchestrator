@@ -66,6 +66,17 @@ export function isSupervisorTitle(title: string | null | undefined): boolean {
   return Boolean(title && /^(?:\[?supervisor\]?(?:\b|:|\s)|you are (?:the |a )?supervisor\b|.*\bsupervisor for\b)/i.test(title.trim()));
 }
 
+// The policy key a loop agent's labels pick: a built-in step id is its own behaviour; any other id (a custom
+// phase) behaves as its `loop-kind`'s step. null: not a loop step, so `default`.
+export function policyKey(labels: Record<string, string>): (typeof POLICY_KEYS)[number] | null {
+  const label = labels["loop-step"];
+  const kind = labels["loop-kind"];
+  const asKind = (PHASE_KINDS as readonly string[]).includes(kind ?? "") ? KIND_STEPS[kind as PhaseKind] : null;
+  const step = label !== undefined && (LOOP_STEPS as readonly string[]).includes(label) ? (label as LoopStep) : asKind;
+  const phase = step ? STEP_PHASES[step] : null;
+  return POLICY_KEYS.find((candidate) => candidate === phase) ?? null;
+}
+
 // A factory manager or supervisor (`manager`, or a `kind: factory-manager` / `kind: factory-supervisor` / `role: supervisor`
 // label) always compacts in place, never fresh (a fresh start archives the session), by MANAGER_ACT_TOKENS at the latest.
 export function meterPolicy(config: ContextConfig, labels: Record<string, string>, manager = false): MeterPolicy {
@@ -73,13 +84,7 @@ export function meterPolicy(config: ContextConfig, labels: Record<string, string
     const inPlace = { ...config.default, mode: "compact" as const };
     return { step: inPlace, fallback: inPlace, actTokens: MANAGER_ACT_TOKENS };
   }
-  // A built-in step id is its own behaviour; any other id (a custom phase) behaves as its `loop-kind`'s step.
-  const label = labels["loop-step"];
-  const kind = labels["loop-kind"];
-  const asKind = (PHASE_KINDS as readonly string[]).includes(kind ?? "") ? KIND_STEPS[kind as PhaseKind] : null;
-  const step = label !== undefined && (LOOP_STEPS as readonly string[]).includes(label) ? (label as LoopStep) : asKind;
-  const phase = step ? STEP_PHASES[step] : null;
-  const key = POLICY_KEYS.find((candidate) => candidate === phase);
+  const key = policyKey(labels);
   return key
     ? { step: config[key], fallback: config.default, actTokens: STEP_ACT_TOKENS }
     : { step: config.default, fallback: config.default };

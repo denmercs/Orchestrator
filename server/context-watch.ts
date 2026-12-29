@@ -1,6 +1,7 @@
 import type { PluginHandlerContext, PluginTurnOutcome } from "@getpaseo/plugin/server";
 import {
   MANAGER_ACT_TOKENS,
+  STEP_ACT_TOKENS,
   actStrategy,
   detectCompaction,
   nextWarning,
@@ -10,9 +11,10 @@ import {
   type CompactionItem,
   type ContextReading,
   type ContextSnapshot,
+  type MeterPolicy,
   type WarningMemory,
 } from "../shared/context-meter";
-import { isSupervisorTitle, meterPolicy, type ContextAction, type ContextConfig, type ContextStatus } from "../shared/context";
+import { isSupervisorTitle, meterPolicy, policyKey, type ContextAction, type ContextConfig, type ContextStatus } from "../shared/context";
 import { toolOutputChars, type SplitInput, type TimelineItem } from "../shared/context-panel";
 import { exploration, toolCounts, toolSteps, type Explore, type ToolItem, type ToolStep } from "../shared/exploration";
 import { freshCompactor, keepList, nativeCompactor, readStepState, type FreshPort } from "./compactor";
@@ -20,6 +22,8 @@ import { excludeHarness } from "./harness-layout";
 import { recordTelemetry, type FactoryAgentRole, type TelemetryEvent, type TelemetryRow } from "./context-telemetry";
 import { factoryAgentLookup } from "./factory-agents";
 import { createAgentInFolder } from "../shared/folder-agent";
+import { loopRepoRoot } from "./factory-manager";
+import { readTuning } from "./tuning";
 import type { ContextWatchSnapshot, ContextWatchStore } from "./context-watch-store";
 
 // The context watch (see CONTEXT.md, "Context watch"): on each turn end it takes a context
@@ -282,6 +286,17 @@ function runningCount(state: SessionState, step: string): Explore | null {
   return explore.frozen ?? exploration(explore.steps, { step });
 }
 
+// meterPolicy, with the loop repo's tuned `contextAct.<step>` as its step's act %. The tuning file is read
+// silently: a missing or invalid one, a non-loop agent or a manager keeps the host policy.
+function tunedPolicy(config: ContextConfig, labels: Record<string, string>, manager: boolean): MeterPolicy {
+  const policy = meterPolicy(config, labels, manager);
+  const key = policyKey(labels);
+  const repo = labels["loop-repo"];
+  if (!key || !repo || policy.actTokens !== STEP_ACT_TOKENS) return policy;
+  const act = readTuning(loopRepoRoot(null, repo)).overrides[`contextAct.${key}`];
+  return typeof act === "number" ? { ...policy, step: { ...policy.step, act } } : policy;
+}
+
 export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
   const sessions = new Map<string, SessionState>();
   const native = nativeCompactor(port.send);
@@ -437,7 +452,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     if (event.turnId !== null && sessions.get(agentId)?.lastTurnId === event.turnId) return;
     const agent = await port.readAgent(agentId);
     if (!agent) return;
-    const policy = meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels, agent.title));
+    const policy = tunedPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels, agent.title));
     const reading = readContext(agent, policy);
     const state: SessionState = sessions.get(agentId) ?? {
       provider: event.agent.provider,
@@ -629,12 +644,12 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
           // A session the watch has a turn end for has had a user message; otherwise take what Paseo says.
           let started: boolean | undefined = reading ? true : undefined;
           let manager = isManager(agentId, state?.labels ?? {}, state?.title);
-          let policy = meterPolicy(config, state?.labels ?? {}, manager);
+          let policy = tunedPolicy(config, state?.labels ?? {}, manager);
           if (!reading) {
             const agent = await port.readAgent(agentId);
             if (!agent) return null;
             manager = isManager(agentId, agent.labels, agent.title);
-            policy = meterPolicy(config, agent.labels, manager);
+            policy = tunedPolicy(config, agent.labels, manager);
             reading = readContext(agent, policy);
             replay = agent.labels["replay-step"] !== undefined;
             started = agent.started;
@@ -655,7 +670,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
       const agent = await port.readAgent(agentId);
       if (!agent) return null;
       const state = sessions.get(agentId);
-      const reading = state?.reading ?? readContext(agent, meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels, agent.title)));
+      const reading = state?.reading ?? readContext(agent, tunedPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels, agent.title)));
       return { agentId, reading, labels: agent.labels, split: state?.split ? { ...state.split } : null };
     },
 
@@ -666,7 +681,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
       await pruneGone();
       const agent = await port.readAgent(agentId);
       if (!agent) return { ok: false, error: "That session is no longer running.", agentId: null };
-      const reading = readContext(agent, meterPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels, agent.title)));
+      const reading = readContext(agent, tunedPolicy(await port.policy(), agent.labels, isManager(agentId, agent.labels, agent.title)));
       if (action === "fresh" || (action === "compact" && reading.strategy === "fresh")) {
         const used = reading.used ?? sessions.get(agentId)?.reading?.used ?? null;
         return startFresh(agentId, agent.labels, used, undefined, action === "compact" ? "fresh" : undefined, agent.title);

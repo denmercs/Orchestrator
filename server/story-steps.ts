@@ -31,6 +31,9 @@ import { prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { missingPaths, planPaths } from "./plan-paths";
 import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
+import { readMemory, globToRegExp } from "./memory";
+import { changedPaths } from "./second-review";
+import { readTuning, type Tuning } from "./tuning";
 import { installSkills, skillPaths } from "./skill-sources";
 import { featureMapFailure, prepareFeatureMap } from "./feature-map";
 import { prepareStepRuntime } from "./runtime-evidence";
@@ -78,6 +81,22 @@ const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8"
 const stateFile = (worktree: string) => join(worktree, ".harness", "state.md");
 
 // The drawer's phases with the repo's `.orchestrator/pipeline.json` applied, as its stories run them.
+// The Review mode the repo's tuning gives the areas the branch's changed paths touch, or null to leave it to the repo pipeline.
+function tunedReviewMode(root: string, worktree: string, base: string, overrides: Tuning["overrides"]): ReviewMode | null {
+  const modes = Object.entries(overrides).filter(([key]) => key.startsWith("reviewMode."));
+  if (modes.length === 0) return null;
+  let paths: string[];
+  try {
+    paths = changedPaths(worktree, base);
+  } catch {
+    return null;
+  }
+  const touched = readMemory(root).areas.filter((a) => a.globs.some((g) => paths.some((p) => globToRegExp(g).test(p))));
+  const tuned = touched.map((a) => overrides[`reviewMode.${a.slug}`]);
+  if (tuned.includes("full")) return "full";
+  return touched.length > 0 && tuned.every((mode) => mode === "light") ? "light" : null;
+}
+
 export function repoPhases(phases: Phase[], worktree: string | null) {
   return repoPipelineConfig(pipelineSettings.schema.parse({ phases }), worktree).phases;
 }
@@ -189,6 +208,15 @@ export async function launchStep(input: LaunchInput): Promise<string> {
       }
     }
   }
+  // A repo's tuned `profile.<step>` replaces the config above when the host has that profile; an unknown id only warns.
+  const tuning = readTuning(loopRepoRoot(worktree, labels["loop-repo"]));
+  warnings.push(...tuning.warnings);
+  const tunedId = tuning.overrides[`profile.${step}`];
+  if (typeof tunedId === "string") {
+    const tuned = pickProfile(profilesFromConfigGet(await api.config.get()), tunedId);
+    if (tuned) agentConfig = materializeProfile(tuned);
+    else warnings.push(`tuning profile.${step} ignored: profile ${tunedId} isn't set up on this host`);
+  }
   // An initiative with `models: claude` runs on Claude only, whatever the pipeline or the repo would pick.
   agentConfig = claudeOnlyStepConfig(step, labels["loop-repo"], labels["loop-initiative"]) ?? agentConfig;
   // The second Review runs on its own profile, whatever the product, orchestrator or Claude-only rules picked.
@@ -198,7 +226,8 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     agentConfig = { ...agentConfig, provider: "antigravity/gemini-helium" };
   }
   // A repo's light Review drops the full-diff review skills after round 1 (shared/pipeline.ts reviewRoundSkills).
-  const reviewMode = step === "review" ? (input.reviewMode ?? repoReviewMode(worktree)) : "full";
+  // Without an explicit mode, the areas the change touches decide when the repo tuned them: any `full` wins, all `light` is light.
+  const reviewMode = step === "review" ? (input.reviewMode ?? tunedReviewMode(loopRepoRoot(worktree, labels["loop-repo"]), worktree, ctx.base, tuning.overrides) ?? repoReviewMode(worktree)) : "full";
   const review = { mode: reviewMode, round };
   const extras = phase ? (step === "review" ? reviewRoundSkills(phase.extras, review.mode, review.round) : phase.extras) : stepSkills(step, phases, review);
   warnings.push(...(await installSkills(worktree, extras, sources).catch((error) => [`skills: ${reason(error)}`])));
@@ -255,7 +284,9 @@ export async function launchStep(input: LaunchInput): Promise<string> {
         ? "\n\nOn the final cycle (when no unticked cycles remain), run `node .harness/skills/run-the-app/scripts/run-the-app.mjs` (booting `yarn epic:preview` if needed) and commit before setting `implement-done`, so the Build Gate passes without spawning an extra Implement seat. If `http://localhost:8888` cannot be reached after retrying, do **not** set `implement-blocked`: run offline Jest/PHP/typecheck/lint/build, commit the Playwright spec, and write `implement-done` noting live `:8888` E2E is deferred to QA.\nQuickPress pre-review check: avoid HTML double-escaping, keep TS/PHP schema parity, and use `mb_strlen` instead of `strlen` for UTF-8 length checks."
         : ""
     : "";
-  const fullPrompt = `${prompt}${quickpressNote}`;
+  // Plan only: a repo that tuned `implementCycles` caps how many Implement cycles the plan may list.
+  const cycleCap = step === "plan" && typeof tuning.overrides.implementCycles === "number" ? `\n\nPlan at most ${tuning.overrides.implementCycles} Implement cycles.` : "";
+  const fullPrompt = `${prompt}${quickpressNote}${cycleCap}`;
   // Story steps work from the story file and the worktree; none of them needs an MCP server.
   const agent = await withMcpScope(worktree, "none", () =>
     input.create({

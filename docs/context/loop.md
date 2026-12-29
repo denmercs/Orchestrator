@@ -265,3 +265,16 @@ A story is compared with what stories of its size usually cost. Nothing here cal
 - `expected` is, per metric, the median of the last 20 merged stories in the same bucket (`expectedFor` in `server/story-targets.ts`). It is `null` when fewer than 5 comparable stories exist, and a single metric is `null` when under 5 stories have it. Cost and minutes come from the telemetry rows (`ctx.readCost`, or the telemetry file when the loop has none, as in the headless loop).
 - At merge, `recordVariance` (called from `recordMerged` after `merged_at` is written) computes the story's actual numbers (`storyActuals`) and adds a `### Actual vs expected` entry under `## Outcome`, one line per metric, or the single line "No expected result" when `expected` is null. It also writes `variance` (actual divided by expected, to 2 places, one-line JSON; `null` with no expected).
 - Not yet: the expected result is not injected into Plan's prompt, and there is no per-initiative report (agent-memory Phase 5 L5).
+
+## Tuning file
+
+`.harness/memory/tuning.json` holds the settings the L3 tuner may change, per repo: `{ settings: { <key>: { default, min, max, step, value, history[] } } }`. Code owns the bounds (`TUNABLES` in `server/tuning.ts`); the file's own `min`, `max` and `step` are informational. `PROTECTED` (prefix match, case-sensitive) lists keys that are never tunable: `verify`, `scopeCheck`, `mergeGate`, `secondReview`, `severities`, `costCap`; `reviewRounds` also has a floor of 1. `readTuning(root)` returns only valid in-bounds overrides plus one warning per ignored entry (bad JSON, no settings object, protected, unknown or out-of-bounds key); a missing file is no overrides and no warning. `setTuning(root, key, value, why, now)` is the writer for the L3 tuner: it throws on protected, unknown or out-of-bounds keys, writes the code bounds and the new value, and appends `{ at, from, to, why }` to the key's `history`.
+
+Keys and where they are wired:
+- `reviewRounds` (int 1-5, default 3): `tunedReviewRounds(root, fallback)` at the four review-limit sites (`initiative-loop/turn-end.ts`, `initiative-loop/controls.ts`, `pipeline-advance.ts`, `factory-phases.ts`). It re-reads the file silently; a tree phase's own `retries` still wins.
+- `reviewMode.<area>` (`full` or `light`, area = memory area slug): read in `launchStep` when `input.reviewMode` is unset. Any touched area tuned `full` gives full, every touched area tuned `light` gives light, otherwise `repoReviewMode` as before.
+- `implementCycles` (int 1-8): adds one Plan prompt line, "Plan at most N Implement cycles.", only when set.
+- `profile.<step>` (`plan`, `implement`, `review`, `fix`; a host profile id): applied in `launchStep` after the defaults and before the Claude-only and second-Review overrides, which still win.
+- `contextAct.<step>` (`plan`, `implement`, `review`; int 75-95, step 5): context watch overlays `step.act` for agents with a `loop-repo` label.
+
+Tuning warnings from the step-start read go to the story's `skill_warnings`. Plan: agent-memory Phase 5, L2.

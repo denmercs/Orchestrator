@@ -6,7 +6,9 @@ import { STEP_LABELS, readCycles, readFindings, readMarker, reviewLimit, roundLi
 import { type StuckSignal } from "../../shared/stuck";
 import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
+import { loopRepoRoot } from "../factory-manager";
 import { STUCK_CLEAR } from "../story-steps";
+import { tunedReviewRounds } from "../tuning";
 import { behaviourStep, edge, phaseOf, stepOf, treeOf } from "../story-tree";
 import { recordDecision } from "../decision-log";
 import { type StoryFile, type StoryRef, type Initiative, type BlockKind, type PhaseControlResult, type PhaseRef, type StoryControlResult, ACTIVE, SUPERVISED_STEPS, FACTORY_OWNS, readText, phaseDirs, phaseMeta, todoStories, stateFile, storyCap } from "./common";
@@ -322,14 +324,15 @@ export function controlMethods(ctx: LoopContext) {
 
     // The story's round, its limit with any granted rounds, and its open blocking findings, for the confirm.
     async roundInfo(input: StoryRef): Promise<{ round: number; limit: number; findings: string[] } | null> {
-      const story = locateStory(input)?.story;
-      if (!story) return null;
+      const found = locateStory(input);
+      if (!found) return null;
+      const { init, story } = found;
       const { meta, meta: { worktree } } = story;
       const state = worktree ? readText(stateFile(worktree)) : "";
       const findings = readFindings(state)
         .filter((finding) => !finding.done && finding.severity === "blocking")
         .map((finding) => finding.text);
-      return { round: Number(meta.round) || 1, limit: reviewLimit((await ctx.readConfig()).reviewRounds, meta.extra_rounds), findings };
+      return { round: Number(meta.round) || 1, limit: reviewLimit(tunedReviewRounds(loopRepoRoot(worktree ?? null, init.root), (await ctx.readConfig()).reviewRounds), meta.extra_rounds), findings };
     },
 
     // Grant one more review round: only a story blocked at the round limit (a step block on Review whose reason
