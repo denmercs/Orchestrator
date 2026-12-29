@@ -278,3 +278,13 @@ Keys and where they are wired:
 - `contextAct.<step>` (`plan`, `implement`, `review`; int 75-95, step 5): context watch overlays `step.act` for agents with a `loop-repo` label.
 
 Tuning warnings from the step-start read go to the story's `skill_warnings`. Plan: agent-memory Phase 5, L2.
+
+Holdout: a story with `memory_arm: holdout` runs on defaults. `readTuning(root, "holdout")` returns no overrides and `tunedReviewRounds(root, fallback, "holdout")` returns the fallback; `launchStep` reads the arm from the story file and adds a `loop-arm: holdout` label, which context watch reads to skip the `contextAct` overlay.
+
+## Auto-tuner
+
+`server/tuner.ts` tunes one setting at a time. After each merge in the initiative loop, `autoTune` (`server/initiative-loop/tuner.ts`, called in `recordMerged` after memory upkeep) runs the pure `planTune`, which returns at most one action: `start`, `keep`, `rollback`, `drop` or none. It applies it through `setTuning` and never fails the merge. State is in `.harness/memory/tuner.json`: `{ trial, blocked[], lastAt }`.
+- Window: merged stories whose `memory_arm` is not `holdout`, oldest first by `merged_at`.
+- Start: no trial open and at least 12 window stories since `lastAt`. For each `variance` metric over those 12, "consistently over" is at least 8 values above 1 and a median of at least 1.10. The metric with the biggest median picks a key from `NUDGES` (first one not blocked and not at a bound), moved one step. The trial records a baseline: success share, median cost, mean rounds.
+- Judge: once 12 window stories have merged after the trial's `at`, keep it when success share holds and median cost or mean rounds is lower. Otherwise restore the old value and block that key and direction for 24 window stories. A hand-edited value drops the trial without a rollback.
+- Success: Review passed first time and no CI fixes. Protected keys are never touched; `NUDGES` holds only int tunables. Plan: agent-memory Phase 5, L3.

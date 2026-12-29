@@ -21,6 +21,7 @@ import { PushRefused, failureText, openStoryPr, pushStoryFix } from "../story-gi
 import { guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
 import { recordVariance } from "./story-targets";
+import { autoTune } from "./tuner";
 import { recordStory } from "../story-record";
 import { removeDebrief } from "../debrief";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, block } from "./common";
@@ -106,6 +107,7 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   await recordVariance(ctx, init, story);
   // Memory upkeep reads the worktree and its state.md, so it runs before the workspace is archived.
   await memoryUpkeep(ctx, init, story, pr);
+  await autoTune(ctx, init, story);
   if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
   // A merged story's Debrief folder has no more use; a failure to delete it never undoes the merge.
   if (ctx.debriefHome) await removeDebrief({ path: story.path }, { home: ctx.debriefHome, readFactoryRoot: ctx.readFactoryRoot }).catch(() => undefined);

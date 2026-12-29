@@ -332,7 +332,7 @@ export function controlMethods(ctx: LoopContext) {
       const findings = readFindings(state)
         .filter((finding) => !finding.done && finding.severity === "blocking")
         .map((finding) => finding.text);
-      return { round: Number(meta.round) || 1, limit: reviewLimit(tunedReviewRounds(loopRepoRoot(worktree ?? null, init.root), (await ctx.readConfig()).reviewRounds), meta.extra_rounds), findings };
+      return { round: Number(meta.round) || 1, limit: reviewLimit(tunedReviewRounds(loopRepoRoot(worktree ?? null, init.root), (await ctx.readConfig()).reviewRounds, meta.memory_arm), meta.extra_rounds), findings };
     },
 
     // Grant one more review round: only a story blocked at the round limit (a step block on Review whose reason

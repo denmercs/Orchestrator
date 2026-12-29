@@ -287,12 +287,12 @@ function runningCount(state: SessionState, step: string): Explore | null {
 }
 
 // meterPolicy, with the loop repo's tuned `contextAct.<step>` as its step's act %. The tuning file is read
-// silently: a missing or invalid one, a non-loop agent or a manager keeps the host policy.
+// silently: a missing or invalid one, a non-loop agent, a manager or a holdout story keeps the host policy.
 function tunedPolicy(config: ContextConfig, labels: Record<string, string>, manager: boolean): MeterPolicy {
   const policy = meterPolicy(config, labels, manager);
   const key = policyKey(labels);
   const repo = labels["loop-repo"];
-  if (!key || !repo || policy.actTokens !== STEP_ACT_TOKENS) return policy;
+  if (!key || !repo || labels["loop-arm"] === "holdout" || policy.actTokens !== STEP_ACT_TOKENS) return policy;
   const act = readTuning(loopRepoRoot(null, repo)).overrides[`contextAct.${key}`];
   return typeof act === "number" ? { ...policy, step: { ...policy.step, act } } : policy;
 }

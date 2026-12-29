@@ -153,7 +153,7 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
     review: async () => {
       if (marker !== MARKERS.reviewDone && marker !== MARKERS.reviewFailed) return STAY;
       // The checklist under ## Review findings decides (afterReview); the phase's `retries` replaces the repo's rounds.
-      const after = afterReview(state, marker, round, reviewLimit(phase?.retries ?? tunedReviewRounds(loopRepoRoot(meta.worktree, init.root), config.reviewRounds), meta.extra_rounds));
+      const after = afterReview(state, marker, round, reviewLimit(phase?.retries ?? tunedReviewRounds(loopRepoRoot(meta.worktree, init.root), config.reviewRounds, meta.memory_arm), meta.extra_rounds));
       // One line per verdict; a round-limit block is the block line. The top open finding is why a fix round starts.
       if (after.kind === "pr" || after.kind === "fix") {
         recordDecision(story, reviewDecision(story.id, after, meta, readFindings(state).find((finding) => !finding.done)?.text));
