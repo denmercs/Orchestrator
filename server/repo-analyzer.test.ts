@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { Classify, Observation } from "./corrections";
+import { type Classify, type Observation, PROMPT_VERSION } from "./corrections";
 import { readAreaNames } from "./repo-facts";
 import { analyze, snapshot } from "./repo-analyzer";
 
@@ -319,5 +319,22 @@ test("analyze with memoryRoot writes notes there, reads the filings cache from r
   } finally {
     done();
     rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("analyze keys the filings cache by the model it is given", async () => {
+  const { dir, write, commit, done } = repo();
+  try {
+    write(".gitignore", ".harness/\n");
+    write("src/a.ts", "export const a = 1;\n");
+    commit("2024-01-10T12:00:00Z", "add a");
+    const o: Observation = { id: "o1", source: "finding", story: "s1", date: "2024-01-05T00:00:00Z", link: "https://x/o1", text: "missing test" };
+    const classify: Classify = async (batch) => ({ filings: batch.map((x) => ({ id: x.id, category: "testing", area: null, phrase: "add a test" })), costUsd: 0 });
+    const model = { name: "grok-4-fast", inputUsdPerToken: 2e-6, outputUsdPerToken: 1e-5 };
+    await analyze(dir, { classify, model, sources: async () => [o] });
+    const cache = readFileSync(join(dir, ".harness", "memory", ".cache", "filings.jsonl"), "utf8");
+    assert.deepEqual(cache.trim().split("\n").map((line) => JSON.parse(line).key), [`${PROMPT_VERSION}:grok-4-fast:o1`]);
+  } finally {
+    done();
   }
 });

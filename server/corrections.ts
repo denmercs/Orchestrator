@@ -1,6 +1,7 @@
 // Observations: things that went wrong, each with a date, a source story and an evidence link.
 // Pure: only node:crypto, no Paseo imports.
 import { createHash } from "node:crypto";
+import type { AskModel } from "./ask";
 import { CORRECTION_CATEGORIES, globToRegExp, type Note, noteId } from "./memory";
 import { emptyNote } from "./repo-facts";
 import { readOutcome } from "../shared/story-outcome";
@@ -125,14 +126,15 @@ export type Classify = (
   context: ClassifyContext,
 ) => Promise<{ filings: { id: string; category: string; area: string | null; phrase: string }[]; costUsd: number }>;
 
-// Cache keys carry the prompt version and the model, so changing either refiles everything.
+// Cache keys carry the prompt version and the one-shot model's name, so changing either refiles everything.
 export const PROMPT_VERSION = "v1";
+// The Claude CLI's model, and the default when no `model` option says otherwise (no ask.json).
 export const MODEL = "claude-haiku-4-5";
 export const BATCH_SIZE = 20;
 export const MAX_TOKENS = 2000;
 // The fixed instructions of the system prompt; the areas and phrase vocabulary are counted per batch.
 const SYSTEM_OVERHEAD_CHARS = 2000;
-// Haiku 4.5 prices, USD per token ($1 / $5 per million).
+// Haiku 4.5 prices, USD per token ($1 / $5 per million): the default when `model` carries none.
 export const INPUT_USD_PER_TOKEN = 1 / 1_000_000;
 export const OUTPUT_USD_PER_TOKEN = 5 / 1_000_000;
 
@@ -143,17 +145,20 @@ export type FileOptions = {
   areas: AreaGlobs[];
   log: (line: string) => void;
   batchSize?: number;
+  // The one-shot model in use (see askModel); default Haiku. Its name keys the cache, its prices size the worst case.
+  model?: AskModel;
 };
 export type FileResult = { filed: Filing[]; cache: Record<string, Filing>; spentUsd: number; stopped: "cap" | "error" | null };
 
 // Files observations in batches through `classify`. Cached ids are not re-sent. Before each batch, spent plus the worst case
-// (input chars / 4 at the input price, plus MAX_TOKENS at the output price) must stay within the cap, else the run stops with what it has.
+// (input chars / 4 at the model's input price, plus MAX_TOKENS at its output price) must stay within the cap, else the run stops with what it has.
 export async function fileObservations(observations: Observation[], options: FileOptions): Promise<FileResult> {
   const { classify, areas, log, batchSize = BATCH_SIZE } = options;
+  const model = options.model ?? { name: MODEL, inputUsdPerToken: INPUT_USD_PER_TOKEN, outputUsdPerToken: OUTPUT_USD_PER_TOKEN };
   // A cap that is not a finite, non-negative number fails closed: nothing is spent.
   const costCap = Number.isFinite(options.costCap) && options.costCap >= 0 ? options.costCap : 0;
   const cache = { ...options.cache };
-  const key = (id: string) => `${PROMPT_VERSION}:${MODEL}:${id}`;
+  const key = (id: string) => `${PROMPT_VERSION}:${model.name}:${id}`;
   const areaIds = areas.map((a) => a.id);
   const phrases: Record<string, string[]> = {};
   const note = (filing: Filing) => {
@@ -169,7 +174,7 @@ export async function fileObservations(observations: Observation[], options: Fil
   for (let i = 0; i < pending.length; i += batchSize) {
     const batch = pending.slice(i, i + batchSize);
     const chars = SYSTEM_OVERHEAD_CHARS + JSON.stringify({ batch, areas: areaIds, phrases }).length;
-    const worst = (chars / 4) * INPUT_USD_PER_TOKEN + MAX_TOKENS * OUTPUT_USD_PER_TOKEN;
+    const worst = (chars / 4) * model.inputUsdPerToken + MAX_TOKENS * model.outputUsdPerToken;
     if (spentUsd + worst > costCap) {
       log(`stopped at cap: spent $${spentUsd.toFixed(4)}, next batch could cost $${worst.toFixed(4)}`);
       stopped = "cap";
