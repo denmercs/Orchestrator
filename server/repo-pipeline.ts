@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PipelineConfig, RepoPipelineErrorEntry, ReviewMode } from "../shared/pipeline";
-import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, parseRepoPipeline, reviewModeOf, secondReviewOf, type RepoSecondReview } from "../shared/repo-pipeline";
+import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, type RepoSecondReview } from "../shared/repo-pipeline";
 
 // The repo's own Fix CI limit from `.orchestrator/pipeline.json`, or null when it sets none (or the file is
 // missing or broken). The CI watch uses this first, then the host setting.
@@ -40,6 +40,14 @@ export function repoAutoMerge(cwd: string | null): boolean {
   const file = join(cwd, REPO_PIPELINE_FILE);
   if (!existsSync(file)) return false;
   return autoMergeOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
+}
+
+// The repo's `"lint"` command from `.orchestrator/pipeline.json`: null when it sets none, or the file is missing or broken.
+export function repoLint(cwd: string | null): string | null {
+  if (!cwd) return null;
+  const file = join(cwd, REPO_PIPELINE_FILE);
+  if (!existsSync(file)) return null;
+  return lintOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
 }
 
 // One repo whose `.orchestrator/pipeline.json` is ignored: the repo's folder name, the file's path and why.

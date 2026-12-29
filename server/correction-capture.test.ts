@@ -147,6 +147,14 @@ test("an expired note with the same phrase is not counted up", async () => {
   assert.deepEqual(notes.map((n) => [n.slug, n.status, n.count]).sort(), [["add-a-regression-test", "expired", 1], ["add-a-regression-test-2", "candidate", 1]]);
 });
 
+test("a superseded (promoted) note with the same phrase is not counted up", async () => {
+  seed("add-a-regression-test", "add a regression test", { status: "superseded" });
+  await run({ worktree: null });
+  const notes = notesIn("testing");
+  assert.equal(notes.length, 2);
+  assert.deepEqual(notes.map((n) => [n.slug, n.status, n.count]).sort(), [["add-a-regression-test", "superseded", 1], ["add-a-regression-test-2", "candidate", 1]]);
+});
+
 const stubMatch = (answer: string | null, calls: Parameters<Match>[0][] = [], costUsd = 0.001): Match => async (buckets) => {
   calls.push(buckets);
   return { costUsd, matches: Object.fromEntries(buckets.flatMap((b) => b.phrases.map((p) => [`${b.category}|${b.area ?? ""}|${p}`, answer]))) };

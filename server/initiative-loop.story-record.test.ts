@@ -2,18 +2,19 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { nodeStub } from "../test-support/platform.mjs";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
-import { readStoryFiles } from "./harness-layout";
+import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import type { Initiative } from "./initiative-loop/common";
 import { createContext } from "./initiative-loop/context";
 import { debriefDir } from "./debrief";
-import { citationHash, MEMORY_DIR, parseNote, writeNote, type Note } from "./memory";
+import { citationHash, MEMORY_DIR, parseNote, readMemory, writeNote, type Note } from "./memory";
+import { emptyNote } from "./repo-facts";
 import { recordMerged, watchPr } from "./initiative-loop/pr";
 import { tick } from "./initiative-loop/supervision";
 import { recover } from "./recovery";
@@ -226,6 +227,87 @@ test("a capture hook that throws or rejects never undoes the merge", async () =>
     } finally {
       console.warn = warn;
     }
+  }
+});
+
+// A correction note that qualifies for promotion, written into the fixture's repo.
+function seedCorrection(root: string, over: Partial<Note> = {}) {
+  writeNote(root, { ...emptyNote("add-a-regression-test", "correction", "2026-12-01"), category: "testing", status: "active", count: 5, body: "Add a regression test for every fixed bug\n", ...over });
+}
+const correctionNote = (root: string) => readMemory(root).notes.find((n) => n.slug === "add-a-regression-test") as Note;
+
+test("merging a story that came from a correction retires that note and points it at the PR", async () => {
+  // Arrange: the story carries the note's id
+  const { ctx, init, host, story } = fixture(spy().records);
+  seedCorrection(init.root);
+  writeFrontmatter(story().path, { discovered_from: "corrections/testing/add-a-regression-test" });
+
+  // Act
+  await recordMerged(ctx, host, init, story(), pr);
+
+  // Assert
+  assert.equal(correctionNote(init.root).status, "superseded");
+  assert.equal(correctionNote(init.root).extra.promoted_to, "u");
+});
+
+test("merging a story with no correction behind it leaves the notes alone", async () => {
+  const { ctx, init, host, story } = fixture(spy().records);
+  seedCorrection(init.root);
+  writeFrontmatter(story().path, { discovered_from: "acceptance" });
+  await recordMerged(ctx, host, init, story(), pr);
+  assert.equal(correctionNote(init.root).status, "active");
+  assert.equal(correctionNote(init.root).extra.promoted_to, undefined);
+});
+
+test("once capture resolves, a note at 5 mentions gets a promotion story in the merged story's phase", async () => {
+  // Arrange: the hook resolves after it has been called, as the real capture does
+  const { ctx, init, host, story } = capturing(async () => 1);
+  seedCorrection(init.root);
+  const merged = story();
+
+  // Act
+  await recordMerged(ctx, host, init, merged, pr);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Assert: a todo story beside the merged one, and the note stamped
+  const filed = readStoryFiles(dirname(dirname(merged.path))).filter((s) => s.meta.discovered_from === "corrections/testing/add-a-regression-test");
+  assert.equal(filed.length, 1);
+  assert.equal(filed[0].meta.status, "todo");
+  assert.equal(correctionNote(init.root).extra.promotion_story, filed[0].id);
+});
+
+test("a merge with no capture hook files no promotion story", async () => {
+  const { ctx, init, host, story } = fixture(spy().records);
+  seedCorrection(init.root);
+  await recordMerged(ctx, host, init, story(), pr);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readStoryFiles(dirname(dirname(story().path))).length, 1);
+});
+
+test("a promotion that throws is a warning and never undoes the merge", async () => {
+  // Arrange: capture resolves, but leaves the phase's stories folder unreadable, so filing a story throws
+  const warnings: unknown[][] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => void warnings.push(args);
+  let storiesDir = "";
+  const { ctx, init, host, story } = capturing(async () => {
+    rmSync(storiesDir, { recursive: true });
+    writeFileSync(storiesDir, "not a folder");
+  });
+  seedCorrection(init.root);
+  const merged = story();
+  storiesDir = dirname(merged.path);
+
+  try {
+    // Act
+    await recordMerged(ctx, host, init, merged, pr);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // Assert
+    assert.ok(warnings.some((w) => String(w[0]).includes("promotion")), JSON.stringify(warnings));
+    assert.equal(correctionNote(init.root).extra.promotion_story, undefined);
+  } finally {
+    console.warn = warn;
   }
 });
 
