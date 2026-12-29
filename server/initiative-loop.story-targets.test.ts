@@ -10,14 +10,14 @@ import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import type { TelemetryRow } from "./context-telemetry";
 import { frontmatter } from "./harness-layout";
-import { recordExpected } from "./initiative-loop/story-targets";
-import { jsonLine } from "./story-targets";
 
 // Story targets in the loop: a plan-done turn end writes `planned_files` and `expected` to the story.
 // A home folder of this run's own, so the loop's registry never touches the real one.
 const home = mkdtempSync(join(tmpdir(), "loop-story-targets-home-"));
 process.env.HOME = home;
 const { createInitiativeLoop, initiativeLoopsFile } = await import("./initiative-loop");
+const { recordExpected } = await import("./initiative-loop/story-targets");
+const { jsonLine } = await import("./story-targets");
 const registry = initiativeLoopsFile(home);
 
 const state = (files: string) =>
@@ -97,17 +97,32 @@ test("a plan with no Files list writes no planned_files and expected: null", asy
   assert.equal(run.meta().expected, "null");
 });
 
-test("a failure in the helper only warns and the plan still passes", async () => {
+test("a failing telemetry read only warns and writes no expected", async (t) => {
   // Arrange: a readCost whose rows throw, with a plan that has 5 comparable stories.
   const run = planDone(5, state(FILES_2));
   const warn = mock.method(console, "warn", () => {});
+  t.after(() => warn.mock.restore());
 
   // Act
   await recordExpected({ readCost: { cap: () => 1, rows: () => { throw new Error("boom"); } } } as never, { root: run.root, slug: "demo", dir: "" }, { id: "S1", path: run.story } as never, state(FILES_2));
 
   // Assert
   assert.equal(warn.mock.callCount(), 1);
-  warn.mock.restore();
+  assert.equal(run.meta().expected, undefined);
+});
+
+test("with no readCost (headless loop) expected still reads the telemetry file", async () => {
+  // Arrange: 5 comparable stories whose cost lives only in the telemetry file under this run's home.
+  const run = planDone(5, state(FILES_2));
+  mkdirSync(join(home, ".orchestrator"), { recursive: true });
+  const lines = [0, 1, 2, 3, 4].map((i) => ({ at: `2026-12-0${i + 1}T10:00:00.000Z`, agentId: "x", provider: "claude", step: "implement", used: 1, max: 2, event: "turn", initiative: "demo", story: `M${i}`, turnCostUsd: 3 }));
+  writeFileSync(join(home, ".orchestrator", "context-telemetry.jsonl"), lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf8");
+
+  // Act
+  await recordExpected({} as never, { root: run.root, slug: "demo", dir: "" }, { id: "S1", path: run.story } as never, state(FILES_2));
+
+  // Assert: cost and minutes come from the file, not null.
+  assert.equal(run.meta().expected, jsonLine({ costUsd: 3, reviewRounds: 1, fixAttempts: 0, minutes: 60 }));
 });
 
 // Merge side: `recordMerged` records the actual numbers against the story's `expected`.
@@ -149,18 +164,18 @@ test("a merge with expected: null adds the single no-expected line and variance:
   for (const expected of ["null", null]) {
     const { text, meta } = await merge(expected, cost([turn]));
 
-    assert.match(text, /### Actual vs expected\nNo expected result \(fewer than 5 comparable stories\)\.\n$/);
+    assert.match(text, /### Actual vs expected\nNo expected result for this story\.\n$/);
     assert.equal(meta.variance, "null");
   }
 });
 
-test("a failure in the variance helper only warns: the story is still merged with its Merged outcome", async () => {
+test("a failure in the variance helper only warns: the story is still merged with its Merged outcome", async (t) => {
   const warn = mock.method(console, "warn", () => {});
+  t.after(() => warn.mock.restore());
 
   const { text, meta } = await merge(jsonLine(EXPECTED), { cap: () => 1, rows: () => { throw new Error("boom"); } });
 
   assert.equal(meta.status, "merged");
   assert.match(text, /### Merged/);
   assert.ok(warn.mock.calls.some((c) => String(c.arguments[0]).includes("story targets (variance)")));
-  warn.mock.restore();
 });

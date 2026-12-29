@@ -8,13 +8,16 @@ import { actualVsExpected, expectedFor, jsonLine, sizeBucket, storyActuals, vari
 import type { Initiative, StoryFile } from "./common";
 import type { LoopContext } from "./context";
 
+// The telemetry rows: the loop's own reader when it has one, else the telemetry file (the headless/MCP loop has no `readCost`).
+const rowsOf = (ctx: LoopContext) => (ctx.readCost ? ctx.readCost.rows() : fileSource().telemetry());
+
 // Writes `planned_files` and `expected` (one-line JSON, or `null`) to the story from its `## Plan` and the repo's merged stories.
 // A failure only warns: it never fails the plan step.
 export async function recordExpected(ctx: LoopContext, init: Initiative, story: StoryFile, state: string): Promise<void> {
   try {
     const planned = planFilesIn(state).length;
     const bucket = sizeBucket(planned);
-    const rows = bucket && ctx.readCost ? await ctx.readCost.rows() : [];
+    const rows = bucket ? await rowsOf(ctx) : [];
     const expected = bucket ? expectedFor(fileSource().stories(init.root), rows, bucket) : null;
     writeFrontmatter(story.path, { ...(bucket ? { planned_files: planned } : {}), expected: jsonLine(expected) });
   } catch (error) {
@@ -40,7 +43,7 @@ export async function recordVariance(ctx: LoopContext, init: Initiative, story: 
     const text = readFileSync(story.path, "utf8");
     const meta = parseFrontmatter(text).meta;
     const expected = parseExpected(meta.expected);
-    const rows = ctx.readCost ? await ctx.readCost.rows() : [];
+    const rows = await rowsOf(ctx);
     const actual = storyActuals({ initiative: init.slug, id: story.id, mergedAt: meta.merged_at ?? "", text }, rows);
     writeFileSync(story.path, actualVsExpected(text, actual, expected), "utf8");
     writeFrontmatter(story.path, { variance: expected ? jsonLine(varianceOf(actual, expected)) : "null" });

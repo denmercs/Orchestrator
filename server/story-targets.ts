@@ -27,12 +27,13 @@ export function storyActuals(story: StoryInput, rows: TelemetryRow[]): StoryNumb
   const mine = rows.filter((row) => row.initiative === story.initiative && row.story === story.id);
   const outcome = readOutcome(story.text);
   const first = Math.min(...mine.map((row) => Date.parse(row.at)));
+  const minutes = Math.round((Date.parse(story.mergedAt) - first) / 60_000);
   const cost = mine.reduce((sum, row) => sum + (row.turnCostUsd ?? 0), 0);
   return {
     costUsd: mine.length ? Math.round(cost * 100) / 100 : null,
     reviewRounds: outcome.reviewRounds + 1,
     fixAttempts: outcome.fixAttempts,
-    minutes: mine.length ? Math.round((Date.parse(story.mergedAt) - first) / 60_000) : null,
+    minutes: mine.length && Number.isFinite(minutes) ? minutes : null,
   };
 }
 
@@ -40,6 +41,7 @@ export function storyActuals(story: StoryInput, rows: TelemetryRow[]): StoryNumb
 export function expectedFor(stories: StoryInput[], rows: TelemetryRow[], bucket: SizeBucket | null): StoryNumbers | null {
   if (!bucket) return null;
   const same = stories
+    .filter((story) => Number.isFinite(Date.parse(story.mergedAt)))
     .filter((story) => sizeBucket(Number(parseFrontmatter(story.text).meta.planned_files)) === bucket)
     .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt))
     .slice(-WINDOW);
@@ -75,7 +77,7 @@ export const jsonLine = (value: StoryNumbers | null): string => JSON.stringify(v
 
 // Adds an `### Actual vs expected` entry under `## Outcome`; repeating it returns the text unchanged.
 export function actualVsExpected(text: string, actual: StoryNumbers, expected: StoryNumbers | null): string {
-  if (!expected) return appendOutcome(text, { kind: "actual-vs-expected", lines: ["No expected result (fewer than 5 comparable stories)."] });
+  if (!expected) return appendOutcome(text, { kind: "actual-vs-expected", lines: ["No expected result for this story."] });
   const show = (n: number | null | undefined, money = false) => (n == null ? "n/a" : money ? `$${n.toFixed(2)}` : String(n));
   const line = (label: string, a: number | null, e: number | null, money = false) => `- ${label}: ${show(a, money)} (expected ${show(e, money)})`;
   return appendOutcome(text, {

@@ -105,6 +105,24 @@ test("expectedFor leaves a metric null when fewer than 5 stories have a value fo
   assert.deepEqual(expected, { costUsd: null, reviewRounds: 4, fixAttempts: 3, minutes: null });
 });
 
+test("storyActuals gives null minutes, not NaN, when merged_at is empty", () => {
+  const actual = storyActuals({ ...story(TEXT), mergedAt: "" }, [row("2026-10-01T10:00:00.000Z", { turnCostUsd: 1 })]);
+
+  assert.equal(actual.minutes, null);
+  assert.equal(actual.costUsd, 1);
+});
+
+test("expectedFor skips a story with no parseable merged_at, so minutes never turns NaN", () => {
+  // Arrange: five good stories (n = 1..5) plus one whose merged_at is empty.
+  const bad = comparable(6);
+  bad.story.mergedAt = "";
+  const { stories, rows } = gather([bad, ...[1, 2, 3, 4, 5].map((n) => comparable(n))]);
+
+  const expected = expectedFor(stories, rows, "4-8");
+
+  assert.deepEqual(expected, { costUsd: 3, reviewRounds: 4, fixAttempts: 3, minutes: 3 });
+});
+
 const numbers = (extra: Partial<StoryNumbers> = {}): StoryNumbers => ({ costUsd: 1, reviewRounds: 1, fixAttempts: 1, minutes: 1, ...extra });
 
 test("varianceOf divides each actual by its expected, to 2 places", () => {
@@ -145,7 +163,7 @@ test("actualVsExpected adds one entry under Outcome with a line per metric, actu
 test("actualVsExpected writes a single no-expected line when there is no expected result", () => {
   const text = actualVsExpected(TEXT, numbers(), null);
 
-  assert.ok(text.endsWith(`${ENTRY}\nNo expected result (fewer than 5 comparable stories).\n`));
+  assert.ok(text.endsWith(`${ENTRY}\nNo expected result for this story.\n`));
   assert.ok(!text.includes("- Cost:"));
 });
 
