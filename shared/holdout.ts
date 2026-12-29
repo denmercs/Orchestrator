@@ -23,7 +23,11 @@ export type ArmStats = z.infer<typeof armStats>;
 export const armPair = z.object({ memory: armStats, holdout: armStats });
 export type ArmPair = z.infer<typeof armPair>;
 
-export const repoComparison = armPair.extend({ repo: z.string() });
+// The sticky record that turns memory off for a repo: when, the numbers that decided it, and each missed criterion.
+export const memoryOff = z.object({ at: z.string(), memory: armStats, holdout: armStats, missed: z.array(z.string()) });
+export type MemoryOff = z.infer<typeof memoryOff>;
+
+export const repoComparison = armPair.extend({ repo: z.string(), off: memoryOff.nullable() });
 export type RepoComparison = z.infer<typeof repoComparison>;
 
 export const holdoutRpc = defineRpc({

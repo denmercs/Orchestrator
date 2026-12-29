@@ -1,10 +1,12 @@
 // The 1-in-4 memory holdout: which stories run without the memory brief. Read-only reporting, not a gate.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import type { ArmPair, ArmStats, MemoryArm, RepoComparison } from "../shared/holdout";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { memoryOff, type ArmPair, type ArmStats, type MemoryArm, type MemoryOff, type RepoComparison } from "../shared/holdout";
 import { readOutcome } from "../shared/story-outcome";
 import type { TelemetryRow } from "./context-telemetry";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { MEMORY_DIR } from "./memory";
 import type { StoryInput, TargetSource } from "./repo-targets";
 
 const isArm = (value: string | undefined): value is MemoryArm => value === "memory" || value === "holdout";
@@ -79,6 +81,76 @@ export function armComparison(stories: StoryInput[], rows: TelemetryRow[]): ArmP
   return { memory: stats(arms.memory), holdout: stats(arms.holdout) };
 }
 
+// Merged stories each arm needs before the pass bar is judged.
+export const MIN_PER_ARM = 12;
+
+// The pass bar from the initiative, mapped onto ArmStats. Returns one plain line per missed criterion; a
+// criterion where either arm has no value is not judged.
+export function passBar({ memory, holdout }: ArmPair): string[] {
+  const missed: string[] = [];
+  const both = (pick: (s: ArmStats) => number | null) => {
+    const a = pick(memory);
+    const b = pick(holdout);
+    return a === null || b === null ? null : { a, b };
+  };
+  const success = both((s) => s.success);
+  if (success && success.a < success.b) missed.push("Task success is lower with memory");
+  const exploration = both((s) => s.exploration);
+  if (exploration && exploration.a > 0.9 * exploration.b) missed.push("Exploration tokens are not at least 10% lower with memory");
+  const rounds = both((s) => s.rounds);
+  if (rounds) {
+    const extra = { a: rounds.a - 1, b: rounds.b - 1 };
+    const ok = extra.b <= 0 ? extra.a <= 0 : extra.a <= 0.7 * extra.b;
+    if (!ok) missed.push("Extra review rounds are not at least 30% lower with memory");
+  }
+  const tokens = both((s) => s.tokens);
+  if (tokens && tokens.a > 1.05 * tokens.b) missed.push("Tokens per story are higher with memory");
+  const fixes = both((s) => s.fixes);
+  if (fixes && fixes.a > fixes.b) missed.push("More CI fixes with memory");
+  return missed;
+}
+
+const offFile = (root: string) => join(root, MEMORY_DIR, "auto-off.json");
+
+// The repo's off record, or null when there is none. An unreadable or invalid file throws.
+export function readMemoryOff(root: string): MemoryOff | null {
+  let text: string;
+  try {
+    text = readFileSync(offFile(root), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  return memoryOff.parse(JSON.parse(text));
+}
+
+// Sticky: an existing record is returned untouched, without reading telemetry. Otherwise, once both arms have
+// MIN_PER_ARM merged stories and the pass bar is missed, the record is written and returned. Delete the file to retry.
+export async function checkAutoOff(root: string, source: TargetSource, now: () => Date = () => new Date()): Promise<MemoryOff | null> {
+  const existing = readMemoryOff(root);
+  if (existing) return existing;
+  const stories = source.stories(root);
+  // Arm sizes don't depend on telemetry, so count first and skip reading the file until both arms are big enough.
+  const sizes = armComparison(stories, []);
+  if (sizes.memory.n < MIN_PER_ARM || sizes.holdout.n < MIN_PER_ARM) return null;
+  const pair = armComparison(stories, await source.telemetry());
+  const missed = passBar(pair);
+  if (!missed.length) return null;
+  const off: MemoryOff = { at: now().toISOString(), ...pair, missed };
+  mkdirSync(dirname(offFile(root)), { recursive: true });
+  writeFileSync(offFile(root), `${JSON.stringify(off, null, 2)}\n`);
+  return off;
+}
+
+// A bad off file must not hide the repo's card block, so it reads as no record here.
+function safeOff(root: string): MemoryOff | null {
+  try {
+    return readMemoryOff(root);
+  } catch {
+    return null;
+  }
+}
+
 // Every repo's comparison, for repos with at least one armed merged story. A repo whose stories can't be read is left out.
 export async function readHoldout(repos: string[], source: TargetSource): Promise<{ repos: RepoComparison[] }> {
   const rows = await source.telemetry();
@@ -86,7 +158,7 @@ export async function readHoldout(repos: string[], source: TargetSource): Promis
   for (const repo of repos) {
     try {
       const pair = armComparison(source.stories(repo), rows);
-      if (pair.memory.n + pair.holdout.n > 0) out.push({ repo, ...pair });
+      if (pair.memory.n + pair.holdout.n > 0) out.push({ repo, ...pair, off: safeOff(repo) });
     } catch {
       // An unreadable repo has no card block; the others still show.
     }
