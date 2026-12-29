@@ -78,6 +78,12 @@ export function mcpLoopHost(options: McpLoopHostOptions): {
 
   const host: LoopHost = {
     ...worktrees,
+    // A merged story's worktree is archived; its sessions go with it, so the queue file doesn't grow for ever.
+    archiveStoryWorkspace: async (workspaceId) => {
+      for (const [id, record] of sessions) if (record.cwd === workspaceId) sessions.delete(id);
+      save();
+      return worktrees.archiveStoryWorkspace(workspaceId);
+    },
     listStepAgents: async () => [...sessions.values()].map(toSession),
     refreshSession: async (agentId) => {
       const record = sessions.get(agentId);

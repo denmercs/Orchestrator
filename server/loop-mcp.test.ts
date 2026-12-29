@@ -108,7 +108,7 @@ test("nextStep starts the loop and hands out the Plan prompt in the story worktr
 });
 
 test("nextStep says so when no story is ready", async () => {
-  // Arrange: the only story is already merged
+  // Arrange: both stories are already merged
   const { repo, mcp } = setup();
   for (const id of ["01", "02"]) {
     const file = join(repo, ".harness", "initiatives", "demo", "phases", "1-meter", "stories", `${id}-story.md`);
@@ -180,6 +180,39 @@ test("plan-done leads to the Implement prompt", async () => {
   assert.equal(next.story, "S1");
   assert.equal(next.step, "implement");
   assert.equal(next.worktree, first.worktree);
+});
+
+test("a plan waiting for approval is approved by plan-done, and any other marker there is refused", async () => {
+  // Arrange: the plan turn ended with no marker, so the story waits and no step is handed out
+  const { mcp } = setup();
+  const first = await mcp.nextStep();
+  assert.ok("worktree" in first);
+  withPlan(first.worktree);
+  await mcp.recordMarker({});
+  assert.match(((await mcp.nextStep()) as { message: string }).message, /waiting for plan approval/);
+
+  // Act + Assert: a wrong marker and a blank one are refused, the approval goes through
+  await assert.rejects(mcp.recordMarker({ marker: "implement-done" }));
+  await assert.rejects(mcp.recordMarker({}));
+  const approved = await mcp.recordMarker({ marker: "plan-done" });
+  const next = await mcp.nextStep();
+  assert.equal(approved.status, "implementing");
+  assert.ok("prompt" in next);
+  assert.equal(next.step, "implement");
+});
+
+test("a merged story's archived worktree drops its sessions from the queue file", async () => {
+  // Arrange
+  const { mcp } = setup();
+  const first = await mcp.nextStep();
+  assert.ok("worktree" in first);
+  assert.equal(JSON.parse(readFileSync(mcp.sessionsFile, "utf8")).sessions.length, 1);
+
+  // Act
+  await mcp.mcp.host.archiveStoryWorkspace(first.worktree);
+
+  // Assert
+  assert.equal(JSON.parse(readFileSync(mcp.sessionsFile, "utf8")).sessions.length, 0);
 });
 
 const storyFile = (repo: string) => join(repo, ".harness", "initiatives", "demo", "phases", "1-meter", "stories", "01-story.md");

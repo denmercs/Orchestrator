@@ -182,10 +182,9 @@ node bin/orchestrator.mjs loop --repo . --initiative <id> --agent claude --appro
 
 `orchestrator mcp` serves the same initiative loop to an IDE agent over MCP (stdio), so Cursor, Codex or Claude Code can work the stories with no Paseo. The engine still decides the order and the gates; your agent runs one step at a time. Four tools: `loop_status`, `next_step` (the story, step, worktree and prompt, or why there is none), `record_marker` (ends the step) and `open_pr`. The portable skill `skills/plan/orchestrator-loop/SKILL.md` tells the agent how to use them; `scripts/link-kit.mjs` links it like any other kit skill.
 
-Add the server to the IDE, pointing at this checkout and the repo to drive:
+Add the server to the IDE, pointing at this checkout and the repo to drive. Cursor reads `.cursor/mcp.json` and Claude Code reads `.mcp.json`; both take this:
 
 ```json
-// Cursor: .cursor/mcp.json   Claude Code: .mcp.json
 {
   "mcpServers": {
     "orchestrator-loop": {

@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
 import { dirsIn, frontmatter, initiativesDir, readStoryFiles } from "./harness-layout";
-import { createCliInitiativeLoop } from "./headless-runner";
+import { createCliInitiativeLoop, storiesOf as initiativeStories } from "./headless-runner";
 import { initiativeAt } from "./initiative-loop";
 import { readSection, writeMarker } from "../shared/story-method";
 import { prStatus } from "./pr-checks";
@@ -76,10 +75,7 @@ export function createLoopMcp(options: LoopMcpOptions) {
     return list;
   };
 
-  const storiesOf = (slug: string) => {
-    const root = join(initiativesDir(repo), slug, "phases");
-    return dirsIn(root).flatMap((name) => readStoryFiles(join(root, name)));
-  };
+  const storiesOf = (slug: string) => initiativeStories(initiativeAt(repo, slug));
 
   const phasesOf = (slug: string): PhaseStatus[] => {
     const root = join(initiativesDir(repo), slug, "phases");
@@ -111,9 +107,16 @@ export function createLoopMcp(options: LoopMcpOptions) {
     // The IDE agent's turn end: writes the marker into the story's state file, then lets the engine reconcile it.
     async recordMarker(input: { marker?: string; story?: string; initiative?: string }): Promise<RecordedMarker> {
       const list = await sync(input.initiative);
+      const wanted = (input.marker ?? "").trim().toLowerCase();
+      // A step handed out, or a plan waiting for approval: the human's yes arrives as plan-done on the idle session.
       const running = list
         .flatMap(storiesOf)
-        .filter((story) => story.meta.agent && mcp.handedOut(story.meta.agent) && (!input.story || story.id === input.story));
+        .filter(
+          (story) =>
+            story.meta.agent &&
+            (mcp.handedOut(story.meta.agent) || (story.meta.status === "awaiting-approval" && wanted === "plan-done")) &&
+            (!input.story || story.id === input.story),
+        );
       if (running.length === 0) throw new Error(input.story ? `${input.story} has no step handed out.` : "No step is handed out; call next_step first.");
       if (running.length > 1) throw new Error(`Several steps are handed out (${running.map((story) => story.id).join(", ")}); name the story.`);
       const [story] = running;
