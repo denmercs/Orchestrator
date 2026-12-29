@@ -551,3 +551,28 @@ test("liveBrief cuts each line to 199 characters plus an ellipsis", () => {
     assert.equal(line.endsWith("…"), true);
   }
 });
+
+test("a candidate correction parses and round-trips, but reaches neither briefFor nor liveBrief", () => {
+  // A candidate is a captured mistake not yet trusted: it must be readable and writable.
+  const candidate = note({
+    type: "correction",
+    slug: "add-a-failing-test-first",
+    category: "testing",
+    area: "server-harness",
+    status: "candidate",
+    count: 1,
+    evidence: ["https://example.test/pr/1"],
+  });
+  const parsed = parseNote(formatNote(candidate), candidate.slug);
+  assert.equal(parsed.status, "candidate");
+  assert.deepEqual(parsed, candidate);
+
+  // Beside a live fact, so the brief is non-empty and the candidate's absence means something.
+  const memory = memoryOf(
+    [inArea({ slug: "live", body: "\nLive fact.\n" }), { ...candidate, body: "\nCandidate rule.\n" }],
+    [harnessArea],
+  );
+  const query = { step: "implement", paths: ["server/a.ts"] };
+  assert.deepEqual(briefFor(memory, query), ["area server-harness: server/**, shared/*.ts", "Live fact."]);
+  assert.deepEqual(liveBrief(memory, query, { read: readAny }).lines, ["area server-harness: server/**, shared/*.ts", "Live fact."]);
+});

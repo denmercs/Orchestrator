@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   type AskModel,
   areaFor,
+  canonicalFiling,
   type Classify,
   type Filing,
   fileObservations,
@@ -10,8 +11,10 @@ import {
   MODEL,
   type Observation,
   observationsAsOf,
+  planCorrectionObservations,
   PROMPT_VERSION,
   renderTopCorrections,
+  reviewFindingObservations,
   reviewObservations,
   storyObservations,
 } from "./corrections";
@@ -335,4 +338,53 @@ test("storyObservations still reads a block whose step later finished", () => {
     storyObservations(resolved, ctx).map((o) => [o.source, o.text]),
     [["blocked", "needs a key"]],
   );
+});
+
+test("reviewFindingObservations files each Review findings checklist line, skipping follow-ups and blanks", () => {
+  const state = [
+    "# S1",
+    "## Review findings",
+    "- [ ] server/a.ts:3 — swallows the error — rethrow",
+    "",
+    "- [x] missing test for the empty case",
+    "- [ ] follow-up: rename the helper elsewhere",
+    "## Preview",
+    "- [ ] not a finding",
+  ].join("\n");
+  const found = reviewFindingObservations(state, ctx);
+  assert.deepEqual(
+    found.map((o) => [o.source, o.story, o.date, o.link, o.text]),
+    [
+      ["review-finding", "S3", ctx.date, ctx.link, "server/a.ts:3 — swallows the error — rethrow"],
+      ["review-finding", "S3", ctx.date, ctx.link, "missing test for the empty case"],
+    ],
+  );
+  assert.deepEqual(found.map((o) => o.id), reviewFindingObservations(state, ctx).map((o) => o.id));
+  assert.notEqual(found[0].id, found[1].id);
+});
+
+test("planCorrectionObservations files each path the plan missed or named in vain, none when the plans agree", () => {
+  const approved = "**Files:**\n- `server/a.ts`\n- `server/b.ts`\n";
+  const final = "**Files:**\n- `server/b.ts`\n- `server/c.ts`\n";
+  const found = planCorrectionObservations(approved, final, ctx);
+  assert.deepEqual(
+    found.map((o) => [o.source, o.story, o.text]),
+    [
+      ["plan", "S3", "plan missed server/c.ts"],
+      ["plan", "S3", "plan named server/a.ts that the story did not need"],
+    ],
+  );
+  assert.notEqual(found[0].id, found[1].id);
+  assert.deepEqual(planCorrectionObservations(approved, approved, ctx), []);
+});
+
+test("canonicalFiling lowercases and trims a good phrase and rejects unknown categories, long phrases, paths and line numbers", () => {
+  const filing = (category: string, phrase: string): Filing => ({ id: "a", category, area: null, phrase });
+  assert.deepEqual(canonicalFiling(filing("testing", "  Add  a Regression test ")), filing("testing", "add a regression test"));
+  assert.equal(canonicalFiling(filing("nonsense", "add a test")), null);
+  assert.equal(canonicalFiling(filing("testing", "a".repeat(81))), null);
+  assert.deepEqual(canonicalFiling(filing("testing", "a".repeat(80)))?.phrase, "a".repeat(80));
+  assert.equal(canonicalFiling(filing("testing", "fix server/x.ts handling")), null);
+  assert.equal(canonicalFiling(filing("testing", "fix parse.ts handling")), null);
+  assert.equal(canonicalFiling(filing("testing", "fix the check at line x:12")), null);
 });

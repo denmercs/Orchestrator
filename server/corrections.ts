@@ -4,8 +4,10 @@ import { createHash } from "node:crypto";
 import { CORRECTION_CATEGORIES, globToRegExp, type Note, noteId } from "./memory";
 import { emptyNote } from "./repo-facts";
 import { readOutcome } from "../shared/story-outcome";
+import { planPaths } from "./plan-paths";
+import { readSection } from "../shared/story-method";
 
-export type ObservationSource = "finding" | "ci-check" | "blocked" | "review-comment";
+export type ObservationSource = "finding" | "ci-check" | "blocked" | "review-comment" | "review-finding" | "plan";
 
 export type Observation = {
   id: string;
@@ -48,6 +50,30 @@ export function storyObservations(text: string, context: ObservationContext): Ob
     }
   }
   return found;
+}
+
+// One `review-finding` per checklist line under `## Review findings` in a state.md. `follow-up:` lines (work outside the story) and blanks are skipped.
+export function reviewFindingObservations(state: string, context: ObservationContext): Observation[] {
+  const found: Observation[] = [];
+  for (const raw of readSection(state, "Review findings").split("\n")) {
+    const item = /^\s*[-*]\s*\[[ xX]\]\s*(.*)$/.exec(raw);
+    const body = item?.[1].trim();
+    if (!body || /^follow-up:/i.test(body)) continue;
+    found.push({ id: observationId("review-finding", context.story, body), source: "review-finding", ...context, text: body });
+  }
+  return found;
+}
+
+// One `plan` observation per path the final plan names that the approved plan didn't, then per approved path the final plan dropped.
+export function planCorrectionObservations(approvedPlan: string, finalPlan: string, context: ObservationContext): Observation[] {
+  const pathsOf = (plan: string) => [...new Set(planPaths(plan).map((p) => p.path))];
+  const approved = pathsOf(approvedPlan);
+  const final = pathsOf(finalPlan);
+  const texts = [
+    ...final.filter((p) => !approved.includes(p)).map((p) => `plan missed ${p}`),
+    ...approved.filter((p) => !final.includes(p)).map((p) => `plan named ${p} that the story did not need`),
+  ];
+  return texts.map((text) => ({ id: observationId("plan", context.story, text), source: "plan", ...context, text }));
 }
 
 // Recorded `gh` JSON, trimmed to what we read. Inline comments (`gh api repos/{o}/{r}/pulls/N/comments`) carry
@@ -106,7 +132,7 @@ export function observationsAsOf(observations: Observation[], options: AsOfOptio
 export type AreaGlobs = { id: string; globs: string[] };
 
 // A path is a token with a `/` or a file extension; a trailing `:line` is dropped.
-const pathsIn = (text: string): string[] =>
+export const pathsIn = (text: string): string[] =>
   [...text.matchAll(/[\w.@~/*-]+/g)].map((m) => m[0].replace(/[.]+$/, "")).filter((token) => /\/|\.\w+$/.test(token));
 
 // Code first: the id of the first area whose glob matches a path in the text, else null (the model then chooses).
@@ -126,7 +152,7 @@ export type Classify = (
 ) => Promise<{ filings: { id: string; category: string; area: string | null; phrase: string }[]; costUsd: number }>;
 
 // Cache keys carry the prompt version and the one-shot model's name, so changing either refiles everything.
-export const PROMPT_VERSION = "v1";
+export const PROMPT_VERSION = "v2";
 // The Claude CLI's model, and the default when no `model` option says otherwise (no ask.json).
 export const MODEL = "claude-haiku-4-5";
 export const BATCH_SIZE = 20;
@@ -214,7 +240,7 @@ export async function fileObservations(observations: Observation[], options: Fil
 }
 
 const normalisePhrase = (phrase: string) => phrase.toLowerCase().trim().replace(/\s+/g, " ");
-const slugOf = (phrase: string) => phrase.replace(/[^a-z0-9]+/g, " ").trim().split(" ").slice(0, 6).join("-") || "correction";
+export const slugOf = (phrase: string) => phrase.replace(/[^a-z0-9]+/g, " ").trim().split(" ").slice(0, 6).join("-") || "correction";
 const unique = <T>(list: T[]) => [...new Set(list)];
 
 // One seeded `correction` note per (category, area, normalised phrase). Filings whose observation is unknown are skipped.
@@ -269,4 +295,13 @@ export function renderTopCorrections(notes: Note[]): string {
   if (top.length === 0) return "## Top corrections\n\nNone yet.\n";
   const rows = top.map(({ note, id }) => `| ${note.count} | ${cell(note.category ?? "")} | ${cell(note.area ?? "")} | ${cell(note.body.split("\n")[0])} | ${cell(id)} |`);
   return ["## Top corrections", "", "| count | category | area | correction | id |", "|---|---|---|---|---|", ...rows, ""].join("\n");
+}
+
+// The decided phrase format: a known category and a lowercase phrase of at most 80 chars with no path token or `:line`.
+// Returns the filing with its phrase normalised, or null when it breaks the format.
+export function canonicalFiling(filing: Filing): Filing | null {
+  if (!(CORRECTION_CATEGORIES as readonly string[]).includes(filing.category)) return null;
+  const phrase = normalisePhrase(filing.phrase);
+  if (!phrase || phrase.length > 80 || pathsIn(phrase).length > 0 || /:\d+/.test(phrase)) return null;
+  return { ...filing, phrase };
 }

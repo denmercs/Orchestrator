@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { namedStories } from "./factory-layout";
@@ -19,6 +20,16 @@ import { prMethods } from "./initiative-loop/pr";
 import { controlMethods } from "./initiative-loop/controls";
 import { refreshLimits, stepAgentConfig } from "./initiative-loop/steps";
 import { register, initiativeAt } from "./initiative-loop/registry";
+import { captureCorrections as capture } from "./correction-capture";
+import { haikuClassifier } from "./correction-classifier";
+
+export const realCaptureCorrections: NonNullable<LoopContext["captureCorrections"]> = (input) =>
+  capture({
+    ...input,
+    classify: haikuClassifier(),
+    git: (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
+    log: (line) => console.warn("orchestrator: correction capture:", line),
+  });
 
 // The initiative loop, driven by Paseo events rather than a long-running process:
 //   Start            marks the initiative loop: on and starts every ready story of its active phase.
@@ -101,8 +112,10 @@ export function createInitiativeLoop(
   storyRecord?: LoopContext["storyRecord"],
   // The home folder a merged story's Debrief folder is deleted from. Absent, nothing is deleted.
   debriefHome?: string,
+  // Correction capture for a merged story. Absent, nothing is captured; production passes `realCaptureCorrections` (Haiku files the story's mistakes as candidate notes).
+  captureCorrections?: LoopContext["captureCorrections"],
 ) {
-  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome });
+  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome, captureCorrections });
 
   return {
     // Review's agent config for a worktree (the profile acceptance uses); null when the runner config can't be read.

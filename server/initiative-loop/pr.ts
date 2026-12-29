@@ -109,6 +109,19 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   requestHarnessSync(init.root, init.dir);
   // The story record is written in the background too, and a failed write never undoes the merge.
   recordStory(ctx.storyRecord, init, story, "merged");
+  // Corrections are captured in the background as well: a throw or a rejection is a warning, never a failed merge.
+  captureCorrections(ctx, init, story, pr);
+}
+
+function captureCorrections(ctx: LoopContext, init: Initiative, story: StoryFile, pr: PrStatus): void {
+  if (!ctx.captureCorrections) return;
+  const warn = (error: unknown) => console.warn("orchestrator: correction capture failed", story.id, error);
+  try {
+    const worktree = isCheckout(story.meta.worktree) ? story.meta.worktree : null;
+    void Promise.resolve(ctx.captureCorrections({ root: init.root, story: { id: story.id, path: story.path }, worktree, prUrl: pr.url })).catch(warn);
+  } catch (error) {
+    warn(error);
+  }
 }
 
 // An open story PR: record merges and CI, and start a Fix CI agent for a new failure.

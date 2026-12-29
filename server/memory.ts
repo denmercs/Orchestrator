@@ -26,7 +26,7 @@ export function citationHash(lines: string[]): string {
 }
 
 export type NoteType = "area" | "decision" | "fact" | "correction";
-export type NoteStatus = "seeded" | "active" | "unverified" | "superseded" | "expired";
+export type NoteStatus = "seeded" | "active" | "candidate" | "unverified" | "superseded" | "expired";
 
 // Fixed starter categories; only the human adds more. Folders are not checked against this list.
 export const CORRECTION_CATEGORIES = [
@@ -42,7 +42,7 @@ export const CORRECTION_CATEGORIES = [
 ];
 
 const NOTE_TYPES: NoteType[] = ["area", "decision", "fact", "correction"];
-const NOTE_STATUSES: NoteStatus[] = ["seeded", "active", "unverified", "superseded", "expired"];
+const NOTE_STATUSES: NoteStatus[] = ["seeded", "active", "candidate", "unverified", "superseded", "expired"];
 
 export type Note = {
   slug: string;
