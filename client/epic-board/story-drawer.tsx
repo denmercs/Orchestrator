@@ -65,6 +65,18 @@ export function StoryDrawerView({
     }
   }
 
+  // The story's recorded workspace, else the folder holding its story file opened as one; null if neither works.
+  async function workspaceFor(item: EpicStory): Promise<string | null> {
+    if (item.workspace) return item.workspace;
+    const cwd = item.path ? item.path.slice(0, Math.max(item.path.lastIndexOf("/"), 0)) : "";
+    if (!cwd) return null;
+    try {
+      return (await paseo.workspaces.open({ cwd })).id;
+    } catch {
+      return null;
+    }
+  }
+
   // Opens the rendered page in Paseo's browser, in the story's workspace; elsewhere in the system browser.
   async function openDebrief() {
     if (!story.path) return;
@@ -74,13 +86,9 @@ export function StoryDrawerView({
         toast.error(result.error ?? "Could not open the Debrief.");
         return;
       }
-      if (navigation?.openBrowser) {
-        // Without a recorded workspace (archived or never set), open the story's folder as one.
-        const workspaceId = story.workspace ?? (await paseo.workspaces.open({ cwd: story.path })).id;
-        navigation.openBrowser({ url: result.url, workspaceId });
-      } else {
-        await openExternalUrl(result.url);
-      }
+      const workspaceId = navigation?.openBrowser ? await workspaceFor(story) : null;
+      if (navigation?.openBrowser && workspaceId) navigation.openBrowser({ url: result.url, workspaceId });
+      else await openExternalUrl(result.url);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not open the Debrief.");
     }
