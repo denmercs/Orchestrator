@@ -234,3 +234,29 @@ test("a QA seat that wrote test-done or test-failed is neither nudged nor blocke
   await sliceTurn(initiative, api, harnessEdit);
   assert.equal(storyMeta(state).ready, "blocked");
 });
+
+// The seat's whole projected history, oldest first: each earlier turn is its items after a user message.
+const readOnly = { type: "tool_call", status: "completed", detail: { type: "read", filePath: "src/a.ts" } };
+const history = (...turns: unknown[][]) => turns.flatMap((items) => [{ type: "user_message" }, ...items]);
+
+test("a slice seat whose older turns edited code but this turn made no edit counts as idle", async () => {
+  const { root, story, labels } = sliceFixture("a1");
+  const { api } = fakePaseo([{ id: "a1", labels }]);
+  const { initiative } = sliceStuckLoop(root);
+
+  await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, history([codeEdit], [codeEdit], [readOnly])));
+
+  assert.equal(storyMeta(story).idle_turns, "1");
+});
+
+test("a slice seat whose older turns made no edit but this turn edited code clears the idle count", async () => {
+  const { root, story, labels } = sliceFixture("a1");
+  const { api, sent } = fakePaseo([{ id: "a1", labels }]);
+  const { initiative, steers } = sliceStuckLoop(root);
+  writeFrontmatter(story, { idle_turns: 2 });
+
+  await initiative.onTurnEnded(api, ended("a1", { kind: "completed" }, history([readOnly], [readOnly], [codeEdit])));
+
+  assert.equal(storyMeta(story).idle_turns, undefined);
+  assert.deepEqual([sent, steers], [[], []]);
+});

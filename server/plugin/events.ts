@@ -10,18 +10,20 @@ import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLo
 import { homedir } from "node:os";
 import { debriefTurnEnded } from "../debrief";
 import { renderDebrief } from "../debrief-render";
-import { fetchTimeline, withTimeline } from "../turn-timeline";
+import { fetchTimeline, turnEndTimeline } from "../turn-timeline";
 
 export type EventsDeps = {
   rpc: RpcDeps;
   memoryReplay: ReturnType<typeof registerSlackAndMemory>["memoryReplay"];
   readMcpExclude: () => Promise<string[]>;
+  // The factory seat's stuck check; a seam for tests.
+  factorySeat?: typeof factorySeatTurnEnded;
 };
 
 // The plugin's event hooks, in the order they were registered: the create hook that adds MCP servers and the factory
 // manager prompt, the workspace scope, the turn end (replay, loop, pipeline, factory seat, context watch), and the
 // events that arm the loop with a Paseo handle. Returns the function that removes every hook.
-export function registerEvents(server: PluginServerContext, { rpc, memoryReplay, readMcpExclude }: EventsDeps) {
+export function registerEvents(server: PluginServerContext, { rpc, memoryReplay, readMcpExclude, factorySeat = factorySeatTurnEnded }: EventsDeps) {
   const { handles, connection, contextWatch, loop, initiativeLoop, readPipeline, readAgentConfig, readHarness, readLoopConfig } = rpc;
   const offBeforeCreate = server.before("agent.create", async ({ request }) => {
     const hostServers = pickMcpServers(
@@ -49,8 +51,9 @@ export function registerEvents(server: PluginServerContext, { rpc, memoryReplay,
     scopeWorkerWorkspace(workspace);
   });
   const offTurnEnded = server.on("agent.turn_ended", (event, { paseo }) => {
-    // The daemon sends an empty timeline on a turn end, so the watch rows of a replay or loop agent get the agent's own, fetched from Paseo.
-    const watched = () => withTimeline(event, () => fetchTimeline(paseo, event.agent.id)).then((filled) => contextWatch.onTurnEnded(filled));
+    // The daemon sends an empty timeline on a turn end, so the readers get the agent's own, fetched from Paseo once and shared.
+    const filled = turnEndTimeline(event, () => fetchTimeline(paseo, event.agent.id));
+    const watched = () => filled().then((full) => contextWatch.onTurnEnded(full));
     // A memory replay's agent is the runner's business only: the telemetry row first, then its result row.
     if (memoryReplay.pendingAgents().includes(event.agent.id)) {
       handles.replay = paseo;
@@ -86,15 +89,19 @@ export function registerEvents(server: PluginServerContext, { rpc, memoryReplay,
       console.warn("orchestrator: pipeline advance failed", error);
     });
     // A factory slice's seat first: the stuck check on its story. The initiative loop ignores those agents.
-    void factorySeatTurnEnded(paseo, event, {
-      readFactoryRoot: async () => (await readHarness()).repo ?? null,
-      readConfig: readLoopConfig,
-    }).catch((error) => {
-      console.warn("orchestrator: factory seat check failed", error);
-    });
+    void filled()
+      .then((full) =>
+        factorySeat(paseo, full, {
+          readFactoryRoot: async () => (await readHarness()).repo ?? null,
+          readConfig: readLoopConfig,
+        }),
+      )
+      .catch((error) => {
+        console.warn("orchestrator: factory seat check failed", error);
+      });
     // Mapped inside the chain, so an event the loop can't read is a warning, not a throw in the hook.
-    void Promise.resolve()
-      .then(() => initiativeLoop.onTurnEnded(paseoLoopHost(paseo), loopTurnEnded(event)))
+    void filled()
+      .then((full) => initiativeLoop.onTurnEnded(paseoLoopHost(paseo), loopTurnEnded(full)))
       .catch((error) => {
         console.warn("orchestrator: initiative loop failed", error);
       });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { fetchTimeline, withTimeline } from "./turn-timeline";
+import { fetchTimeline, turnEndTimeline, withTimeline } from "./turn-timeline";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Query = { direction?: string; cursor?: unknown; limit?: number; projection?: string };
@@ -87,4 +87,40 @@ test("withTimeline leaves an event that already has a timeline alone and does no
 
   assert.equal(result, event);
   assert.equal(fetches, 0);
+});
+
+test("turnEndTimeline fetches once for three callers and hands them all the same filled event", async () => {
+  const fetched = [{ type: "tool_call", name: "edit" }];
+  let fetches = 0;
+  const filled = turnEndTimeline(turnEnd([]), async () => (fetches += 1, fetched as never));
+
+  // Three readers (context watch, loop, factory seat) ask for the event in the same turn end.
+  const [a, b, c] = await Promise.all([filled(), filled(), filled()]);
+
+  assert.equal(fetches, 1);
+  assert.deepEqual(a.timeline, fetched);
+  assert.equal(a, b);
+  assert.equal(b, c);
+  // A caller arriving after the first has settled still gets the same event.
+  assert.equal(await filled(), a);
+  assert.equal(fetches, 1);
+});
+
+test("turnEndTimeline never fetches for an event that already carries items", async () => {
+  const event = turnEnd([{ type: "user_message", text: "hi" }]);
+  let fetches = 0;
+  const filled = turnEndTimeline(event, async () => (fetches += 1, []));
+
+  assert.equal(await filled(), event);
+  assert.equal(fetches, 0);
+});
+
+test("turnEndTimeline gives an empty timeline when the fetch rejects, to every caller", async () => {
+  const filled = turnEndTimeline(turnEnd([]), async () => Promise.reject(new Error("daemon down")));
+
+  const [a, b] = await Promise.all([filled(), filled()]);
+
+  assert.deepEqual(a.timeline, []);
+  assert.equal(a, b);
+  assert.equal(a.agent.id, "a1");
 });

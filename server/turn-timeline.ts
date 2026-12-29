@@ -29,7 +29,14 @@ export async function fetchTimeline(paseo: Paseo, agentId: string): Promise<Item
 }
 
 // The event with its timeline filled from `fetch`. An event that already carries a timeline (an older daemon) is returned as is, with no fetch.
-export async function withTimeline(event: TurnEnded, fetch: () => Promise<Item[]>): Promise<TurnEnded> {
+export async function withTimeline<E extends TurnEnded>(event: E, fetch: () => Promise<Item[]>): Promise<E> {
   if (event.timeline.length > 0) return event;
   return { ...event, timeline: await fetch() };
+}
+
+// A getter for the turn end's filled event. The first call fetches, every later caller shares that one promise, so a turn end costs one fetch.
+// A rejected fetch gives an empty timeline, as `fetchTimeline` does.
+export function turnEndTimeline<E extends TurnEnded>(event: E, fetch: () => Promise<Item[]>): () => Promise<E> {
+  let filled: Promise<E> | undefined;
+  return () => (filled ??= withTimeline(event, () => fetch().catch(() => [])));
 }
