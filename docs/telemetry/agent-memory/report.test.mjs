@@ -49,7 +49,7 @@ test("render: empty calibration does not divide by zero", () => {
 test("outcomeUpdates: only story files without ## Outcome", () => {
   const events = [{ kind: "merged" }];
   const todo = outcomeUpdates("---\nid: S1\n---\n\n## Goal\nx\n", events);
-  assert.ok(todo && todo.includes("## Outcome"));
+  assert.ok(todo?.includes("## Outcome"));
   assert.equal(outcomeUpdates(todo, events), null);
 });
 

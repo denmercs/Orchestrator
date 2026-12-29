@@ -116,9 +116,9 @@ test("heredoc bodies are consumed, not classified as commands", () => {
   assert.deepEqual(classifyShell("cat > a <<EOF\nbody"), write("a", "body\n"));
 });
 
-test("assignments resolve $NAME and ${NAME}; unresolved paths are dropped but the step counts", () => {
+test(`assignments resolve $NAME and \${NAME}; unresolved paths are dropped but the step counts`, () => {
   assert.deepEqual(classifyShell("D=/repo/x; cat > $D/09.md <<EOF\nbody\nEOF"), write("/repo/x/09.md", "body\n"));
-  assert.deepEqual(classifyShell("D=/repo/x\ncat ${D}/a.ts \"$D/b.ts\""), read("/repo/x/a.ts", "/repo/x/b.ts"));
+  assert.deepEqual(classifyShell(`D=/repo/x\ncat \${D}/a.ts "$D/b.ts"`), read("/repo/x/a.ts", "/repo/x/b.ts"));
   assert.deepEqual(classifyShell("D=/repo cat $D/a.ts"), read("/repo/a.ts"));
   assert.deepEqual(classifyShell("D=/repo; cat '$D/a.ts' $E/b.ts c.ts"), read("c.ts"));
   assert.deepEqual(classifyShell("F=$(mktemp); cat > $F <<EOF\nx\nEOF"), write(null, "x\n"));

@@ -1,4 +1,4 @@
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { prKeyText, prRepoText, visiblePrs, type MergedPr } from "../standup-model";
 import type { StandupStyles } from "./styles";

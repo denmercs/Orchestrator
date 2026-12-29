@@ -299,7 +299,7 @@ browserTest('journey: runs the module against the page and records its path', as
 		assert.equal(evidence.ok, true);
 		assert.equal(evidence.journey, 'journey.mjs');
 		// The journey really ran, with the page url (it writes a marker relative to the cwd, which is the app root)
-		assert.equal(readFileSync(join(root, 'journey-ran.txt'), 'utf8'), BASE + '/journey');
+		assert.equal(readFileSync(join(root, 'journey-ran.txt'), 'utf8'), `${BASE}/journey`);
 		assert.equal(evidence.step, null);
 	} finally {
 		rmSync(root, { recursive: true, force: true });

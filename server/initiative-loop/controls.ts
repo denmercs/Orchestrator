@@ -3,7 +3,7 @@ import { phaseLabel } from "../../shared/orchestration";
 import { PHASE_FILE, writeFrontmatter } from "../harness-layout";
 import type { LoopHost } from "../../shared/loop-host";
 import { STEP_LABELS, readCycles, readFindings, readMarker, reviewLimit, roundLimitBlock, type LoopStep } from "../../shared/story-method";
-import { type StuckSignal } from "../../shared/stuck";
+import type { StuckSignal } from "../../shared/stuck";
 import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
 import { loopRepoRoot } from "../factory-manager";

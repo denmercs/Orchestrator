@@ -192,7 +192,8 @@ export async function fileObservations(observations: Observation[], options: Fil
   const areaIds = areas.map((a) => a.id);
   const phrases: Record<string, string[]> = {};
   const note = (filing: Filing) => {
-    const list = (phrases[filing.category] ??= []);
+    phrases[filing.category] ??= [];
+    const list = phrases[filing.category];
     if (!list.includes(filing.phrase)) list.push(filing.phrase);
   };
   for (const o of observations) if (cache[key(o.id)]) note(cache[key(o.id)]);

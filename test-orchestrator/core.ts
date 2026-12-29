@@ -23,7 +23,6 @@ import { OrchestratorConfigError, PLATFORMS } from "./types.ts";
 import type {
   FailureDetail,
   FailureSummary,
-  FlakeReport,
   GitPort,
   HistoryResult,
   HistoryRun,

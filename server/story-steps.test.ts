@@ -303,7 +303,10 @@ test("launchStep passes advised to the implement prompt, which then starts with 
     labels: { ...labels, "loop-step": "implement" },
     readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
     readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
-    create: async (spec) => (prompts.push(spec.prompt), { id: "agent-9" }),
+    create: async (spec) => {
+      prompts.push(spec.prompt);
+      return { id: "agent-9" };
+    },
     advised: true,
   });
   const plain = await promptFor("implement", worktree, storyFile, ctx);
@@ -454,7 +457,10 @@ async function launchOn(repo: string, step: "plan" | "implement" | "review", ext
     labels: { kind: "loop", "loop-step": step, "loop-repo": repo, ...loopLabels },
     readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
     readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
-    create: async (spec) => (created.push(spec), { id: "a-tuned" }),
+    create: async (spec) => {
+      created.push(spec);
+      return { id: "a-tuned" };
+    },
     ...extra,
   });
   return { spec: created[0], warnings: frontmatter(readFileSync(storyFile, "utf8")).skill_warnings };
@@ -631,7 +637,10 @@ async function launchRouted(step: "implement" | "review", id: string, extra: Par
     labels: { kind: "loop", "loop-step": step, "loop-repo": opts.repo ?? tunedRepo(), "loop-initiative": "demo", ...opts.labels },
     readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
     readAgentConfig: async () => ROUTE_DEFAULT,
-    create: async (spec) => (created.push(spec), { id: "a-route" }),
+    create: async (spec) => {
+      created.push(spec);
+      return { id: "a-route" };
+    },
     routeLadder: LADDER,
     ...extra,
   });

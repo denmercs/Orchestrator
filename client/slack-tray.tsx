@@ -123,6 +123,7 @@ export function SlackTray({ theme, tray, reply }: SlackTrayProps) {
     cancelRelease();
     releaseTimer.current = setTimeout(() => setFocusedKey(null), 0);
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: unmount-only cleanup on purpose: cancelRelease is re-created every render and only clears the releaseTimer ref, so the first closure is correct and re-running would cancel a live timer on every render
   useEffect(() => cancelRelease, []);
   const previousWhere = useRef<"none" | "row" | "above">("none");
   const placement = draftPlacement(draft, rows, { focused: !!draft && focusedKey === draft.key, previous: previousWhere.current });

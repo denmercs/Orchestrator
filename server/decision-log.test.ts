@@ -9,7 +9,9 @@ import { readStoryFiles } from "./harness-layout";
 import { block } from "./initiative-loop/common";
 
 let root: string;
-beforeEach(() => void (root = mkdtempSync(join(tmpdir(), "decision-log-"))));
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "decision-log-"));
+});
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const lines = (dir: string) =>

@@ -51,7 +51,7 @@ export const codeView = (file: CoverageFile, layer: CoverageFilters["layer"] = "
     const gutter = gutterFor(l, layer);
     const state = gutter ?? "not code";
     const tests = layer === "both" ? l.tests : l.tests.filter((t) => t.layer === layer);
-    const label = ["Line " + l.n, ...(l.changed ? ["changed"] : []), STATE_WORDS[state], ...(gutter === "half" && l.branches ? [l.branches] : []), ...(l.fn && gutter ? ["in " + l.fn] : [])].join(", ");
+    const label = [`Line ${l.n}`, ...(l.changed ? ["changed"] : []), STATE_WORDS[state], ...(gutter === "half" && l.branches ? [l.branches] : []), ...(l.fn && gutter ? [`in ${l.fn}`] : [])].join(", ");
     return { n: l.n, text: l.text, gutter, changed: l.changed, label, popover: { state, fn: l.fn, tests, branches: gutter === "half" ? l.branches : null } };
   });
 
@@ -110,7 +110,7 @@ const pageOf = (answer: CoverageAnswer | null, filters: CoverageFilters, run: Re
   }
   const commit = answer.map.commit;
   const builtAt = answer.map.builtAt;
-  const header = `Coverage from ${commit ? "commit " + commit.slice(0, 7) : "an unknown commit"}${builtAt ? ", " + ago(builtAt, now) : ""} · ${answer.granularity}-level`;
+  const header = `Coverage from ${commit ? `commit ${commit.slice(0, 7)}` : "an unknown commit"}${builtAt ? `, ${ago(builtAt, now)}` : ""} · ${answer.granularity}-level`;
   const shown = { ...base, header, note: noteFor(answer.granularity), granularity: answer.granularity, builtAt: answer.map.builtAt, rows: coverageRows(answer.files, filters) };
   if (answer.source === "snapshot") return { ...shown, rerun: { ...rerun, disabled: "worktree archived" }, state: "archived", message: "Archived snapshot: the worktree is gone, so this cannot be rerun." };
   if (answer.files.every((f) => !f.code)) return { ...shown, state: "no-code-changes", message: "No code changes in this story" };

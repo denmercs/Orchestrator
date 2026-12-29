@@ -24,7 +24,7 @@ export function render(s) {
   const parts = [
     "# CI time: where it went",
     `Per-file times are measured on \`${s.measuredOn}\` at test concurrency 2: the ranking carries over to the CI runner, the absolute seconds do not. Baseline \`${s.baselineCommit}\` (last main commit on 2026-12-08 CST, which is 2026-12-09 05:52 UTC, so the UTC-day trend table below already counts about six hours of the Dec 9 growth), head \`${s.headCommit}\`. Suite size: ${s.tests.base} tests at \`${s.baselineCommit}\`, ${s.tests.head} at \`${s.headCommit}\` (skipped and todo tests are counted as tests, so this is a little above the passing count). A file's time is the sum of its top-level tests: module import and setup before the first test are not in it.`,
-    "## Run time per day\nSuccessful CI runs only, start to last update, by UTC day. " + (left ? `${left} runs are left out.` : ""),
+    `## Run time per day\nSuccessful CI runs only, start to last update, by UTC day. ${left ? `${left} runs are left out.` : ""}`,
     table(["Day", "Runs", "Median", "Mean"], s.trend.days.map((d) => [d.day, d.count, sec(d.medianSeconds), sec(d.meanSeconds)])),
     `## Step split\nMedian of each step over the latest ${s.stepSplit.old.runs} successful main runs on ${s.stepSplit.old.day} against the latest ${s.stepSplit.new.runs} on ${s.stepSplit.new.day}, so one slow or fast run does not decide the table. The step split uses main runs only while the trend above counts every successful run (pull-request branches too), so the two differences do not add up exactly.`,
     table(["Step", s.stepSplit.old.day, s.stepSplit.new.day, "Change"], stepRows),
@@ -34,7 +34,7 @@ export function render(s) {
     table(["File", "Baseline", "Head", "Added"], s.growth.map((f) => [f.file, sec(f.baseSeconds), sec(f.headSeconds), delta(f.baseSeconds, f.headSeconds)])),
     "## Areas",
     table(["Area", "Files", "Baseline", "Head", "Added"], s.areas.map((a) => [a.area, a.files, sec(a.baseSeconds), sec(a.headSeconds), delta(a.baseSeconds, a.headSeconds)])),
-    ...(s.justification ? ["## Is the growth justified?\n" + s.justification] : []),
+    ...(s.justification ? [`## Is the growth justified?\n${s.justification}`] : []),
     "## Candidates",
     table(["Candidate", "Expected saving", "Risk", "Decision"], s.candidates.map((c) => [c.name, c.saving, c.risk, c.decision])),
   ];

@@ -170,7 +170,7 @@ test("recordTelemetry replaces an older .1.jsonl on the next rotation", async ()
 
 test("summariseTelemetry counts rows from the rotated file and the current one", async () => {
   const file = join(root, "both.jsonl");
-  await writeFile(join(root, "both.1.jsonl"), ROWS.slice(0, 5).map((r) => JSON.stringify(r)).join("\n") + "\n");
+  await writeFile(join(root, "both.1.jsonl"), `${ROWS.slice(0, 5).map((r) => JSON.stringify(r)).join("\n")}\n`);
   for (const r of ROWS.slice(5)) await recordTelemetry(r, file);
 
   const summary = await summariseTelemetry(null, file);

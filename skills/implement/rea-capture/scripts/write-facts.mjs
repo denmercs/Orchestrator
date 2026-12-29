@@ -9,7 +9,7 @@
 // From a shell:  node write-facts.mjs <packDir> <file> <script-name> < facts.json
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const MANIFEST = "capture-manifest.json";

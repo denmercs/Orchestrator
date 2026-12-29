@@ -355,7 +355,10 @@ test("stepMemory: a readable but unwritable story that loaded notes stays in the
 
   // Act
   let loads = 0;
-  const loadMemory = (dir: string) => (loads++, readMemory(dir));
+  const loadMemory = (dir: string) => {
+    loads++;
+    return readMemory(dir);
+  };
   const result = await stepMemory({ ...stepInput(root, storyFile), story: heldKey, loadMemory });
   chmodSync(storyFile, 0o644);
 

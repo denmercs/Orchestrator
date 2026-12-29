@@ -166,7 +166,7 @@ test("pickLines: spec failure keeps the failing tests section without stack fram
 });
 
 test("pickLines: unrecognised output falls back to the last max lines", () => {
-  const output = Array.from({ length: 100 }, (_, i) => `\x1b[1mline ${i}\x1b[22m`).join("\n") + "\n";
+  const output = `${Array.from({ length: 100 }, (_, i) => `\x1b[1mline ${i}\x1b[22m`).join("\n")}\n`;
   assert.deepEqual(pickLines(output, 5), ["line 95", "line 96", "line 97", "line 98", "line 99"]);
 });
 

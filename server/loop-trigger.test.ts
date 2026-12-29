@@ -52,7 +52,10 @@ test("the start file waits while Paseo is not ready", async () => {
     const file = join(dir, "initiative-loop-start.json");
     writeFileSync(file, JSON.stringify({ repo: "/work/repo", initiative: "login-fix" }));
     const filed: unknown[] = [];
-    await tickLoopStart(file, () => false, async (input) => (filed.push(input), []));
+    await tickLoopStart(file, () => false, async (input) => {
+      filed.push(input);
+      return [];
+    });
     assert.equal(existsSync(file), true);
     assert.deepEqual(filed, []);
   } finally {

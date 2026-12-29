@@ -118,7 +118,7 @@ function writeEvidence(root, slug, evidence) {
 	evidence.ok = verdict(evidence);
 	const dir = join(root, '.harness', 'evidence');
 	mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, `run-${slug}.json`), JSON.stringify(evidence, null, 2) + '\n');
+	writeFileSync(join(dir, `run-${slug}.json`), `${JSON.stringify(evidence, null, 2)}\n`);
 	return evidence;
 }
 

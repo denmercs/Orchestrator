@@ -77,7 +77,7 @@ test("promotionStory for the lint form names the repo's lint command", () => {
 });
 
 const roots: string[] = [];
-after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
+after(() => roots.forEach((root) => { rmSync(root, { recursive: true, force: true }); }));
 
 // A repo with one initiative and one phase holding a merged story S1; `notes` are written to its memory.
 function repo(notes: Note[], pipeline?: object) {

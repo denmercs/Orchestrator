@@ -121,8 +121,11 @@ const fakeRunner = (logText) => {
 	return {
 		asked,
 		clock: async () => '12-08 10:15:00.000',
-		logSince: async (platform, device, mark) => (asked.push({ platform, device, mark }), logText),
-		screenshot: async (platform, device, path) => writeFileSync(path, PNG),
+		logSince: async (platform, device, mark) => {
+			asked.push({ platform, device, mark });
+			return logText;
+		},
+		screenshot: async (_platform, _device, path) => writeFileSync(path, PNG),
 		environment: async () => ({ os: 'Android 14', model: 'Pixel 8' }),
 	};
 };

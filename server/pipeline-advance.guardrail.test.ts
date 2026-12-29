@@ -73,7 +73,12 @@ function fakePaseo(cwd: string, labels?: Record<string, string>) {
       ref: () => ({
         directory: cwd,
         refresh: async () => ({ workspaceDirectory: cwd }),
-        agents: { create: async (spec: unknown) => (created.push(spec), { id: `n${created.length}` }) },
+        agents: {
+          create: async (spec: unknown) => {
+            created.push(spec);
+            return { id: `n${created.length}` };
+          },
+        },
       }),
     },
   };
@@ -142,7 +147,7 @@ test("with a policy in force and a workspace that has no folder, the Plan start 
   // Arrange: a workspace that reports no directory, and a policy home that has rules
   const { cwd, guardrails, alerts } = story("", { providers: ["claude"] });
   const { api, created } = fakePaseo(cwd);
-  const workspaces = { ref: () => ({ directory: undefined, refresh: async () => null, agents: { create: async (spec: unknown) => (created.push(spec), { id: "n1" }) } }) };
+  const workspaces = { ref: () => ({ directory: undefined, refresh: async () => null, agents: { create: async (spec: unknown) => { created.push(spec); return { id: "n1" }; } } }) };
   const noFolder = { ...api, workspaces } as unknown as PaseoApi;
   // Act
   const started = startStory(noFolder, config, { workspaceId: `ws-${randomUUID()}`, key: "ABC-1", title: "Demo", url: null }, { provider: "claude/sonnet" }, guardrails);

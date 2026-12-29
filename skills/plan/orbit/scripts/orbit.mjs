@@ -93,7 +93,7 @@ export function status(repo, only) {
     const loop = frontmatter(read(join(dir, "initiative.md"))).loop || "off";
     out.push(`${slug} (loop ${loop})`);
     const phases = dirs(join(dir, "phases"));
-    if (!phases.length) out.push("  no phases yet: orbit plan " + slug + ' "<phase>"');
+    if (!phases.length) out.push(`  no phases yet: orbit plan ${slug} "<phase>"`);
     for (const phase of phases) {
       const storiesDir = join(dir, "phases", phase, "stories");
       const stories = existsSync(storiesDir) ? readdirSync(storiesDir).filter((f) => f.endsWith(".md")).sort() : [];
@@ -119,7 +119,7 @@ export async function request(body, { home = join(homedir(), ".orchestrator"), w
   if (existsSync(file)) throw new Error(`Another orbit request is still waiting: ${file}. Is Paseo running with the Orchestrator plugin?`);
   mkdirSync(home, { recursive: true });
   rmSync(resultFile, { force: true });
-  writeFileSync(file, JSON.stringify(body) + "\n", "utf8");
+  writeFileSync(file, `${JSON.stringify(body)}\n`, "utf8");
   for (const end = Date.now() + waitMs; Date.now() < end; await sleep(pollMs)) {
     if (existsSync(resultFile)) {
       const result = JSON.parse(readFileSync(resultFile, "utf8"));

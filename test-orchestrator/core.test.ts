@@ -409,7 +409,7 @@ test("a new function no test calls is reported UNCOVERED with the lines it has n
     // Arrange: build the map, then append a three-line function at cart.js line 20.
     const dataDir = tempDir();
     await spy(dataDir).run.testChanges();
-    writeFileSync(join(dir, "cart.js"), readFileSync(join(dir, "cart.js"), "utf8") + "export function giftWrap(item) {\n  return { item, wrapped: true };\n}\n");
+    writeFileSync(join(dir, "cart.js"), `${readFileSync(join(dir, "cart.js"), "utf8")}export function giftWrap(item) {\n  return { item, wrapped: true };\n}\n`);
     const second = spy(dataDir, diffAt("@@ -19,0 +20,3 @@"));
 
     // Act
@@ -507,7 +507,7 @@ test("the core hands resolved controls to the adapter, a request seed overrides 
     name: "spy",
     layer: "unit",
     detect: async () => true,
-    run: async (request) => (seen.push(request), { results: [] }),
+    run: async (request) => { seen.push(request); return { results: [] }; },
   };
   const core = createOrchestrator({ root, dataDir: tempDir(), adapters: [spy], env });
 
@@ -527,7 +527,7 @@ test("the core hands resolved controls to the adapter, a request seed overrides 
 test("a bad seed or time zone rejects with OrchestratorConfigError before any adapter runs", async () => {
   // Arrange: a spy adapter that would record a run.
   let ran = false;
-  const spy: RunnerAdapter = { name: "spy", layer: "unit", detect: async () => true, run: async () => ((ran = true), { results: [] }) };
+  const spy: RunnerAdapter = { name: "spy", layer: "unit", detect: async () => true, run: async () => { ran = true; return { results: [] }; } };
   const core = createOrchestrator({ root, dataDir: tempDir(), adapters: [spy], env });
 
   // Act + Assert: each bad control is a config error, and nothing ran.
@@ -655,7 +655,7 @@ test("explain says 'no such failure' for an id the last run lacks, 'no run yet' 
 
 test("testChanges with a tokenBudget gives shorter text with the same FAIL lines", async () => {
   // Arrange: the first failure compares two long objects.
-  const longValue = "{ " + "key: 'value', ".repeat(20) + "}";
+  const longValue = `{ ${"key: 'value', ".repeat(20)}}`;
   const deep = async () => ({ report: (await replay()).report.replace("expected +0 to be 180", `expected ${longValue} to deeply equal ${longValue}x`) });
   // Each run gets its own map dir, so both are full runs of the same recording (a second run on one map would select by diff).
   const run = () => createOrchestrator({ root, dataDir: tempDir(), adapters: [vitestAdapter({ spawn: deep })], env });
@@ -1070,7 +1070,7 @@ test("across layers, a diff in a function both layers run sends each adapter its
   // Assert: the e2e test runs formatPrice, which the failing unit test ran, so Playwright is not called and the test is listed as skipped.
   assert.deepEqual(auto.vitestRequests.map((r) => r.tests), [["price.spec.js:5"]]);
   assert.equal(auto.playwrightRequests.length, 0);
-  assert.deepEqual(autoSummary.skipped.map((t) => t.id), ["e2e/shop.e2e.js > " + (summary.failures.find((f) => f.file === "e2e/shop.e2e.js")?.name ?? "")]);
+  assert.deepEqual(autoSummary.skipped.map((t) => t.id), [`e2e/shop.e2e.js > ${summary.failures.find((f) => f.file === "e2e/shop.e2e.js")?.name ?? ""}`]);
 });
 
 // stock.js: inStock is lines 3-5 of the shop fixture; only the app server and a unit spec run it.
@@ -1398,7 +1398,7 @@ test("flakeCheck reports only the runs that held the target", async () => {
 test("flakeCheck reads the commit and code hash once, whatever the number of runs", async () => {
   // Arrange: a git port that counts its calls and returns a new hash each time.
   let calls = 0;
-  const git: GitPort = { commit: () => (calls++, fakeCommit), codeHash: () => (calls++, `${fakeCodeHash}+${calls}`), mergeBase: () => null };
+  const git: GitPort = { commit: () => { calls++; return fakeCommit; }, codeHash: () => { calls++; return `${fakeCodeHash}+${calls}`; }, mergeBase: () => null };
   const dataDir = tempDataDir();
   const run = createOrchestrator({ root, adapters: [scripted(flakyScript).adapter], env, dataDir, git });
 

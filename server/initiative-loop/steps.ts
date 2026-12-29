@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { storyKey } from "../factory-layout";
 import type { AgentCreateConfig } from "../../shared/agent-runner";
-import { type LoopConfig } from "../../shared/initiative-loop";
+import type { LoopConfig } from "../../shared/initiative-loop";
 import { causeOf } from "../block-cause";
 import { branchName } from "../../shared/naming";
 import { phaseLabel } from "../../shared/orchestration";
@@ -135,7 +135,7 @@ export async function limitFor(
   return provider && limit && limit.until > Date.now() ? { provider, since: limit.since, until: new Date(limit.until) } : null;
 }
 
-export async function loopAgents(ctx: LoopContext, loopHost: LoopHost) {
+export async function loopAgents(_ctx: LoopContext, loopHost: LoopHost) {
   return (await loopHost.listStepAgents()).filter((agent) => agent.labels?.kind === KIND);
 }
 
@@ -169,7 +169,10 @@ export async function startStep(
   // A second Review that comes back through a restart or a Retry still runs on its own profile.
   if (step === "review" && story.meta.second_review && !extra.second) {
     const secondBlock = repoSecondReview(worktree);
-    if (!secondBlock) return block(story, "The second Review can't restart: this repo no longer has a secondReview block.", "guardrail", "step"), null;
+    if (!secondBlock) {
+      block(story, "The second Review can't restart: this repo no longer has a secondReview block.", "guardrail", "step");
+      return null;
+    }
     extra = { ...extra, second: { profile: secondBlock.profile, paths: secondReviewPaths(worktree, story.meta.base || "origin/main") } };
   }
   const phase = snapshotPhase(worktree, extra.phase ?? step), labels: Record<string, string> = {
@@ -297,7 +300,10 @@ export async function startStory(ctx: LoopContext, loopHost: LoopHost, config: L
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
   if (!existsSync(stateFile(worktree))) writeFileSync(stateFile(worktree), seedState(storyContext(init, phaseDir, fresh)), "utf8");
   const { step, phase, blocked } = beginStory(worktree, ctx.readTree?.(init.root), fresh.meta.track === "diagnose" ? "bug" : "story"); // recheck the limit here: the gate in advance ran against the repo root
-  if (blocked) return block(fresh, blocked, "guardrail", "step"), null;
+  if (blocked) {
+    block(fresh, blocked, "guardrail", "step");
+    return null;
+  }
   const limit = await limitFor(ctx, loopHost, config, step, worktree, init.root, init.slug);
   if (limit) {
     writeFrontmatter(story.path, { paused_until: limit.until.toISOString(), paused_for: limit.provider });

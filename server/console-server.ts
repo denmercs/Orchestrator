@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { extname, isAbsolute, relative, resolve } from "node:path";
 import { CONTROL_ACTIONS, PLUGIN_ACTIONS, type ActResult, type ActivityEntry, type AgentLogView, type BoardView, type LandedRow, type LiveStatus, type PlanInitiativeResult, type RepoTargetsView, type StoryView } from "../shared/control-room";
 import { checkRequest, MAX_BODY_BYTES, securityHeaders } from "./console-security";
 import { loadControlRoomState, savePort } from "./control-room-state";

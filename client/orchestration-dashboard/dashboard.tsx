@@ -129,6 +129,7 @@ export function OrchestrationDashboard({ theme, layout, navigation }: PluginSurf
     }
   }, [agentIds, listParents]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `boardFilter` is the trigger: it is applied on the host, so the boards are refetched when it changes, though the callback never reads it
   const refreshJiraBoards = useCallback(async () => {
     try {
       const result = await loadJiraBoards({});

@@ -116,7 +116,10 @@ test("clearCauses returns a new tally without the named causes and leaves the ol
 test("any tally of known causes with positive counts survives formatTally then parseTally", () => {
   // Arrange: a small seeded generator, so a failure reproduces
   let seed = 20261212;
-  const next = (max: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % max;
+  const next = (max: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % max;
+  };
   for (let round = 0; round < 200; round++) {
     const tally: Tally = {};
     for (const cause of BLOCK_CAUSES) if (next(2)) tally[cause] = 1 + next(9);

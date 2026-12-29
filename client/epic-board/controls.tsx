@@ -26,6 +26,7 @@ export function ActionMenu({
       <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
         {items.map((item, index) =>
           item === "separator" ? (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a separator has no identity and the menu is rebuilt whole on each open, so its position is its key
             <View key={`sep${index}`} style={styles.menuSeparator} />
           ) : (
             <Pressable

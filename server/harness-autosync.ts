@@ -60,7 +60,7 @@ export function createHarnessAutosync(deps: AutosyncDeps = {}) {
 
   async function start(repo: string, dirs: Set<string>, busyTries: number) {
     const current = running.get(repo);
-    if (current) {
+    if (current !== undefined) {
       // One sync per repo at a time: this one goes after it, and still picks up later requests.
       await current;
       schedule(repo, dirs, 0, busyTries);

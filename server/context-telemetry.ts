@@ -268,7 +268,8 @@ export async function summariseTelemetry(
       case "turn":
         summary.turns += 1;
         if (row.step != null) {
-          const step = (summary.byStep[row.step] ??= { turns: 0, tokens: 0, models: [] });
+          summary.byStep[row.step] ??= { turns: 0, tokens: 0, models: [] };
+          const step = summary.byStep[row.step];
           step.turns += 1;
           step.tokens += row.used ?? 0;
           const models = stepModels.get(row.step) ?? new Set<string>();
@@ -282,7 +283,8 @@ export async function summariseTelemetry(
         }
         if (row.story != null) {
           const key = `${row.initiative ?? "unknown"}/${row.story}`;
-          const story = (summary.byStory[key] ??= { turns: 0, tokens: 0, models: [] });
+          summary.byStory[key] ??= { turns: 0, tokens: 0, models: [] };
+          const story = summary.byStory[key];
           story.turns += 1;
           story.tokens += row.used ?? 0;
           const models = storyModels.get(key) ?? new Set<string>();

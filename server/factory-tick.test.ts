@@ -601,7 +601,7 @@ describe("loop-style names", () => {
     // Arrange: test slice with no QA agent yet.
     const qaCtx = setup("", "on", "test");
     namedStory(qaCtx, "step: implement\nround: 1\nagent: i-1\nstatus: implementing\n");
-    put(join(qaCtx.worktree, ".harness", "state.md"), "# S\n\n## Status\nimplement-done\n" + cycles(true));
+    put(join(qaCtx.worktree, ".harness", "state.md"), `# S\n\n## Status\nimplement-done\n${cycles(true)}`);
     const qa = fakePaseo({ "i-1": { status: "idle" } });
 
     // Act + Assert: the QA seat is titled like a loop Test step.
@@ -1999,8 +1999,8 @@ test("review round 3 nudge: a review that fails at review round 2 steers once, b
     const { ctx, story } = reviewSlice("review-done", { reviewRound, round, findings: OPEN });
     const { paseo, created } = fakePaseo({ "r-1": { status: "idle" } });
     const create = paseo.agents.create.bind(paseo.agents);
-    paseo.agents.create = async (spec) => (log.push("launch"), create(spec));
-    paseo.steer = async (line: string) => (steers.push(line), log.push("steer"), true);
+    paseo.agents.create = async (spec) => { log.push("launch"); return create(spec); };
+    paseo.steer = async (line: string) => { steers.push(line); log.push("steer"); return true; };
     await runFactoryTick(ctx.root, paseo);
     return { ctx, story, created };
   };
@@ -2021,7 +2021,7 @@ test("review round 3 nudge: a review that fails at review round 2 steers once, b
   assert.equal(field(qaOnly.story, "round_nudged"), undefined);
   // Later ticks on a nudged story stay quiet.
   const { paseo: later } = fakePaseo({ "r-1": { status: "idle" } });
-  later.steer = async (line: string) => (steers.push(line), true);
+  later.steer = async (line: string) => { steers.push(line); return true; };
   for (let pass = 0; pass < 2; pass++) await runFactoryTick(second.ctx.root, later);
   assert.equal(steers.length, 1);
 });
@@ -2032,7 +2032,7 @@ async function nudgeWith(cost: TickPaseo["cost"], story: Record<string, string> 
   if (Object.keys(story).length) writeFrontmatter(join(ctx.root, "story.md"), story);
   const { paseo } = fakePaseo({ "r-1": { status: "idle" } });
   const steers: string[] = [];
-  paseo.steer = async (line: string) => (steers.push(line), true);
+  paseo.steer = async (line: string) => { steers.push(line); return true; };
   paseo.cost = cost;
   await runFactoryTick(ctx.root, paseo);
   return steers;
@@ -2151,7 +2151,7 @@ test("review round 3 nudge: a steer that returns false or throws stays pending a
     assert.equal(attempts.length, 2);
     assert.equal(field(story, "round_nudged"), undefined);
     // The manager is back: the next tick delivers it, records it, and later ticks stay quiet.
-    paseo.steer = async (line: string) => (attempts.push(line), true);
+    paseo.steer = async (line: string) => { attempts.push(line); return true; };
     await runFactoryTick(ctx.root, paseo);
     assert.equal(attempts.length, 3);
     assert.equal(field(story, "round_nudged"), "3");
@@ -2677,7 +2677,7 @@ test("a ready ship slice whose PR merged is recorded on the slice and its story,
   paseo.steer = async (line) => void steers.push(line);
   let reads = 0;
   const ship = shipPorts(paseo, merged());
-  paseo.prStatus = async () => (reads++, ship.pr.current);
+  paseo.prStatus = async () => { reads++; return ship.pr.current; };
   for (let pass = 0; pass < 3; pass++) assert.deepEqual(await runFactoryTick(ctx.root, paseo), { kind: "idle" });
   assert.equal(field(ctx.stateFile, "merged"), MERGED_AT);
   assert.equal(field(story, "status"), "merged");
@@ -2697,7 +2697,7 @@ test("a ready ship slice whose PR is still open changes nothing", async () => {
   paseo.steer = async (line) => void steers.push(line);
   let reads = 0;
   const ship = shipPorts(paseo, prAt("green"));
-  paseo.prStatus = async () => (reads++, ship.pr.current);
+  paseo.prStatus = async () => { reads++; return ship.pr.current; };
   await runFactoryTick(ctx.root, paseo);
   assert.equal(reads, 1);
   assert.equal(field(ctx.stateFile, "merged"), undefined);
@@ -2722,8 +2722,8 @@ test("a ready ship slice whose PR was closed without merging is blocked with one
 // Ticket ports for a merged slice: `closed` records each key, `result` is what the close returns, `on` is the closeOnMerge answer.
 function ticketPorts(paseo: TickPaseo, on = true) {
   const ticket = { closed: [] as string[], result: { ok: true, error: null } as { ok: boolean; error: string | null }, on, cwds: [] as string[] };
-  paseo.closeTicket = async (key) => (ticket.closed.push(key), ticket.result);
-  paseo.closeOnMerge = async (cwd) => (ticket.cwds.push(cwd), ticket.on);
+  paseo.closeTicket = async (key) => { ticket.closed.push(key); return ticket.result; };
+  paseo.closeOnMerge = async (cwd) => { ticket.cwds.push(cwd); return ticket.on; };
   return ticket;
 }
 
@@ -2853,7 +2853,7 @@ test("a merged slice whose worktree is gone is still recorded and its ticket clo
   const steers: string[] = [];
   paseo.steer = async (line) => void steers.push(line);
   const cwds: string[] = [];
-  paseo.prStatus = async (cwd) => (cwds.push(cwd), merged());
+  paseo.prStatus = async (cwd) => { cwds.push(cwd); return merged(); };
   const ticket = ticketPorts(paseo);
   await runFactoryTick(ctx.root, paseo);
   assert.deepEqual(cwds, [ctx.root]);
@@ -2903,7 +2903,7 @@ function promptSlice(prompts: SeatPrompt[], state = "") {
       known[id].pendingPermissions = known[id].pendingPermissions?.filter((item) => item.id !== answer.requestId);
     },
   });
-  paseo.steer = async (line) => (steers.push(line), true);
+  paseo.steer = async (line) => { steers.push(line); return true; };
   paseo.now = () => clock;
   return { ...ctx, paseo, created, known, answers, steers, advance: (minutes: number) => (clock += minutes * 60_000) };
 }
@@ -2971,12 +2971,12 @@ test("an undelivered prompt steer is tried again next pass, and a handle that ca
   const { root, stateFile, paseo, steers } = promptSlice([bash("p1", "npm test")]);
   const ref = paseo.agents.ref;
   paseo.agents.ref = (id) => ({ refresh: ref(id).refresh });
-  paseo.steer = async (line) => (steers.push(line), false);
+  paseo.steer = async (line) => { steers.push(line); return false; };
   await runFactoryTick(root, paseo);
   assert.match(steers[0], /npm test \(this handle can't answer prompts\)/);
   assert.equal(field(stateFile, "prompt"), "p1");
   assert.equal(field(stateFile, "prompt_steered"), undefined);
-  paseo.steer = async (line) => (steers.push(line), true);
+  paseo.steer = async (line) => { steers.push(line); return true; };
   await runFactoryTick(root, paseo);
   assert.equal(steers.length, 2);
   assert.equal(field(stateFile, "prompt_steered"), "asked");
@@ -3026,7 +3026,7 @@ test("another repo's seat on a Cursor profile never falls back to a Claude model
   seatFile(root, "qa", composer.id);
   const { paseo } = fakePaseo({ "dead-1": { status: "error" } });
   const attempted: string[] = [];
-  paseo.agents.create = async (request) => (attempted.push(request.config.provider), Promise.reject(new Error("down")));
+  paseo.agents.create = async (request) => { attempted.push(request.config.provider); return Promise.reject(new Error("down")); };
   await assert.rejects(runFactoryTick(root, withProfiles(paseo, [composer, deep, fast, runner])), /down/);
   assert.ok(attempted.length > 0 && attempted.every((provider) => provider.startsWith("cursor/")));
 });

@@ -31,7 +31,14 @@ export const routeFilters = (filters: string[], ownerOf: (file: string) => strin
     const runner = ownerOf(file);
     if (runner === undefined) {
       if (!unowned.includes(file)) unowned.push(file);
-    } else (byRunner[runner] ??= []).push(filter);
+    } else {
+      let owned = byRunner[runner];
+      if (owned == null) {
+        owned = [];
+        byRunner[runner] = owned;
+      }
+      owned.push(filter);
+    }
   }
   return { byRunner, unowned };
 };

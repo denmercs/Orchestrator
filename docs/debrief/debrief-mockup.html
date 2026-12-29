@@ -42,7 +42,7 @@
   .cl.del code { opacity: .75; }
   .cl.stop { box-shadow: inset 3px 0 #38bdf8; }
   .cl.stop .ln { color: #8b949e; }
-  .cl.exec { background: rgba(250, 204, 21, .22) !important; }
+  .cl.exec { background: rgba(250, 204, 21, .22); }
   .cl.exec .ln { color: #facc15; }
   .cl.exec .ln::before { content: "▶ "; }
   .cl.flash { animation: flash 1.4s ease-out; }
@@ -101,27 +101,27 @@
   <div class="flex flex-wrap gap-2 items-center" id="scenarios"></div>
   <div class="flex flex-wrap gap-2 items-center text-xs">
     <span class="text-zinc-500">Build your own:</span>
-    <button class="chip" data-add="red">+ red run</button>
-    <button class="chip" data-add="green">+ green run</button>
-    <button class="chip" data-add="reload">+ plugin reload</button>
-    <button class="chip" data-add="clear">clear</button>
+    <button type="button" class="chip" data-add="red">+ red run</button>
+    <button type="button" class="chip" data-add="green">+ green run</button>
+    <button type="button" class="chip" data-add="reload">+ plugin reload</button>
+    <button type="button" class="chip" data-add="clear">clear</button>
     <span id="custom-seq" class="text-zinc-400"></span>
     <span class="ml-auto flex items-center gap-2">
       <span class="text-zinc-500">Code:</span>
-      <button class="chip on" data-mode="after">this PR</button>
-      <button class="chip" data-mode="before">before (main)</button>
+      <button type="button" class="chip on" data-mode="after">this PR</button>
+      <button type="button" class="chip" data-mode="before">before (main)</button>
     </span>
   </div>
 
   <div class="border border-zinc-800 rounded p-3 text-sm flex items-center gap-3">
     <span>Will the story end up blocked?</span>
-    <button class="chip" data-guess="yes">Yes</button>
-    <button class="chip" data-guess="no">No</button>
+    <button type="button" class="chip" data-guess="yes">Yes</button>
+    <button type="button" class="chip" data-guess="no">No</button>
     <span id="guess-result" class="ml-2"></span>
   </div>
 
   <div class="grid md:grid-cols-[1fr_260px] gap-4">
-    <svg viewBox="0 0 760 430" class="w-full border border-zinc-800 rounded bg-zinc-950">
+    <svg viewBox="0 0 760 430" class="w-full border border-zinc-800 rounded bg-zinc-950" role="img" aria-label="Graph of the loop steps">
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3f3f46"/></marker>
         <marker id="arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#38bdf8"/></marker>
@@ -164,9 +164,9 @@
         <p id="caption" class="text-zinc-200">Pick a scenario to start.</p>
       </div>
       <div class="flex gap-2">
-        <button id="btn-step" class="flex-1 px-3 py-2 rounded bg-sky-600 text-sm font-semibold disabled:bg-zinc-800 disabled:text-zinc-500">Step ▸</button>
-        <button id="btn-play" class="px-3 py-2 rounded border border-zinc-700 text-sm">Play</button>
-        <button id="btn-reset" class="px-3 py-2 rounded border border-zinc-700 text-sm">↺</button>
+        <button type="button" id="btn-step" class="flex-1 px-3 py-2 rounded bg-sky-600 text-sm font-semibold disabled:bg-zinc-800 disabled:text-zinc-500">Step ▸</button>
+        <button type="button" id="btn-play" class="px-3 py-2 rounded border border-zinc-700 text-sm">Play</button>
+        <button type="button" id="btn-reset" class="px-3 py-2 rounded border border-zinc-700 text-sm">↺</button>
       </div>
       <p class="text-xs text-zinc-500"><span id="step-no">0</span> / <span id="step-total">0</span> steps</p>
     </aside>
@@ -177,7 +177,7 @@
   <div class="border border-zinc-800 rounded overflow-hidden">
     <div class="flex items-center gap-3 px-3 py-1.5 bg-zinc-900 text-xs text-zinc-400 border-b border-zinc-800">
       <span id="peek-file">Code for the current step</span>
-      <button id="peek-open" class="ml-auto text-sky-400 hover:underline hidden">Open in the reader ↓</button>
+      <button type="button" id="peek-open" class="ml-auto text-sky-400 hover:underline hidden">Open in the reader ↓</button>
     </div>
     <div id="peek" class="code py-2 max-h-56"><p class="px-4 py-3 text-zinc-500 font-sans text-sm">Step through a scenario, or click a box in the graph, to see the code that runs.</p></div>
   </div>
@@ -205,19 +205,19 @@
       <div class="flex items-center gap-3 px-3 py-1.5 text-xs border-b border-zinc-800 bg-[#0d1117]">
         <span id="crumb" class="text-zinc-400 truncate"></span>
         <span class="ml-auto seg flex gap-1 bg-zinc-900 rounded p-0.5" id="seg-scope">
-          <button data-scope="changes" class="on">Changes only</button>
-          <button data-scope="full">Full file</button>
+          <button type="button" data-scope="changes" class="on">Changes only</button>
+          <button type="button" data-scope="full">Full file</button>
         </span>
         <span class="seg flex gap-1 bg-zinc-900 rounded p-0.5" id="seg-view">
-          <button data-view="final" class="on">Final</button>
-          <button data-view="diff">Diff</button>
+          <button type="button" data-view="final" class="on">Final</button>
+          <button type="button" data-view="diff">Diff</button>
         </span>
       </div>
       <div id="reader" class="code flex-1 py-2"></div>
       <div class="flex items-center gap-3 px-3 py-1.5 text-xs border-t border-zinc-800 bg-zinc-900 text-zinc-400">
-        <button id="prev-stop" class="hover:text-white">◀ Prev</button>
+        <button type="button" id="prev-stop" class="hover:text-white">◀ Prev</button>
         <span id="stop-pos"></span>
-        <button id="next-stop" class="hover:text-white">Next ▶</button>
+        <button type="button" id="next-stop" class="hover:text-white">Next ▶</button>
         <span class="ml-auto"><span class="text-emerald-400">▍</span> added <span class="text-rose-400 ml-2">▍</span> removed <span class="text-sky-400 ml-2">▍</span> current stop <span class="text-yellow-400 ml-2">▶</span> ran in the scenario</span>
       </div>
     </div>
@@ -237,10 +237,10 @@
       <tr><th class="p-2">You expected</th><th class="p-2">Built</th><th class="p-2 w-24">Match</th></tr>
     </thead>
     <tbody class="divide-y divide-zinc-800">
-      <tr><td class="p-2">After 3 red runs, the story is blocked with a reason</td><td class="p-2">Yes. <button class="text-sky-400 hover:underline" data-play="0">Play "Red, red, red"</button></td><td class="p-2 text-emerald-400">match</td></tr>
-      <tr><td class="p-2">A green run resets the count</td><td class="p-2">Yes. <button class="text-sky-400 hover:underline" data-play="1">Play "Red, green, red, red"</button></td><td class="p-2 text-emerald-400">match</td></tr>
+      <tr><td class="p-2">After 3 red runs, the story is blocked with a reason</td><td class="p-2">Yes. <button type="button" class="text-sky-400 hover:underline" data-play="0">Play "Red, red, red"</button></td><td class="p-2 text-emerald-400">match</td></tr>
+      <tr><td class="p-2">A green run resets the count</td><td class="p-2">Yes. <button type="button" class="text-sky-400 hover:underline" data-play="1">Play "Red, green, red, red"</button></td><td class="p-2 text-emerald-400">match</td></tr>
       <tr><td class="p-2"><b>Must not change:</b> <code>maxFixes: 0</code> still means "note red, don't fix"</td><td class="p-2">Unchanged, and a test pins it</td><td class="p-2 text-emerald-400">match</td></tr>
-      <tr><td class="p-2">The count survives a restart</td><td class="p-2">No, it lives in memory. <button class="text-sky-400 hover:underline" data-play="2">Play the reload scenario</button></td><td class="p-2 text-amber-400">differs</td></tr>
+      <tr><td class="p-2">The count survives a restart</td><td class="p-2">No, it lives in memory. <button type="button" class="text-sky-400 hover:underline" data-play="2">Play the reload scenario</button></td><td class="p-2 text-amber-400">differs</td></tr>
     </tbody>
   </table>
   <div class="spec border border-dashed border-amber-500/60 rounded p-3 text-xs text-amber-300">
@@ -254,8 +254,8 @@
   <p class="text-sm text-zinc-400">Everything the change touched beyond what the story asked for.</p>
   <ul class="space-y-2 text-sm">
     <li class="flex gap-3"><span class="text-emerald-400 w-36 shrink-0">New dependencies</span><span>none</span></li>
-    <li class="flex gap-3"><span class="text-amber-400 w-36 shrink-0">Shared modules</span><span><code>server/loop/markers.ts</code>: added a <code>ci-exhausted</code> marker used by every story. <button class="text-sky-400 hover:underline" data-open-stop="3">Read it</button></span></li>
-    <li class="flex gap-3"><span class="text-amber-400 w-36 shrink-0">Public interface</span><span><code>pipeline.json</code> accepts a new optional key, <code>maxRedRuns</code>. <button class="text-sky-400 hover:underline" data-open-stop="4">Read it</button></span></li>
+    <li class="flex gap-3"><span class="text-amber-400 w-36 shrink-0">Shared modules</span><span><code>server/loop/markers.ts</code>: added a <code>ci-exhausted</code> marker used by every story. <button type="button" class="text-sky-400 hover:underline" data-open-stop="3">Read it</button></span></li>
+    <li class="flex gap-3"><span class="text-amber-400 w-36 shrink-0">Public interface</span><span><code>pipeline.json</code> accepts a new optional key, <code>maxRedRuns</code>. <button type="button" class="text-sky-400 hover:underline" data-open-stop="4">Read it</button></span></li>
     <li class="flex gap-3"><span class="text-emerald-400 w-36 shrink-0">Outside story scope</span><span>none</span></li>
   </ul>
   <div class="spec border border-dashed border-amber-500/60 rounded p-3 text-xs text-amber-300">
@@ -267,7 +267,7 @@
 <section id="gate" class="space-y-4">
   <h2 class="text-2xl font-serif">5 · Done</h2>
   <p class="text-sm text-zinc-400">Press this when you could explain the change without this page, say where you'd look if it broke, and know how to reverse it (revert the PR; no data migration).</p>
-  <button id="gate-btn" class="px-4 py-2 rounded bg-sky-600 text-sm font-semibold">Debrief done · open the PR</button>
+  <button type="button" id="gate-btn" class="px-4 py-2 rounded bg-sky-600 text-sm font-semibold">Debrief done · open the PR</button>
   <div class="spec border border-dashed border-amber-500/60 rounded p-3 text-xs text-amber-300">
     <b>Spec:</b> writes <code>debrief-done</code> to <code>.harness/state.md</code>, and the plugin opens the PR. Records which scenarios were played, which guesses were wrong and which stops were read. Those go to <code>~/.orchestrator/understanding/&lt;repo&gt;/&lt;module&gt;.md</code>, also outside the repo, and stories merged without a debrief are flagged there.
   </div>
@@ -466,7 +466,7 @@ function highlight(text) {
 const inRange = (r, file, i) => r && r.file === file && i >= r.from && i <= r.to;
 function refLabel(r) {
   const L = files[r.file].lines, a = L[r.from].n, b = L[r.to].n;
-  return files[r.file].path + (a ? `:${a}${b && b !== a ? "-" + b : ""}` : " (removed line)");
+  return files[r.file].path + (a ? `:${a}${b && b !== a ? `-${b}` : ""}` : " (removed line)");
 }
 
 function row(key, i, { stop, exec, flash }) {
@@ -477,12 +477,12 @@ function row(key, i, { stop, exec, flash }) {
     const label = { decision: ["Decision", "text-emerald-300"], risk: ["Watch", "text-amber-300"], note: ["Note", "text-sky-300"], test: ["Scenario", "text-violet-300"] }[a.kind];
     html += `<div class="ann ${a.kind}"><span class="${label[1]} font-semibold">${label[0]}</span> ${esc(a.text)}`
       + (a.rejected ? `<div class="text-zinc-400 mt-1"><span class="text-zinc-500">Rejected:</span> ${esc(a.rejected)}</div>` : "")
-      + (a.play != null ? `<button class="mt-1 text-sky-400 hover:underline" data-play="${a.play}">▶ Play it in the graph</button>` : "")
+      + (a.play != null ? `<button type="button" class="mt-1 text-sky-400 hover:underline" data-play="${a.play}">▶ Play it in the graph</button>` : "")
       + `</div>`;
   }
   return html;
 }
-let opts = { notes: true };
+const opts = { notes: true };
 
 // ---------- Reader ----------
 const reader = { file: "ci", tabs: ["ci"], stop: 0, scope: "changes", view: "final", expanded: new Set(), exec: null, flash: null };
@@ -503,7 +503,7 @@ function renderReader(scrollTo) {
   const flushGap = () => {
     if (!gap.length) return;
     const id = `${key}:${gap[0]}`;
-    if (reader.expanded.has(id)) gap.forEach(i => html += row(key, i, { stop, exec, flash: reader.flash }));
+    if (reader.expanded.has(id)) gap.forEach(i => { html += row(key, i, { stop, exec, flash: reader.flash }); });
     else html += `<div class="gap" data-gap="${id}">⋯ ${gap.length} unchanged line${gap.length > 1 ? "s" : ""}</div>`;
     gap = [];
   };
@@ -521,11 +521,11 @@ function renderReader(scrollTo) {
     `<li class="stop-item rounded px-2 py-1.5 ${k === reader.stop ? "bg-sky-500/15 text-sky-200" : "hover:bg-zinc-800"}" data-stop="${k}">
       <div><span class="text-zinc-500 mr-1">${k + 1}.</span>${esc(s.title)}</div>
       <div class="text-xs text-zinc-500 ml-4">${esc(s.sub)} <span class="font-mono">${files[s.file].path.split("/").pop()}</span></div></li>`).join("");
-  $("tree").innerHTML = `<li class="text-zinc-500">server/loop/</li>` + Object.entries(files).map(([k, f]) => {
+  $("tree").innerHTML = `<li class="text-zinc-500">server/loop/</li>${Object.entries(files).map(([k, f]) => {
     const add = f.lines.filter(l => l.s === "add").length, del = f.lines.filter(l => l.s === "del").length;
     return `<li class="tree-item rounded px-2 py-1 pl-4 flex gap-2 ${k === key ? "bg-zinc-800 text-white" : "text-zinc-300 hover:bg-zinc-800"}" data-file="${k}">
       <span class="truncate">${f.path.split("/").pop()}</span><span class="ml-auto text-emerald-400">+${add}</span><span class="text-rose-400">−${del}</span></li>`;
-  }).join("");
+  }).join("")}`;
 
   const focus = stop ? stop.from : exec ? exec.from : reader.flash ?? 0;
   let fn = "";
@@ -555,8 +555,8 @@ document.addEventListener("click", e => {
   if (t.dataset.tab) { reader.file = t.dataset.tab; reader.flash = null; renderReader(); }
   else if (t.dataset.stop) goStop(+t.dataset.stop);
   else if (t.dataset.file) { openFile(t.dataset.file); reader.flash = null; renderReader(); }
-  else if (t.dataset.scope) { reader.scope = t.dataset.scope; document.querySelectorAll("[data-scope]").forEach(b => b.classList.toggle("on", b === t)); renderReader(); }
-  else if (t.dataset.view) { reader.view = t.dataset.view; document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b === t)); renderReader(); }
+  else if (t.dataset.scope) { reader.scope = t.dataset.scope; document.querySelectorAll("[data-scope]").forEach(b => { b.classList.toggle("on", b === t); }); renderReader(); }
+  else if (t.dataset.view) { reader.view = t.dataset.view; document.querySelectorAll("[data-view]").forEach(b => { b.classList.toggle("on", b === t); }); renderReader(); }
   else if (t.dataset.openStop) { goStop(+t.dataset.openStop); $("path").scrollIntoView({ behavior: "smooth" }); }
   else if (t.dataset.play) { scenarioButtons[+t.dataset.play].click(); $("run").scrollIntoView({ behavior: "smooth" }); }
 });
@@ -641,25 +641,25 @@ function renderPeek(ref) {
 function load(evs) {
   stop(); events = evs; steps = simulate(events, mode); i = 0; guess = null;
   $("guess-result").textContent = "";
-  document.querySelectorAll("[data-guess]").forEach(b => b.classList.remove("on"));
+  document.querySelectorAll("[data-guess]").forEach(b => { b.classList.remove("on"); });
   paint();
 }
 
 function paint() {
   const before = mode === "before";
-  nodes.forEach(n => n.classList.remove("active", "visited", "good", "bad"));
-  edges.forEach(e => e.classList.remove("active"));
-  ["n-check", "n-block"].forEach(id => $(id).classList.toggle("off", before));
-  ["e-inc-check", "e-check-fix", "e-check-block"].forEach(id => $(id).classList.toggle("off", before));
+  nodes.forEach(n => { n.classList.remove("active", "visited", "good", "bad"); });
+  edges.forEach(e => { e.classList.remove("active"); });
+  ["n-check", "n-block"].forEach(id => { $(id).classList.toggle("off", before); });
+  ["e-inc-check", "e-check-fix", "e-check-block"].forEach(id => { $(id).classList.toggle("off", before); });
   $("e-inc-fix-before").classList.toggle("off", !before);
 
-  steps.slice(0, i).forEach(s => $("n-" + s.node).classList.add("visited"));
+  steps.slice(0, i).forEach(s => { $(`n-${s.node}`).classList.add("visited"); });
   const s = steps[i - 1];
   const st = s ? s.state : { run: 0, count: 0, fixes: 0, status: "watching CI" };
   if (s) {
-    $("n-" + s.node).classList.add("active");
-    if (s.tone) $("n-" + s.node).classList.add(s.tone);
-    if (s.edge) $("e-" + s.edge).classList.add("active");
+    $(`n-${s.node}`).classList.add("active");
+    if (s.tone) $(`n-${s.node}`).classList.add(s.tone);
+    if (s.edge) $(`e-${s.edge}`).classList.add("active");
     renderPeek(s.ref);
   }
   $("caption").textContent = s ? s.caption : (events.length ? "Make your guess, then press Step." : "Pick a scenario to start.");
@@ -691,33 +691,33 @@ function stop() { clearInterval(timer); timer = null; $("btn-play").textContent 
 
 const scenarioButtons = scenarios.map(sc => {
   const b = document.createElement("button");
-  b.className = "chip" + (sc.risky ? " text-amber-300" : "");
+  b.className = `chip${sc.risky ? " text-amber-300" : ""}`;
   b.textContent = sc.label + (sc.risky ? " ⚠" : "");
-  b.onclick = () => { scenarioButtons.forEach(x => x.classList.remove("on")); b.classList.add("on"); load(sc.events); };
+  b.onclick = () => { scenarioButtons.forEach(x => { x.classList.remove("on"); }); b.classList.add("on"); load(sc.events); };
   $("scenarios").appendChild(b);
   return b;
 });
-document.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
+document.querySelectorAll("[data-add]").forEach(b => { b.onclick = () => {
   const v = b.dataset.add;
   custom = v === "clear" ? [] : [...custom, v];
   $("custom-seq").textContent = custom.join(", ");
-  scenarioButtons.forEach(x => x.classList.remove("on"));
+  scenarioButtons.forEach(x => { x.classList.remove("on"); });
   load(custom);
-});
-document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+}; });
+document.querySelectorAll("[data-mode]").forEach(b => { b.onclick = () => {
   mode = b.dataset.mode;
-  document.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("[data-mode]").forEach(x => { x.classList.toggle("on", x === b); });
   load(events);
-});
-document.querySelectorAll("[data-guess]").forEach(b => b.onclick = () => {
+}; });
+document.querySelectorAll("[data-guess]").forEach(b => { b.onclick = () => {
   if (i > 0) return;
   guess = b.dataset.guess === "yes";
-  document.querySelectorAll("[data-guess]").forEach(x => x.classList.toggle("on", x === b));
-});
-nodes.forEach(n => n.addEventListener("click", () => renderPeek(nodeRefs[n.id.slice(2)])));
+  document.querySelectorAll("[data-guess]").forEach(x => { x.classList.toggle("on", x === b); });
+}; });
+nodes.forEach(n => { n.addEventListener("click", () => renderPeek(nodeRefs[n.id.slice(2)])); });
 $("peek-open").onclick = () => {
   reader.exec = peekRef;
-  if (peekRef.from === refs.fixBefore.from) { reader.view = "diff"; document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === "diff")); }
+  if (peekRef.from === refs.fixBefore.from) { reader.view = "diff"; document.querySelectorAll("[data-view]").forEach(b => { b.classList.toggle("on", b.dataset.view === "diff"); }); }
   openFile(peekRef.file);
   renderReader();
   $("path").scrollIntoView({ behavior: "smooth" });

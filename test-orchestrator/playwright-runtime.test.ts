@@ -53,7 +53,9 @@ test("one failed request is one NETWORK entry, not also a CONSOLE entry from Chr
 test("blockOutsideHosts returns the URLs it aborted, and not the ones it allowed", async () => {
   // Arrange
   let handler: ((route: { request: () => { url: () => string }; abort: () => string; fallback: () => string }) => string) | undefined;
-  const context = { route: async (_glob: string, fn: typeof handler) => void (handler = fn) };
+  const context = { route: async (_glob: string, fn: typeof handler) => {
+    handler = fn;
+  } };
   const route = (url: string) => ({ request: () => ({ url: () => url }), abort: () => "aborted", fallback: () => "allowed" });
 
   // Act

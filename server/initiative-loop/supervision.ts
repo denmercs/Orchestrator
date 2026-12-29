@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { storyKey } from "../factory-layout";
-import { type LoopConfig } from "../../shared/initiative-loop";
+import type { LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost } from "../../shared/loop-host";
 import { codeEditedAfter, midTurnCheck, runEdits, toolRunningSince, type TimelineEntry } from "../../shared/stuck";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, readStoryFiles, writeFrontmatter } from "../harness-layout";
@@ -20,8 +20,8 @@ import { phaseAlertStory } from "../phase-acceptance";
 import { recordDecision } from "../decision-log";
 import { SUBAGENT_WAIT_MS, SUPERVISED, SUPERVISED_STEPS, LIMIT_GRACE_MS, type StoryFile, type Initiative, readText, phaseDirs, isCheckout, stateFile, block, hasOpenPr, gaveUp, isDeadSession, confirmGone } from "./common";
 export { isDeadSession, confirmGone };
-import { initiativeAt, readRegistry, adoptedSet, adopted, locateStory } from "./registry";
-import { limitFor, startStep, advance, refreshLimits } from "./steps";
+import { initiativeAt, readRegistry, adoptedSet, adopted, type locateStory } from "./registry";
+import { limitFor, advance, refreshLimits } from "./steps";
 import { watchPr, recheckPrBlock } from "./pr";
 import { reconcile } from "./turn-end";
 import { checkAdvisor } from "../advisor";
@@ -151,7 +151,10 @@ export async function midTurnWatch(
   }
   const carried = meta.mid_turn === turn.turnId;
   let seen = ctx.turnSeen.get(meta.agent);
-  if (seen?.turnId !== turn.turnId) ctx.turnSeen.set(meta.agent, (seen = { turnId: turn.turnId, at: Date.now() }));
+  if (seen?.turnId !== turn.turnId) {
+    seen = { turnId: turn.turnId, at: Date.now() };
+    ctx.turnSeen.set(meta.agent, seen);
+  }
   const startedMs = Date.parse(turn.startedAt ?? "");
   const turnStart = Number.isNaN(startedMs) ? seen.at : startedMs;
   // After the nudge, only runs made since it count as evidence again.

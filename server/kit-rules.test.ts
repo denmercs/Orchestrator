@@ -20,7 +20,10 @@ function setup(pipeline?: string | object, rules: Record<string, string> = { "fr
   }
   const kit = mkdtempSync(join(tmpdir(), "kit-rules-src-"));
   for (const [name, text] of Object.entries(rules)) writeFileSync(join(kit, `${name}.mdc`), text);
-  return { dir, kit, done: () => (rmSync(dir, { recursive: true, force: true }), rmSync(kit, { recursive: true, force: true })) };
+  return { dir, kit, done: () => {
+    rmSync(dir, { recursive: true, force: true });
+    return rmSync(kit, { recursive: true, force: true });
+  } };
 }
 
 // Commit `path` (a file, folder or symlink) in the throwaway repo.

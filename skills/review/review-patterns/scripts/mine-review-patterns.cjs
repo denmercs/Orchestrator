@@ -78,16 +78,16 @@ function parseArgs(argv) {
 	for (let i = 0; i < rest.length; i++) {
 		const flag = rest[i];
 		const val = rest[i + 1];
-		if (flag === '--repo' && val) (args.repos.push(val), i++);
-		else if (flag === '--term' && val) (args.terms.push(val.toLowerCase()), i++);
-		else if (flag === '--exclude-path' && val) (args.excludePaths.push(val), i++);
-		else if (flag === '--recent-months' && val) (args.recentMonths = Number(val), i++);
-		else if (flag === '--limit' && val) (args.limit = val === 'all' ? Infinity : Number(val), i++);
-		else if (flag === '--out' && val) (args.out = val, i++);
-		else if (flag === '--corpus' && val) (args.corpus = val, i++);
-		else if (flag === '--candidates' && val) (args.candidates = val, i++);
-		else if (flag === '--min-prs' && val) (args.minPrs = Number(val), i++);
-		else if (flag === '--min-reviewers' && val) (args.minReviewers = Number(val), i++);
+		if (flag === '--repo' && val) { args.repos.push(val); i++; }
+		else if (flag === '--term' && val) { args.terms.push(val.toLowerCase()); i++; }
+		else if (flag === '--exclude-path' && val) { args.excludePaths.push(val); i++; }
+		else if (flag === '--recent-months' && val) { args.recentMonths = Number(val); i++; }
+		else if (flag === '--limit' && val) { args.limit = val === 'all' ? Infinity : Number(val); i++; }
+		else if (flag === '--out' && val) { args.out = val; i++; }
+		else if (flag === '--corpus' && val) { args.corpus = val; i++; }
+		else if (flag === '--candidates' && val) { args.candidates = val; i++; }
+		else if (flag === '--min-prs' && val) { args.minPrs = Number(val); i++; }
+		else if (flag === '--min-reviewers' && val) { args.minReviewers = Number(val); i++; }
 	}
 	return args;
 }
@@ -109,7 +109,7 @@ function fetchPage(owner, name, cursor, pageSize) {
  * @param {{ __typename?: string, login?: string } | null | undefined} author
  */
 function isHuman(author) {
-	return Boolean(author && author.login && author.__typename !== 'Bot' && !/\[bot\]$|-bot$|^dependabot|^renovate/i.test(author.login));
+	return Boolean(author?.login && author.__typename !== 'Bot' && !/\[bot\]$|-bot$|^dependabot|^renovate/i.test(author.login));
 }
 
 /**
@@ -140,8 +140,8 @@ function mine(args) {
 	for (const { pr } of prs) {
 		const people = [pr.author, ...pr.reviews.nodes.flatMap((r) => [r.author, ...r.comments.nodes.map((c) => c.author)])];
 		for (const a of people) {
-			if (a && a.login) identities.add(a.login);
-			if (a && a.name) identities.add(a.name);
+			if (a?.login) identities.add(a.login);
+			if (a?.name) identities.add(a.name);
 		}
 	}
 	const names = nameTokens(identities);
@@ -175,7 +175,7 @@ function mine(args) {
 		}
 		const mostlyExcluded = files.length > 0 && excludedFiles / files.length > 0.5;
 		const recent = Boolean(pr.mergedAt) && new Date(pr.mergedAt) >= recentSince;
-		const authorLogin = pr.author && pr.author.login;
+		const authorLogin = pr.author?.login;
 		for (const review of pr.reviews.nodes) {
 			if (!isHuman(review.author) || review.author.login === authorLogin) continue;
 			const login = review.author.login;
@@ -214,7 +214,7 @@ function mine(args) {
 		comments,
 	};
 	fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
-	fs.writeFileSync(args.out, JSON.stringify(corpus, null, '\t') + '\n', 'utf8');
+	fs.writeFileSync(args.out, `${JSON.stringify(corpus, null, '\t')}\n`, 'utf8');
 
 	const byTag = {};
 	for (const c of comments) for (const t of c.tags.length ? c.tags : [c.kind === 'summary' ? '(summary)' : '(untagged)']) byTag[t] = (byTag[t] || 0) + 1;

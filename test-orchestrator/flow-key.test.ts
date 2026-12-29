@@ -104,7 +104,10 @@ test("a full run gives the flow adapter no flows, so it runs them all", async ()
 test("the real Maestro adapter runs flows without a twin on a unit-only diff and skips twinned flows that were not selected", async () => {
   // Arrange: the real adapter behind a device and a spawn seam that notes which flows it was handed.
   const handed: string[][] = [];
-  const adapter = maestroAdapter({ devices: async () => "device-1", spawn: async ({ flows }) => (handed.push(flows), "<testsuites></testsuites>") });
+  const adapter = maestroAdapter({ devices: async () => "device-1", spawn: async ({ flows }) => {
+    handed.push(flows);
+    return "<testsuites></testsuites>";
+  } });
 
   // Act: a diff that selects only the unit test; the seeded map twins checkout.
   await flowRun(diffIn("src/tax.ts"), adapter, join(import.meta.dirname, "fixtures", "maestro-app"));

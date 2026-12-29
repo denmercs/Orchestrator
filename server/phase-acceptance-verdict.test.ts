@@ -17,7 +17,7 @@ import { readSection } from "../shared/story-method";
 import type { LoopTurnEnded } from "../shared/loop-host";
 
 const roots: string[] = [];
-after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
+after(() => roots.forEach((root) => { rmSync(root, { recursive: true, force: true }); }));
 
 // One initiative with one phase of merged stories, and a check running as agent a1.
 function setup(extraMeta = "") {
@@ -27,7 +27,7 @@ function setup(extraMeta = "") {
   mkdirSync(join(phaseDir, "stories"), { recursive: true });
   writeFileSync(join(dir, "initiative.md"), "---\ntitle: T\n---\n");
   writeFileSync(join(phaseDir, "phase.md"), `---\nphase: 1\nacceptance: running\nacceptance_agent: a1\n${extraMeta}---\nGoal.\n`);
-  ["S1", "S2"].forEach((id, i) => writeFileSync(join(phaseDir, "stories", `0${i + 1}-s.md`), `---\nid: ${id}\nstatus: merged\n---\n`));
+  ["S1", "S2"].forEach((id, i) => { writeFileSync(join(phaseDir, "stories", `0${i + 1}-s.md`), `---\nid: ${id}\nstatus: merged\n---\n`); });
   return { phaseDir, init: { root: dir, slug: "t", dir } };
 }
 
@@ -43,12 +43,12 @@ const PHASE3 = turn(
   plan(["## Verdict", "", "Result: gaps", "", "- Gap: Alert never sent — blocked stories raise no alert", "- Gap: Count not reset — the tally survives a merge", "", "Everything else:", "- Retry works", "- Cap is honoured"].join("\n")),
 );
 
-test("the Phase 3 reply, with its verdict in a plan block, files the gaps and two todo stories", () => {
+test("the Phase 3 reply, with its verdict in a plan block, files the gaps and two todo stories", async () => {
   // Arrange
   const { phaseDir, init } = setup();
 
   // Act
-  finishAcceptance(init, phaseDir, PHASE3);
+  await finishAcceptance(init, phaseDir, PHASE3);
 
   // Assert: a lost verdict was the bug, so both gaps must reach phase.md and the story folder
   assert.equal(phaseMeta(phaseDir).acceptance, "gaps");
@@ -156,7 +156,7 @@ test("a reply with no verdict retries once with a fresh agent, then blocks the p
   assert.equal(CAP, 2);
 
   // Act 1: the first unreadable reply
-  finishAcceptance(init, phaseDir, unreadable(), CAP);
+  await finishAcceptance(init, phaseDir, unreadable(), CAP);
 
   // Assert 1: counted as attempt 1 and sent back for a new check, not failed
   assert.deepEqual([phaseMeta(phaseDir).acceptance, phaseMeta(phaseDir).cause_tally], ["pending", "bad-output:1"]);
@@ -167,7 +167,7 @@ test("a reply with no verdict retries once with a fresh agent, then blocks the p
   assert.equal(phaseMeta(phaseDir).acceptance, "running");
 
   // Act 3: the second unreadable reply, from the new agent
-  finishAcceptance(init, phaseDir, unreadable("n1"), CAP);
+  await finishAcceptance(init, phaseDir, unreadable("n1"), CAP);
 
   // Assert 3: blocked with the cause, a time and the reason for the person
   const meta = phaseMeta(phaseDir);
@@ -181,12 +181,12 @@ test("a reply with no verdict retries once with a fresh agent, then blocks the p
   assert.match(reason.reason, /acceptance blocked: .*Result/);
 });
 
-test("Result: gaps with no gap lines is unreadable too, and takes the retry path", () => {
+test("Result: gaps with no gap lines is unreadable too, and takes the retry path", async () => {
   // Arrange
   const { phaseDir, init } = setup();
 
   // Act
-  finishAcceptance(init, phaseDir, noGapLines(), CAP);
+  await finishAcceptance(init, phaseDir, noGapLines(), CAP);
 
   // Assert: a gaps verdict that lists nothing can file no story, so it is retried, not failed
   assert.deepEqual([phaseMeta(phaseDir).acceptance, phaseMeta(phaseDir).cause_tally], ["pending", "bad-output:1"]);
@@ -210,12 +210,12 @@ for (const [name, outcome, why] of [
   ["a failed turn", { kind: "failed", message: "boom" }, /boom/],
   ["a canceled turn", { kind: "canceled" }, /stopped/],
 ] as const) {
-  test(`${name} still fails the check, with no retry`, () => {
+  test(`${name} still fails the check, with no retry`, async () => {
     // Arrange
     const { phaseDir, init } = setup();
 
     // Act: even a turn that says "Result: pass" fails when it did not finish
-    finishAcceptance(init, phaseDir, { ...turn(message("Result: pass")), outcome } as LoopTurnEnded, CAP);
+    await finishAcceptance(init, phaseDir, { ...turn(message("Result: pass")), outcome } as LoopTurnEnded, CAP);
 
     // Assert
     assert.equal(phaseMeta(phaseDir).acceptance, "failed");
@@ -226,12 +226,12 @@ for (const [name, outcome, why] of [
 
 // --- One alert -----------------------------------------------------------------------------------------------
 
-test("a blocked phase raises exactly one alert naming the phase and bad-output, with a stable key", () => {
+test("a blocked phase raises exactly one alert naming the phase and bad-output, with a stable key", async () => {
   // Arrange: a phase blocked by two unreadable replies
   const { phaseDir, init } = setup();
-  finishAcceptance(init, phaseDir, unreadable(), CAP);
+  await finishAcceptance(init, phaseDir, unreadable(), CAP);
   writeFrontmatter(join(phaseDir, "phase.md"), { acceptance_agent: "a1", acceptance: "running" });
-  finishAcceptance(init, phaseDir, unreadable(), CAP);
+  await finishAcceptance(init, phaseDir, unreadable(), CAP);
 
   // Act
   const story = phaseAlertStory(phaseDir);
@@ -267,7 +267,7 @@ test("a failed phase whose reason is the unreadable-reply text is re-checked onc
   assert.deepEqual([phaseMeta(phaseDir).acceptance, phaseMeta(phaseDir).cause_tally], ["running", "bad-output:1"]);
 
   // Act 2: that check is unreadable too
-  finishAcceptance(init, phaseDir, unreadable("n1"), CAP);
+  await finishAcceptance(init, phaseDir, unreadable("n1"), CAP);
 
   // Assert 2: blocked, not failed again
   assert.equal(phaseMeta(phaseDir).acceptance, "blocked");

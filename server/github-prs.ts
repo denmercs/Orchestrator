@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
-import { listOrchestrationMergedPrs } from "../shared/orchestration";
+import type { listOrchestrationMergedPrs } from "../shared/orchestration";
 import { ghCommands } from "./pr-checks";
 import { formatDate, splitTicket } from "./today/standup-note";
 

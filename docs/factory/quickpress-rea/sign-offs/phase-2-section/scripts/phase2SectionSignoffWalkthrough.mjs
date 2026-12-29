@@ -50,7 +50,7 @@ pre{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:13px}
 async function waitImagePainted(page) {
 	await page.waitForFunction(() => {
 		const img = document.querySelector('img#shot');
-		return img && img.complete && img.naturalWidth > 0;
+		return img?.complete && img.naturalWidth > 0;
 	});
 }
 

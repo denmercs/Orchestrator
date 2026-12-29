@@ -21,7 +21,7 @@ const scratch = (prefix: string) => {
   madeDirs.push(dir);
   return dir;
 };
-after(() => madeDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+after(() => madeDirs.forEach((dir) => { rmSync(dir, { recursive: true, force: true }); }));
 
 // Each registrar must register exactly its area's RPC names, so a handler can't slip into the wrong area.
 function namesDeps(): RpcDeps {
@@ -126,7 +126,9 @@ test("registerToday registers the verse, prod pulse, standup, Obsidian, template
   const names = namesRegisteredBy((server, deps) => {
     const pulseSettings = {
       read: async () => ({ status: "ready", values: { autoSchedule: false } }),
-      subscribe: () => () => void (unsubscribed += 1),
+      subscribe: () => () => {
+        unsubscribed += 1;
+      },
     } as never;
     cleanup = registerToday(server, { ...deps, pulseSettings });
   });

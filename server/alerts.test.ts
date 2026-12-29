@@ -23,7 +23,7 @@ function rig(options: { ntfy?: string; host?: boolean; file?: string; ntfyAllowe
     ntfyAllowed: options.ntfyAllowed,
     fetch: async (url, init) => {
       if (state.ntfyDown) throw new Error("ntfy unreachable");
-      posts.push({ url: String(url), title: String((init?.headers as Record<string, string>).Title), body: String(init?.body) });
+      posts.push({ url: String(url), title: String(((init as RequestInit).headers as Record<string, string>).Title), body: String(init?.body) });
       return ok;
     },
     notify: (toast) => {

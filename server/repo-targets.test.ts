@@ -114,7 +114,7 @@ test("the default source reads a repo's initiatives and the telemetry file", asy
     }
     writeFileSync(join(stories, "todo.md"), "---\nid: todo\nstatus: todo\n---\n");
     const file = join(root, "telemetry.jsonl");
-    writeFileSync(file, [1, 2, 3, 4, 5].map((i) => JSON.stringify(row("2026-10-01T10:00:00.000Z", `a${i}`, "turn", { step: "implement", costUsd: i, story: `s${i}` }))).join("\n") + "\n");
+    writeFileSync(file, `${[1, 2, 3, 4, 5].map((i) => JSON.stringify(row("2026-10-01T10:00:00.000Z", `a${i}`, "turn", { step: "implement", costUsd: i, story: `s${i}` }))).join("\n")}\n`);
 
     const t = await targetsFor(root, fileSource(file));
 

@@ -1,7 +1,7 @@
 import { fileSource } from "../repo-targets";
 import { applyTune, planTune, readTuner } from "../tuner";
 import { readTuning } from "../tuning";
-import { type Initiative, type StoryFile } from "./common";
+import type { Initiative, StoryFile } from "./common";
 import type { LoopContext } from "./context";
 import { rowsOf } from "./story-targets";
 

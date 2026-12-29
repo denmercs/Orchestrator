@@ -48,7 +48,12 @@ if (dir) {
         return;
       }
       // A reset only discards the counts; a take also maps them to repo functions.
-      const hits = request.url === "/take" ? await take() : (await call("Profiler.takePreciseCoverage"), { functions: [], lines: [], blocks: [] });
+      let hits;
+      if (request.url === "/take") hits = await take();
+      else {
+        await call("Profiler.takePreciseCoverage");
+        hits = { functions: [], lines: [], blocks: [] };
+      }
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(hits));
     } catch (error) {
       response.writeHead(500).end(String(error));

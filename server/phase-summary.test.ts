@@ -85,7 +85,7 @@ test("gapRowsChanged keeps only added register rows of the gap file, with id, na
 });
 
 const roots: string[] = [];
-after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
+after(() => roots.forEach((root) => { rmSync(root, { recursive: true, force: true }); }));
 
 const story = (id: string, fields: Record<string, string>) =>
   `---\nid: ${id}\ntitle: Story ${id}\n${Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n\nBody\n`;

@@ -87,7 +87,6 @@ let SUPERVISOR_ESCALATE_MS = 30 * 60 * 1000;
 let SUPERVISOR_STATE = "";
 let FOLLOWUP_STATE = "";
 let QUIET_STATE = "";
-let QUIET_DECISION = null;
 let TICK_AGENTS = [];
 let FOLLOWUP_STALE_MS = 3 * 24 * 60 * 60 * 1000;
 // Webhook: assumed reachable until a send fails. Paseo: set each tick from `paseo ls` (closed is fine; a send wakes it).
@@ -150,7 +149,7 @@ function resolveConfigPath() {
     configFlagPath,
     process.env.PASEO_NUDGER_CONFIG,
     join(SCRIPT_DIR, "config.json"),
-    join(SCRIPT_DIR, "config." + plat + ".json"),
+    join(SCRIPT_DIR, `config.${plat}.json`),
     join(homedir(), ".local", "bin", "paseo-factory-managers.json"),
   ].filter(Boolean);
   return candidates.find((p) => existsSync(p)) || "";
@@ -188,7 +187,7 @@ function applyConfig() {
   REA_WATCH_STATE = join(LOG_DIR, "factory-rea-watch.state.json");
   REA_POST_LOG = join(LOG_DIR, "factory-rea-post.log");
   REA_DIGEST = join(FACTORY_HOME, ".harness", "factory", "digest.md");
-  SLICE_ROOTS = (fileCfg.sliceRoots && fileCfg.sliceRoots.length ? fileCfg.sliceRoots : defaultSliceRoots(FACTORY_HOME)).map((p) => normalize(resolve(expandHome(p))));
+  SLICE_ROOTS = (fileCfg.sliceRoots?.length ? fileCfg.sliceRoots : defaultSliceRoots(FACTORY_HOME)).map((p) => normalize(resolve(expandHome(p))));
   PASEO_EXE = expandHome(fileCfg.paseoExe) || paseo.paseoExe;
   NODE_RUNNER = expandHome(fileCfg.nodeRunner) || paseo.nodeRunner;
   CLI_ENTRY = expandHome(fileCfg.cliEntry) || paseo.cliEntry;
@@ -229,7 +228,7 @@ applyConfig();
 
 function loadManagers() {
   // Entries without a machine-local agent id are templates only.
-  return MERGED_MANAGERS.filter((m) => m && m.id);
+  return MERGED_MANAGERS.filter((m) => m?.id);
 }
 
 function loadConfig() {
@@ -266,7 +265,7 @@ const SAFE_READ_PATTERNS = [
 ];
 
 function log(level, msg, extra) {
-  const line = `${new Date().toISOString()} [${level}] ${msg}${extra ? " " + JSON.stringify(extra) : ""}\n`;
+  const line = `${new Date().toISOString()} [${level}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}\n`;
   appendFileSync(LOG_FILE, line, "utf8");
   if (quiet && level !== "ERROR" && level !== "ALERT") return;
   if (level === "ERROR" || level === "ALERT") {
@@ -286,14 +285,14 @@ function shouldSendOutbound(key) {
   const now = Date.now();
   if (last && now - last < OUTBOUND_DEDUPE_MS) return false;
   st[key] = now;
-  try { writeFileSync(OUTBOUND_ALERT_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
+  try { writeFileSync(OUTBOUND_ALERT_STATE, `${JSON.stringify(st, null, 2)}\n`, "utf8"); } catch {}
   return true;
 }
 
 function postJson(url, body, key) {
   const bin = plat === "win32" ? "curl.exe" : "curl";
   // -f: an HTTP error status counts as a failed send.
-  const auth = key ? ["-H", "Authorization: Bearer " + key] : [];
+  const auth = key ? ["-H", `Authorization: Bearer ${key}`] : [];
   const r = spawnSync(bin, ["-sf", "-m", "10", "-X", "POST", "-H", "content-type: application/json", ...auth, "-d", body, url], { encoding: "utf8", windowsHide: true, timeout: 15000 });
   if (r.status !== 0) log("ERROR", "outbound post failed", { urlHost: (() => { try { return new URL(url).host; } catch { return "invalid"; } })(), status: r.status, err: String(r.stderr || r.error || "").slice(0, 200) });
   return r.status === 0;
@@ -301,9 +300,9 @@ function postJson(url, body, key) {
 
 function postNtfy(title, message) {
   if (!NTFY_TOPIC) return;
-  const url = NTFY_SERVER + "/" + encodeURIComponent(NTFY_TOPIC);
+  const url = `${NTFY_SERVER}/${encodeURIComponent(NTFY_TOPIC)}`;
   const bin = plat === "win32" ? "curl.exe" : "curl";
-  const r = spawnSync(bin, ["-s", "-m", "10", "-X", "POST", "-H", "Title: " + title, "-H", "Tags: warning,factory", "-H", "Priority: default", "-d", message, url], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+  const r = spawnSync(bin, ["-s", "-m", "10", "-X", "POST", "-H", `Title: ${title}`, "-H", "Tags: warning,factory", "-H", "Priority: default", "-d", message, url], { encoding: "utf8", windowsHide: true, timeout: 15000 });
   if (r.status !== 0) log("ERROR", "ntfy post failed", { status: r.status, err: String(r.stderr || r.error || "").slice(0, 200) });
 }
 
@@ -337,7 +336,7 @@ function loadQuiet() {
 }
 function saveQuiet(q) {
   if (dryRun && !simulate) return;
-  try { writeFileSync(QUIET_STATE, JSON.stringify(q, null, 2) + "\n", "utf8"); } catch {}
+  try { writeFileSync(QUIET_STATE, `${JSON.stringify(q, null, 2)}\n`, "utf8"); } catch {}
 }
 
 function quietSliceFields(mission, slice) {
@@ -407,13 +406,13 @@ function quietDecide(kind, message, extra, q) {
   const f = slice ? quietSliceFields(extra.mission, slice) : null;
   let reason = "";
   const dk = String(extra.dedupeKey || "");
-  const out = (send, why, key) => ({ send, why, key: key || [kind, pr ? "#" + pr : slice || extra.mission || "", reason].join("|"), slice, pr, summary: first.slice(0, 200) });
+  const out = (send, why, key) => ({ send, why, key: key || [kind, pr ? `#${pr}` : slice || extra.mission || "", reason].join("|"), slice, pr, summary: first.slice(0, 200) });
 
   if (kind === "notify") {
     if (/^QuickPress PR ready/i.test(first)) {
       if (/\bdependabot\b/i.test(first) || /^QuickPress PR ready:\s*#\d+\s+npm(-dev)?\(deps(-dev)?\)\s*:/i.test(first) || extra.botPr) return out(false, "bot/Dependabot PR");
       reason = "pr-ready";
-      return quietOnce(q, out(true, "", ["notify", "pr", "#" + pr, "ready"].join("|")));
+      return quietOnce(q, out(true, "", ["notify", "pr", `#${pr}`, "ready"].join("|")));
     }
     if (/Cannot reach local Paseo daemon/i.test(first)) {
       reason = "daemon-unreachable";
@@ -432,7 +431,7 @@ function quietDecide(kind, message, extra, q) {
       return f && !quietIsHeld(f) && !quietIsHeld(pf) && qval(f.archived) !== "on";
     });
     if (!active.length) return out(false, "skip-debt: every open follow-up (or its parent) is held/run off/parked");
-    reason = "daily:" + active.map(([, , sid]) => sid).sort().join(",");
+    reason = `daily:${active.map(([, , sid]) => sid).sort().join(",")}`;
     return quietEvery(q, out(true, "", ["skip-debt", "", "", reason].join("|")), QUIET_DAY_MS, "skip-debt reminder under 24h");
   }
   if (kind === "followup-stale") {
@@ -455,7 +454,7 @@ function quietDecide(kind, message, extra, q) {
     const idleMs = (Number(extra.minutes) || 0) * 60000;
     const gate = quietStallGate(mission, idleMs);
     if (gate) return out(false, gate);
-    reason = kind === "stall" ? "no-seat:" + (extra.phase || "") : "idle:" + [...(extra.workable || []), ...(extra.mergePending || [])].sort().join(",");
+    reason = kind === "stall" ? `no-seat:${extra.phase || ""}` : `idle:${[...(extra.workable || []), ...(extra.mergePending || [])].sort().join(",")}`;
     return quietOnce(q, out(true, "", [kind, slice || mission, "", reason].join("|")));
   }
   if (kind === "stuck-unanswered") {
@@ -507,9 +506,9 @@ function alertBot(kind, message, extra) {
   const rec = { at: new Date().toISOString(), kind, message, ...(extra || {}) };
   const persist = !dryRun || simulate;
   if (persist) {
-    try { appendFileSync(ALERTS_FILE, JSON.stringify(rec) + "\n", "utf8"); writeFileSync(LATEST_ALERT_FILE, JSON.stringify(rec, null, 2) + "\n", "utf8"); } catch {}
+    try { appendFileSync(ALERTS_FILE, `${JSON.stringify(rec)}\n`, "utf8"); writeFileSync(LATEST_ALERT_FILE, `${JSON.stringify(rec, null, 2)}\n`, "utf8"); } catch {}
   }
-  log("ALERT", kind + ": " + message, extra);
+  log("ALERT", `${kind}: ${message}`, extra);
   const slice = extra && (extra.slice || extra.mission) || "";
   const quiet = loadQuiet();
   quietReleaseCleared(quiet);
@@ -526,13 +525,13 @@ function alertBot(kind, message, extra) {
   if (dryRun && !simulate) return;
   // Stable key (kind + slice) so a growing "N minutes" message does not defeat dedupe.
   // First occurrence always sends; repeats of the same flagged condition wait OUTBOUND_DEDUPE_MS.
-  const key = extra && extra.dedupeKey ? extra.dedupeKey : [kind, slice, extra && extra.dedupeKey === undefined && !["stall", "finished-idle", "watcher-stalled", "watcher-gap"].includes(kind) ? message : ""].join("|");
+  const key = extra?.dedupeKey ? extra.dedupeKey : [kind, slice, extra && extra.dedupeKey === undefined && !["stall", "finished-idle", "watcher-stalled", "watcher-gap"].includes(kind) ? message : ""].join("|");
   if (!shouldSendOutbound(key)) {
     log("INFO", "outbound alert deduped", { kind, key: key.slice(0, 160) });
     return;
   }
   const title = "QuickPress factory";
-  const text = message + (slice ? " (" + slice + ")" : "");
+  const text = message + (slice ? ` (${slice})` : "");
   const viaSupervisor = !!(SUPERVISOR && SUPERVISOR_PRESENT);
   if (viaSupervisor) sendSupervisor(kind, decision.summary, decision);
   // With a reachable supervisor, Den's phone only gets the kinds that mean the chain itself broke.
@@ -552,7 +551,7 @@ function alertBot(kind, message, extra) {
 // wakes it if closed). Its rules ride along so it always knows its job.
 function sendSupervisor(kind, text, decision) {
   decision = decision || { slice: "", pr: "", summary: String(text || "").split(/\r?\n/)[0] };
-  const prompt = "[factory watcher] " + kind + ": " + text + "\n\n" + SUPERVISOR_RULES;
+  const prompt = `[factory watcher] ${kind}: ${text}\n\n${SUPERVISOR_RULES}`;
   if (simulate) {
     log("INFO", "SIMULATED supervisor send", { kind, via: SUPERVISOR.via, text: text.slice(0, 200) });
     return;
@@ -570,7 +569,7 @@ function sendSupervisor(kind, text, decision) {
     log("ERROR", "supervisor send failed", { kind, error: String(e).slice(0, 200) });
     if (kind !== "supervisor-send-failed") {
       SUPERVISOR_PRESENT = false;
-      alertBot("supervisor-send-failed", "Could not reach the supervisor (" + (SUPERVISOR.name || "Grok bot") + "): " + text, { dedupeKey: "supervisor-send-failed|" + kind });
+      alertBot("supervisor-send-failed", `Could not reach the supervisor (${SUPERVISOR.name || "Grok bot"}): ${text}`, { dedupeKey: `supervisor-send-failed|${kind}` });
     }
   }
 }
@@ -586,7 +585,7 @@ function superviseStuck(agents) {
   const cfg = loadConfig();
   const factoryHome = cfg.factoryHome;
   SUPERVISOR_PRESENT = !!SUPERVISOR && (SUPERVISOR.via === "webhook" || (Array.isArray(agents) ? agents : []).some((a) => a.id === SUPERVISOR.paseoAgent && !a.archivedAt));
-  if (SUPERVISOR && !SUPERVISOR_PRESENT) alertBot("supervisor-missing", "Supervisor " + (SUPERVISOR.name || "Grok bot") + " is missing or archived; stuck slices go straight to Den.", { dedupeKey: "supervisor-missing" });
+  if (SUPERVISOR && !SUPERVISOR_PRESENT) alertBot("supervisor-missing", `Supervisor ${SUPERVISOR.name || "Grok bot"} is missing or archived; stuck slices go straight to Den.`, { dedupeKey: "supervisor-missing" });
   const st = loadSupervisorState();
   const now = Date.now();
   const live = new Set();
@@ -594,23 +593,23 @@ function superviseStuck(agents) {
     for (const sl of readMissionSlices(factoryHome, missionId)) {
       const f = sl.fields;
       if (f.hold !== "stuck") continue;
-      const key = missionId + "/" + sl.id + "@" + (f.stuck_at || "unknown");
+      const key = `${missionId}/${sl.id}@${f.stuck_at || "unknown"}`;
       live.add(key);
       const rec = st[key] || {};
       if (!rec.sentAt) {
         const stuckFile = join(factoryHome, ".harness", "factory", "missions", missionId, "slices", sl.id, "stuck.md");
         let report = "";
         try { report = readFileSync(stuckFile, "utf8").slice(0, 3000); } catch {}
-        alertBot("stuck", missionId + "/" + sl.id + " is held as stuck (" + (f.stuck_reason || "?") + "). stuck.md:\n" + (report || "(missing)"), { mission: missionId, slice: sl.id, dedupeKey: "stuck|" + key });
+        alertBot("stuck", `${missionId}/${sl.id} is held as stuck (${f.stuck_reason || "?"}). stuck.md:\n${report || "(missing)"}`, { mission: missionId, slice: sl.id, dedupeKey: `stuck|${key}` });
         rec.sentAt = now;
       }
       if (f.escalated === "refused" && !rec.refusedAt) {
-        alertBot("stuck-refused", missionId + "/" + sl.id + ": the supervisor's retry was refused; it needs you. See stuck.md.", { mission: missionId, slice: sl.id, dedupeKey: "stuck-refused|" + key });
+        alertBot("stuck-refused", `${missionId}/${sl.id}: the supervisor's retry was refused; it needs you. See stuck.md.`, { mission: missionId, slice: sl.id, dedupeKey: `stuck-refused|${key}` });
         rec.refusedAt = now;
       }
       const answered = f.resolve === "retry" || !!f.escalated;
       if (!answered && !rec.unansweredAt && now - rec.sentAt >= SUPERVISOR_ESCALATE_MS) {
-        alertBot("stuck-unanswered", missionId + "/" + sl.id + " has been stuck (" + (f.stuck_reason || "?") + ") for " + Math.round((now - rec.sentAt) / 60000) + " minutes with no answer. See stuck.md.", { mission: missionId, slice: sl.id, dedupeKey: "stuck-unanswered|" + key });
+        alertBot("stuck-unanswered", `${missionId}/${sl.id} has been stuck (${f.stuck_reason || "?"}) for ${Math.round((now - rec.sentAt) / 60000)} minutes with no answer. See stuck.md.`, { mission: missionId, slice: sl.id, dedupeKey: `stuck-unanswered|${key}` });
         rec.unansweredAt = now;
       }
       st[key] = rec;
@@ -619,7 +618,7 @@ function superviseStuck(agents) {
   for (const key of Object.keys(st)) if (!live.has(key)) delete st[key];
   // A plain dry run sends nothing, so it records nothing either.
   if (dryRun && !simulate) return;
-  try { writeFileSync(SUPERVISOR_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
+  try { writeFileSync(SUPERVISOR_STATE, `${JSON.stringify(st, null, 2)}\n`, "utf8"); } catch {}
 }
 
 // The product repo a mission works in (`repo:` in mission.md), or "" when unset or missing.
@@ -637,12 +636,12 @@ function skippedTests(repo, followUp) {
   const git = (a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
   if (!simulate && !fetchedRepos.has(repo)) { fetchedRepos.add(repo); git(["fetch", "-q", "origin"]); }
   const ref = git(["rev-parse", "--verify", "-q", "origin/HEAD"]).status === 0 ? "origin/HEAD" : "HEAD";
-  const r = git(["grep", "-n", "-F", "TODO(" + followUp + ")", ref, "--"]);
+  const r = git(["grep", "-n", "-F", `TODO(${followUp})`, ref, "--"]);
   if (r.status !== 0) return [];
   return String(r.stdout || "").split(/\r?\n/).filter(Boolean).map((l) => {
-    const rest = l.startsWith(ref + ":") ? l.slice(ref.length + 1) : l;
+    const rest = l.startsWith(`${ref}:`) ? l.slice(ref.length + 1) : l;
     const [file, line] = rest.split(":");
-    return file + ":" + line;
+    return `${file}:${line}`;
   });
 }
 
@@ -660,10 +659,10 @@ function setupHoldAlerts(st) {
     for (const sl of readMissionSlices(factoryHome, missionId)) {
       const f = sl.fields;
       if (!f.setup_hold) continue;
-      const key = missionId + "/" + sl.id + "@" + (f.setup_since || "unknown");
+      const key = `${missionId}/${sl.id}@${f.setup_since || "unknown"}`;
       live.add(key);
       if (st.setup[key]) continue;
-      alertBot("setup-blocked", missionId + "/" + sl.id + " is waiting on its setup, not its code: " + f.setup_hold + ". No seat starts and no round is spent until it answers; get the preview site or browser debugging port fixed.", { mission: missionId, slice: sl.id, dedupeKey: "setup-blocked|" + key });
+      alertBot("setup-blocked", `${missionId}/${sl.id} is waiting on its setup, not its code: ${f.setup_hold}. No seat starts and no round is spent until it answers; get the preview site or browser debugging port fixed.`, { mission: missionId, slice: sl.id, dedupeKey: `setup-blocked|${key}` });
       st.setup[key] = Date.now();
     }
   }
@@ -690,34 +689,34 @@ function trackShipProven() {
     for (const sl of slices) {
       const f = sl.fields;
       if (f.ship_proven_used === "on" && f.merged && f.follow_up) {
-        const key = missionId + "/" + sl.id + "@" + f.merged;
+        const key = `${missionId}/${sl.id}@${f.merged}`;
         if (!st.merged[key]) {
           const fu = byId.get(f.follow_up);
           const skips = skippedTests(repoOf(), f.follow_up);
-          const fuStatus = fu ? (followUpOpen(fu.fields) ? "open, phase " + (fu.fields.phase || "?") + ", run " + (fu.fields.run || "off") : "done") : "missing";
-          alertBot("ship-proven-merged", missionId + "/" + sl.id + " shipped the proven part" + (f.pr ? " in PR " + (/^\d+$/.test(f.pr) ? "#" : "") + f.pr : "") + ". Skipped tests (TODO(" + f.follow_up + ")): " + (skips.length ? skips.join(", ") : "none found") + ". Follow-up " + f.follow_up + ": " + fuStatus + ".", { mission: missionId, slice: sl.id, dedupeKey: "ship-proven-merged|" + key });
+          const fuStatus = fu ? (followUpOpen(fu.fields) ? `open, phase ${fu.fields.phase || "?"}, run ${fu.fields.run || "off"}` : "done") : "missing";
+          alertBot("ship-proven-merged", `${missionId}/${sl.id} shipped the proven part${f.pr ? ` in PR ${/^\d+$/.test(f.pr) ? "#" : ""}${f.pr}` : ""}. Skipped tests (TODO(${f.follow_up})): ${skips.length ? skips.join(", ") : "none found"}. Follow-up ${f.follow_up}: ${fuStatus}.`, { mission: missionId, slice: sl.id, dedupeKey: `ship-proven-merged|${key}` });
           st.merged[key] = now;
         }
       }
       if (f.follow_up_of && followUpOpen(f)) {
         debt.push({ missionId, sl, skips: skippedTests(repoOf(), sl.id) });
-        const key = missionId + "/" + sl.id + "@" + Math.round(sl.mtimeMs);
+        const key = `${missionId}/${sl.id}@${Math.round(sl.mtimeMs)}`;
         if (now - sl.mtimeMs >= FOLLOWUP_STALE_MS && !st.stale[key]) {
-          alertBot("followup-stale", "Follow-up " + missionId + "/" + sl.id + " (for " + f.follow_up_of + ") has not moved for " + Math.floor((now - sl.mtimeMs) / 86_400_000) + " days; its skipped tests are still in the product. Run it, or decide to drop them.", { mission: missionId, slice: sl.id, dedupeKey: "followup-stale|" + key });
+          alertBot("followup-stale", `Follow-up ${missionId}/${sl.id} (for ${f.follow_up_of}) has not moved for ${Math.floor((now - sl.mtimeMs) / 86_400_000)} days; its skipped tests are still in the product. Run it, or decide to drop them.`, { mission: missionId, slice: sl.id, dedupeKey: `followup-stale|${key}` });
           st.stale[key] = now;
         }
       }
     }
   }
   if (debt.length && now - (st.digestAt || 0) >= 24 * 60 * 60 * 1000) {
-    const lines = debt.map((d) => d.missionId + "/" + d.sl.id + " (for " + d.sl.fields.follow_up_of + ", phase " + (d.sl.fields.phase || "?") + ", run " + (d.sl.fields.run || "off") + "): " + d.skips.length + " skipped" + (d.skips.length ? " - " + d.skips.join(", ") : ""));
+    const lines = debt.map((d) => `${d.missionId}/${d.sl.id} (for ${d.sl.fields.follow_up_of}, phase ${d.sl.fields.phase || "?"}, run ${d.sl.fields.run || "off"}): ${d.skips.length} skipped${d.skips.length ? ` - ${d.skips.join(", ")}` : ""}`);
     const total = debt.reduce((n, d) => n + d.skips.length, 0);
-    alertBot("skip-debt", "Skip debt: " + total + " skipped test(s) across " + debt.length + " open follow-up(s).\n" + lines.join("\n"), { dedupeKey: "skip-debt|" + new Date(now).toISOString().slice(0, 10) });
+    alertBot("skip-debt", `Skip debt: ${total} skipped test(s) across ${debt.length} open follow-up(s).\n${lines.join("\n")}`, { dedupeKey: `skip-debt|${new Date(now).toISOString().slice(0, 10)}` });
     st.digestAt = now;
   }
   setupHoldAlerts(st);
   if (dryRun && !simulate) return;
-  try { writeFileSync(FOLLOWUP_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
+  try { writeFileSync(FOLLOWUP_STATE, `${JSON.stringify(st, null, 2)}\n`, "utf8"); } catch {}
 }
 
 function notify(title, body) {
@@ -751,7 +750,7 @@ function paseo(argsList) {
 function pathUnderSliceRoots(p) {
   if (!p) return false;
   const n = normalize(resolve(p.replace(/\\/g, "/")));
-  return SLICE_ROOTS.some((root) => n === root || n.startsWith(root + "/") || n.startsWith(root + "\\"));
+  return SLICE_ROOTS.some((root) => n === root || n.startsWith(`${root}/`) || n.startsWith(`${root}\\`));
 }
 
 function isSafePermission(agent, permit) {
@@ -797,7 +796,7 @@ function findAgentJson(id) {
   try {
     for (const d of readdirSync(root, { withFileTypes: true })) {
       if (!d.isDirectory()) continue;
-      const f = join(root, d.name, id + ".json");
+      const f = join(root, d.name, `${id}.json`);
       if (existsSync(f)) return f;
     }
   } catch {}
@@ -815,7 +814,7 @@ function ensureManagerSettings(id) {
     if (po.auto_accept === true && j.resumeOnStartup === true) return false;
     j.config.providerOptions = { ...po, auto_accept: true };
     j.resumeOnStartup = true;
-    writeFileSync(f, JSON.stringify(j, null, 2) + "\n", "utf8");
+    writeFileSync(f, `${JSON.stringify(j, null, 2)}\n`, "utf8");
     log("INFO", "restored manager auto_accept/resumeOnStartup", { id });
     return true;
   } catch (e) {
@@ -867,7 +866,7 @@ function nudgeManager(agents, spec) {
 
   const prompt =
     (closed
-      ? "Factory tick: stay running as the factory manager for " + spec.mission + "; do not end the session while a slice is runnable or a seat is working. "
+      ? `Factory tick: stay running as the factory manager for ${spec.mission}; do not end the session while a slice is runnable or a seat is working. `
       : "") + (spec.nudgePrompt || `Factory tick: mission ${spec.mission}; report blockers only.`);
   if (dryRun) {
     log("INFO", "would nudge manager via paseo send", { mission: spec.mission, status: manager.status, closed });
@@ -890,21 +889,6 @@ function nudgeManager(agents, spec) {
     }
   } catch (e) {
     alertBot("manager-nudge-failed", `Failed to nudge ${spec.mission}: ${String(e).slice(0, 300)}`, { id: sendId });
-  }
-}
-
-// Plugin must be running; a failed/stopped plugin stops every factory tick. Reload only that plugin (no update).
-function checkPlugin() {
-  try {
-    const rows = paseo(["plugin", "ls"]);
-    const pl = Array.isArray(rows) ? rows.find((r) => r.id === "orchestrator") : null;
-    if (!pl) return;
-    if (pl.status === "running") return;
-    if (dryRun) { log("INFO", "would reload orchestrator plugin", { status: pl.status }); return; }
-    paseo(["plugin", "reload", "orchestrator"]);
-    alertBot("plugin-reloaded", `Orchestrator plugin was ${pl.status}; reloaded it`, {});
-  } catch (e) {
-    log("ERROR", "plugin check failed", { error: String(e).slice(0, 300) });
   }
 }
 
@@ -938,7 +922,7 @@ function watchQuickpressRea() {
   const dry = dryRun && !simulate;
   if (key === prev && !dry) return;
   if (!dry) {
-    appendFileSync(REA_POST_LOG, line + "\n", "utf8");
+    appendFileSync(REA_POST_LOG, `${line}\n`, "utf8");
     writeFileSync(REA_WATCH_STATE, key, "utf8");
   }
   log("INFO", "quickpress-rea digest changed", snapshot);
@@ -963,12 +947,12 @@ function writeSliceFrontmatter(file, patch) {
   const { fm, body } = parseSliceFrontmatter(file);
   let next = fm;
   for (const [key, val] of Object.entries(patch)) {
-    const re = new RegExp("^" + key + ":.*$", "m");
-    if (re.test(next)) next = next.replace(re, key + ": " + val);
-    else next = next.replace(/\s*$/, "") + "\n" + key + ": " + val;
+    const re = new RegExp(`^${key}:.*$`, "m");
+    if (re.test(next)) next = next.replace(re, `${key}: ${val}`);
+    else next = `${next.replace(/\s*$/, "")}\n${key}: ${val}`;
   }
-  const out = "---\n" + next.replace(/\s*$/, "") + "\n---\n" + (body.startsWith("\n") ? body.slice(1) : body);
-  if (out.includes("\r")) throw new Error("refusing to write CR to " + file);
+  const out = `---\n${next.replace(/\s*$/, "")}\n---\n${body.startsWith("\n") ? body.slice(1) : body}`;
+  if (out.includes("\r")) throw new Error(`refusing to write CR to ${file}`);
   writeFileSync(file, out, "utf8");
 }
 
@@ -1056,7 +1040,7 @@ function shouldAlertCap(sliceId, reason) {
   if (rec[key] && now - rec[key] < OUTBOUND_DEDUPE_MS) return false;
   rec[key] = now;
   st[sliceId] = rec;
-  try { writeFileSync(ATTEMPT_CAP_ALERT_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
+  try { writeFileSync(ATTEMPT_CAP_ALERT_STATE, `${JSON.stringify(st, null, 2)}\n`, "utf8"); } catch {}
   return true;
 }
 
@@ -1150,7 +1134,7 @@ function enforceAttemptCap(agents) {
           const stopped = stopSliceSeats(agents, sliceId, fields.agent);
           log("INFO", "re-applied stuck hold", { mission: missionId, slice: sliceId, stopped: stopped.map((id) => id.slice(0, 8)) });
           if (shouldAlertCap(sliceId, "stuck-reapply")) {
-            alertBot("stuck", missionId + "/" + sliceId + " is held as stuck (" + (fields.stuck_reason || "?") + ") and was turned back on; set run: off again. See stuck.md.", { mission: missionId, slice: sliceId });
+            alertBot("stuck", `${missionId}/${sliceId} is held as stuck (${fields.stuck_reason || "?"}) and was turned back on; set run: off again. See stuck.md.`, { mission: missionId, slice: sliceId });
           }
         } catch (e) {
           log("ERROR", "stuck re-apply failed", { missionId, sliceId, error: String(e).slice(0, 300) });
@@ -1168,7 +1152,7 @@ function enforceAttemptCap(agents) {
       if (reason === "none") continue;
       const extra = { mission: missionId, slice: sliceId, attempt, infraRetries, countedAttempts, reviewFails, head: fields.head || "", phase: fields.phase || "", reason, cap, reviewFailCap: caps.reviewFailCap };
       if (dryRun) {
-        log("INFO", "would apply attempt-cap (" + reason + ")", extra);
+        log("INFO", `would apply attempt-cap (${reason})`, extra);
         if (runOn) stopSliceSeats(agents, sliceId, fields.agent);
         continue;
       }
@@ -1179,7 +1163,7 @@ function enforceAttemptCap(agents) {
         if (shouldAlertCap(sliceId, reason)) {
           alertBot(
             "attempt-cap",
-            missionId + "/" + sliceId + " held: " + reason + " (attempt " + attempt + (infraRetries ? ", " + infraRetries + " infra retries not counted" : "") + ", consecutive review fails " + reviewFails + ")",
+            `${missionId}/${sliceId} held: ${reason} (attempt ${attempt}${infraRetries ? `, ${infraRetries} infra retries not counted` : ""}, consecutive review fails ${reviewFails})`,
             { ...extra, stopped: stopped.map((id) => id.slice(0, 8)) },
           );
         }
@@ -1195,7 +1179,7 @@ function loadSeatSeen() {
 }
 
 function saveSeatSeen(st) {
-  try { writeFileSync(SEAT_SEEN_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {}
+  try { writeFileSync(SEAT_SEEN_STATE, `${JSON.stringify(st, null, 2)}\n`, "utf8"); } catch {}
 }
 
 function sliceHasLiveSeat(agents, sliceId, stateAgent) {
@@ -1278,22 +1262,22 @@ function nudgeManagerContinue(agents, missionId, reason, detail) {
   if (!manager) return false;
   const sendId = manager.id;
   const st = loadNudgeState();
-  const key = missionId + "|" + reason;
+  const key = `${missionId}|${reason}`;
   const now = Date.now();
   if (st[key] && now - st[key] < NUDGE_THROTTLE_MS) {
     log("INFO", "manager continue-nudge throttled", { missionId, reason });
     return false;
   }
-  const prompt = "[system] Factory watcher: " + reason + ". " + detail + " Continue per the staged-rounds process: pick the next workable slice (or fix round), stage what is proven, and keep the attempt cap. Do not open a PR for any slice with hold: no-pr. Report blockers only.";
+  const prompt = `[system] Factory watcher: ${reason}. ${detail} Continue per the staged-rounds process: pick the next workable slice (or fix round), stage what is proven, and keep the attempt cap. Do not open a PR for any slice with hold: no-pr. Report blockers only.`;
   st[key] = now;
   if (dryRun) {
     log("INFO", "would nudge manager (continue)", { missionId, reason, managerStatus: manager.status, detail: detail.slice(0, 200) });
-    if (simulate) { try { writeFileSync(NUDGE_STATE, JSON.stringify(st, null, 2) + "\n", "utf8"); } catch {} }
+    if (simulate) { try { writeFileSync(NUDGE_STATE, `${JSON.stringify(st, null, 2)}\n`, "utf8"); } catch {} }
     return true;
   }
   try {
     paseo(["send", sendId, prompt, "--no-wait"]);
-    writeFileSync(NUDGE_STATE, JSON.stringify(st, null, 2) + "\n", "utf8");
+    writeFileSync(NUDGE_STATE, `${JSON.stringify(st, null, 2)}\n`, "utf8");
     log("INFO", "nudged manager (continue)", { missionId, reason });
     return true;
   } catch (e) {
@@ -1311,8 +1295,8 @@ function enforceStalls(agents) {
   for (const missionId of listCapMissions(factoryHome)) {
     for (const sl of readMissionSlices(factoryHome, missionId)) {
       const f = sl.fields;
-      const key = missionId + "/" + sl.id;
-      if (f.run !== "on") { delete seen[key]; delete seen[key + "|nudged"]; continue; }
+      const key = `${missionId}/${sl.id}`;
+      if (f.run !== "on") { delete seen[key]; delete seen[`${key}|nudged`]; continue; }
       // A setup hold has its own alert (setup-blocked); it is not a stalled seat. An infra hold is a provider outage the
       // plugin releases itself: no stall alert, no manager nudge, no supervisor escalation.
       if (f.hold === "attempt-cap" || f.hold === "stuck" || f.hold === "infra" || f.setup_hold) continue;
@@ -1324,12 +1308,12 @@ function enforceStalls(agents) {
       if (!last) { seen[key] = now; continue; }
       const idleMs = now - last;
       const minutes = Math.round(idleMs / 60000);
-      const nudgeKey = key + "|nudged";
+      const nudgeKey = `${key}|nudged`;
       if (idleMs >= NO_SEAT_NUDGE_MS && !seen[nudgeKey]) {
         nudgeManagerContinue(
           agents,
           missionId,
-          "slice " + sl.id + " is run: on with no running seat for " + minutes + " minutes",
+          `slice ${sl.id} is run: on with no running seat for ${minutes} minutes`,
           "Check its seat, respawn or fix, or stage and move on.",
         );
         seen[nudgeKey] = now;
@@ -1339,17 +1323,17 @@ function enforceStalls(agents) {
         nudgeManagerContinue(
           agents,
           missionId,
-          "slice " + sl.id + " e2e-local runner died (pid " + f.e2e_pid + ")",
+          `slice ${sl.id} e2e-local runner died (pid ${f.e2e_pid})`,
           "Restart the full browser suite on the PR head or let the factory tick pick it up.",
         );
       }
       alertBot(
         "stall",
-        key + " is run: on but has had no running seat for " + minutes + " minutes (phase " + (f.phase || "?") + ")",
+        `${key} is run: on but has had no running seat for ${minutes} minutes (phase ${f.phase || "?"})`,
         { mission: missionId, slice: sl.id, phase: f.phase || "", minutes, lastSeen: new Date(last).toISOString() },
       );
       if (!seen[nudgeKey]) {
-        nudgeManagerContinue(agents, missionId, "slice " + sl.id + " is run: on with no running seat for " + minutes + " minutes", "Check its seat, respawn or fix, or stage and move on.");
+        nudgeManagerContinue(agents, missionId, `slice ${sl.id} is run: on with no running seat for ${minutes} minutes`, "Check its seat, respawn or fix, or stage and move on.");
         seen[nudgeKey] = now;
       }
     }
@@ -1363,7 +1347,7 @@ function processAlive(pid) {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error && error.code) === "EPERM";
+    return error?.code === "EPERM";
   }
 }
 
@@ -1385,20 +1369,20 @@ function enforceFinishedIdle(agents) {
     const idleMs = now - newest;
     if (idleMs < IDLE_MS) continue;
     const minutes = Math.round(idleMs / 60000);
-    const names = workable.map((sl) => sl.id).concat(mergePending.map((sl) => sl.id + " (merge pending)"));
+    const names = workable.map((sl) => sl.id).concat(mergePending.map((sl) => `${sl.id} (merge pending)`));
     alertBot(
       "finished-idle",
-      missionId + " has been idle " + minutes + " minutes with workable slices not running: " + names.join(", "),
-      { mission: missionId, slice: missionId, minutes, workable: workable.map((sl) => sl.id), mergePending: mergePending.map((sl) => sl.id), dedupeKey: "finished-idle|" + missionId },
+      `${missionId} has been idle ${minutes} minutes with workable slices not running: ${names.join(", ")}`,
+      { mission: missionId, slice: missionId, minutes, workable: workable.map((sl) => sl.id), mergePending: mergePending.map((sl) => sl.id), dedupeKey: `finished-idle|${missionId}` },
     );
-    nudgeManagerContinue(agents, missionId, "factory idle " + minutes + " minutes", "Workable: " + names.join(", ") + ".");
+    nudgeManagerContinue(agents, missionId, `factory idle ${minutes} minutes`, `Workable: ${names.join(", ")}.`);
   }
 }
 
 // Detector 3a: write a heartbeat every tick. 3b: next tick, alert if the previous heartbeat is stale (watcher gap).
 function writeHeartbeat(stage) {
   if (dryRun && !simulate) return;
-  try { writeFileSync(HEARTBEAT_FILE, JSON.stringify({ at: new Date().toISOString(), epochMs: Date.now(), stage, pid: process.pid }, null, 2) + "\n", "utf8"); } catch {}
+  try { writeFileSync(HEARTBEAT_FILE, `${JSON.stringify({ at: new Date().toISOString(), epochMs: Date.now(), stage, pid: process.pid }, null, 2)}\n`, "utf8"); } catch {}
 }
 
 function readHeartbeatAgeMs() {
@@ -1417,7 +1401,7 @@ function checkHeartbeatGap(kind) {
   }
   if (age > HEARTBEAT_MAX_MS) {
     const minutes = Math.round(age / 60000);
-    alertBot(kind, kind === "watcher-stalled" ? "nudger heartbeat is " + minutes + " minutes old; the watcher is not ticking" : "nudger heartbeat gap of " + minutes + " minutes before this tick (PC asleep, offline, or watcher down)", { minutes, dedupeKey: kind, slice: "nudger" });
+    alertBot(kind, kind === "watcher-stalled" ? `nudger heartbeat is ${minutes} minutes old; the watcher is not ticking` : `nudger heartbeat gap of ${minutes} minutes before this tick (PC asleep, offline, or watcher down)`, { minutes, dedupeKey: kind, slice: "nudger" });
   }
 }
 

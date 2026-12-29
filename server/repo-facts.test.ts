@@ -363,7 +363,7 @@ test("this repo's split vocabulary seeds the same term areas and primary areas a
   const terms = [...index.matchAll(/^-\s+\*\*(.+?)\*\*\s+·/gm)].map((m) => m[1]);
   assert.ok(terms.length > 20, "the index lists the terms");
   assert.deepEqual([...sections.keys()].sort(), [...terms].sort(), "every section has one index line");
-  const old = [index.slice(0, index.indexOf("## Terms")).trimEnd(), ...terms.map((t) => sections.get(t))].join("\n\n") + "\n";
+  const old = `${[index.slice(0, index.indexOf("## Terms")).trimEnd(), ...terms.map((t) => sections.get(t))].join("\n\n")}\n`;
 
   const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8", cwd: root }).split("\n").filter((p) => p !== "" && !p.startsWith("docs/context/"));
   const code = tracked.filter((p) => !/^(?:CONTEXT|README|AGENTS)\.md$/.test(p) && !p.startsWith("docs/adr/")).map((path) => ({ path, text: "" }));

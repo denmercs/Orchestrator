@@ -7,7 +7,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import { compatFile, compatKey, createCompatScorer, runScore, type CompatRun } from "./compat-score";
 
 let dir: string;
-beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "compat-score-"))));
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "compat-score-"));
+});
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -104,7 +106,10 @@ test("a stored file from an earlier process is read without running", () => {
 test("recheck runs again, returns the new score and overwrites the file", async () => {
   let score = 70;
   const calls: string[] = [];
-  const run = async (root: string): Promise<CompatRun> => (calls.push(root), { commit: "abc1234", score, checks });
+  const run = async (root: string): Promise<CompatRun> => {
+    calls.push(root);
+    return { commit: "abc1234", score, checks };
+  };
   const scorer = createCompatScorer({ dir, run });
   scorer.view("/repo/one");
   await settle();
@@ -148,7 +153,10 @@ test("first-sight runs go two at a time: a third root starts only after one sett
   // Arrange: runs that wait to be released
   const started: string[] = [];
   const release: (() => void)[] = [];
-  const run = (root: string) => new Promise<CompatRun>((done) => (started.push(root), release.push(() => done({ commit: "abc1234", score: 70, checks }))));
+  const run = (root: string) => new Promise<CompatRun>((done) => {
+    started.push(root);
+    return release.push(() => done({ commit: "abc1234", score: 70, checks }));
+  });
   const scorer = createCompatScorer({ dir, run });
 
   // Act: one poll over three unseen repos
@@ -162,7 +170,7 @@ test("first-sight runs go two at a time: a third root starts only after one sett
   // Assert
   assert.deepEqual(before, ["/repo/a", "/repo/b"]);
   assert.deepEqual(started, ["/repo/a", "/repo/b", "/repo/c"]);
-  release.forEach((go) => go());
+  release.forEach((go) => { go(); });
 });
 
 test("compatKey is the same across spellings of one path and differs across repos", () => {

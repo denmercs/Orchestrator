@@ -14,13 +14,12 @@ import { acceptancePrompt, finishAcceptance, gatherAcceptanceInputs, markAccepta
 import { KIND, phaseMeta } from "./initiative-loop/common";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { readSection } from "../shared/story-method";
-import { existsSync } from "node:fs";
 import { advance } from "./initiative-loop/steps";
 import { turnEndMethods } from "./initiative-loop/turn-end";
 import type { LoopTurnEnded } from "../shared/loop-host";
 
 const roots: string[] = [];
-after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
+after(() => roots.forEach((root) => { rmSync(root, { recursive: true, force: true }); }));
 
 // One initiative with one phase; `acceptance` undefined leaves the field out.
 function setup(statuses: string[], acceptance?: string) {
@@ -30,7 +29,7 @@ function setup(statuses: string[], acceptance?: string) {
   mkdirSync(join(phaseDir, "stories"), { recursive: true });
   writeFileSync(join(dir, "initiative.md"), "---\ntitle: T\n---\n");
   writeFileSync(join(phaseDir, "phase.md"), `---\nphase: 1\n${acceptance ? `acceptance: ${acceptance}\nacceptance_agent: a1\n` : ""}---\n`);
-  statuses.forEach((status, i) => writeFileSync(join(phaseDir, "stories", `0${i + 1}-s.md`), `---\nid: S${i + 1}\nstatus: ${status}\n---\n`));
+  statuses.forEach((status, i) => { writeFileSync(join(phaseDir, "stories", `0${i + 1}-s.md`), `---\nid: S${i + 1}\nstatus: ${status}\n---\n`); });
   return { phaseDir, init: { root: dir, slug: "t", dir } };
 }
 
@@ -263,13 +262,13 @@ test("a pass writes Passed <date> under Acceptance, sets pass, and the index sho
   assert.match(indexOf(init), /pass/);
 });
 
-test("gaps are listed under Acceptance and filed as todo stories with the next number and id, no hold, at most 5", () => {
+test("gaps are listed under Acceptance and filed as todo stories with the next number and id, no hold, at most 5", async () => {
   // Arrange: two merged stories, 01 and 02
   const { phaseDir, init } = setup(["merged", "merged"], "running");
   const text = ["Result: gaps", ...[1, 2, 3, 4, 5, 6, 7].map((n) => `- Gap: Missing part ${n} — detail ${n}`)].join("\n");
 
   // Act
-  finishAcceptance(init, phaseDir, reply(text));
+  await finishAcceptance(init, phaseDir, reply(text));
 
   // Assert
   assert.equal(phaseMeta(phaseDir).acceptance, "gaps");
@@ -307,12 +306,12 @@ for (const [name, event, why] of [
   ["a failed turn", reply("Result: pass", { kind: "failed", message: "boom" }), /boom/],
   ["a canceled turn", reply("Result: pass", { kind: "canceled" }), /stopped|canceled/i],
 ] as const) {
-  test(`${name} writes acceptance failed with the reason and files no story`, () => {
+  test(`${name} writes acceptance failed with the reason and files no story`, async () => {
     // Arrange
     const { phaseDir, init } = setup(["merged", "merged"], "running");
 
     // Act
-    finishAcceptance(init, phaseDir, event);
+    await finishAcceptance(init, phaseDir, event);
 
     // Assert
     assert.equal(phaseMeta(phaseDir).acceptance, "failed");
@@ -350,13 +349,13 @@ test("two overlapping runs for one pending check start one agent", async () => {
   assert.equal(phaseMeta(phaseDir).acceptance_agent, "n1");
 });
 
-test("a turn end from an agent phase.md no longer records leaves the verdict alone", () => {
+test("a turn end from an agent phase.md no longer records leaves the verdict alone", async () => {
   // Arrange: the current check is run by a2; a1 ended late
   const { phaseDir, init } = setup(["merged", "merged"], "running");
   writeFrontmatter(join(phaseDir, "phase.md"), { acceptance_agent: "a2" });
 
   // Act
-  finishAcceptance(init, phaseDir, reply("Result: pass"));
+  await finishAcceptance(init, phaseDir, reply("Result: pass"));
 
   // Assert: still running, nothing written
   assert.equal(phaseMeta(phaseDir).acceptance, "running");
@@ -395,7 +394,10 @@ test("a turn end labelled for the acceptance step lands in that phase's phase.md
 test("parseAcceptance round-trips generated gap titles and details", () => {
   // A small seeded generator, so a failing case reproduces.
   let seed = 12345;
-  const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed % n);
+  const rand = (n: number) => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed % n;
+  };
   const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789 .,/()";
   const word = (min: number) => {
     const len = min + rand(20);
@@ -430,12 +432,12 @@ test("a pass writes an acceptance line with no story, by acceptance, saying the 
   assert.ok(line!.why);
 });
 
-test("gaps write an acceptance line whose why names the gap stories filed", () => {
+test("gaps write an acceptance line whose why names the gap stories filed", async () => {
   // Arrange
   const { phaseDir, init } = setup(["merged", "merged"], "running");
 
   // Act
-  finishAcceptance(init, phaseDir, reply("Result: gaps\n- Gap: Missing part 1 — detail 1\n- Gap: Missing part 2 — detail 2"));
+  await finishAcceptance(init, phaseDir, reply("Result: gaps\n- Gap: Missing part 1 — detail 1\n- Gap: Missing part 2 — detail 2"));
 
   // Assert
   const [line, ...rest] = acceptanceLines(init);
@@ -445,10 +447,10 @@ test("gaps write an acceptance line whose why names the gap stories filed", () =
   assert.match(line!.why!, /Missing part 2/);
 });
 
-test("a failed acceptance turn writes an acceptance line with the reason", () => {
+test("a failed acceptance turn writes an acceptance line with the reason", async () => {
   const { phaseDir, init } = setup(["merged", "merged"], "running");
 
-  finishAcceptance(init, phaseDir, reply("Result: pass", { kind: "failed", message: "boom" }));
+  await finishAcceptance(init, phaseDir, reply("Result: pass", { kind: "failed", message: "boom" }));
 
   const [line, ...rest] = acceptanceLines(init);
   assert.equal(rest.length, 0);
@@ -456,14 +458,14 @@ test("a failed acceptance turn writes an acceptance line with the reason", () =>
   assert.match(line!.why!, /boom/);
 });
 
-test("an unreadable reply writes an acceptance line that says it will be asked again, then that it blocked", () => {
+test("an unreadable reply writes an acceptance line that says it will be asked again, then that it blocked", async () => {
   // Arrange: two unreadable replies in a row, as the retry cap allows one retry
   const { phaseDir, init } = setup(["merged", "merged"], "running");
 
   // Act
-  finishAcceptance(init, phaseDir, reply("no verdict here"));
+  await finishAcceptance(init, phaseDir, reply("no verdict here"));
   writeFrontmatter(join(phaseDir, "phase.md"), { acceptance: "running", acceptance_agent: "a1" });
-  finishAcceptance(init, phaseDir, reply("still none"));
+  await finishAcceptance(init, phaseDir, reply("still none"));
 
   // Assert
   const [first, second, ...rest] = acceptanceLines(init);
@@ -472,11 +474,11 @@ test("an unreadable reply writes an acceptance line that says it will be asked a
   assert.match(second!.text, /unreadable.*blocked/i);
 });
 
-test("a late turn end from an old acceptance agent writes no acceptance line", () => {
+test("a late turn end from an old acceptance agent writes no acceptance line", async () => {
   const { phaseDir, init } = setup(["merged", "merged"], "running");
   writeFrontmatter(join(phaseDir, "phase.md"), { acceptance_agent: "a2" });
 
-  finishAcceptance(init, phaseDir, reply("Result: pass"));
+  await finishAcceptance(init, phaseDir, reply("Result: pass"));
 
   assert.deepEqual(acceptanceLines(init), []);
 });
@@ -507,7 +509,7 @@ const summaryDeps = () => {
 test("a pass writes one Summary in phase.md, a second pass replaces it", async () => {
   // Arrange: a running check on a merged phase
   const { phaseDir, init } = setup(["merged", "merged"], "running");
-  readStoryFiles(phaseDir).forEach((story, i) => writeFrontmatter(story.path, { pr: String(11 + i) }));
+  readStoryFiles(phaseDir).forEach((story, i) => { writeFrontmatter(story.path, { pr: String(11 + i) }); });
   const deps = summaryDeps();
 
   // Act: the verdict arrives twice

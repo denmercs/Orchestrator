@@ -13,7 +13,9 @@ import { appendVerifyRun } from "./verify-store";
 import { buildBoard, buildCards, buildRunning, withLive } from "./control-room-board";
 
 let repo: string;
-beforeEach(() => void (repo = mkdtempSync(join(tmpdir(), "control-room-board-"))));
+beforeEach(() => {
+  repo = mkdtempSync(join(tmpdir(), "control-room-board-"));
+});
 afterEach(() => rmSync(repo, { recursive: true, force: true }));
 
 // Writes one story file under `<repo>/.harness/initiatives/init/phases/<phase>/stories/`.

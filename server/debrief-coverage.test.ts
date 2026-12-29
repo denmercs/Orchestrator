@@ -272,7 +272,7 @@ test("listTests gives one problem line when the npm test script names a file, si
 test("recordScenarios gives one problem line when a changed file has uncommitted edits", async () => {
   // Arrange: pick.mjs is edited after the head commit, so its line numbers would no longer match head
   const { dir, head } = committed({ "src/two.test.mjs": TWO });
-  writeFileSync(join(dir, "src/pick.mjs"), "// new first line\n" + readFileSync(join(dir, "src/pick.mjs"), "utf8"));
+  writeFileSync(join(dir, "src/pick.mjs"), `// new first line\n${readFileSync(join(dir, "src/pick.mjs"), "utf8")}`);
   // Act
   const result = await recordScenarios({ worktree: dir, head, changed: added("src/pick.mjs", "src/two.test.mjs") });
   // Assert

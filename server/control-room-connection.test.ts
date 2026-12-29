@@ -21,7 +21,9 @@ function setup(probe: () => Promise<unknown>) {
   } as unknown as Paseo;
   let clock = 1_000;
   const connection = createControlRoomConnection({ loop, now: () => clock, probeTimeoutMs: 20 });
-  return { connection, hosts, paseo, probes: () => probes, advance: (ms: number) => void (clock += ms) };
+  return { connection, hosts, paseo, probes: () => probes, advance: (ms: number) => {
+    clock += ms;
+  } };
 }
 
 test("not connected and no handle before any handler has remembered one", async () => {

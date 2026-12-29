@@ -79,7 +79,10 @@ test("a replay row carries the agent's real exploration when the turn end arrive
   let agents = 0;
   const ports: ReplayPorts = {
     paseo: {
-      createWorkspace: async (input) => (dirs.push(input.directory), { id: `ws${dirs.length}` }),
+      createWorkspace: async (input) => {
+        dirs.push(input.directory);
+        return { id: `ws${dirs.length}` };
+      },
       createAgent: async () => ({ id: `agent-${++agents}` }),
       archiveWorkspace: async () => undefined,
       cancelAgent: async () => undefined,

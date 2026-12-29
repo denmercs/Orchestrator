@@ -12,6 +12,7 @@ export function StepBarView({ story, stories, theme, styles }: { story: EpicStor
       <Text style={styles.barGlyph}>▸</Text>
       <View style={styles.segments}>
         {bar.segments.map((seg, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a bar is a fixed ordered row of phase segments with no id, rebuilt whole when the phases change
           <View key={i} style={[styles.segment4, SEGMENT_STYLES[seg](theme)]} />
         ))}
       </View>

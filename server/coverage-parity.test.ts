@@ -13,7 +13,7 @@ const run = promisify(execFile);
 const repoRoot = join(import.meta.dirname, "..");
 const fixtureDir = join(import.meta.dirname, "fixtures", "coverage");
 const temps: string[] = [];
-after(() => temps.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+after(() => temps.forEach((dir) => { rmSync(dir, { recursive: true, force: true }); }));
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
 

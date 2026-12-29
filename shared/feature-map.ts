@@ -95,6 +95,6 @@ export function featureMapImplementLine(map: { path: string; ids: string[] } | u
 
 // Review: one blocking line when the code check failed. Empty for pass or no verdict.
 export function featureMapReviewLine(verdict: FeatureVerdict | undefined): string {
-  if (!verdict || verdict.status !== "fail") return "";
+  if (verdict?.status !== "fail") return "";
   return `Feature map check failed: add one \`blocking:\` line naming these reasons: ${verdict.reasons.join("; ")}.`;
 }

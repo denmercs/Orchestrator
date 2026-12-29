@@ -12,7 +12,9 @@ import type { LoopControlPort } from "./loop-control-actions";
 const ref = { repo: "/r", initiative: "init", storyId: "V1" };
 
 let dir: string;
-beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "loop-control-actions-"))));
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "loop-control-actions-"));
+});
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 // A fake loop port that records each call and answers from `reply`; the gate port is never used by these actions.
@@ -23,18 +25,54 @@ function setup(reply: { error: string | null; status: string | null }, connected
   const loopReply = { ok: true, error: null as string | null };
   const phase = { error: null as string | null, held: true, wouldStart: ["V1", "V2"], setting: 1 };
   const loop: LoopControlPort = {
-    setPauseAfterStep: async (r, on) => (calls.push(`pause-after-step:${r.storyId}:${on}`), reply),
-    pauseStory: async (r) => (calls.push(`pause-story:${r.storyId}`), reply),
-    resumeManagerPause: async (r) => (calls.push(`resume:${r.storyId}`), reply),
-    markDiscovered: async (r) => (calls.push(`keep:${r.storyId}`), reply),
-    holdStory: async (r) => (calls.push(`hold-story:${r.storyId}`), reply),
-    holdPhase: async (r) => (calls.push(`hold-phase:${r.phase}`), { error: phase.error, held: phase.held }),
-    releasePhase: async (r) => (calls.push(`release-phase:${r.phase}`), { error: phase.error, held: phase.held }),
-    wouldStart: async (r) => (calls.push(`would-start:${r.phase}`), phase.wouldStart),
-    wouldStartAll: async (n) => (calls.push(`would-start-all:${n}`), phase.wouldStart),
-    fill: async () => (calls.push("fill"), phase.wouldStart),
-    stop: async (r) => (calls.push(`stop:${r.initiative}`), loopReply),
-    start: async (host, r) => (calls.push(`start:${r.initiative}:${host === loopHost}`), loopReply),
+    setPauseAfterStep: async (r, on) => {
+      calls.push(`pause-after-step:${r.storyId}:${on}`);
+      return reply;
+    },
+    pauseStory: async (r) => {
+      calls.push(`pause-story:${r.storyId}`);
+      return reply;
+    },
+    resumeManagerPause: async (r) => {
+      calls.push(`resume:${r.storyId}`);
+      return reply;
+    },
+    markDiscovered: async (r) => {
+      calls.push(`keep:${r.storyId}`);
+      return reply;
+    },
+    holdStory: async (r) => {
+      calls.push(`hold-story:${r.storyId}`);
+      return reply;
+    },
+    holdPhase: async (r) => {
+      calls.push(`hold-phase:${r.phase}`);
+      return { error: phase.error, held: phase.held };
+    },
+    releasePhase: async (r) => {
+      calls.push(`release-phase:${r.phase}`);
+      return { error: phase.error, held: phase.held };
+    },
+    wouldStart: async (r) => {
+      calls.push(`would-start:${r.phase}`);
+      return phase.wouldStart;
+    },
+    wouldStartAll: async (n) => {
+      calls.push(`would-start-all:${n}`);
+      return phase.wouldStart;
+    },
+    fill: async () => {
+      calls.push("fill");
+      return phase.wouldStart;
+    },
+    stop: async (r) => {
+      calls.push(`stop:${r.initiative}`);
+      return loopReply;
+    },
+    start: async (host, r) => {
+      calls.push(`start:${r.initiative}:${host === loopHost}`);
+      return loopReply;
+    },
   };
   const clock = { at: Date.parse("2026-01-01T00:00:00Z") };
   const ctx = { port: {} as GatePort, loop, connected: async () => connected, stateFile: join(dir, "state.json"), parallelSetting: async () => phase.setting, loopHost, activityFile: join(dir, "activity.jsonl"), now: () => new Date(clock.at) };

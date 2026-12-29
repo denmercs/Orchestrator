@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { namedStories } from "./factory-layout";
 import type { AgentCreateConfig } from "../shared/agent-runner";
-import { type LoopConfig } from "../shared/initiative-loop";
-import { type Phase, type SkillSource } from "../shared/pipeline";
+import type { LoopConfig } from "../shared/initiative-loop";
+import type { Phase, SkillSource } from "../shared/pipeline";
 import { writeFrontmatter } from "./harness-layout";
 import { RESTART_LINE } from "./story-steps";
 import type { LoopHost } from "../shared/loop-host";
@@ -15,7 +15,7 @@ import type { VerifyDriver } from "./verify-gate";
 import { createContext, type LoopContext } from "./initiative-loop/context";
 import { turnEndMethods } from "./initiative-loop/turn-end";
 import { sweep, supervisionMethods } from "./initiative-loop/supervision";
-import { type Initiative, type ReadCost } from "./initiative-loop/common";
+import type { Initiative, ReadCost } from "./initiative-loop/common";
 import { prMethods } from "./initiative-loop/pr";
 import { controlMethods } from "./initiative-loop/controls";
 import { refreshLimits, stepAgentConfig } from "./initiative-loop/steps";
@@ -180,13 +180,13 @@ export function createInitiativeLoop(
         }
       });
     },
-
+    // biome-ignore lint/nursery/noMisusedPromises: turnEndMethods returns a plain object of methods, not a Promise (inference false positive)
     ...turnEndMethods(ctx),
 
     ...controlMethods(ctx),
-
+    // biome-ignore lint/nursery/noMisusedPromises: prMethods returns a plain object of methods, not a Promise (inference false positive)
     ...prMethods(ctx),
-
+    // biome-ignore lint/nursery/noMisusedPromises: supervisionMethods returns a plain object of methods, not a Promise (inference false positive)
     ...supervisionMethods(ctx),
   };
 }

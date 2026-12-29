@@ -16,11 +16,13 @@ export type PillIconSource = {
 // also where warnings toast, since `useToast` only works inside React: each time the source
 // changes it shows whatever is queued for its session.
 export function createContextPillIcon(source: PillIconSource): ComponentType<PluginButtonIconProps> {
+  // biome-ignore lint/correctness/noComponentHookFactories: the plugin API takes a component bound to this `source`; the factory runs once per source at registration, not per render
   return function ContextPillIcon(props: PluginButtonIconProps) {
     const agentId = props.context === "agent" ? props.agentId : null;
     const version = useSyncExternalStore(source.subscribe, source.version);
     const toast = useToast();
 
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is the trigger: the queued toasts are drained again whenever the source bumps it, though the effect body does not read it
     useEffect(() => {
       if (!agentId) return;
       for (const queued of source.take(agentId)) {

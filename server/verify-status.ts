@@ -3,7 +3,7 @@ import type { RepoVerify } from "../shared/repo-pipeline";
 import { VERIFY_STATUS_CONTEXT, verifyStatusOf } from "../shared/verify";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { recordDecision } from "./decision-log";
-import { type Initiative, type StoryFile } from "./initiative-loop/common";
+import type { Initiative, StoryFile } from "./initiative-loop/common";
 import { postCommitStatus } from "./pr-checks";
 import { readVerifyRuns } from "./verify-store";
 

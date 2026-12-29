@@ -284,7 +284,7 @@ describe("Feature: sweeping stray slice workspaces", () => {
 
   test("archives an idle factory-s8 workspace and leaves the rest alone", async () => {
     // Arrange: slice s1 owns ws1 (by id) and a checkout at `owned` (by worktree); the others are strays or not.
-    const { root, host, archived, workspaces } = setup("phase: build\nkind: ship\nworktree: " + join(tmpdir(), "owned"));
+    const { root, host, archived, workspaces } = setup(`phase: build\nkind: ship\nworktree: ${join(tmpdir(), "owned")}`);
     workspaces.splice(
       0,
       workspaces.length,

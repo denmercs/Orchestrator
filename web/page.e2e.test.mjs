@@ -15,7 +15,6 @@ const cleanups = [];
 let browser = null;
 let skipReason = null;
 let repo;
-let connected = true;
 const posted = [];
 // Waits until the server has seen `count` posts, so a test never asserts while a later request is still in flight.
 const waitForPosts = async (count) => {
@@ -82,7 +81,7 @@ async function serve(isConnected, options = {}) {
 // Each test's page and server go when the test ends. Kept to the end of the file, every server went on
 // rebuilding its board every 2 s for its still-open page, so late tests (Coverage) ran behind dozens of idle ones.
 async function open(t, isConnected, path = "", options = {}) {
-  if (skipReason) return t.skip(skipReason), null;
+  if (skipReason) { t.skip(skipReason); return null; }
   const server = await serve(isConnected, options);
   let context = null;
   t.after(async () => {

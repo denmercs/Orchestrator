@@ -60,6 +60,7 @@ export const test = base.extend({
   },
   // Wraps every test, with or without a page, so a test that only uses `request` still records its server hits.
   _coverage: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the fixtures a test uses from this destructuring pattern; a named parameter makes it throw
     async ({}, use, testInfo) => {
       if (!dump) return use();
       await controlServers("reset");

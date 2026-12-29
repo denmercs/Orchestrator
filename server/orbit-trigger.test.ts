@@ -10,9 +10,18 @@ const tmp = () => mkdtempSync(join(tmpdir(), "orbit-trigger-"));
 function recording() {
   const calls: unknown[] = [];
   const ports: OrbitPorts = {
-    plan: async (input) => (calls.push(input), { ok: true, error: null, epic: ".harness/initiatives/debrief/phases/1-v1", agentId: "a1" }),
-    start: async (input) => (calls.push(input), { ok: true, error: null, started: ["S1"], reason: "" }),
-    stop: async (input) => (calls.push(input), { ok: true, error: null }),
+    plan: async (input) => {
+      calls.push(input);
+      return { ok: true, error: null, epic: ".harness/initiatives/debrief/phases/1-v1", agentId: "a1" };
+    },
+    start: async (input) => {
+      calls.push(input);
+      return { ok: true, error: null, started: ["S1"], reason: "" };
+    },
+    stop: async (input) => {
+      calls.push(input);
+      return { ok: true, error: null };
+    },
   };
   return { calls, ports };
 }

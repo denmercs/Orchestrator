@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
-import { listOrchestrationParents, listOrchestrationSchedules } from "../shared/orchestration";
+import type { listOrchestrationParents, listOrchestrationSchedules } from "../shared/orchestration";
 
 const execFileAsync = promisify(execFile);
 

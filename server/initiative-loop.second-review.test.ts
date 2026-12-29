@@ -230,7 +230,10 @@ test("a clear Review whose diff misses the paths never reads the host's profiles
   openPr();
   const fx = reviewEnded({ changed: ["docs/notes.md"] });
   let reads = 0;
-  fx.fake.host.readRunnerProfiles = async () => (reads++, { requestId: "fake", config: { daemon: { agentProfiles: profiles } } }) as never;
+  fx.fake.host.readRunnerProfiles = async () => {
+    reads++;
+    return { requestId: "fake", config: { daemon: { agentProfiles: profiles } } } as never;
+  };
 
   await fx.end();
 

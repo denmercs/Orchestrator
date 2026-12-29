@@ -167,7 +167,7 @@ const SUMMARY_SECTION = /^##[ \t]+Summary[ \t]*\r?\n[\s\S]*?(?=^##[ \t]|(?![\s\S
 /** `text` with its `## Summary` section replaced by `section` (in place), or appended when there is none. Never two. */
 export function replaceSummary(text: string, section: string): string {
   const body = section.trimEnd();
-  if (SUMMARY_SECTION.test(text)) return text.replace(SUMMARY_SECTION, () => `${body}\n\n`).trimEnd() + "\n";
+  if (SUMMARY_SECTION.test(text)) return `${text.replace(SUMMARY_SECTION, () => `${body}\n\n`).trimEnd()}\n`;
   return `${text.trimEnd()}\n\n${body}\n`;
 }
 

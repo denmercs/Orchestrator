@@ -250,7 +250,10 @@ test("connectThrownFor: an Error's message; any other thrown value gets the fall
 // Deterministic pseudo-random inputs (no property library in this repo).
 function lcg(seed: number) {
   let state = seed;
-  return () => (state = (state * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  return () => {
+    state = (state * 1664525 + 1013904223) % 4294967296;
+    return state / 4294967296;
+  };
 }
 
 test("stepClamp property: for any integers the result stays between 1 and 20", () => {

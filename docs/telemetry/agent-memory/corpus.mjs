@@ -130,16 +130,16 @@ function planSections(entries) {
 // deps (tests): loopAgents, run, exit, repo (default root when no --root).
 export function main(argv = process.argv, deps = {}) {
   const { loopAgents: loadAgents = loopAgents, run: exec = run, exit = (code) => process.exit(code) } = deps;
-  const valueOf = (name) => { const i = argv.indexOf(name); return i > 0 ? argv[i + 1] : undefined; };
-  const repo = valueOf("--root")
-    ? resolve(valueOf("--root"))
+  const argValue = (name) => { const i = argv.indexOf(name); return i > 0 ? argv[i + 1] : undefined; };
+  const repo = argValue("--root")
+    ? resolve(argValue("--root"))
     : deps.repo ?? resolve(exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: HERE }).trim(), "..");
-  const controls = valueOf("--controls") === undefined ? undefined : Number(valueOf("--controls"));
+  const controls = argValue("--controls") === undefined ? undefined : Number(argValue("--controls"));
   if (controls !== undefined && !(Number.isInteger(controls) && controls >= 0)) {
     console.error("--controls takes a whole number");
     return exit(1);
   }
-  const capArg = valueOf("--cap");
+  const capArg = argValue("--cap");
   const cap = capArg === undefined ? undefined : Number(capArg);
   if (cap !== undefined && !(Number.isFinite(cap) && cap > 0)) {
     console.error("--cap takes a positive number of US dollars");

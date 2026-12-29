@@ -141,7 +141,7 @@ const repoWith = (notes: Note[]) => {
   for (const note of notes) writeNote(root, note);
   return root;
 };
-after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+after(() => made.forEach((dir) => { rmSync(dir, { recursive: true, force: true }); }));
 
 const read = (root: string, id: string) => parseNote(readFileSync(join(root, ".harness", "memory", `${id}.md`), "utf8"), "x");
 

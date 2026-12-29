@@ -1063,7 +1063,7 @@ test("investigate holds the seven steps in order", () => {
   const body = text.slice(text.indexOf("## Steps"));
   let from = 0;
   steps.forEach((step, i) => {
-    const found = body.slice(from).match(new RegExp(String.raw`^${i + 1}\. .*${step.source}`, step.flags + "m"));
+    const found = body.slice(from).match(new RegExp(String.raw`^${i + 1}\. .*${step.source}`, `${step.flags}m`));
     assert.ok(found, `step ${i + 1} (${step}) is missing or out of order`);
     from += found.index + found[0].length;
   });

@@ -36,7 +36,10 @@ function deferred<T>() {
 test("run sends the text and context, shows busy, applies the rewrite, then Undo restores the original", async () => {
   const sent: unknown[] = [];
   const held = deferred<{ text: string }>();
-  const host = box("pls look", (input) => (sent.push(input), held.promise));
+  const host = box("pls look", (input) => {
+    sent.push(input);
+    return held.promise;
+  });
   const run = createRephraseRun(host);
   const pending = run.run("Replying to Ana");
   assert.equal(host.state.kind, "busy");
@@ -53,20 +56,29 @@ test("run sends the text and context, shows busy, applies the rewrite, then Undo
 
 test("run without context sends no context field", async () => {
   const sent: unknown[] = [];
-  const host = box("pls look", async (input) => (sent.push(input), { text: "x" }));
+  const host = box("pls look", async (input) => {
+    sent.push(input);
+    return { text: "x" };
+  });
   await createRephraseRun(host).run();
   assert.deepEqual(sent, [{ text: "pls look" }]);
 });
 
 test("run does nothing for an empty box or while busy", async () => {
   let calls = 0;
-  const host = box("   ", async () => (calls++, { text: "x" }));
+  const host = box("   ", async () => {
+    calls++;
+    return { text: "x" };
+  });
   const run = createRephraseRun(host);
   await run.run();
   assert.equal(calls, 0);
   host.text = "text";
   const held = deferred<{ text: string }>();
-  host.call = () => (calls++, held.promise);
+  host.call = () => {
+    calls++;
+    return held.promise;
+  };
   const first = run.run();
   await run.run();
   assert.equal(calls, 1);

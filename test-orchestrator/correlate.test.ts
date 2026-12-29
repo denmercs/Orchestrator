@@ -45,7 +45,7 @@ test("a unit failure and two e2e failures that run the same function print as on
   const lines = summary.text.split("\n");
   const at = lines.indexOf("ROOT CAUSE  cart.js#applyDiscount");
   assert.ok(at >= 0);
-  assert.match(lines[at + 1], /^FAIL  cart\.spec\.js:14 cart applies a ten percent discount \[f\w+\]$/);
+  assert.match(lines[at + 1], /^FAIL {2}cart\.spec\.js:14 cart applies a ten percent discount \[f\w+\]$/);
   assert.equal(lines[at + 2], "      expected 180, got +0");
   assert.equal(lines[at + 3], `  explains (high) e2e/checkout.spec.ts:8 checkout shows the discount [${summary.failures[1].id}]`);
   assert.equal(lines[at + 4], `  explains (high) e2e/checkout.spec.ts:20 checkout totals the order [${summary.failures[2].id}]`);

@@ -11,7 +11,7 @@ const scratch = (prefix: string) => {
   made.push(dir);
   return dir;
 };
-after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+after(() => made.forEach((dir) => { rmSync(dir, { recursive: true, force: true }); }));
 
 const write = (file: string, text: string) => {
   mkdirSync(join(file, ".."), { recursive: true });

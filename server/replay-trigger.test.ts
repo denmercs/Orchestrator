@@ -51,7 +51,10 @@ test("tickReplayStart: leaves the file while there is no Paseo API, then starts 
   const file = startFile();
   writeFileSync(file, JSON.stringify({ root: "/repo" }));
   const started: unknown[] = [];
-  const start = async (input: unknown) => (started.push(input), { run: "run", rounds: 1, costCap: 20, runDir: "/d" });
+  const start = async (input: unknown) => {
+    started.push(input);
+    return { run: "run", rounds: 1, costCap: 20, runDir: "/d" };
+  };
   await tickReplayStart(file, () => false, start);
   assert.equal(existsSync(file), true);
   assert.deepEqual(started, []);

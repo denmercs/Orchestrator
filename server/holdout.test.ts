@@ -202,7 +202,10 @@ function offRepo(perArm: { memory: number; holdout: number }, bad: boolean) {
       stories.push(story(`${which}${i}`, { memory_arm: which, review_rounds: worse ? 3 : 0, fix_attempts: 0 }));
     }
   let reads = 0;
-  const source = { stories: () => stories, telemetry: async () => (reads++, [] as TelemetryRow[]) };
+  const source = { stories: () => stories, telemetry: async () => {
+    reads++;
+    return [] as TelemetryRow[];
+  } };
   return { root, source, reads: () => reads };
 }
 const offPath = (root: string) => join(root, ".harness", "memory", "auto-off.json");

@@ -95,6 +95,7 @@ test("a replayed Playwright run parses into e2e results that line up with the co
   assert.equal(outcome.results.length, 3);
   // The message says what the assertion said: no frames, no terminal colour codes.
   assert.match(failed?.message ?? "", /toHaveText\(expected\) failed/);
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
   assert.doesNotMatch(failed?.message ?? "", /\n\s+at |\u001b/);
   // The stack keeps the test's own frame and drops node_modules frames.
   assert.ok(failed?.stack?.some((frame) => frame.includes("e2e/shop.e2e.js:7")));
@@ -102,7 +103,7 @@ test("a replayed Playwright run parses into e2e results that line up with the co
   // The coverage ids are file > name, so a map can join them.
   // (the console-error spec ran no app code, so it has no coverage entry)
   assert.deepEqual(
-    outcome.results.filter((result) => result.name !== "shop logs a console error while passing").map((result) => result.file + " > " + result.name).sort(),
+    outcome.results.filter((result) => result.name !== "shop logs a console error while passing").map((result) => `${result.file} > ${result.name}`).sort(),
     outcome.coverage?.map((entry) => entry.id).sort(),
   );
 });
@@ -168,7 +169,7 @@ test("the spawn runs Playwright through a wrapper config that pins the environme
   assert.deepEqual(run.args.slice(4), ["e2e/shop.e2e.js:4"]);
   // The wrapper sits next to the repo config while the process runs, loads it, and pins every control.
   assert.equal(run.wrapperFiles.length, 1);
-  assert.ok(configOf(run.args).startsWith(root.replaceAll("\\", "/") + "/playwright.testorch-"));
+  assert.ok(configOf(run.args).startsWith(`${root.replaceAll("\\", "/")}/playwright.testorch-`));
   assert.ok(run.wrapper.includes("playwright.config.mjs"));
   assert.match(run.wrapper, /browserName: "chromium"/);
   assert.match(run.wrapper, /viewport: \{"width":800,"height":600\}/);
@@ -197,7 +198,7 @@ test("the wrapper keeps one Chromium project with the pinned use over its own, a
   let env: RunRequest["env"] = {};
   const spawnProcess = async (args: string[], options: { cwd: string; env: RunRequest["env"] }) => {
     env = options.env;
-    evaluated = (await import("file:///" + configOf(args))).default;
+    evaluated = (await import(`file:///${configOf(args)}`)).default;
     writeFileSync(options.env.PLAYWRIGHT_JSON_OUTPUT_NAME!, JSON.stringify({ config: { rootDir: root }, suites: [] }));
   };
 
@@ -219,7 +220,7 @@ test("with no projects the wrapper pins the top-level use", async () => {
   const root = tempRoot(`export default { use: { baseURL: "http://x" } };`);
   let evaluated: { use: Record<string, unknown>; projects?: unknown } | undefined;
   const spawnProcess = async (args: string[], options: { cwd: string; env: RunRequest["env"] }) => {
-    evaluated = (await import("file:///" + configOf(args))).default;
+    evaluated = (await import(`file:///${configOf(args)}`)).default;
     writeFileSync(options.env.PLAYWRIGHT_JSON_OUTPUT_NAME!, JSON.stringify({ config: { rootDir: root }, suites: [] }));
   };
 
@@ -242,7 +243,7 @@ const evaluate = async (config: string, request: Partial<RunRequest>) => {
   let env: RunRequest["env"] = {};
   const spawnProcess = async (args: string[], options: { cwd: string; env: RunRequest["env"] }) => {
     env = options.env;
-    evaluated = (await import("file:///" + configOf(args))).default;
+    evaluated = (await import(`file:///${configOf(args)}`)).default;
     writeFileSync(options.env.PLAYWRIGHT_JSON_OUTPUT_NAME!, JSON.stringify({ config: { rootDir: root }, suites: [] }));
     if (options.env.TEST_ORCHESTRATOR_COVERAGE_DUMP) writeFileSync(options.env.TEST_ORCHESTRATOR_COVERAGE_DUMP, "");
   };
@@ -307,7 +308,9 @@ test("host blocking still works on a Playwright without routeWebSocket", async (
   // Arrange: a context from before Playwright 1.48 (no routeWebSocket) that records its route handler.
   const { blockOutsideHosts } = await import("./playwright-block.mjs");
   let handler: ((route: { request: () => { url: () => string }; abort: () => string; fallback: () => string }) => string) | undefined;
-  const context = { route: async (_glob: string, fn: typeof handler) => void (handler = fn) };
+  const context = { route: async (_glob: string, fn: typeof handler) => {
+    handler = fn;
+  } };
   const route = (url: string) => ({ request: () => ({ url: () => url }), abort: () => "aborted", fallback: () => "allowed" });
 
   // Act
@@ -324,7 +327,9 @@ test("host blocking also closes WebSockets to outside hosts when routeWebSocket 
   let socketHandler: ((ws: { url: () => string; close: () => string; connectToServer: () => string }) => string) | undefined;
   const context = {
     route: async () => {},
-    routeWebSocket: async (_glob: string, fn: typeof socketHandler) => void (socketHandler = fn),
+    routeWebSocket: async (_glob: string, fn: typeof socketHandler) => {
+      socketHandler = fn;
+    },
   };
   const socket = (url: string) => ({ url: () => url, close: () => "closed", connectToServer: () => "connected" });
 
@@ -380,8 +385,8 @@ test("a report whose test carries a testorch-runtime annotation yields TestResul
   const byName = Object.fromEntries(outcome.results.map((result) => [result.name, result]));
 
   // Assert: valid entries are copied; junk entries are dropped; unusable annotations leave no `runtime` key at all.
-  assert.deepEqual(byName["valid"].runtime, [{ kind: "CONSOLE", text: "boom" }, { kind: "NETWORK", text: "GET /api 500" }]);
-  assert.deepEqual(byName["mixed"].runtime, [{ kind: "CONSOLE", text: "ok" }]);
+  assert.deepEqual(byName.valid.runtime, [{ kind: "CONSOLE", text: "boom" }, { kind: "NETWORK", text: "GET /api 500" }]);
+  assert.deepEqual(byName.mixed.runtime, [{ kind: "CONSOLE", text: "ok" }]);
   for (const name of ["bad json", "not an array", "empty", "none"]) assert.equal("runtime" in byName[name], false, name);
   assert.equal(outcome.results.length, 6);
 });

@@ -63,9 +63,18 @@ export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDep
   // Host notifications arrived in Paseo 0.19; older hosts simply get none.
   const hostNotify = (server as { notifications?: Notify }).notifications;
   const slackDrawer = new SlackDrawerPoller({ notify: hostNotify, ...testHooks.slackDrawer });
-  server.handle(getSlackDrawer, async () => (await slackDrawer.ensureStarted(), slackDrawer.digest()));
-  server.handle(refreshSlackDrawer, async () => (await slackDrawer.ensureStarted(), slackDrawer.refresh()));
-  server.handle(dismissSlackItem, async ({ key }) => (await slackDrawer.ensureStarted(), slackDrawer.dismiss(key)));
+  server.handle(getSlackDrawer, async () => {
+    await slackDrawer.ensureStarted();
+    return slackDrawer.digest();
+  });
+  server.handle(refreshSlackDrawer, async () => {
+    await slackDrawer.ensureStarted();
+    return slackDrawer.refresh();
+  });
+  server.handle(dismissSlackItem, async ({ key }) => {
+    await slackDrawer.ensureStarted();
+    return slackDrawer.dismiss(key);
+  });
   // Tighten for a Slack reply draft: a no-tools Haiku call, so it can never post to Slack.
   const rephrase = createRephrase(testHooks.rephraseAsk ?? claudeCli(runClaudeWith(CLI_ENV, REPHRASE_TIMEOUT_MS), MODEL));
   server.handle(rephraseText, async (input) => ({ text: await rephrase(input) }));

@@ -3,7 +3,8 @@ import { exploration, toolSteps, type ToolItem } from "./exploration";
 // The failing test names in one brief log: null when it has no test summary line (typecheck, lint),
 // otherwise the de-duplicated names, [] when it passed.
 export function briefTestFailures(output: string): string[] | null {
-  const lines = output.replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
+  const lines = output.replace(/\u001b\[[0-9;]*m/g, "").split("\n");
   if (!lines.some((line) => /^(#|ℹ) tests \d+/.test(line))) return null;
   const names: string[] = [];
   let inBlock = false;

@@ -22,7 +22,7 @@ after(() => rmSync(home, { recursive: true, force: true }));
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
 const lines = (overrides: Record<number, string> = {}) =>
-  Array.from({ length: 12 }, (_, i) => overrides[i + 1] ?? `line ${i + 1}`).join("\n") + "\n";
+  `${Array.from({ length: 12 }, (_, i) => overrides[i + 1] ?? `line ${i + 1}`).join("\n")}\n`;
 const put = (file: string, text: string) => {
   mkdirSync(join(repo, file, ".."), { recursive: true });
   writeFileSync(join(repo, file), text);

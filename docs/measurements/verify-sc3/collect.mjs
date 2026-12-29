@@ -21,7 +21,9 @@ export function activityCounts(entries) {
     const fix = typeof e.text === "string" && e.text.startsWith("Fix CI started");
     const verify = typeof e.text === "string" && e.text.startsWith("Verify failed on");
     if (!e.story || !e.initiative || (!fix && !verify)) continue;
-    const row = (out[`${e.initiative}/${e.story}`] ??= { fixCiStarted: 0, verifyFailed: 0 });
+    const rowKey = `${e.initiative}/${e.story}`;
+    out[rowKey] ??= { fixCiStarted: 0, verifyFailed: 0 };
+    const row = out[rowKey];
     if (fix) row.fixCiStarted++;
     else row.verifyFailed++;
   }

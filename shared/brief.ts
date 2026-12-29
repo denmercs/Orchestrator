@@ -2,7 +2,8 @@
 // then the run summary. Self-contained (no imports, no module helpers) because `briefScript` embeds
 // its source in the standalone `.harness/bin/brief` script.
 export function pickLines(output: string, max = 80): string[] {
-  const lines = output.replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
+  const lines = output.replace(/\u001b\[[0-9;]*m/g, "").split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
   const keep = ["location", "error", "expected", "actual", "operator"];
   const picked: string[] = [];
@@ -11,11 +12,11 @@ export function pickLines(output: string, max = 80): string[] {
     const failure = /^(\s*)not ok \d+ - /.exec(lines[i]);
     if (!failure) continue;
     const subtest = i - 1;
-    const pad = failure[1] + "  ";
-    if (lines[i + 1] !== pad + "---") continue;
+    const pad = `${failure[1]}  `;
+    if (lines[i + 1] !== `${pad}---`) continue;
     const fields: { key: string; lines: string[] }[] = [];
     let j = i + 2;
-    for (; j < lines.length && lines[j] !== pad + "..."; j++) {
+    for (; j < lines.length && lines[j] !== `${pad}...`; j++) {
       const key = lines[j].startsWith(pad) ? /^(\w+):/.exec(lines[j].slice(pad.length)) : null;
       if (key) fields.push({ key: key[1], lines: [lines[j]] });
       else if (fields.length > 0) fields[fields.length - 1].lines.push(lines[j]);
@@ -24,10 +25,10 @@ export function pickLines(output: string, max = 80): string[] {
     if (fields.some((f) => f.key === "failureType" && f.lines[0].includes("subtestsFailed"))) continue;
     // A file that crashes on load has `exitCode` and only `error: 'test failed'`; the cause is in the
     // `# ` comments node prints just before its `# Subtest:` line.
-    const comment = failure[1] + "# ";
-    if (fields.some((f) => f.key === "exitCode") && lines[subtest]?.startsWith(comment + "Subtest: ")) {
+    const comment = `${failure[1]}# `;
+    if (fields.some((f) => f.key === "exitCode") && lines[subtest]?.startsWith(`${comment}Subtest: `)) {
       let from = subtest;
-      while (from > 0 && lines[from - 1].startsWith(comment) && !lines[from - 1].startsWith(comment + "Subtest: ")) from--;
+      while (from > 0 && lines[from - 1].startsWith(comment) && !lines[from - 1].startsWith(`${comment}Subtest: `)) from--;
       picked.push(...lines.slice(from, subtest).filter((line) => !/^\s*#\s+at /.test(line)));
     }
     picked.push(failure.input);
@@ -69,7 +70,7 @@ export function spawnPlan(
   const escapeMeta = (text: string) => text.replace(/([()\][%!^"`<>&|;, *?])/g, "^$1");
   const shim = /\.(cmd|bat)$/i.test(resolve(args[0]));
   const escapeArg = (arg: string) => {
-    const quoted = '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"';
+    const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
     return shim ? escapeMeta(escapeMeta(quoted)) : escapeMeta(quoted);
   };
   // The command itself is plain-quoted when it needs it: a caret-escaped space still splits a path for cmd.

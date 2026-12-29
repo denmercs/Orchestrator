@@ -84,7 +84,10 @@ const collect = () => {
 // start: records what would be spawned instead of running node.
 const recorder = () => {
   const started = [];
-  return { started, start: async (entry) => (started.push(entry), 0) };
+  return { started, start: async (entry) => {
+    started.push(entry);
+    return 0;
+  } };
 };
 
 // Arrange: a checkout with the bin and mcp.ts. Act: pick. Assert: the bin, no warning.
@@ -119,7 +122,10 @@ test("main runs the built bin of the resolved checkout and passes its exit code 
     const checkout = fakeCheckout(home, { [BIN]: "" });
     const started = [];
     // Act
-    const code = await main([], { env: { PASEO_HOME: home }, warn: () => {}, start: async (entry) => (started.push(entry), 7) });
+    const code = await main([], { env: { PASEO_HOME: home }, warn: () => {}, start: async (entry) => {
+      started.push(entry);
+      return 7;
+    } });
     // Assert
     assert.equal(code, 7);
     assert.equal(started[0].file, join(checkout, "test-orchestrator", BIN));
@@ -144,7 +150,10 @@ test("prepare runs npm install, then node build.mjs, inside test-orchestrator/",
   withHome((home) => {
     const checkout = fakeCheckout(home, { "build.mjs": "" });
     const calls = [];
-    const ok = prepare(checkout, { run: (command, args, cwd) => (calls.push([command, args, cwd]), 0), warn: () => {} });
+    const ok = prepare(checkout, { run: (command, args, cwd) => {
+      calls.push([command, args, cwd]);
+      return 0;
+    }, warn: () => {} });
     const dir = join(checkout, "test-orchestrator");
     assert.equal(ok, true);
     assert.deepEqual(calls.map(([c, a, cwd]) => [c === process.execPath ? "node" : c, a, cwd]), [["npm", ["install"], dir], ["node", ["build.mjs"], dir]]);
@@ -156,7 +165,10 @@ test("prepare does nothing when the bin already exists", () => {
   withHome((home) => {
     const checkout = fakeCheckout(home, { [BIN]: "", "build.mjs": "" });
     const calls = [];
-    assert.equal(prepare(checkout, { run: (...a) => (calls.push(a), 0), warn: () => {} }), true);
+    assert.equal(prepare(checkout, { run: (...a) => {
+      calls.push(a);
+      return 0;
+    }, warn: () => {} }), true);
     assert.deepEqual(calls, []);
   });
 });
@@ -167,7 +179,7 @@ test("main builds a checkout without the bin, then runs the bin the build made",
     const checkout = fakeCheckout(home, { "build.mjs": "", "mcp.ts": "" });
     const { started, start } = recorder();
     // The fake build writes the bin, as build.mjs would.
-    const run = (command, args) => {
+    const run = (_command, args) => {
       if (args[0] === "build.mjs") {
         mkdirSync(join(checkout, "test-orchestrator", "dist", "bin"), { recursive: true });
         writeFileSync(join(checkout, "test-orchestrator", BIN), "");
@@ -186,7 +198,10 @@ test("after a failed build, the next start does not run the build again", async 
     // Arrange: a checkout with no bin whose build always fails.
     fakeCheckout(home, { "build.mjs": "", "mcp.ts": "" });
     const calls = [];
-    const run = (...a) => (calls.push(a), 1);
+    const run = (...a) => {
+      calls.push(a);
+      return 1;
+    };
     const { start } = recorder();
     // Act: start twice.
     await main([], { env: { PASEO_HOME: home }, warn: () => {}, run, start });

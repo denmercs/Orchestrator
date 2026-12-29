@@ -348,7 +348,7 @@ export function missionManagerAgent(root: string, mission: string | undefined): 
 export function ensureManager(root: string, ports: ManagerPaseo, mission?: string): Promise<string | null> {
   const key = ensureKey(root, missionManagerAgent(root, mission) ? mission : undefined);
   const pending = creating.get(key);
-  if (pending) return pending;
+  if (pending !== undefined) return pending;
   const run = ensure(root, ports, mission).finally(() => creating.delete(key));
   creating.set(key, run);
   return run;

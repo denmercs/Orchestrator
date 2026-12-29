@@ -186,9 +186,15 @@ const writeStory = (extra: string) => {
 const fake = (opts: { start?: { jobId: string } | { queued: true }; state?: VerifyState; snapshot?: string | null | Error } = {}) => {
   const calls = { started: [] as VerifyJob[], finished: [] as string[], snapshots: [] as unknown[], order: [] as string[] };
   const driver: VerifyDriver = {
-    start: async (job) => (calls.started.push(job), opts.start ?? { jobId: "job-1" }),
+    start: async (job) => {
+      calls.started.push(job);
+      return opts.start ?? { jobId: "job-1" };
+    },
     read: () => opts.state ?? { state: "running" },
-    finish: async (id) => void (calls.order.push("finish"), calls.finished.push(id)),
+    finish: async (id) => {
+      calls.order.push("finish");
+      calls.finished.push(id);
+    },
     snapshot: async (id, snap) => {
       calls.order.push("snapshot");
       calls.snapshots.push({ id, ...snap });

@@ -261,7 +261,10 @@ export function readMemory(root: string): Memory {
     }
   }
 
-  const link = (to: string, from: string, rel: Backlink["rel"]) => (memory.backlinks[to] ??= []).push({ from, rel });
+  const link = (to: string, from: string, rel: Backlink["rel"]) => {
+    memory.backlinks[to] ??= [];
+    return memory.backlinks[to].push({ from, rel });
+  };
   for (const note of [...memory.areas, ...memory.notes]) {
     const from = noteId(note);
     if (note.area) link(`areas/${note.area}`, from, "area");

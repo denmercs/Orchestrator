@@ -30,7 +30,7 @@ import { repoMaxFixes, repoPipelineConfig } from "./repo-pipeline";
 import { tunedReviewRounds } from "./tuning";
 import { commitStory, failureText, openStoryPr, PushRefused, pushStoryFix } from "./story-git";
 import { pushViolation, slicePolicyPath } from "./guardrail-calls";
-import { launchStep, nudgePrompt } from "./story-steps";
+import { type launchStep, nudgePrompt } from "./story-steps";
 import { budgetMoney } from "../shared/stats-strip";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from "../shared/round-nudge";
 import { maybeRoundNudge } from "./round-nudge";
@@ -120,7 +120,7 @@ const turnEnded = (session: SeatAgent | undefined | null) =>
 
 export const seatLabelMismatch = (slice: FactorySlice, seat: string | null, session: SeatAgent | undefined | null) => {
   const labels = session?.labels;
-  if (!labels || labels.kind !== "factory-seat") return false;
+  if (labels?.kind !== "factory-seat") return false;
   const on = labels["factory-slice"] ?? labels.slice;
   if (on && on !== slice.id) return true;
   if (seat && labels.seat && labels.seat !== seat) return true;
@@ -244,7 +244,7 @@ export async function finishFromEvidence(
   const proofFile = join(sliceDir(root, slice.mission, slice.id), "proof.md");
   const line = evidenceProofLine(verdict.facts, evidenceCommand(root, slice.mission) ?? "evidence_cmd");
   const text = readText(proofFile);
-  const add = (before: string) => [before.trimEnd(), line].filter(Boolean).join("\n") + "\n";
+  const add = (before: string) => `${[before.trimEnd(), line].filter(Boolean).join("\n")}\n`;
   writeFileSync(proofFile, add(text), "utf8");
   const advanced = await finishBuildSeat(root, { ...slice, proof: add(slice.proof) }, ports, ctx, session);
   if (advanced) {

@@ -54,7 +54,7 @@ function setup({ mission = "round_cap: 3", state = "", kind = "ship", phase = "b
   return { root, worktree, dir, stateFile: join(dir, "state.md") };
 }
 
-const readSlice = (root: string, dir: string): FactorySlice => ({
+const readSlice = (_root: string, dir: string): FactorySlice => ({
   id: "s1",
   mission: "m1",
   state: parseSliceState(frontmatter(readFileSync(join(dir, "state.md"), "utf8"))),
@@ -391,7 +391,7 @@ test("a scout whose spec describes human-only behavior is held up front; capture
   assert.equal(humanOnlyReason(uncapped.root, spec(uncapped.root, uncapped.dir, "Capture behavior on hover.")), null, "only in capped missions");
 });
 
-function stuckShip(extra: Record<string, string> = {}) {
+function stuckShip() {
   const made = setup({ kind: "ship" });
   for (let i = 0; i < 3; i++) noteFailedRound(made.root, readSlice(made.root, made.dir), "test", `check ${i} failed`);
   return made;

@@ -190,6 +190,7 @@ export function createGateActions(port: GatePort) {
       // Start fresh can carry on from an ended session; a message can't reach one.
       const live = session === "open" || (session === "ended" && action === "restart");
       if (!agentId || !live) return refuse(`${storyId} has no live agent.`);
+      // biome-ignore lint/nursery/useExhaustiveSwitchCases: retry, continue and leave return above; TypeScript narrows `action` to these four and rejects the extra cases
       switch (action) {
         case "approve":
           await port.send(agentId, APPROVE_MESSAGE);

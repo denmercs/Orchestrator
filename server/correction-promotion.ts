@@ -61,10 +61,10 @@ export function promotionStory(note: Note, form: CheckForm, lint: string | null)
   const title = `Check for: ${phrase}`.replace(/\n/g, " ");
   const evidence = note.evidence.length > 0 ? `Seen in:\n${note.evidence.map((e) => `- ${e}`).join("\n")}\n\n` : "";
   const text = (id: string) =>
-    [
+    `${[
       `---\nid: ${id}\ntitle: ${title}\nstatus: todo\ndiscovered_from: corrections/${note.category}/${note.slug}\n---`,
       `## Goal\n\nThe correction "${phrase}" has come back ${note.count} times. Stop relying on a reminder and turn it into a check.\n\n${FORM_GOAL[form](lint)}\n\n${evidence}When this story merges, the correction is retired from memory and points at this check.`,
-    ].join("\n\n") + "\n";
+    ].join("\n\n")}\n`;
   return { title, text };
 }
 

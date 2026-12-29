@@ -8,7 +8,9 @@ import type { Initiative } from "./initiative-loop/common";
 import { createStoryRecords, pruneStoryRecords, storyRecordDir, writeStoryRecord } from "./story-record";
 
 let base: string;
-beforeEach(() => void (base = mkdtempSync(join(tmpdir(), "story-record-"))));
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), "story-record-"));
+});
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
 // An initiative at <base>/repo/.harness/initiatives/init with one story file; the home is <base>/home unless a test moves it.
@@ -89,7 +91,7 @@ function populate(init: Initiative, story: ReturnType<typeof setup>["story"]) {
   recordDecisionIn(init.dir, "S2", { kind: "plan", text: "Other story", by: "you", why: "" });
   const telemetryFile = join(base, "telemetry.jsonl");
   const row = (agentId: string, storyId: string, initiative = "init") => JSON.stringify({ at: "2026-01-01T00:00:00Z", agentId, provider: "p", step: "implement", used: 1, max: 2, event: "turn", story: storyId, initiative });
-  writeFileSync(telemetryFile, [row("agent-a", "S1"), row("agent-a", "S1"), row("agent-b", "S1"), row("agent-c", "S2"), row("agent-d", "S1", "elsewhere")].join("\n") + "\n");
+  writeFileSync(telemetryFile, `${[row("agent-a", "S1"), row("agent-a", "S1"), row("agent-b", "S1"), row("agent-c", "S2"), row("agent-d", "S1", "elsewhere")].join("\n")}\n`);
   mkdirSync(join(init.dir, "verify"), { recursive: true });
   writeFileSync(join(init.dir, "verify", "S1.json"), JSON.stringify({ version: 1, runs: [{ sha: "abc", at: "2026-01-02T00:00:00Z", ok: true, trigger: "pr", storyId: "S1", base: "main", tree: "t", commands: [], reason: null, scope: "off" }] }));
   mkdirSync(join(init.dir, "coverage"), { recursive: true });

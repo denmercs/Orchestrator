@@ -81,14 +81,14 @@ export const Coverage = ({ base, route, onPath, onTargets }) => {
     fetch(`${base}api/coverage/file?${params({ path, layer: filters.layer, ...(half ? { half: "1" } : {}) })}`).then((r) => (r.ok ? r.json() : null)).then((v) => { if (!stale) { setFile(v); onTargets(v?.jumps ?? {}); } }).catch(() => {});
     return () => { stale = true; };
   }, [route.repo, route.initiative, route.story, path, filters.layer, half, fileTick]);
-  if (summary === null) return html`<section aria-label="Coverage"><p class="empty">Loading…</p></section>`;
-  const set = (key) => (value) => setFilters((f) => ({ ...f, [key]: value }));
   // Escape closes the popover, pinned or not.
   useEffect(() => {
     const close = (e) => { if (e.key === "Escape") { setOpen(null); setPinned(null); } };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, []);
+  if (summary === null) return html`<section aria-label="Coverage"><p class="empty">Loading…</p></section>`;
+  const set = (key) => (value) => setFilters((f) => ({ ...f, [key]: value }));
   const block = summary.granularity === "block";
   const shown = pinned ?? open;
   const cell = (file?.cells ?? []).find((c) => c.n === shown) ?? null;

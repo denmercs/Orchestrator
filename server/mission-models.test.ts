@@ -291,7 +291,7 @@ test("a quickpress-rea Plan whose pipeline.json names Grok is refused and logged
   const warned: string[] = [];
   const warn = console.warn;
   console.warn = (...args: unknown[]) => void warned.push(args.map(String).join(" "));
-  let result;
+  let result: Awaited<ReturnType<typeof runFactoryTick>>;
   try {
     result = await runFactoryTick(ctx.root, paseo);
   } finally {
@@ -323,7 +323,7 @@ test("a quickpress-rea scout's builder seat is refused, with no Grok or Claude f
   const { paseo, created } = fakePaseo();
   const warn = console.warn;
   console.warn = () => {};
-  let result;
+  let result: Awaited<ReturnType<typeof runFactoryTick>>;
   try {
     result = await runFactoryTick(ctx.root, paseo);
   } finally {

@@ -96,6 +96,7 @@ export function InitiativePanel({
   // A failed read leaves the $ bars off rather than showing stale numbers. A folded section shows
   // no bars, so it asks for nothing.
   const agentKey = state && !folded ? contextAgents(state.stories).join("\n") : "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `state` is the trigger: each refreshed board state refetches the context bars, though the body reads only agentKey
   useEffect(() => {
     if (!agentKey) {
       setContext((current) => (current.size ? new Map() : current));
@@ -141,6 +142,7 @@ export function InitiativePanel({
   const planShown = useRef(new Map<string, boolean>());
   const planPhase = state ? state.epic.dir : "";
   const hasPlan = Boolean(state?.plan);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `showPlan` is re-created every render and is not a trigger: the effect fires only on the false-to-true `hasPlan` transition recorded in planShown, so repo, planPhase and hasPlan are the real dependencies
   useEffect(() => {
     if (!planPhase) return;
     const before = planShown.current.get(planPhase);
@@ -386,6 +388,7 @@ export function InitiativePanel({
     ) : (
       <View style={styles.steps}>
         {graph.cols.map((col, ci) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the column index is the dependency depth (STEP n), which is the column identity
           <View key={ci} style={styles.step}>
             <Text style={styles.stepLabel}>{ci === 0 ? "STEP 1 · NO DEPENDENCIES" : `STEP ${ci + 1} · AFTER STEP ${ci}`}</Text>
             <View style={styles.listGroup}>{col.map(row)}</View>
@@ -479,6 +482,7 @@ export function InitiativePanel({
                   <View style={{ width: graph.width, height: graph.height }}>
                     {graph.segments.map((s, i) => (
                       <View
+                        // biome-ignore lint/suspicious/noArrayIndexKey: segments are derived geometry with no id, recomputed from the graph on each render and never reordered in place
                         key={`s${i}`}
                         pointerEvents="none"
                         style={{
@@ -494,6 +498,7 @@ export function InitiativePanel({
                     ))}
                     {graph.arrows.map((a, i) => (
                       <View
+                        // biome-ignore lint/suspicious/noArrayIndexKey: arrows are derived geometry with no id, recomputed from the graph on each render and never reordered in place
                         key={`a${i}`}
                         pointerEvents="none"
                         style={[styles.arrowHead, { left: a.x, top: a.y - 5, borderLeftColor: a.color }]}

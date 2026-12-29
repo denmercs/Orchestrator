@@ -15,12 +15,20 @@ const original = readFileSync(fixture, "utf8");
 // The spans end in `~line:col-line` (the block identity: start line:column and end line); the line spans are what these tests compare.
 const plain = (spans: string[]) => spans.map((s) => s.replace(/~.*$/, ""));
 
+// The fixture modules' exports, as the tests call them.
+type FixtureModule = Record<string, (n: number) => unknown>;
+// The CDP replies this test reads.
+type CdpReply = { result: (V8Script & { scriptId: string })[]; scriptSource: string };
+
 // Runs the fixture in this process under real V8 detailed coverage: pick(1) and sign(1) run, never() does not.
-async function record(file = fixture, run: (mod: any) => void = (mod) => (mod.pick(1), mod.sign(1))): Promise<V8Script[]> {
+async function record(file = fixture, run: (mod: FixtureModule) => void = (mod) => {
+  mod.pick(1);
+  return mod.sign(1);
+}): Promise<V8Script[]> {
   const session = new Session();
   session.connect();
   const call = (method: string, params?: object) =>
-    new Promise<any>((resolve, reject) => session.post(method, params, (error, result) => (error ? reject(error) : resolve(result))));
+    new Promise<CdpReply>((resolve, reject) => session.post(method, params, (error, result) => (error ? reject(error) : resolve(result as CdpReply))));
   try {
     await call("Profiler.enable");
     await call("Debugger.enable");
@@ -129,7 +137,10 @@ test("blocksFromCoverage fetches a script's source once per script id and only f
   const asked: string[] = [];
 
   // Act
-  const blocks = await blocksFromCoverage([{ ...bare, scriptId: "7" }, noBlocks], { root, getSource: async (id: string) => (asked.push(id), source!) });
+  const blocks = await blocksFromCoverage([{ ...bare, scriptId: "7" }, noBlocks], { root, getSource: async (id: string) => {
+    asked.push(id);
+    return source!;
+  } });
 
   // Assert
   assert.deepEqual(plain(blocks), ["branch.js:11-13@s", "branch.js:4-5@s"]);
@@ -137,7 +148,7 @@ test("blocksFromCoverage fetches a script's source once per script id and only f
 });
 
 // Real V8 output all the way to the gutter: blocksOf -> buildMap -> fileLines.
-async function gutters(file: string, name: string, run: (mod: any) => void, fns: [string, number, number][]) {
+async function gutters(file: string, name: string, run: (mod: FixtureModule) => void, fns: [string, number, number][]) {
   const blocks = blocksOf(await record(join(root, file), run), { root });
   const ranges = fns.map(([fn, start, end]) => ({ file, name: fn, start, end }));
   const map = buildMap([{ id: `${name} > t`, file: name, line: 1, functions: ranges.filter((r) => r.name !== "never").map((r) => `${file}#${r.name}`), blocks }], ranges);
@@ -146,7 +157,10 @@ async function gutters(file: string, name: string, run: (mod: any) => void, fns:
 
 test("an if with one branch taken is half on the if line and untested on the untaken branch, from real V8 output", async () => {
   // Act: pick(1) takes the if; the fall-through return never runs. sign(1) skips its else.
-  const lines = await gutters("branch.js", "branch.spec.js", (mod) => (mod.pick(1), mod.sign(1)), [["pick", 1, 6], ["sign", 8, 14], ["never", 16, 21]]);
+  const lines = await gutters("branch.js", "branch.spec.js", (mod) => {
+    mod.pick(1);
+    return mod.sign(1);
+  }, [["pick", 1, 6], ["sign", 8, 14], ["never", 16, 21]]);
 
   // Assert: pick: the closing brace of the if ran, the fall-through return did not
   assert.deepEqual(lines.slice(0, 6).map((l) => l.gutter), ["tested", "tested", "tested", "half", "untested", "tested"]);
@@ -280,9 +294,9 @@ test("a block TypeScript reformats gets the same key and edge flags as the raw r
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "block-flags-")));
   try {
     for (const { target, inlineSources } of cases) {
-      const targets: [string, (mod: any) => void, { file: string; name: string; start: number; end: number }[]][] = [
-        ["branch.js", (mod: any) => mod.sign(-1), [{ file: "branch.js", name: "sign", start: 8, end: 14 }]],
-        ["inline.js", (mod: any) => mod.early(1), [{ file: "inline.js", name: "early", start: 1, end: 5 }]],
+      const targets: [string, (mod: FixtureModule) => void, { file: string; name: string; start: number; end: number }[]][] = [
+        ["branch.js", (mod: FixtureModule) => mod.sign(-1), [{ file: "branch.js", name: "sign", start: 8, end: 14 }]],
+        ["inline.js", (mod: FixtureModule) => mod.early(1), [{ file: "inline.js", name: "early", start: 1, end: 5 }]],
       ];
       for (const [name, run, ranges] of targets) {
         const file = join(root, name);

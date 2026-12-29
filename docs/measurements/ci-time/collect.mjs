@@ -88,7 +88,7 @@ function fileTimes(cwd) {
   const out = join(mkdtempSync(join(tmpdir(), "ci-time-")), "times.jsonl");
   try {
     run(process.execPath, ["--import", "./test-support/register.mjs", "--test", "--test-concurrency=2", "--test-timeout=120000", `--test-reporter=${pathToFileURL(REPORTER).href}`, `--test-reporter-destination=${out}`], cwd);
-  } catch (err) {
+  } catch {
     console.error(`suite had failures in ${cwd}; times still recorded`);
   }
   const times = {};

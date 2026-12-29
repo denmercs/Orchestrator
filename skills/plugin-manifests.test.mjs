@@ -57,7 +57,7 @@ function load(root, rel, problems) {
 }
 
 // Both hosts expand their own and the other's plugin-root variable in MCP args.
-const ROOT_VARS = ["${CLAUDE_PLUGIN_ROOT}", "${CURSOR_PLUGIN_ROOT}"];
+const ROOT_VARS = [`\${CLAUDE_PLUGIN_ROOT}`, `\${CURSOR_PLUGIN_ROOT}`];
 const withRootVar = (arg, root) => ROOT_VARS.reduce((a, v) => a.replaceAll(v, root), String(arg));
 
 function checkPaths(rel, value, root, problems) {
@@ -130,7 +130,7 @@ function expandPath(root, p) {
   const rel = String(p).replace(/^\.\//, "");
   if (!rel.includes("*")) return filesUnder(join(root, rel));
   const base = rel.slice(0, rel.indexOf("*")).replace(/[^/]*$/, "");
-  const re = new RegExp("^" + rel.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\0").replace(/\*/g, "[^/]*").replace(/\0/g, "(?:.*/)?") + "$");
+  const re = new RegExp(`^${rel.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\0").replace(/\*/g, "[^/]*").replace(/\0/g, "(?:.*/)?")}$`);
   return filesUnder(join(root, base)).filter((f) => re.test(posix(relative(root, f))));
 }
 
@@ -206,7 +206,7 @@ function withRoot(files, fn) {
 }
 
 const SKILLS = ["./skills/a/x", "./skills/b/y"];
-const launcher = "${CLAUDE_PLUGIN_ROOT}/skills/a/x/run.mjs";
+const launcher = `\${CLAUDE_PLUGIN_ROOT}/skills/a/x/run.mjs`;
 const valid = () => ({
   "skills/a/x/SKILL.md": "x",
   "skills/a/x/run.mjs": "",
@@ -279,10 +279,10 @@ test("phase-folder skill entries match skills/*/*/SKILL.md, and a partial phase 
 });
 
 test("a .js MCP launcher that does not exist fails, and one that exists is shipped", () => {
-  const js = { mcpServers: { s: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/bin/run.js"] } } };
+  const js = { mcpServers: { s: { command: "node", args: [`\${CLAUDE_PLUGIN_ROOT}/bin/run.js`] } } };
   const f = { ...valid(), ".claude-plugin/plugin.json": { name: "demo", skills: SKILLS, ...js } };
   withRoot(f, (root) => {
-    assert.deepEqual(checkManifests(root), [".claude-plugin/plugin.json: mcpServers.s path ${CLAUDE_PLUGIN_ROOT}/bin/run.js does not exist"]);
+    assert.deepEqual(checkManifests(root), [`.claude-plugin/plugin.json: mcpServers.s path \${CLAUDE_PLUGIN_ROOT}/bin/run.js does not exist`]);
   });
   withRoot({ ...f, "bin/run.js": planted() }, (root) => {
     assert.deepEqual(checkManifests(root), []);
@@ -357,7 +357,7 @@ test("a needle in a manifest fails", () => {
 
 test("a needle in the MCP launcher fails even outside skills/", () => {
   const f = valid();
-  f[".claude-plugin/plugin.json"] = { name: "demo", skills: SKILLS, mcpServers: { s: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/bin/launch.mjs"] } } };
+  f[".claude-plugin/plugin.json"] = { name: "demo", skills: SKILLS, mcpServers: { s: { command: "node", args: [`\${CLAUDE_PLUGIN_ROOT}/bin/launch.mjs`] } } };
   f["bin/launch.mjs"] = planted();
   withRoot(f, (root) => assert.deepEqual(scanShipped(root).map((h) => h.file), ["bin/launch.mjs"]));
 });
@@ -386,7 +386,7 @@ test("the real repo's .claude-plugin passes checkManifests and scanShipped", () 
   const plugin = JSON.parse(readFileSync(join(REPO, ".claude-plugin/plugin.json"), "utf8"));
   assert.equal(plugin.name, "orchestrator");
   assert.deepEqual([...plugin.skills].sort(), skillDirs(REPO));
-  assert.deepEqual(plugin.mcpServers["test-orchestrator"].args.slice(1), ["--kit", "${CLAUDE_PLUGIN_ROOT}"]);
+  assert.deepEqual(plugin.mcpServers["test-orchestrator"].args.slice(1), ["--kit", `\${CLAUDE_PLUGIN_ROOT}`]);
   // Act + Assert: no Claude problems, and nothing shipped carries a forbidden string.
   assert.deepEqual(checkManifests(REPO).filter((p) => p.startsWith(".claude-plugin/")), []);
   assert.deepEqual(scanShipped(REPO), []);
@@ -405,11 +405,11 @@ test("a rule glob that matches a file passes", () => {
 });
 
 test("a Cursor MCP launcher path that does not exist fails, and one that exists is shipped", () => {
-  const cursorMcp = { mcpServers: { s: { command: "node", args: ["${CURSOR_PLUGIN_ROOT}/skills/a/x/run.mjs"] } } };
+  const cursorMcp = { mcpServers: { s: { command: "node", args: [`\${CURSOR_PLUGIN_ROOT}/skills/a/x/run.mjs`] } } };
   withRoot({ ...without(valid(), "skills/a/x/run.mjs"), ...cursorPlugin(cursorMcp) }, (root) => {
     assert.deepEqual(checkManifests(root), [
       `.claude-plugin/plugin.json: mcpServers.s path ${launcher} does not exist`,
-      ".cursor-plugin/plugin.json: mcpServers.s path ${CURSOR_PLUGIN_ROOT}/skills/a/x/run.mjs does not exist",
+      `.cursor-plugin/plugin.json: mcpServers.s path \${CURSOR_PLUGIN_ROOT}/skills/a/x/run.mjs does not exist`,
     ]);
   });
   withRoot({ ...valid(), ...cursorPlugin(cursorMcp), "skills/a/x/run.mjs": planted() }, (root) => {
@@ -426,7 +426,7 @@ test("the real repo's .cursor-plugin passes checkManifests and scanShipped", () 
   assert.equal(plugin.version, "0.1.0");
   assert.deepEqual(plugin.skills, ["./skills/done/", "./skills/implement/", "./skills/plan/", "./skills/review/"]);
   assert.equal(plugin.rules, "./rules/*.mdc");
-  assert.deepEqual(plugin.mcpServers["test-orchestrator"].args.slice(1), ["--kit", "${CURSOR_PLUGIN_ROOT}"]);
+  assert.deepEqual(plugin.mcpServers["test-orchestrator"].args.slice(1), ["--kit", `\${CURSOR_PLUGIN_ROOT}`]);
   assert.equal(market.name, "orchestrator-kit");
   assert.deepEqual(market.plugins.map((p) => p.name), ["orchestrator"]);
   // Act + Assert: no Cursor problems, the rules are shipped and scanned, and nothing carries a forbidden string.

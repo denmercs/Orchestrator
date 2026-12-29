@@ -21,7 +21,7 @@ const data: DebriefPageData = {
 };
 
 const embedded = (html: string) => {
-  const match = /<script type="application\/json" id="debrief-data">([^]*?)<\/script>/.exec(html);
+  const match = /<script type="application\/json" id="debrief-data">([\s\S]*?)<\/script>/.exec(html);
   assert.ok(match);
   return JSON.parse(match[1]!);
 };
@@ -31,7 +31,7 @@ test("the page shows the header, the changed files and the problems", () => {
   for (const text of ["Adds the renderer.", "feature/x", "main", "0123456", "2026-11-19T10:00:00-06:00", "server/a.ts", "server/b.ts", "notes[1]: dropped"]) {
     assert.ok(html.includes(text), text);
   }
-  assert.ok(!html.replace(/<script[^]*?<\/script>/g, "").includes("0123456789abcdef"), "only the short sha is shown");
+  assert.ok(!html.replace(/<script[\s\S]*?<\/script>/g, "").includes("0123456789abcdef"), "only the short sha is shown");
 });
 
 test("the page has the five section anchors and no coming soon", () => {
@@ -153,7 +153,7 @@ const reader: NonNullable<DebriefPageData["reader"]> = {
 
 test("the Path section is the code reader: tree, tabs, toggles, Prev and Next, one container per changed file", () => {
   const html = debriefPage({ ...data, reader });
-  const path = /<section id="path"[^]*?<\/section>/.exec(html)![0];
+  const path = /<section id="path"[\s\S]*?<\/section>/.exec(html)![0];
   assert.doesNotMatch(path, /coming soon/i);
   for (const text of ["Changes only", "Full file", "Final", "Diff", "Prev", "Next", "Start here: the new constant."]) {
     assert.ok(path.includes(text), text);
@@ -176,7 +176,7 @@ test("the reader renders each line with its number and html, folds as buttons, a
   assert.match(html, /<button type="button" class="gap" data-gap="0" data-from="0" data-to="1">2 unchanged lines<\/button>/);
   assert.equal(html.match(/class="row same" data-gap="0"/g)?.length, 2, "the folded rows carry the gap id");
   // each note follows its line and carries its label; the decision shows what was rejected
-  assert.match(html, /data-line="4">[^]*?<div class="note decision"><b>Decision<\/b> Keep it a constant\.<p class="rejected">Instead: A setting, nobody changes it\.<\/p><\/div>/);
+  assert.match(html, /data-line="4">[\s\S]*?<div class="note decision"><b>Decision<\/b> Keep it a constant\.<p class="rejected">Instead: A setting, nobody changes it\.<\/p><\/div>/);
   assert.match(html, /<div class="note watch"><b>Watch<\/b> Check the caller\./);
   assert.match(html, /<div class="note note-plain"><b>Note<\/b> Plain aside\./);
   assert.ok(html.indexOf("Keep it a constant.") < html.indexOf('data-line="5"'));
@@ -201,7 +201,7 @@ test("with no stops Prev and Next are hidden; with no reader the section says th
 });
 
 test("the reader script handles j and k, hashchange links to a file, and names that are not changed", () => {
-  const script = /<script>([^]*?)<\/script>/.exec(debriefPage({ ...data, reader }))![1]!;
+  const script = /<script>([\s\S]*?)<\/script>/.exec(debriefPage({ ...data, reader }))![1]!;
   assert.match(script, /addEventListener\("keydown"/);
   assert.ok(script.includes('"j"') && script.includes('"k"'));
   assert.ok(script.includes('addEventListener("hashchange"'));
@@ -219,7 +219,7 @@ test("a path with markup in it is escaped in the reader, and the page stays offl
 
 // Runs the page script against a tiny fake document: three stops in one file, and a list of the rows scrolled to.
 const runScript = (hash: string) => {
-  const script = /<script>([^]*?)<\/script>/.exec(debriefPage({ ...data, reader }))![1]!;
+  const script = /<script>([\s\S]*?)<\/script>/.exec(debriefPage({ ...data, reader }))![1]!;
   const scrolled: string[] = [];
   const listeners: Record<string, (e: unknown) => void> = {};
   const classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
@@ -234,7 +234,9 @@ const runScript = (hash: string) => {
   };
   const fakeDocument = {
     getElementById: (id: string) => (id === "path" ? path : id === "debrief-data" ? { textContent: "{}" } : inert),
-    addEventListener: (type: string, fn: (e: unknown) => void) => void (listeners[type] = fn),
+    addEventListener: (type: string, fn: (e: unknown) => void) => {
+      listeners[type] = fn;
+    },
   };
   new Function("document", "window", "location", script)(fakeDocument, { addEventListener() {} }, { hash });
   const press = (key: string, mods: object = {}) => listeners.keydown!({ key, target: { closest: () => null }, ...mods });
@@ -243,7 +245,7 @@ const runScript = (hash: string) => {
 
 test("the scope and view toggles swap their own class and leave the other one alone", () => {
   // Arrange: pull the class-swap helper out of the emitted script, the way the browser receives it
-  const script = /<script>([^]*?)<\/script>/.exec(debriefPage({ ...data, reader }))![1]!;
+  const script = /<script>([\s\S]*?)<\/script>/.exec(debriefPage({ ...data, reader }))![1]!;
   const source = /const swap = [^\n]*/.exec(script)![0]!;
   const swap = new Function(`${source}; return swap;`)() as (cls: string, kind: string, value: string) => string;
   // Act and assert
@@ -275,7 +277,7 @@ const scenarios: Scenario[] = [
 
 test("the picker lists each scenario with passed or failed, and the data holds their line sets", () => {
   const html = debriefPage({ ...data, reader: { ...reader, scenarios } });
-  const picker = /<select id="scenario"[^>]*>([^]*?)<\/select>/.exec(html)![1]!;
+  const picker = /<select id="scenario"[^>]*>([\s\S]*?)<\/select>/.exec(html)![1]!;
   assert.deepEqual(picker.match(/<option[^>]*>[^<]*<\/option>/g), [
     '<option value="">No scenario</option>',
     '<option value="pick &gt; a">pick &gt; a — passed</option>',
@@ -290,7 +292,7 @@ test("with no scenarios the page has no picker", () => {
 
 // Runs the page script against a fake document with rows 1..6 in a.ts and 1..3 in other.ts, and returns the rows marked ran.
 const pickScenario = (...picks: string[]) => {
-  const script = /<script>([^]*?)<\/script>/.exec(debriefPage({ ...data, reader: { ...reader, scenarios } }))![1]!;
+  const script = /<script>([\s\S]*?)<\/script>/.exec(debriefPage({ ...data, reader: { ...reader, scenarios } }))![1]!;
   const ran = new Set<string>();
   const makeRow = (file: string, line: string) => {
     const id = `${file}:${line}`;
@@ -315,7 +317,9 @@ const pickScenario = (...picks: string[]) => {
     addEventListener() {},
     querySelectorAll: (sel: string) => (sel === ".file" ? files : sel === ".row.ran" ? allRows().filter((r) => r.classList.contains()) : []),
   };
-  const picker = { addEventListener: (_: string, fn: (e: unknown) => void) => void (change = fn) };
+  const picker = { addEventListener: (_: string, fn: (e: unknown) => void) => {
+    change = fn;
+  } };
   const fakeDocument = {
     getElementById: (id: string) =>
       id === "path" ? path : id === "scenario" ? picker : id === "debrief-data" ? { textContent: JSON.stringify({ reader: { scenarios } }) } : inert,
@@ -346,14 +350,14 @@ const graph: NonNullable<DebriefPageData["graph"]> = {
   height: 140,
   reached: { "pick > a": ["server/a.ts:3"] },
 };
-const run = (html: string) => /<section id="run"[^]*?<\/section>/.exec(html)![0];
+const run = (html: string) => /<section id="run"[\s\S]*?<\/section>/.exec(html)![0];
 const withScenarios = { ...reader, scenarios: [{ name: "pick > a", file: "server/a.test.ts", passed: true, lines: {} }, { name: "pick > <b>", file: "server/a.test.ts", passed: false, lines: {} }] };
 
 test("the Run section draws one box per graph box inside an SVG, with edges, dashed for containment", () => {
   const section = run(debriefPage({ ...data, reader: withScenarios, graph }));
   assert.match(section, /<svg[^>]*viewBox="0 0 180 140"/);
   assert.equal(section.match(/<g class="box/g)?.length, 2);
-  assert.match(section, /<g class="box[^"]*" data-box="server\/a\.ts#pick" data-new="false"[^>]*>[^]*?<rect[^>]*x="10" y="10" width="160" height="40"[^]*?Pick one/);
+  assert.match(section, /<g class="box[^"]*" data-box="server\/a\.ts#pick" data-new="false"[^>]*>[\s\S]*?<rect[^>]*x="10" y="10" width="160" height="40"[\s\S]*?Pick one/);
   assert.match(section, /<g class="box pill[^"]*" data-box="server\/a\.ts:3" data-new="true"/);
   assert.ok(!/class="box pill[^"]*" data-box="server\/a\.ts#pick"/.test(section), "only branches are pills");
   // centres: (90,30) to (90,110); the call edge is solid, the containment edge dashed
@@ -364,7 +368,7 @@ test("the Run section draws one box per graph box inside an SVG, with edges, das
 
 test("the Run section has the scenario picker, Reveal, the before toggle, hidden head and base peeks and an Open in reader link", () => {
   const section = run(debriefPage({ ...data, reader: withScenarios, graph }));
-  assert.match(section, /<select id="run-scenario"[^>]*>[^]*?<option value="pick &gt; a">pick &gt; a<\/option>[^]*?<option value="pick &gt; &lt;b&gt;">/);
+  assert.match(section, /<select id="run-scenario"[^>]*>[\s\S]*?<option value="pick &gt; a">pick &gt; a<\/option>[\s\S]*?<option value="pick &gt; &lt;b&gt;">/);
   assert.match(section, /<button[^>]*id="run-reveal"[^>]*>Reveal<\/button>/);
   assert.match(section, /<button[^>]*id="run-before"[^>]*>before \(main\)<\/button>/);
   assert.match(section, /<pre class="peek head" data-box="server\/a\.ts#pick" hidden><code><span class="k">const<\/span> head<\/code><\/pre>/);
@@ -397,7 +401,7 @@ test("box labels and paths are escaped in the Run section", () => {
 // Runs the page script against a fake document holding the Run section: boxes, peeks, a link, the controls and one reader row.
 const runPage = () => {
   const html = debriefPage({ ...data, reader: withScenarios, graph });
-  const script = /<script>([^]*?)<\/script>/.exec(html)![1]!;
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
   const fakeEl = (classes: string[], dataset: Record<string, string> = {}) => {
     const set = new Set(classes);
     const el = {
@@ -420,11 +424,15 @@ const runPage = () => {
   const peeks = ["head", "base"].flatMap((kind) => [fn, arm].filter((b) => kind === "head" || b === fn).map((b) => fakeEl(["peek", kind], { box: b.dataset.box })));
   const links = [fn, arm].map((b) => fakeEl(["open-reader"], { box: b.dataset.box, file: "server/a.ts", line: b === fn ? "1" : "3" }));
   const click: Record<string, (e: unknown) => void> = {};
-  const controls = Object.fromEntries(["run-scenario", "run-reveal", "run-before"].map((id) => [id, { ...fakeEl([]), value: "", addEventListener: (type: string, fn: (e: unknown) => void) => void (click[`${id}:${type}`] = fn) }]));
+  const controls = Object.fromEntries(["run-scenario", "run-reveal", "run-before"].map((id) => [id, { ...fakeEl([]), value: "", addEventListener: (type: string, fn: (e: unknown) => void) => {
+    click[`${id}:${type}`] = fn;
+  } }]));
   const section = {
     ...fakeEl(["run-head"]),
     querySelectorAll: (sel: string) => (sel === ".box" ? [fn, arm] : sel === ".peek" ? peeks : sel === ".open-reader" ? links : []),
-    addEventListener: (type: string, f: (e: unknown) => void) => void (click[`run:${type}`] = f),
+    addEventListener: (type: string, f: (e: unknown) => void) => {
+      click[`run:${type}`] = f;
+    },
   };
   const current = new Set<string>();
   const scrolled: string[] = [];
@@ -569,7 +577,7 @@ const learned: LearningReport = {
   untracked: { count: 2, total: 8, all: false },
 };
 
-const section = (html: string) => /<section id="learned">[^]*?<\/section>/.exec(html)?.[0] ?? "";
+const section = (html: string) => /<section id="learned">[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
 
 test("the learned section and its nav link show what the loop learned, in plain lines", () => {
   // Arrange and act

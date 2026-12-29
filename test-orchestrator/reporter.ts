@@ -11,6 +11,7 @@ export type RunInfo = { mapTotal?: number; changedFunctions?: number; uncovered?
 const comparison = /expected (.+?) to (?:be|equal|deeply equal) (.+?)(?: \/\/ .*)?$/;
 
 // Colour and cursor codes (CSI sequences) from the runner's output.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
 const ansi = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const stripAnsi = (text: string) => text.replace(ansi, "");
 

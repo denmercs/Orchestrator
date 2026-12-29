@@ -431,7 +431,7 @@ async function scanFor(id: string, sources: SkillSource[]) {
     return { found: await scan(kitDir()), commit: null };
   }
   const source = sources.find((s) => s.id === id);
-  if (!source || !source.enabled) {
+  if (!source?.enabled) {
     throw new Error(`source "${id}" is not connected or is off.`);
   }
   return { found: await scan(await materialise(source)), commit: source.pin };
@@ -508,7 +508,7 @@ async function resolveSkills(refs: SkillRef[], sources: SkillSource[]): Promise<
       sourceLabel = "kit";
     } else {
       const source = sources.find((s) => s.id === ref.source);
-      if (!source || !source.enabled) {
+      if (!source?.enabled) {
         skip(`${ref.name}: source "${ref.source}" is not connected or is off.`);
         continue;
       }

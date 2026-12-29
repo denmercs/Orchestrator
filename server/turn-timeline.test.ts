@@ -83,7 +83,10 @@ test("withTimeline leaves an event that already has a timeline alone and does no
   const event = turnEnd([{ type: "user_message", text: "hi" }]);
   let fetches = 0;
 
-  const result = await withTimeline(event, async () => (fetches += 1, []));
+  const result = await withTimeline(event, async () => {
+    fetches += 1;
+    return [];
+  });
 
   assert.equal(result, event);
   assert.equal(fetches, 0);
@@ -92,7 +95,10 @@ test("withTimeline leaves an event that already has a timeline alone and does no
 test("turnEndTimeline fetches once for three callers and hands them all the same filled event", async () => {
   const fetched = [{ type: "tool_call", name: "edit" }];
   let fetches = 0;
-  const filled = turnEndTimeline(turnEnd([]), async () => (fetches += 1, fetched as never));
+  const filled = turnEndTimeline(turnEnd([]), async () => {
+    fetches += 1;
+    return fetched as never;
+  });
 
   // Three readers (context watch, loop, factory seat) ask for the event in the same turn end.
   const [a, b, c] = await Promise.all([filled(), filled(), filled()]);
@@ -109,7 +115,10 @@ test("turnEndTimeline fetches once for three callers and hands them all the same
 test("turnEndTimeline never fetches for an event that already carries items", async () => {
   const event = turnEnd([{ type: "user_message", text: "hi" }]);
   let fetches = 0;
-  const filled = turnEndTimeline(event, async () => (fetches += 1, []));
+  const filled = turnEndTimeline(event, async () => {
+    fetches += 1;
+    return [];
+  });
 
   assert.equal(await filled(), event);
   assert.equal(fetches, 0);

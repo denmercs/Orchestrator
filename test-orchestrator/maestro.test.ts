@@ -74,7 +74,10 @@ test("run gives one result per flow per platform from the recorded reports, with
 test("run keeps only the requested platforms the adapter declares", async () => {
   // Arrange
   const seen: Platform[] = [];
-  const adapter = maestroAdapter({ devices, spawn: async ({ platform }) => (seen.push(platform), recorded(platform)) });
+  const adapter = maestroAdapter({ devices, spawn: async ({ platform }) => {
+    seen.push(platform);
+    return recorded(platform);
+  } });
 
   // Act: tvos is not a platform this adapter runs, so only android runs.
   const outcome = await adapter.run(request(["android", "tvos"]));
@@ -95,7 +98,10 @@ test("a report that is not JUnit throws an OrchestratorConfigError", async () =>
 test("a platform with no device is reported as not tested and nothing is spawned for it", async () => {
   // Arrange: no booted ios device; the spawn seam counts its calls.
   let spawned = 0;
-  const adapter = maestroAdapter({ devices: async () => undefined, spawn: async () => (spawned++, "") });
+  const adapter = maestroAdapter({ devices: async () => undefined, spawn: async () => {
+    spawned++;
+    return "";
+  } });
 
   // Act
   const outcome = await adapter.run(request(["ios"]));
@@ -111,7 +117,10 @@ test("when only one platform has a device, its results come back and the other i
   const seen: Platform[] = [];
   const adapter = maestroAdapter({
     devices: async (platform) => (platform === "android" ? "android-device-1" : undefined),
-    spawn: async ({ platform }) => (seen.push(platform), recorded(platform)),
+    spawn: async ({ platform }) => {
+      seen.push(platform);
+      return recorded(platform);
+    },
   });
 
   // Act
@@ -160,7 +169,10 @@ test("run hands spawn only the selected flows plus the flows with no twin, and e
 test("an explicit run naming only a Playwright spec spawns no flows, and one naming a flow runs just that flow", async () => {
   // Arrange: the spawn seam notes the flows it is handed.
   const handed: string[][] = [];
-  const adapter = maestroAdapter({ devices, spawn: async ({ platform, flows }) => (handed.push(flows), recorded(platform)) });
+  const adapter = maestroAdapter({ devices, spawn: async ({ platform, flows }) => {
+    handed.push(flows);
+    return recorded(platform);
+  } });
 
   // Act: first a Playwright-only list, then a list naming one flow (with a line suffix).
   const none = await adapter.run({ ...request(["ios"]), tests: ["e2e/cart.spec.ts:5"] });
@@ -174,7 +186,10 @@ test("an explicit run naming only a Playwright spec spawns no flows, and one nam
 test("a selected run where every flow has an unselected web twin spawns nothing and returns no results", async () => {
   // Arrange: the spawn seam counts calls.
   let spawned = 0;
-  const adapter = maestroAdapter({ devices, spawn: async ({ platform }) => (spawned++, recorded(platform)) });
+  const adapter = maestroAdapter({ devices, spawn: async ({ platform }) => {
+    spawned++;
+    return recorded(platform);
+  } });
 
   // Act: all three flows are twinned, none selected.
   const outcome = await adapter.run({ ...request(["ios"]), flows: { selected: [], twinned: ["checkout", "login", "settings"] } });
@@ -284,7 +299,10 @@ const junitFor = (...names: string[]) => `<testsuites>${names.map((name) => `<te
 test("run hands .maestro/checkout.yaml to android and the tv-tagged .maestro/browse.yaml to android-tv", async () => {
   // Arrange: a repo with one TV flow and one phone flow; the spawn seam records the flows each platform gets.
   const handed: Record<string, string[]> = {};
-  const adapter = maestroAdapter({ devices, spawn: async ({ platform, flows }) => ((handed[platform] = flows), junitFor("browse")) });
+  const adapter = maestroAdapter({ devices, spawn: async ({ platform, flows }) => {
+    handed[platform] = flows;
+    return junitFor("browse");
+  } });
 
   // Act
   await adapter.run({ root: tvRoot, tests: [], env: {}, controls: defaultControls, platforms: ["android", "android-tv"] });
@@ -297,7 +315,10 @@ test("without a platforms request, android-tv runs only when the repo has a tv f
   // Arrange
   const seen = async (rootDir: string) => {
     const platformsRun: Platform[] = [];
-    await maestroAdapter({ devices, spawn: async ({ platform }) => (platformsRun.push(platform), recorded("android")) }).run({ root: rootDir, tests: [], env: {}, controls: defaultControls });
+    await maestroAdapter({ devices, spawn: async ({ platform }) => {
+      platformsRun.push(platform);
+      return recorded("android");
+    } }).run({ root: rootDir, tests: [], env: {}, controls: defaultControls });
     return platformsRun;
   };
 
@@ -322,7 +343,10 @@ test("the recorded tv report runs through the adapter as android-tv results name
 test("without a platforms request on a repo with no tv flows, android-tv is never asked for a device and not reported", async () => {
   // Arrange
   const asked: Platform[] = [];
-  const adapter = maestroAdapter({ devices: async (platform) => (asked.push(platform), `${platform}-device-1`), spawn: async ({ platform }) => recorded(platform) });
+  const adapter = maestroAdapter({ devices: async (platform) => {
+    asked.push(platform);
+    return `${platform}-device-1`;
+  }, spawn: async ({ platform }) => recorded(platform) });
 
   // Act
   const outcome = await adapter.run(request());
@@ -337,7 +361,13 @@ test("an android-tv request on a repo with no tv-tagged flow is not tested for w
   // Arrange
   let spawned = 0;
   const probed: Platform[] = [];
-  const adapter = maestroAdapter({ devices: async (platform) => (probed.push(platform), "d"), spawn: async () => (spawned++, "") });
+  const adapter = maestroAdapter({ devices: async (platform) => {
+    probed.push(platform);
+    return "d";
+  }, spawn: async () => {
+    spawned++;
+    return "";
+  } });
 
   // Act
   const outcome = await adapter.run(request(["android-tv"]));
@@ -389,7 +419,10 @@ test("a phone platform requested on a repo whose flows are all tv-tagged reports
     mkdirSync(join(temp, ".maestro"));
     writeFileSync(join(temp, ".maestro", "browse.yaml"), "appId: a\ntags: [tv]\n---\n- launchApp\n");
     let spawned = 0;
-    const adapter = maestroAdapter({ devices, spawn: async () => (spawned++, "") });
+    const adapter = maestroAdapter({ devices, spawn: async () => {
+      spawned++;
+      return "";
+    } });
 
     // Act
     const outcome = await adapter.run({ root: temp, tests: [], env: {}, controls: defaultControls, platforms: ["android", "ios"] });

@@ -146,8 +146,14 @@ const fakes = (extra = {}) => {
   return {
     calls,
     deps: {
-      loopAgents: (opts) => (calls.agents.push(opts), []),
-      run: (cmd, args, opts) => (calls.run.push({ cmd, cwd: opts?.cwd }), "[]"),
+      loopAgents: (opts) => {
+        calls.agents.push(opts);
+        return [];
+      },
+      run: (cmd, _args, opts) => {
+        calls.run.push({ cmd, cwd: opts?.cwd });
+        return "[]";
+      },
       exit: (code) => { throw new Error(`exit ${code}`); },
       ...extra,
     },
@@ -196,7 +202,7 @@ test("main: a merged story's passing round is its failed rounds + 1, and a story
   const dir = join(root, ".harness", "initiatives", "init", "phases", "p1", "stories");
   mkdirSync(dir, { recursive: true });
   const merged = "\n### Merged\n- 2 review rounds, 0 CI fix attempts\n";
-  storyFile(dir, "S1.md", { pr: 1, rounds: 1 }, "\n### Review round 1\n- server/a.ts:1 \u2014 bug\n" + merged);
+  storyFile(dir, "S1.md", { pr: 1, rounds: 1 }, `\n### Review round 1\n- server/a.ts:1 \u2014 bug\n${merged}`);
   storyFile(dir, "S2.md", { pr: 2, rounds: 0 }, "\n### Merged\n- 1 review round, 0 CI fix attempts\n");
   storyFile(dir, "S3.md", { pr: 3, rounds: 0 }, "");
   const gh = (cmd, args) => {

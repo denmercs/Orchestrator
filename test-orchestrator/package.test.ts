@@ -26,7 +26,13 @@ test("the testorch bin runs when started through a symlinked path", () => {
 
 // --- The package: manifest, build, and the plugin staying separate ---
 
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8")) as Record<string, any>;
+const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8")) as {
+  bin?: unknown;
+  type?: unknown;
+  dependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+};
 const runners = ["vitest", "jest", "@playwright/test", "fast-check"];
 
 test("the manifest declares both bins, optional runner peers and no runner dependency", () => {

@@ -487,18 +487,18 @@ function computeCompleteness(probes, opts) {
 	const byId = Object.fromEntries(probes.map((p) => [p.id, p]));
 
 	const semgrep = byId.semgrep;
-	if (!semgrep || semgrep.status !== 'ran') {
+	if (semgrep?.status !== 'ran') {
 		reasons.push(`semgrep: ${semgrep?.status ?? 'missing'} — ${semgrep?.detail ?? ''}`);
 	}
 
 	const deps = byId.deps;
-	if (!deps || deps.status !== 'ran') {
+	if (deps?.status !== 'ran') {
 		reasons.push(`deps: ${deps?.status ?? 'missing'}`);
 	}
 
 	if (opts.wordfence === 'required') {
 		const wf = byId.wordfence;
-		if (!wf || wf.status !== 'ran') {
+		if (wf?.status !== 'ran') {
 			reasons.push(
 				`wordfence: ${wf?.status ?? 'missing'} — ${wf?.detail ?? 'required for complete WP health'}`,
 			);

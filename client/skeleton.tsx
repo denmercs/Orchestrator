@@ -44,6 +44,7 @@ export function SkeletonRows({ theme, rows = 3 }: { theme: Theme; rows?: number 
     <Skeleton>
       <View style={styles.stack}>
         {Array.from({ length: rows }, (_, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: placeholder bars are static, so only their count and position matter
           <SkeletonBar key={i} theme={theme} width={i === rows - 1 && rows > 1 ? "60%" : "100%"} />
         ))}
       </View>
@@ -68,6 +69,7 @@ export function SkeletonCards({
     <Skeleton>
       <View style={styles.cards}>
         {Array.from({ length: count }, (_, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cards are identical and static, so only their count matters
           <View key={i} style={styles.card}>
             <SkeletonBar theme={theme} height={height} />
           </View>

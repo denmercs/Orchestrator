@@ -168,7 +168,10 @@ test("createStoryWorkspace leaves out a missing projectId, and takes the created
     workspaces: {
       create: async (request: unknown) => {
         requests.push(request);
-        return { id: "w1", directory: "/wt/one", refresh: async () => (refreshed++, null) };
+        return { id: "w1", directory: "/wt/one", refresh: async () => {
+          refreshed++;
+          return null;
+        } };
       },
     },
   });
@@ -216,7 +219,10 @@ test("createStoryWorkspace throws when Paseo reports no folder", async () => {
 test("timelineTail asks for the projected tail and returns null when the read throws", async () => {
   const asked: unknown[] = [];
   const answering = hostOver({
-    agents: { ref: (id: string) => ({ timeline: { refetch: async (query: unknown) => (asked.push({ id, query }), { entries: [{ type: "x" }], error: null }) } }) },
+    agents: { ref: (id: string) => ({ timeline: { refetch: async (query: unknown) => {
+      asked.push({ id, query });
+      return { entries: [{ type: "x" }], error: null };
+    } } }) },
   });
   const throwing = hostOver({ agents: { ref: () => ({ timeline: { refetch: async () => Promise.reject(new Error("daemon down")) } }) } });
 

@@ -9,7 +9,9 @@ import { buildLanded, filterLanded, matchLanded, mergeNumstat, parseNumstat } fr
 import type { LandedRow } from "../shared/control-room";
 
 let dir: string;
-beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "landed-"))));
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "landed-"));
+});
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function story(repo: string, initiative: string, phase: string, id: string, meta: Record<string, string>) {
@@ -84,7 +86,10 @@ test("two stories on one commit read the numstat once", async () => {
   story(repo, "alpha", "1-first", "A1", { status: "merged", merged_at: "2026-01-01T00:00:00.000Z", merge_commit: "cccc3333" });
   story(repo, "alpha", "2-second", "A2", { status: "merged", merged_at: "2026-01-02T00:00:00.000Z", merge_commit: "cccc3333" });
   let calls = 0;
-  const opts = { repos: [repo], numstat: async () => (calls++, []), liveOf: async () => "unknown" as const };
+  const opts = { repos: [repo], numstat: async () => {
+    calls++;
+    return [];
+  }, liveOf: async () => "unknown" as const };
 
   const rows = await buildLanded(opts);
 

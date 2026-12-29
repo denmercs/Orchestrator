@@ -347,7 +347,10 @@ test("one story from plan to merge leaves a plan, review, verify, scope and merg
   // Arrange: an auto-approving initiative whose repo verifies, and a Verify run that finds one explained file outside the plan.
   let sha = "";
   const verify: VerifyDriver = {
-    start: async (job) => ((sha = job.sha), { jobId: "j1" }),
+    start: async (job) => {
+      sha = job.sha;
+      return { jobId: "j1" };
+    },
     read: () => ({ state: "done", result: { sha, tree: "t", ok: true, commands: [], reason: null, scope: { outOfScope: [], explained: ["docs/notes.md"] } } }),
     finish: async () => {},
     snapshot: async () => null,
@@ -356,7 +359,7 @@ test("one story from plan to merge leaves a plan, review, verify, scope and merg
   mkdirSync(join(fx.worktree, ".orchestrator"), { recursive: true });
   writeFileSync(join(fx.worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: ["npm test"], scope: "warn" } }), "utf8");
   const state = join(fx.worktree, ".harness", "state.md");
-  const plan = "## Plan\n\n**Files:**\n- \`docs/notes.md\`\n- \`.orchestrator/pipeline.json\`\n\n## Cycles\n- [x] Cycle 1 — notes\n";
+  const plan = "## Plan\n\n**Files:**\n- `docs/notes.md`\n- `.orchestrator/pipeline.json`\n\n## Cycles\n- [x] Cycle 1 — notes\n";
   const turn = async (text: string) => {
     writeFileSync(state, text, "utf8");
     await fx.loop.onTurnEnded(fx.fake.host, { agentId: fx.fake.live[fx.fake.live.length - 1]!.id, ...completed } as never);

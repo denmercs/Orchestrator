@@ -25,7 +25,7 @@ const wrapperConfig = (root: string, setupFiles: string[]): string =>
     `const { createRequire } = require("node:module");`,
     `const fs = require("node:fs");`,
     `const path = require("node:path");`,
-    `const rootRequire = createRequire(${JSON.stringify(posix(root) + "/")});`,
+    `const rootRequire = createRequire(${JSON.stringify(`${posix(root)}/`)});`,
     `const jestConfig = (() => {`,
     `  try {`,
     `    const fromJest = createRequire(rootRequire.resolve("jest/package.json"));`,
@@ -121,6 +121,7 @@ export function jestAdapter({ spawnProcess = runProcess, spawn = spawnJestWith(s
 const argvRunner = fileURLToPath(new URL("./argv-runner.mjs", import.meta.url));
 
 // Starts the child process and resolves with what it printed (stdout, or both streams). Jest exits non-zero when tests fail, so only a failure to start is an error.
+// biome-ignore lint/suspicious/noConfusingVoidType: a runner may resolve with nothing (test doubles and fire-and-forget spawns), which only void accepts here
 export type JestProcess = (args: string[], options: { cwd: string; env: RunRequest["env"]; node?: boolean }) => Promise<string | { stdout: string; stderr: string } | void>;
 
 // `node` starts the script in args[0] with this Node and no shell (`npx node` could fetch the npm package named node).

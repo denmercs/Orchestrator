@@ -58,7 +58,7 @@ function main() {
 
 	const kind = typeof flags.kind === 'string' ? flags.kind : '';
 	assertOrExit(
-		Object.prototype.hasOwnProperty.call(TEMPLATE_BY_KIND, kind),
+		Object.hasOwn(TEMPLATE_BY_KIND, kind),
 		`Missing or invalid --kind. Use arch, ux, security, or handoff.`,
 	);
 

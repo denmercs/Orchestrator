@@ -99,6 +99,7 @@ export function useEpicBoards(): EpicBoards {
 
   // Picking a different phase starts with nothing selected.
   const settingsKey = settings.status === "ready" ? `${settings.values.repo}\n${settings.values.epic}` : "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `settingsKey` is the trigger: picking another phase clears the selection and reloads, though the body never reads it
   useEffect(() => {
     setSelected(null);
     void refresh();

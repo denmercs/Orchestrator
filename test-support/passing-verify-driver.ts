@@ -4,7 +4,10 @@ import type { VerifyDriver } from "../server/verify-gate";
 export function passingVerifyDriver(): VerifyDriver {
   let sha = "";
   return {
-    start: async (job) => ((sha = job.sha), { jobId: "j1" }),
+    start: async (job) => {
+      sha = job.sha;
+      return { jobId: "j1" };
+    },
     read: () => ({ state: "done", result: { sha, tree: "t", ok: true, commands: [], reason: null, scope: "off" } }),
     finish: async () => {},
     snapshot: async () => null,

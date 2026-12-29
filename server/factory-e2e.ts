@@ -483,7 +483,7 @@ export async function nightlySuite(root: string, mission: string, repo: string, 
 
   const schedule = readFullSchedule(root, mission);
   const dueMerge = Boolean(schedule.pending_full);
-  let dueWeekly = config.fullWeekly ? weeklyFullDue(config.fullWeekly, config.fullTz, now, run.last_weekly_key) : false;
+  const dueWeekly = config.fullWeekly ? weeklyFullDue(config.fullWeekly, config.fullTz, now, run.last_weekly_key) : false;
   let dueNightly = false;
   if (!dueMerge && !dueWeekly && config.nightly) {
     const [hour, minute] = config.nightly.split(":").map(Number);

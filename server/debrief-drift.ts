@@ -117,7 +117,7 @@ const covers = (planPath: string, file: string) => {
 // Changed files the story's `## Plan` doesn't name; "unknown" when there is no state file or the plan names no paths.
 async function outsideScope(cwd: string, files: ChangedFile[]): Promise<DriftRow | "unknown"> {
   const state = await readFile(join(cwd, ".harness", "state.md"), "utf8").catch(() => undefined);
-  const plan = state === undefined ? undefined : /^## Plan\s*$([^]*?)(?=^## |(?![^]))/m.exec(state)?.[1];
+  const plan = state === undefined ? undefined : /^## Plan\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(state)?.[1];
   const named = plan === undefined ? [] : planPaths(plan).map((p) => p.path);
   if (!named.length) return "unknown";
   return files.filter((f) => !named.some((p) => covers(p, f.path))).map((f) => ({ file: f.path, detail: "not named in the plan" }));

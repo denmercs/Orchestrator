@@ -132,7 +132,7 @@ export function createBoardModel(
     loopStatus: loopRunning ? "running" : "stopped",
     nextLabel: next ? `${next.key} ${next.title}`.trim() : "nothing ready",
     blockedSummary: blocked.length
-      ? blocked.map((item) => item.key || item.title).join("; ") + " blocked"
+      ? `${blocked.map((item) => item.key || item.title).join("; ")} blocked`
       : "nothing blocked",
     updatedAt: now.toLocaleTimeString(),
     total: liveItems.length,

@@ -29,9 +29,11 @@
     "harness:pull": "node scripts/harness-sync.mjs pull",
     "harness:sync": "node scripts/harness-sync.mjs sync",
     "harness:autosync:install": "node scripts/harness-autosync-task.mjs install",
-    "harness:autosync:uninstall": "node scripts/harness-autosync-task.mjs uninstall"
+    "harness:autosync:uninstall": "node scripts/harness-autosync-task.mjs uninstall",
+    "lint": "biome check --error-on-warnings ."
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@getpaseo/plugin": ">=0.11.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^22.0.0",
