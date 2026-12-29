@@ -21,7 +21,7 @@ import { controlMethods } from "./initiative-loop/controls";
 import { refreshLimits, stepAgentConfig } from "./initiative-loop/steps";
 import { register, initiativeAt } from "./initiative-loop/registry";
 import { captureCorrections as capture } from "./correction-capture";
-import { haikuClassifier } from "./correction-classifier";
+import { haikuClassifier, haikuMatcher } from "./correction-classifier";
 import { analyze } from "./repo-analyzer";
 
 // A repo with no memory is analyzed once (capped at $3) before its first step.
@@ -31,6 +31,7 @@ export const realCaptureCorrections: NonNullable<LoopContext["captureCorrections
   capture({
     ...input,
     classify: haikuClassifier(),
+    match: haikuMatcher(),
     git: (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
     log: (line) => console.warn("orchestrator: correction capture:", line),
   });
