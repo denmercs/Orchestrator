@@ -5,7 +5,7 @@ import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
 import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
 import { DEFAULT_FEATURE_MAP } from "./feature-map";
 import { AGENT_CLI_IDS } from "../server/agent-clis";
-import { applyRepoPipeline, featureMapOf, HOST_CLI_IDS, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
+import { applyRepoPipeline, featureMapOf, HOST_CLI_IDS, lintOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
 
 const host: PipelineConfig = {
   enabled: true,
@@ -285,4 +285,16 @@ test("hosts.cli refuses an unknown CLI", () => {
 
 test("the CLI ids shared validates against match the runner's", () => {
   assert.deepEqual([...HOST_CLI_IDS], [...AGENT_CLI_IDS]);
+});
+
+test("lintOf returns the repo's lint command, or null without one", () => {
+  // Arrange and act: a pipeline that sets lint, one that does not, and no file at all
+  const set = parseRepoPipeline(JSON.stringify({ lint: "npx biome check" }));
+  // Assert
+  assert.equal(set.error, null);
+  assert.equal(lintOf(set.override), "npx biome check");
+  assert.equal(lintOf(parseRepoPipeline(JSON.stringify({ autoMerge: true })).override), null);
+  assert.equal(lintOf(null), null);
+  // An empty command is refused rather than read as a lint command
+  assert.notEqual(parseRepoPipeline(JSON.stringify({ lint: "  " })).error, null);
 });

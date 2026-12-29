@@ -29,6 +29,7 @@ import { startConflictFixer } from "./conflict-fixer";
 import { clearCauses, formatTally, parseTally } from "../../shared/recovery";
 import { recover } from "../recovery";
 import { mergeUpkeep } from "../memory-upkeep";
+import { promoteCorrections, retirePromotion } from "../correction-promotion";
 import type { LoopContext } from "./context";
 
 // Review passed: the plugin commits leftovers, pushes and opens the PR. No agent is needed for this.
@@ -112,6 +113,12 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   requestHarnessSync(init.root, init.dir);
   // The story record is written in the background too, and a failed write never undoes the merge.
   recordStory(ctx.storyRecord, init, story, "merged");
+  // A story that promoted a correction retires that note; it never throws, so a bad note is a warning, not a failed merge.
+  try {
+    retirePromotion(init.root, story.meta.discovered_from, pr.url);
+  } catch (error) {
+    console.warn("orchestrator: retiring the promoted correction failed", story.id, error);
+  }
   // Corrections are captured in the background as well: a throw or a rejection is a warning, never a failed merge.
   captureCorrections(ctx, init, story, pr);
 }
@@ -135,12 +142,20 @@ async function memoryUpkeep(ctx: LoopContext, init: Initiative, story: StoryFile
   }
 }
 
+// Capture runs in the background; once it has counted this story's corrections, any that now qualify get a promotion story.
 function captureCorrections(ctx: LoopContext, init: Initiative, story: StoryFile, pr: PrStatus): void {
   if (!ctx.captureCorrections) return;
   const warn = (error: unknown) => console.warn("orchestrator: correction capture failed", story.id, error);
+  const promote = () => {
+    try {
+      promoteCorrections({ init, phaseDir: dirname(dirname(story.path)) });
+    } catch (error) {
+      console.warn("orchestrator: correction promotion failed", story.id, error);
+    }
+  };
   try {
     const worktree = isCheckout(story.meta.worktree) ? story.meta.worktree : null;
-    void Promise.resolve(ctx.captureCorrections({ root: init.root, story: { id: story.id, path: story.path }, worktree, prUrl: pr.url })).catch(warn);
+    void Promise.resolve(ctx.captureCorrections({ root: init.root, story: { id: story.id, path: story.path }, worktree, prUrl: pr.url })).then(promote, warn);
   } catch (error) {
     warn(error);
   }
