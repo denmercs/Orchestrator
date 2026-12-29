@@ -17,6 +17,7 @@ import { closeMergedStories } from "./server/pipeline-advance";
 import { createLoopAdvance } from "./server/loop-advance";
 import { createInitiativeLoop, realCaptureCorrections, realSeedMemory, type ReadCost } from "./server/initiative-loop";
 import { createLoopTrees } from "./server/loop-trees";
+import { analyze } from "./server/repo-analyzer";
 import { repoPipelineConfig } from "./server/repo-pipeline";
 import { createManagerPush, managerPushFile } from "./server/manager-push";
 import { ntfyAllowed } from "./server/guardrail-calls";
@@ -213,6 +214,8 @@ export default function contribute(
     deps.debriefHome ?? homedir(),
     realSeedMemory,
     realCaptureCorrections,
+    // A merge re-seeds the code-derived notes from the story's worktree: no model, no corrections pass, nothing deleted.
+    (root, worktree) => analyze(worktree, { memoryRoot: root, costCap: 0, corrections: false, keepRemoved: true }),
   );
   // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
   const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });
