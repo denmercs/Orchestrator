@@ -25,7 +25,9 @@ import { storyCost } from "./context-telemetry";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { storyCap, type ReadCost } from "./initiative-loop";
 import { type PrStatus, failureReport, prStatus } from "./pr-checks";
+import { loopRepoRoot } from "./factory-manager";
 import { repoMaxFixes, repoPipelineConfig } from "./repo-pipeline";
+import { tunedReviewRounds } from "./tuning";
 import { commitStory, failureText, openStoryPr, pushStoryFix } from "./story-git";
 import { launchStep, nudgePrompt } from "./story-steps";
 import { budgetMoney } from "../shared/stats-strip";
@@ -754,7 +756,7 @@ export async function leaveReview(
       ? relaunched
       : { kind: "waiting", slice: id, why: `the review covers ${short(moved.seen)}, but the branch head is ${short(moved.now)}` };
   }
-  const maxRounds = repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds;
+  const maxRounds = tunedReviewRounds(loopRepoRoot(state.worktree, null), repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds);
   const reviewRound = reviewRoundOf(meta);
   const after = afterReview(worktreeState, marker, reviewRound, maxRounds);
   if (after.kind === "blocked") return block(root, slice, ports, after.reason);
@@ -850,7 +852,7 @@ export async function leaveShip(
   const { marker } = readMarker(worktreeState);
 
   if (!state.pr) {
-    const maxRounds = repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds;
+    const maxRounds = tunedReviewRounds(loopRepoRoot(state.worktree, null), repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds);
     const after = marker ? afterReview(worktreeState, marker, reviewRoundOf(meta), maxRounds) : null;
     const ticket = sliceTicket(slice);
     try {

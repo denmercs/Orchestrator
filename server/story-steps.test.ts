@@ -8,7 +8,7 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { readMarker, type StoryContext } from "../shared/story-method";
-import { frontmatter } from "./harness-layout";
+import { frontmatter, initiativesDir } from "./harness-layout";
 import { loadExplicitPhaseConfig, loadPhaseConfig, loadStepConfig } from "./agent-runner";
 import { launchStep } from "./story-steps";
 
@@ -424,4 +424,164 @@ test("launchStep respects .orchestrator/pipeline.json profile and falls back to 
     },
   });
   assert.deepEqual(orchCreated[0].config, { provider: "claude/claude-sonnet-5-5", modeId: "auto" });
+});
+
+// A loop repo (a folder with a package.json) whose tuning file holds `settings`, or the raw text when a string.
+function tunedRepo(settings?: Record<string, { value: unknown }> | string) {
+  const repo = mkdtempSync(join(tmpdir(), "story-steps-repo-"));
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "demo-product" }), "utf8");
+  if (settings !== undefined) {
+    mkdirSync(join(repo, ".harness", "memory"), { recursive: true });
+    writeFileSync(join(repo, ".harness", "memory", "tuning.json"), typeof settings === "string" ? settings : JSON.stringify({ settings }), "utf8");
+  }
+  return repo;
+}
+
+// Starts one step of a fresh story on `repo` and returns what the agent was given and the story's skill warnings.
+async function launchOn(repo: string, step: "plan" | "implement" | "review", extra: Partial<Parameters<typeof launchStep>[0]> = {}, loopLabels: Record<string, string> = {}) {
+  const { worktree, storyFile, ctx } = bare();
+  const created: Spec[] = [];
+  await launchStep({
+    api: stepProfiles,
+    storyFile,
+    worktree,
+    ctx,
+    step,
+    round: 1,
+    labels: { kind: "loop", "loop-step": step, "loop-repo": repo, ...loopLabels },
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    create: async (spec) => (created.push(spec), { id: "a-tuned" }),
+    ...extra,
+  });
+  return { spec: created[0], warnings: frontmatter(readFileSync(storyFile, "utf8")).skill_warnings };
+}
+
+test("launchStep with no tuning file starts exactly as a repo with no memory folder", async () => {
+  // Arrange: one repo with no .harness/memory, one with a memory folder that has no tuning file.
+  const plain = tunedRepo();
+  const withMemory = tunedRepo();
+  mkdirSync(join(withMemory, ".harness", "memory"), { recursive: true });
+  // Act
+  const a = await launchOn(plain, "implement");
+  const b = await launchOn(withMemory, "implement");
+  // Assert: agent config, prompt and warnings match.
+  assert.deepEqual(b.spec.config, a.spec.config);
+  assert.equal(b.warnings, a.warnings);
+  const sameDir = (prompt: string) => prompt.replace(/story-steps-\w+/g, "story-steps-X");
+  assert.equal(sameDir(b.spec.prompt), sameDir(a.spec.prompt));
+  assert.doesNotMatch(String(b.warnings), /tuning/);
+});
+
+test("launchStep reports an invalid tuning file in skill_warnings and still starts on today's config", async () => {
+  // Arrange
+  const clean = await launchOn(tunedRepo(), "implement");
+  // Act: not JSON at all.
+  const broken = await launchOn(tunedRepo("{ nope"), "implement");
+  // Assert: the warning names the tuning file, and the config is unchanged.
+  assert.match(String(broken.warnings), /tuning file .*tuning\.json is not valid JSON/);
+  assert.deepEqual(broken.spec.config, clean.spec.config);
+});
+
+test("launchStep starts Implement on the host profile named by profile.implement, and only Implement", async () => {
+  // Arrange
+  const repo = tunedRepo({ "profile.implement": { value: "p_comp" } });
+  const untuned = await launchOn(tunedRepo(), "implement");
+  // Act
+  const implement = await launchOn(repo, "implement");
+  const review = await launchOn(repo, "review");
+  const reviewUntuned = await launchOn(tunedRepo(), "review");
+  // Assert: Implement is on Composer, it differs from today's, and Review keeps its own config.
+  assert.deepEqual(implement.spec.config, { provider: "cursor/composer-2.5" });
+  assert.notDeepEqual(untuned.spec.config, implement.spec.config);
+  assert.deepEqual(review.spec.config, reviewUntuned.spec.config);
+});
+
+test("launchStep tells Plan to plan at most implementCycles Implement cycles, and no other step", async () => {
+  // Arrange
+  const repo = tunedRepo({ implementCycles: { value: 3 } });
+  const untuned = await launchOn(tunedRepo(), "plan");
+  const sameDir = (prompt: string) => prompt.replace(/story-steps-\w+/g, "story-steps-X");
+  // Act
+  const plan = await launchOn(repo, "plan");
+  const implement = await launchOn(repo, "implement");
+  const implementUntuned = await launchOn(tunedRepo(), "implement");
+  const review = await launchOn(repo, "review");
+  const reviewUntuned = await launchOn(tunedRepo(), "review");
+  // Assert: Plan gets the cap line, a repo with no value gets today's prompt, and other steps' prompts are unchanged.
+  assert.match(plan.spec.prompt, /Plan at most 3 Implement cycles\./);
+  assert.doesNotMatch(untuned.spec.prompt, /Implement cycles\./);
+  assert.equal(sameDir(plan.spec.prompt), `${sameDir(untuned.spec.prompt)}\n\nPlan at most 3 Implement cycles.`);
+  assert.equal(sameDir(implement.spec.prompt), sameDir(implementUntuned.spec.prompt));
+  assert.equal(sameDir(review.spec.prompt), sameDir(reviewUntuned.spec.prompt));
+});
+
+test("launchStep warns about a profile.implement the host doesn't have and keeps today's config", async () => {
+  // Arrange
+  const untuned = await launchOn(tunedRepo(), "implement");
+  // Act
+  const tuned = await launchOn(tunedRepo({ "profile.implement": { value: "p_gone" } }), "implement");
+  // Assert
+  assert.deepEqual(tuned.spec.config, untuned.spec.config);
+  assert.match(String(tuned.warnings), /profile\.implement.*p_gone/);
+});
+
+test("launchStep keeps the second Review's profile and the Claude-only models over a tuned profile", async () => {
+  // Arrange: a tuned profile for Review and Implement, a second Review on Grok, and a claude-only initiative.
+  const repo = tunedRepo({ "profile.review": { value: "p_comp" }, "profile.implement": { value: "p_comp" } });
+  mkdirSync(join(initiativesDir(repo), "demo"), { recursive: true });
+  writeFileSync(join(initiativesDir(repo), "demo", "initiative.md"), "---\nmodels: claude\n---\n", "utf8");
+  // Act
+  const second = await launchOn(repo, "review", { second: { profile: "p_grok", paths: ["a.ts"] } });
+  const claudeOnly = await launchOn(repo, "implement", {}, { "loop-initiative": "demo" });
+  // Assert: neither is overridden by the tuned profile.
+  assert.deepEqual(second.spec.config, { provider: "cursor/grok-4.7" });
+  assert.deepEqual(claudeOnly.spec.config, { provider: "claude/claude-sonnet-5-5", modeId: "auto" });
+});
+
+// A memory area note owning `globs`, written into the loop repo's memory folder.
+function addArea(repo: string, slug: string, globs: string[]) {
+  mkdirSync(join(repo, ".harness", "memory", "areas"), { recursive: true });
+  const note = `---\ntype: area\nsteps: []\narea:\nfiles: []\ncitations: []\nverified_at:\nlast_used:\nstatus: seeded\nlearned_in: []\nsupports: []\nsupersedes: []\nsuperseded_by: []\nglobs:\n${globs.map((g) => `  - ${g}`).join("\n")}\n---\n\nThe ${slug} area.\n`;
+  writeFileSync(join(repo, ".harness", "memory", "areas", `${slug}.md`), note, "utf8");
+}
+
+// Round 1 of Review on a branch that changed `paths` since `base`; true when it got the light prompt.
+async function reviewsLight(repo: string, paths: string[], extra: Partial<Parameters<typeof launchStep>[0]> = {}) {
+  const { worktree, ctx } = bare();
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, stdio: "pipe" });
+  git("init", "-q", "-b", "base");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base");
+  git("checkout", "-q", "-b", "feature/s1");
+  for (const path of paths) {
+    mkdirSync(join(worktree, path, ".."), { recursive: true });
+    writeFileSync(join(worktree, path), "x\n", "utf8");
+  }
+  git("add", "-A", ".");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "change");
+  const { spec } = await launchOn(repo, "review", { worktree, ctx: { ...ctx, base: "base" }, ...extra });
+  return /Do not run the full test suite, full lint or build/.test(spec.prompt);
+}
+
+test("launchStep picks the Review mode from the areas the change touches and their tuned reviewMode", async () => {
+  // Arrange: two areas; the repo's own pipeline says nothing, so today's mode is full.
+  const setup = (settings?: Record<string, { value: unknown }>) => {
+    const repo = tunedRepo(settings);
+    addArea(repo, "docs", ["docs/**"]);
+    addArea(repo, "api", ["server/**"]);
+    return repo;
+  };
+  const bothLight = { "reviewMode.docs": { value: "light" }, "reviewMode.api": { value: "light" } };
+  // Act + Assert: no tuning, or no tuned area touched, keeps today's full review.
+  assert.equal(await reviewsLight(setup(), ["docs/a.md"]), false);
+  assert.equal(await reviewsLight(setup({ "reviewMode.api": { value: "light" } }), ["docs/a.md"]), false);
+  // Every touched area tuned light: light.
+  assert.equal(await reviewsLight(setup(bothLight), ["docs/a.md"]), true);
+  assert.equal(await reviewsLight(setup(bothLight), ["docs/a.md", "server/b.ts"]), true);
+  // One touched area tuned full beats the light ones; one touched area with no tuning keeps today's mode.
+  assert.equal(await reviewsLight(setup({ ...bothLight, "reviewMode.api": { value: "full" } }), ["docs/a.md", "server/b.ts"]), false);
+  assert.equal(await reviewsLight(setup({ "reviewMode.docs": { value: "light" } }), ["docs/a.md", "server/b.ts"]), false);
+  // An explicit reviewMode on the launch still wins over the tuning.
+  assert.equal(await reviewsLight(setup(bothLight), ["docs/a.md"], { reviewMode: "full" }), false);
+  assert.equal(await reviewsLight(setup({ "reviewMode.docs": { value: "full" } }), ["docs/a.md"], { reviewMode: "light" }), true);
 });

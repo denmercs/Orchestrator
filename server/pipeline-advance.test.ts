@@ -33,6 +33,7 @@ const failedCheck = {
 const ghPr = (state: string, headRefOid = "abc", statusCheckRollup: unknown[] = [], mergeable = "MERGEABLE") =>
   writeFileSync(ghReply, JSON.stringify({ number: 45, url: "https://pr/45", state, headRefOid, statusCheckRollup, mergeable }), "utf8");
 const { advancePipeline, startStory, watchPipelinePrs } = await import("./pipeline-advance");
+const { setTuning } = await import("./tuning");
 
 type PaseoApi = PluginHandlerContext["paseo"];
 type Agent = { id: string; cwd: string; workspaceId: string; labels: Record<string, string> };
@@ -263,6 +264,24 @@ test("pipeline review-done with an open non-blocking finding starts Implement ro
   await advancePipeline(later, { agent: { id: "n1", cwd, workspaceId: "ws1" }, outcome: { kind: "completed" } } as never, readConfig, readAgentConfig);
 
   assert.equal(status(cwd), `review-blocked\nReview still has 1 blocking finding after ${config.reviewRounds} rounds; see ## Review findings in the worktree.`);
+});
+
+test("reviewRounds: 1 in the loop repo's tuning file blocks a pipeline review after round 1", async () => {
+  // Arrange: a loop repo root (package.json marks it) whose tuning file lowers the limit below the host's 3.
+  const { cwd, labels } = fixture();
+  const repo = mkdtempSync(join(tmpdir(), "pipeline-tuned-repo-"));
+  writeFileSync(join(repo, "package.json"), "{}", "utf8");
+  setTuning(repo, "reviewRounds", 1, "test", "2026-12-29T00:00:00Z");
+  const tuned = { ...labels, "loop-repo": repo };
+  const { api, created } = fakePaseo([{ id: "r1", cwd, workspaceId: "ws1", labels: tuned }]);
+  reviewed(cwd, "- [ ] blocking: a.ts:1 — off by one — use <=");
+
+  // Act
+  await advancePipeline(api, { agent: { id: "r1", cwd, workspaceId: "ws1" }, outcome: { kind: "completed" } } as never, readConfig, readAgentConfig);
+
+  // Assert: blocked at round 1, and no fix round started.
+  assert.equal(status(cwd), "review-blocked\nReview still has 1 blocking finding after 1 rounds; see ## Review findings in the worktree.");
+  assert.deepEqual(created, []);
 });
 
 test("a Story pipeline phase start copies the repo's kit rules into the worktree", async () => {
