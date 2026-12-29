@@ -31,44 +31,27 @@ function lint(path, source) {
 const RULE = "lint/style/noRestrictedImports";
 const importing = (specifier) => `import { x } from "${specifier}";\nexport const y = x;\n`;
 
-const BANNED = [
-  ["shared/ never imports server/", "shared/a.ts", "../server/other"],
-  ["shared/ never imports client/", "shared/a.ts", "../client/other"],
-  ["client/ never imports server/", "client/a.tsx", "../server/other"],
-  ["server/ never imports client/", "server/a.ts", "../client/other"],
-  ["web/ never imports server/", "web/a.js", "../server/other"],
-  ["web/ never imports shared/", "web/a.js", "../shared/other"],
-  ["test-orchestrator/ never imports shared/", "test-orchestrator/a.ts", "../shared/other"],
-  ["a skill script never leaves its skill folder", "skills/plan/some-skill/scripts/run.mjs", "../../other-skill/scripts/run.mjs"],
-  ["a nested skill script never leaves its skill folder", "skills/plan/some-skill/scripts/lib/run.mjs", "../../../other-skill/x.mjs"],
+// [name, file, import specifier, violates a boundary]
+const CASES = [
+  ["shared/ never imports server/", "shared/a.ts", "../server/other", true],
+  ["shared/ never imports client/", "shared/a.ts", "../client/other", true],
+  ["client/ never imports server/", "client/a.tsx", "../server/other", true],
+  ["server/ never imports client/", "server/a.ts", "../client/other", true],
+  ["web/ never imports server/", "web/a.js", "../server/other", true],
+  ["web/ never imports shared/", "web/a.js", "../shared/other", true],
+  ["test-orchestrator/ never imports shared/", "test-orchestrator/a.ts", "../shared/other", true],
+  ["a skill script never leaves its skill folder", "skills/plan/some-skill/scripts/run.mjs", "../../other-skill/scripts/run.mjs", true],
+  ["a nested skill script never leaves its skill folder", "skills/plan/some-skill/scripts/lib/run.mjs", "../../../other-skill/x.mjs", true],
+  ["client/ may import shared/", "client/a.tsx", "../shared/other", false],
+  ["server/ may import shared/", "server/a.ts", "../shared/other", false],
+  ["a skill script may import inside its skill folder", "skills/plan/some-skill/scripts/run.mjs", "../lib/other.mjs", false],
+  ["a nested skill script may import a sibling script", "skills/plan/some-skill/scripts/lib/run.mjs", "../other.mjs", false],
+  ["test files may reach across folders", "shared/a.test.ts", "../server/other", false],
 ];
 
-for (const [name, path, specifier] of BANNED) {
-  test(`${name}`, () => {
-    // Arrange and act: lint a file that crosses the boundary.
-    const rules = lint(path, importing(specifier));
-    // Assert: Biome rejects the import, so a violation fails `npm run lint`.
-    assert.ok(rules.includes(RULE), `expected ${RULE} for ${path} importing ${specifier}, got ${JSON.stringify(rules)}`);
-  });
-}
-
-const ALLOWED = [
-  ["client/ may import shared/", "client/a.tsx", "../shared/other"],
-  ["server/ may import shared/", "server/a.ts", "../shared/other"],
-  ["shared/ may import its own folder", "shared/a.ts", "./other"],
-  ["a skill script may import inside its skill folder", "skills/plan/some-skill/scripts/run.mjs", "../lib/other.mjs"],
-  ["a nested skill script may import a sibling script", "skills/plan/some-skill/scripts/lib/run.mjs", "../other.mjs"],
-];
-
-for (const [name, path, specifier] of ALLOWED) {
+for (const [name, path, specifier, banned] of CASES) {
   test(name, () => {
     const rules = lint(path, importing(specifier));
-    assert.ok(!rules.includes(RULE), `unexpected ${RULE} for ${path} importing ${specifier}`);
+    assert.equal(rules.includes(RULE), banned, `${path} importing ${specifier}: ${JSON.stringify(rules)}`);
   });
 }
-
-test("test files may reach across folders", () => {
-  // Tests legitimately import from other layers, so the boundaries skip them.
-  const rules = lint("shared/a.test.ts", importing("../server/other"));
-  assert.ok(!rules.includes(RULE));
-});

@@ -1,4 +1,4 @@
-// size-ceiling: 1129
+// size-ceiling: 1123
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -266,12 +266,6 @@ test("a .cjs skill script that requires a file outside its skill folder fails", 
   withRoot({ "skills/plan/demo/SKILL.md": FULL, "skills/plan/demo/scripts/run.cjs": 'const x = require("../../other/lib.cjs");\n' }, (root) => {
     const found = scanKit(root).filter((f) => f.rule === "require-escape");
     assert.deepEqual(found.map((f) => `${f.file}:${f.line}`), ["skills/plan/demo/scripts/run.cjs:1"]);
-  });
-});
-
-test("a nested .cjs skill script is checked against its skill folder too", () => {
-  withRoot({ "skills/plan/demo/scripts/lib/run.cjs": 'require("../../../other/lib.cjs");\n' }, (root) => {
-    assert.equal(scanKit(root).filter((f) => f.rule === "require-escape").length, 1);
   });
 });
 

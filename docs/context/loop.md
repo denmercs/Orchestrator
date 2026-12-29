@@ -212,19 +212,17 @@ _Avoid_: exemption, baseline.
 
 ## Dead code check
 
-`npm run deadcode` runs knip with `knip.json` and fails on an unused file, export, exported type or dependency. CI runs it, and this repo's `.orchestrator/pipeline.json` lists it in `verify.commands`, so Verify runs it too; a repo that doesn't list it verifies as before. Test files count as users of an export (no `--production` mode), and `ignoreExportsUsedInFile` keeps a type exported only for a signature in its own file out of the report.
+`npm run deadcode` runs knip with `knip.json` and fails on an unused file, export, exported type or dependency. CI and this repo's `verify.commands` run it. Test files count as users of an export, and `ignoreExportsUsedInFile` keeps same-file types out of the report.
 
-- **Entry points**: the `entry` list in `knip.json`. Anything loaded by path at runtime (skill scripts, `test-orchestrator/bin/*`, setup and shim files, `server/loop-mcp.ts`, which `bin/orchestrator.mjs` imports dynamically) must be listed, or knip calls it unused.
-- **Ignored dependencies**: `ignoreDependencies` holds only packages resolved from the target repo or read by path at runtime (`@playwright/test`, `vitest`, `htm`), never a baseline of findings. Fix a finding by deleting the code.
-
-_Avoid_: baseline, allowlist.
+- **Entry points**: the `entry` list in `knip.json`. Anything loaded by path at runtime (skill scripts, `test-orchestrator/bin/*`, setup files, `server/loop-mcp.ts`) must be listed.
+- **Ignored dependencies**: `ignoreDependencies` holds only packages resolved at runtime (`@playwright/test`, `vitest`, `htm`), never findings.
 
 ## Import boundaries
 
-Which folder may import which. Biome enforces them for non-test files through `overrides` in `biome.json` (`style.noRestrictedImports`); `test-support/import-boundaries.test.mjs` proves each one rejects a violating import. Test files are exempt.
+Which folder may import which. Biome enforces them for non-test files through `overrides` in `biome.json`; `test-support/import-boundaries.test.mjs` proves each one.
 
 - **Boundary**: `shared/` never imports `server/` or `client/`; `client/` never imports `server/`; `server/` never imports `client/`; `web/` and `test-orchestrator/` (shipped standalone) never import `server/`, `client/` or `shared/`.
-- **Skill folder**: a skill script stays inside `skills/<phase>/<name>/`. Biome covers ESM `import`s; it cannot see `require()`, so `scanKit` in `skills/kit.test.mjs` flags a `require("../…")` that leaves the folder (rule `require-escape`).
+- **Skill folder**: a skill script stays inside `skills/<phase>/<name>/`. Biome can't see `require()`, so `scanKit` in `skills/kit.test.mjs` flags one that leaves the folder (`require-escape`).
 
 ## CI watch
 
