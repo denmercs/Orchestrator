@@ -21,6 +21,7 @@ import { PushRefused, failureText, openStoryPr, pushStoryFix } from "../story-gi
 import { guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
 import { recordStory } from "../story-record";
+import { removeDebrief } from "../debrief";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, block } from "./common";
 import { adopted, locateStory } from "./registry";
 import { startStep } from "./steps";
@@ -100,6 +101,8 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
     agent: null,
   });
   if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
+  // A merged story's Debrief folder has no more use; a failure to delete it never undoes the merge.
+  if (ctx.debriefHome) await removeDebrief({ path: story.path }, { home: ctx.debriefHome, readFactoryRoot: ctx.readFactoryRoot }).catch(() => undefined);
   markAcceptanceDue(dirname(dirname(story.path)), story);
   refreshInitiativeIndex(init.dir);
   // Back the .harness up in the background; it never holds up or fails the merge.

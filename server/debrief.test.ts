@@ -117,6 +117,8 @@ test("start gives the agent Review's config, the debrief prompt and labels that 
   assert.equal(input.labels.kind, "debrief");
   assert.deepEqual(debriefTargetFromLabels(input.labels), { path: storyPath });
   assert.deepEqual(JSON.parse(readFileSync(join(home, ".orchestrator", "debriefs", "orch", "debrief-S1", "running.json"), "utf8")), { agentId: "agent-1" });
+  // The folder names its target, so a later sweep can map it back to its story.
+  assert.deepEqual(JSON.parse(readFileSync(join(home, ".orchestrator", "debriefs", "orch", "debrief-S1", "debrief.json"), "utf8")), { target: { path: storyPath } });
 });
 
 test("a second start is refused while the first agent runs and allowed once it has ended", async () => {
@@ -165,6 +167,8 @@ test("finish renders at the worktree's head into the debrief folder and returns 
   assert.deepEqual(calls, [{ worktree, base: "origin/main", head, notesFile: join(worktree, ".harness", "debrief", "notes.json"), outDir: dir }]);
   assert.deepEqual(result, { url: pathToFileURL(join(dir, "debrief.html")).href, problems: [] });
   assert.equal(existsSync(join(dir, "running.json")), false);
+  // The head it rendered at is kept beside the target, for `debriefRead`.
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "debrief.json"), "utf8")), { target: { path: storyPath }, head });
 });
 
 test("finish passes the renderer's problems through, so bad notes still give a page", async () => {

@@ -85,7 +85,7 @@ function registeredRpcNames(): string[] {
   });
   const dir = mkdtempSync(join(tmpdir(), "loops-registry-"));
   madeDirs.push(dir);
-  const dispose = contribute(server, { initiativeLoopsFile: join(dir, "initiative-loops.json") });
+  const dispose = contribute(server, { initiativeLoopsFile: join(dir, "initiative-loops.json"), debriefHome: join(dir, "home") });
   // Release the settings subscriptions and timers so they do not outlive this call.
   if (typeof dispose === "function") dispose();
   return names;

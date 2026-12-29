@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import type { RpcDeps } from "../rpc/deps";
 import type { registerLoop } from "../rpc/loop";
 import type { registerSlackAndMemory } from "../rpc/slack-memory";
@@ -32,6 +33,8 @@ export type TimersDeps = {
   loopStart?: { file: string; everyMs: number };
   orbit?: { file: string; everyMs: number };
   factoryTick?: { file: string; everyMs: number };
+  // The home folder Debrief folders live under (tests pass a temp one); absent, the real home.
+  debriefHome?: string;
 };
 
 // The plugin's timers: the PR poll with the factory tick, and the start-file polls (replay, initiative loop, orbit,
@@ -91,6 +94,7 @@ export function startTimers(deps: TimersDeps) {
     steer: (line, mission) => steerManager(repo, line, paseo, mission),
     // A merged slice closes its Jira ticket the way a merged Story does: the user's setting with the slice's repo override, read even when the Story pipeline is off.
     closeTicket: closeIssue,
+    debriefHome: deps.debriefHome ?? homedir(),
     closeOnMerge: async (cwd) => repoPipelineConfig((await readPipelineValues()) ?? pipelineSettings.schema.parse({}), cwd).closeOnMerge,
     send: (agentId, text) => paseo.agents.ref(agentId).send(text),
     host: paseoLoopHost(paseo),

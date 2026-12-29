@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { debriefDir } from "./debrief";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { sweepStrayWorkspaces } from "./factory-workspace";
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
@@ -69,6 +70,62 @@ describe("Feature: archiving a slice's workspace when the slice ends", () => {
       // Assert: nothing archived or recorded.
       assert.deepEqual(archived, []);
       assert.equal(field(stateFile, "archived"), undefined);
+    });
+  });
+
+  describe("the slice's Debrief folder", () => {
+    // A slice in `state`, with a Debrief folder in a temp home the tick is given.
+    function withDebrief(state: string) {
+      const made = setup(state);
+      const home = mkdtempSync(join(tmpdir(), "close-home-"));
+      roots.push(home);
+      made.paseo.debriefHome = home;
+      const dir = debriefDir(home, basename(made.root), "s1");
+      put(join(dir, "debrief.html"), "<html></html>");
+      return { ...made, dir };
+    }
+
+    test("goes when the slice's PR merges", async () => {
+      const { root, paseo, merged, dir } = withDebrief("phase: ship\nkind: ship\nready: ci\npr: 7");
+      merged.current = true;
+      await runFactoryTick(root, paseo);
+      assert.equal(existsSync(dir), false);
+    });
+
+    test("goes when the manager drops the slice with close: on", async () => {
+      const { root, paseo, archived, dir } = withDebrief("phase: review\nkind: scout\nready: review\nclose: on");
+      await runFactoryTick(root, paseo);
+      assert.deepEqual(archived, ["ws1"]);
+      assert.equal(existsSync(dir), false);
+    });
+
+    test("a folder that will not delete still leaves the slice archived", async () => {
+      // Arrange: the repo's folder in the home is read-only, so removing the slice's folder inside it fails.
+      const { root, stateFile, paseo, archived, merged, dir } = withDebrief("phase: ship\nkind: ship\nready: ci\npr: 7");
+      merged.current = true;
+      const locked = join(dir, "..");
+      chmodSync(locked, 0o500);
+      try {
+        // Act
+        await runFactoryTick(root, paseo);
+
+        // Assert: the delete failed (the folder is still there), yet the workspace was archived and the slice marked, so it is not retried.
+        assert.equal(existsSync(dir), true);
+        assert.deepEqual(archived, ["ws1"]);
+        assert.equal(field(stateFile, "archived"), "on");
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    });
+
+    test("stays while the PR is open or closed unmerged", async () => {
+      for (const state of ["pending", "closed"]) {
+        const { root, paseo, archived, dir } = withDebrief("phase: ship\nkind: ship\nready: ci\npr: 7");
+        paseo.prStatus = async () => ({ state, number: 7, url: "", headSha: "abc", failing: [] }) as PrStatus;
+        await runFactoryTick(root, paseo);
+        assert.deepEqual(archived, []);
+        assert.equal(existsSync(dir), true);
+      }
     });
   });
 

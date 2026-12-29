@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { createHandles, type RpcDeps } from "./server/rpc/deps";
 import { registerJira } from "./server/rpc/jira";
@@ -8,6 +9,7 @@ import { registerControlRoom } from "./server/rpc/control-room";
 import { registerSlackAndMemory } from "./server/rpc/slack-memory";
 import { registerToday } from "./server/today/rpc";
 import { registerEvents } from "./server/plugin/events";
+import { cleanupDebriefs } from "./server/debrief";
 import { startTimers } from "./server/plugin/timers";
 import { loadRunnerConfig, loadStepConfig } from "./server/agent-runner";
 import { stopPlanServer } from "./server/plan-server";
@@ -66,6 +68,8 @@ export default function contribute(
     controlRepos?: () => Promise<string[]>;
     // Harness repo the poll timer's factory tick reads (tests only; production uses the harness setting).
     harness?: { repo: string; epic: string };
+    // The home folder Debrief folders live under, swept at start and cleaned on merge (tests pass a temp one, never the real home).
+    debriefHome?: string;
     // How often the PR poll runs factory tick and the initiative loop (tests use a short interval).
     prPollMs?: number;
     // The Slack drawer's CLI runner and key file (tests stand in for `claude` and ~/.orchestrator).
@@ -206,6 +210,7 @@ export default function contribute(
     },
     // Story records: a merged or given-up story's decisions and links, under ~/.orchestrator/stories, pruned after 90 days.
     createStoryRecords(),
+    deps.debriefHome ?? homedir(),
   );
   // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
   const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });
@@ -277,7 +282,12 @@ export default function contribute(
     loopStart: deps.loopStart,
     orbit: deps.orbit,
     factoryTick: deps.factoryTick,
+    debriefHome: deps.debriefHome,
   });
+  // Sweep stale Debrief folders once at start, in the background; a failure is only logged.
+  void cleanupDebriefs(Date.now(), { home: deps.debriefHome ?? homedir(), readFactoryRoot: async () => (await readHarness()).repo ?? null }).catch((error) =>
+    console.error("Debrief cleanup failed:", error),
+  );
   return () => {
     offToday();
     stopPlanServer();
