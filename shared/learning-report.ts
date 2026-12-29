@@ -16,7 +16,7 @@ export const settingChange = z.object({
   from: z.unknown(),
   to: z.unknown(),
   why: z.string(),
-  state: z.enum(["kept", "rolled back", "trial"]),
+  state: z.enum(["kept", "rolled back", "rollback", "trial"]),
 });
 
 export const promotionNumbers = z.object({
@@ -60,7 +60,7 @@ export const learningReport = z.object({
   memory: memoryStatus,
   corrections: z.array(vetoItem),
   trend: z.object({ points: z.array(trendPoint), costUsd: shift, reviewRounds: shift, exploration: shift }),
-  loopOnly: z.object({ count: z.number(), total: z.number(), all: z.boolean() }),
+  untracked: z.object({ count: z.number(), total: z.number(), all: z.boolean() }),
 });
 export type LearningReportData = z.infer<typeof learningReport>;
 

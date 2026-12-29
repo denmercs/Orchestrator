@@ -18,11 +18,12 @@ export const TARGET_METRICS: TargetMetric[] = ["costUsd", "reviewRounds", "fixAt
 // Per metric: stories on target (variance <= 1), over it (> 1) and without a target, and the worst misses.
 export type MetricTally = { hit: number; missed: number; none: number; worst: { id: string; variance: number }[] };
 
-// Merged stories with no `expected`/`variance` key came through factory or pipeline merges, which run no targets, tuner or routing.
-export type LoopOnly = { count: number; total: number; all: boolean };
+// Merged stories with no `expected`/`variance` key came through factory or pipeline merges (outside the initiative loop), which run no targets, tuner or routing.
+export type Untracked = { count: number; total: number; all: boolean };
 
-// One tuner change: `trial` while it is the open trial, `rolled back` when the tuner reverted it, else `kept`.
-export type SettingState = "kept" | "rolled back" | "trial";
+// One tuner change: `trial` while it is the open trial, `rolled back` when a later change on the same key reversed it,
+// `rollback` for that reversing change itself, else `kept`.
+export type SettingState = "kept" | "rolled back" | "rollback" | "trial";
 export type SettingChange = { at: string; key: string; from: unknown; to: unknown; why: string; state: SettingState };
 
 // The numbers of a window of non-holdout stories, with how many stories that was.
@@ -54,7 +55,7 @@ export type LearningReport = {
   memory: MemoryStatus;
   corrections: VetoItem[];
   trend: Trend;
-  loopOnly: LoopOnly;
+  untracked: Untracked;
 };
 
 // What the builder reads. Later cycles add settings, promotions, memory, corrections and trend here.
@@ -120,14 +121,19 @@ function historyOf(tuning: unknown): HistoryEntry[] {
 
 const isPromotion = (key: string) => /^profile(HighRisk)?\./.test(key);
 
+// The state comes from the history itself: the tuner stamps a rollback's block with the revert's own time, and a block is
+// pruned after a while, so `blocked` is only a hint for a revert whose start is not in the history.
 function settingsOf(history: HistoryEntry[], tuner: TunerState): SettingChange[] {
-  return history
-    .filter((h) => !h.key.startsWith("profile"))
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-    .map((h) => ({
-      ...h,
-      state: tuner.trial?.key === h.key && tuner.trial.at === h.at ? "trial" : tuner.blocked.some((b) => b.key === h.key && b.at === h.at) ? "rolled back" : "kept",
-    }));
+  const changes = history.filter((h) => !isPromotion(h.key)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const reverses = (later: HistoryEntry, earlier: HistoryEntry) => later.key === earlier.key && Object.is(later.to, earlier.from) && Object.is(later.from, earlier.to);
+  const stateOf = (h: HistoryEntry, i: number): SettingState => {
+    if (tuner.trial?.key === h.key && tuner.trial.at === h.at) return "trial";
+    const earlier = changes.slice(0, i).reverse().find((e) => e.key === h.key);
+    if ((earlier && reverses(h, earlier)) || tuner.blocked.some((b) => b.key === h.key && b.at === h.at)) return "rollback";
+    const later = changes.slice(i + 1).find((e) => e.key === h.key);
+    return later && reverses(later, h) ? "rolled back" : "kept";
+  };
+  return changes.map((h, i) => ({ ...h, state: stateOf(h, i) })).reverse();
 }
 
 function promotionsOf(history: HistoryEntry[], stories: StoryInput[], rows: TelemetryRow[]): Promotion[] {
@@ -172,12 +178,10 @@ function trendOf(stories: StoryInput[], rows: TelemetryRow[]): Trend {
     .filter((story) => Number.isFinite(Date.parse(story.mergedAt)))
     .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt))
     .slice(-TREND);
-  const points = last.map((story) => ({
-    id: story.id,
-    costUsd: storyActuals(story, rows).costUsd,
-    reviewRounds: storyActuals(story, rows).reviewRounds ?? 0,
-    exploration: storyTokens(story, rows).exploration,
-  }));
+  const points = last.map((story) => {
+    const actuals = storyActuals(story, rows);
+    return { id: story.id, costUsd: actuals.costUsd, reviewRounds: actuals.reviewRounds ?? 0, exploration: storyTokens(story, rows).exploration };
+  });
   const half = points.length >> 1;
   const shift = (pick: (p: TrendPoint) => number | null): Shift => {
     const usual = (part: TrendPoint[]) => {
@@ -198,7 +202,7 @@ export function learningReport(input: LearningInput): LearningReport {
     return "expected" in meta || "variance" in meta;
   };
   // Loop-only stories carry no variance, so leaving them out of the tally keeps them from showing as "no target" zeros.
-  const loopOnly = mine.filter((story) => !recorded(story)).length;
+  const untracked = mine.filter((story) => !recorded(story)).length;
   return {
     targets: targetsOf(mine.filter(recorded)),
     settings: settingsOf(history, tuner),
@@ -206,7 +210,7 @@ export function learningReport(input: LearningInput): LearningReport {
     memory: memoryOf(input.stories, input.rows ?? [], input.off ?? null),
     corrections: correctionsOf(input.veto ?? []),
     trend: trendOf(input.stories, input.rows ?? []),
-    loopOnly: { count: loopOnly, total: mine.length, all: mine.length > 0 && loopOnly === mine.length },
+    untracked: { count: untracked, total: mine.length, all: mine.length > 0 && untracked === mine.length },
   };
 }
 

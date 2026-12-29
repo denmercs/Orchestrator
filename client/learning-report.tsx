@@ -48,10 +48,14 @@ export function LearningCard({ theme, compact }: { theme: Theme; compact: boolea
       {rows.map((row) => (
         <View key={row.repo} style={styles.block}>
           <Text style={styles.repo}>{repoName(row.repo)}</Text>
-          {row.promotions.map((line) => (
+          {row.notice ? <Text style={styles.line}>{row.notice}</Text> : null}
+          {[...row.targets, ...row.settings, ...row.promotions].map((line) => (
             <Text key={line} style={styles.line}>{line}</Text>
           ))}
           <Text style={styles.line}>{row.memory}</Text>
+          {row.corrections.map((line) => (
+            <Text key={line} style={styles.line}>{line}</Text>
+          ))}
           {row.trend.map((t) => (
             <View key={t.label} style={styles.row}>
               <Text style={styles.label}>{t.label}</Text>

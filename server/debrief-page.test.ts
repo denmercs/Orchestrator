@@ -532,7 +532,7 @@ test("Enter and Space on a focused box do what a click does, and other keys do n
   assert.deepEqual(page.classesOf(page.fn), ["guess"]);
 });
 
-// A learning report with a little of everything; `loopOnly` and `settings` are the parts the tests below vary.
+// A learning report with a little of everything; `untracked` and `settings` are the parts the tests below vary.
 const learned: LearningReport = {
   targets: {
     costUsd: { hit: 3, missed: 2, none: 1, worst: [{ id: "S-9", variance: 2.5 }] },
@@ -556,7 +556,7 @@ const learned: LearningReport = {
     },
   ],
   memory: { off: { at: "2026-12-05", missed: ["Missed the cost bar"] }, memoryStories: 7, holdoutStories: 3, bar: null, progress: "3 of 12 each" },
-  corrections: [{ repo: "orch", id: "a/b", kind: "rewritten", category: "style", area: null, phrase: "Prefer early returns", count: 2, at: "2026-12-20" }],
+  corrections: [{ repo: "orch", id: "a/b", kind: "activated", category: "style", area: null, phrase: "Prefer early returns", count: 2, at: "2026-12-20" }],
   trend: {
     points: [
       { id: "S-1", costUsd: 2, reviewRounds: 3, exploration: 0.4 },
@@ -566,7 +566,7 @@ const learned: LearningReport = {
     reviewRounds: { then: 3, now: 1 },
     exploration: { then: 0.4, now: null },
   },
-  loopOnly: { count: 2, total: 8, all: false },
+  untracked: { count: 2, total: 8, all: false },
 };
 
 const section = (html: string) => /<section id="learned">[^]*?<\/section>/.exec(html)?.[0] ?? "";
@@ -599,10 +599,11 @@ test("the learned section and its nav link show what the loop learned, in plain 
   assert.ok(!/<button/.test(learnedHtml), "read-only");
 });
 
-test("when every merged story is loop-only the section says so instead of listing targets", () => {
-  const html = section(debriefPage({ ...data, learned: { ...learned, loopOnly: { count: 8, total: 8, all: true } } }));
-  assert.ok(html.includes("Every merged story came through the loop only, so no targets were recorded."));
-  assert.ok(!html.includes("Cost: 3 hit"));
+test("when every merged story is untracked the section says so instead of listing targets", () => {
+  const html = section(debriefPage({ ...data, learned: { ...learned, untracked: { count: 8, total: 8, all: true } } }));
+  const sentence = "Every merged story came through factory or pipeline merges, which don't record targets, tune settings or route models.";
+  assert.equal(html.split(sentence).length - 1, 3, "targets, settings and promotions each say so");
+  assert.ok(!html.includes("Cost: 3 hit") && !html.includes("No setting changes.") && !html.includes("No promotions."));
 });
 
 test("without a report there is no learned section or nav link, and the output is the same for the same input", () => {

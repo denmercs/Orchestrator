@@ -414,6 +414,8 @@ ${reader.files.map((f, i) => fileView(f, reader.notes, i > 0)).join("\n")}</div>
 
 const TARGET_LABEL: Record<TargetMetric, string> = { costUsd: "Cost", reviewRounds: "Review rounds", fixAttempts: "Fix attempts", minutes: "Minutes" };
 
+const ONLY_OUTSIDE = "Every merged story came through factory or pipeline merges, which don't record targets, tune settings or route models.";
+
 const shown = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value) ?? "none");
 const num = (n: number | null) => (n === null ? "none" : String(Math.round(n * 100) / 100));
 
@@ -422,10 +424,10 @@ function learnedSection(report: LearningReport): string {
   const item = (text: string) => `<li>${esc(text)}</li>`;
   const group = (title: string, lines: string[], empty: string) =>
     `<h3>${title}</h3>${lines.length ? `<ul>${lines.join("\n")}</ul>` : `<p class="soon">${empty}</p>`}`;
-  const { loopOnly, memory, trend } = report;
-  const targets = loopOnly.all
-    ? `<p>Every merged story came through the loop only, so no targets were recorded.</p>`
-    : `${loopOnly.count > 0 ? `<p>${loopOnly.count} of ${loopOnly.total} stories came through paths that don't record targets.</p>` : ""}<ul>${(Object.keys(TARGET_LABEL) as TargetMetric[])
+  const { untracked, memory, trend } = report;
+  const targets = untracked.all
+    ? `<p>${ONLY_OUTSIDE}</p>`
+    : `${untracked.count > 0 ? `<p>${untracked.count} of ${untracked.total} stories came through paths that don't record targets.</p>` : ""}<ul>${(Object.keys(TARGET_LABEL) as TargetMetric[])
         .map((metric) => {
           const t = report.targets[metric];
           return item(`${TARGET_LABEL[metric]}: ${t.hit} hit, ${t.missed} missed${t.none ? `, ${t.none} with no target` : ""}${t.worst.length ? `; worst ${t.worst.map((w) => `${w.id} (${num(w.variance)}x)`).join(", ")}` : ""}`);
@@ -442,12 +444,10 @@ function learnedSection(report: LearningReport): string {
   const spark = costs.length ? `<svg viewBox="0 0 120 24" width="120" height="24" role="img" aria-label="Cost per story"><path d="${sparkPath(costs, 120, 24)}" fill="none" stroke="#38bdf8"/></svg>` : "";
   return `<section id="learned"><h2>What it learned</h2>
 <h3>Targets</h3>${targets}
-${group("Settings", report.settings.map((c) => item(`${c.at} ${c.key}: ${shown(c.from)} → ${shown(c.to)} (${c.state}) ${c.why}`)), "No setting changes.")}
-${group(
-  "Promotions",
-  report.promotions.map((p) => item(`${p.at} ${p.key}: ${shown(p.from)} → ${shown(p.to)}; ${window("since", p.after)}; ${window("before", p.before)}`)),
-  "No promotions.",
-)}
+${untracked.all ? `<h3>Settings</h3><p>${ONLY_OUTSIDE}</p>` : group("Settings", report.settings.map((c) => item(`${c.at} ${c.key}: ${shown(c.from)} → ${shown(c.to)} (${c.state}) ${c.why}`)), "No setting changes.")}
+${untracked.all
+  ? `<h3>Promotions</h3><p>${ONLY_OUTSIDE}</p>`
+  : group("Promotions", report.promotions.map((p) => item(`${p.at} ${p.key}: ${shown(p.from)} → ${shown(p.to)}; ${window("since", p.after)}; ${window("before", p.before)}`)), "No promotions.")}
 <h3>Memory</h3><ul>${memoryLines.map(item).join("\n")}</ul>
 ${group("Corrections", report.corrections.map((c) => item(`${c.at} ${c.kind} ${c.category}: ${c.phrase} (${c.count})`)), "No corrections.")}
 <h3>Trend</h3><ul>${item(`Cost: ${num(trend.costUsd.then)} → ${num(trend.costUsd.now)}`)}${item(`Review rounds: ${num(trend.reviewRounds.then)} → ${num(trend.reviewRounds.now)}`)}${item(`Exploration: ${num(trend.exploration.then)} → ${num(trend.exploration.now)}`)}</ul>${spark}

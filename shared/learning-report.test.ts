@@ -14,7 +14,7 @@ const report = {
   memory: { off: { at: "2026-12-03", missed: ["success"] }, memoryStories: 4, holdoutStories: 2, bar: null, progress: "2 of 12 each" },
   corrections: [{ repo: "demo", id: "a/b", kind: "activated", category: "c", area: null, phrase: "p", count: 1, at: "2026-12-04" }],
   trend: { points: [{ id: "S-1", costUsd: null, reviewRounds: 1, exploration: 5 }], costUsd: shift, reviewRounds: shift, exploration: { then: null, now: null } },
-  loopOnly: { count: 1, total: 2, all: false },
+  untracked: { count: 1, total: 2, all: false },
 };
 
 test("the report schema parses a full learning report and the rpc names its route", () => {

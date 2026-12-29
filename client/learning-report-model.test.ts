@@ -12,7 +12,7 @@ const empty: RepoLearningReport = {
   memory: { off: null, memoryStories: 0, holdoutStories: 0, bar: null, progress: null },
   corrections: [],
   trend: { points: [], costUsd: { then: null, now: null }, reviewRounds: { then: null, now: null }, exploration: { then: null, now: null } },
-  loopOnly: { count: 0, total: 0, all: false },
+  untracked: { count: 0, total: 0, all: false },
 };
 const numbers = { successShare: 0.9, medianCost: 2.5, meanRounds: 1.5, count: 4 };
 const full: RepoLearningReport = {
@@ -50,4 +50,27 @@ test("learningRows is read-only: no action or button fields on a row", () => {
   const [row] = learningRows([full]);
   const keys = Object.keys(row).join(" ").toLowerCase();
   assert.doesNotMatch(keys, /action|button|onpress|click/);
+});
+
+test("learningRows adds targets, settings with their state, corrections and the factory/pipeline sentence", () => {
+  // Arrange: some stories untracked, a rolled-back setting and a correction.
+  const some: RepoLearningReport = {
+    ...full,
+    targets: { ...full.targets, costUsd: { hit: 3, missed: 2, none: 0, worst: [] } },
+    settings: [{ at: "2026-12-12T00:00:00Z", key: "maxFixAttempts", from: 2, to: 3, why: "w", state: "rollback" }],
+    corrections: [{ repo: "app", id: "a", kind: "promoted", category: "style", area: null, phrase: "Prefer early returns", count: 2, at: "2026-12-20" }],
+    untracked: { count: 2, total: 8, all: false },
+  };
+  const [row] = learningRows([some]);
+  assert.ok(row.targets.includes("cost: 3 hit, 2 missed"));
+  assert.deepEqual(row.settings, ["2026-12-12 maxFixAttempts 2 → 3 (rollback)"]);
+  assert.deepEqual(row.corrections, ["promoted style: Prefer early returns"]);
+  assert.match(row.notice ?? "", /2 of 8 stories came through paths that don't record targets/);
+
+  // Act: every story untracked.
+  const [all] = learningRows([{ ...some, untracked: { count: 8, total: 8, all: true } }]);
+
+  // Assert: one sentence, no zero numbers for targets, settings or promotions.
+  assert.match(all.notice ?? "", /factory or pipeline merges/);
+  assert.deepEqual([all.targets, all.settings, all.promotions], [[], [], []]);
 });

@@ -190,7 +190,7 @@ test("finish hands the learning report to the renderer, and a learning failure b
   commit(worktree);
   const calls: RenderDebriefInput[] = [];
   const render = async (input: RenderDebriefInput) => (calls.push(input), { file: join(input.outDir, "debrief.html"), problems: [] as string[] });
-  const report = { loopOnly: { count: 1, total: 1, all: true } } as LearningReport;
+  const report = { untracked: { count: 1, total: 1, all: true } } as LearningReport;
   const deps = { render, home: scratch("debrief-home-"), readFactoryRoot: async () => repo };
 
   // Act: a learning that works, then one that throws.

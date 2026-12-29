@@ -27,7 +27,7 @@ test("targets count hit, missed and no-target per metric and list the worst miss
   ];
 
   // Act
-  const { targets, loopOnly } = learningReport({ stories, initiative: null });
+  const { targets, untracked } = learningReport({ stories, initiative: null });
 
   // Assert: variance of exactly 1 is a hit; null is "no target"; misses are worst first and capped at 3.
   assert.deepEqual(targets.costUsd, {
@@ -42,32 +42,32 @@ test("targets count hit, missed and no-target per metric and list the worst miss
   });
   assert.deepEqual(targets.minutes, { hit: 4, missed: 1, none: 0, worst: [{ id: "d", variance: 2.5 }] });
   assert.deepEqual(targets.reviewRounds, { hit: 5, missed: 0, none: 0, worst: [] });
-  assert.deepEqual(loopOnly, { count: 0, total: 5, all: false });
+  assert.deepEqual(untracked, { count: 0, total: 5, all: false });
 });
 
-test("stories without variance are loop-only, not zeros", () => {
+test("stories without variance are untracked, not zeros", () => {
   // Arrange: two stories from the loop, three from factory or pipeline merges (no variance key; a null variance counts as recorded).
   const stories = [story("a", ok), story("b", null), story("c"), story("d"), story("e")];
 
   // Act
-  const { targets, loopOnly } = learningReport({ stories, initiative: null });
+  const { targets, untracked } = learningReport({ stories, initiative: null });
 
-  // Assert: only the three without the key are loop-only, and they add nothing to the target counts.
-  assert.deepEqual(loopOnly, { count: 3, total: 5, all: false });
+  // Assert: only the three without the key are untracked, and they add nothing to the target counts.
+  assert.deepEqual(untracked, { count: 3, total: 5, all: false });
   assert.deepEqual(targets.costUsd, { hit: 1, missed: 0, none: 1, worst: [] });
 });
 
-test("when every merged story is loop-only the flag is set, and an initiative narrows the targets", () => {
+test("when every merged story is untracked the flag is set, and an initiative narrows the targets", () => {
   // Arrange and act
   const allLoop = learningReport({ stories: [story("a"), story("b")], initiative: null });
   const narrowed = learningReport({ stories: [story("a", { ...ok, costUsd: 2 }), story("b", ok, "other")], initiative: "init" });
   const empty = learningReport({ stories: [], initiative: null });
 
-  // Assert: all-loop-only is set only when there is at least one story; targets only count the initiative's stories.
-  assert.deepEqual(allLoop.loopOnly, { count: 2, total: 2, all: true });
+  // Assert: all-untracked is set only when there is at least one story; targets only count the initiative's stories.
+  assert.deepEqual(allLoop.untracked, { count: 2, total: 2, all: true });
   assert.deepEqual(narrowed.targets.costUsd, { hit: 0, missed: 1, none: 0, worst: [{ id: "a", variance: 2 }] });
-  assert.deepEqual(narrowed.loopOnly, { count: 0, total: 1, all: false });
-  assert.deepEqual(empty.loopOnly, { count: 0, total: 0, all: false });
+  assert.deepEqual(narrowed.untracked, { count: 0, total: 1, all: false });
+  assert.deepEqual(empty.untracked, { count: 0, total: 0, all: false });
 });
 
 // A merged story on `day` of December; `rounds` > 1 means failed reviews, `arm` is the memory arm.
@@ -87,9 +87,18 @@ test("settings list tuner changes newest first with their state, and promotions 
         value: 80,
         history: [
           { at: "2026-12-01T00:00:00.000Z", from: 100, to: 90, why: "cost ran over" },
-          { at: "2026-12-02T00:00:00.000Z", from: 90, to: 80, why: "cost still over" },
+          { at: "2026-12-02T00:00:00.000Z", from: 90, to: 100, why: "trial did not help" },
         ],
       },
+      // A rollback whose block was pruned later: only the history shows it.
+      "maxReviewRounds": {
+        value: 3,
+        history: [
+          { at: "2026-11-01T00:00:00.000Z", from: 3, to: 2, why: "rounds ran over" },
+          { at: "2026-11-03T00:00:00.000Z", from: 2, to: 3, why: "trial did not help" },
+        ],
+      },
+      "profileX": { value: 1, history: [{ at: "2026-12-03T00:00:00.000Z", from: 0, to: 1, why: "odd key" }] },
       "maxFixAttempts": { value: 2, history: [{ at: "2026-12-12T00:00:00.000Z", from: 3, to: 2, why: "fixes ran over" }] },
       "profile.review": { value: "fast", history: [{ at: "2026-12-10T00:00:00.000Z", from: "default", to: "fast", why: "cheaper reviews" }] },
     },
@@ -109,13 +118,17 @@ test("settings list tuner changes newest first with their state, and promotions 
   // Act
   const { settings, promotions } = learningReport({ stories, initiative: null, tuning, tuner, rows });
 
-  // Assert: non-profile keys newest first; the open trial, the block at the same time and the rest read as trial, rolled back, kept.
+  // Assert: newest first; a trial start that was later reversed reads "rolled back" and its revert "rollback" (even with the block pruned);
+  // the open trial reads "trial"; a `profileX` key is no promotion, so it is listed here.
   assert.deepEqual(
     settings.map((s) => [s.at, s.key, s.from, s.to, s.why, s.state]),
     [
       ["2026-12-12T00:00:00.000Z", "maxFixAttempts", 3, 2, "fixes ran over", "trial"],
-      ["2026-12-02T00:00:00.000Z", "contextBudget", 90, 80, "cost still over", "rolled back"],
-      ["2026-12-01T00:00:00.000Z", "contextBudget", 100, 90, "cost ran over", "kept"],
+      ["2026-12-03T00:00:00.000Z", "profileX", 0, 1, "odd key", "kept"],
+      ["2026-12-02T00:00:00.000Z", "contextBudget", 90, 100, "trial did not help", "rollback"],
+      ["2026-12-01T00:00:00.000Z", "contextBudget", 100, 90, "cost ran over", "rolled back"],
+      ["2026-11-03T00:00:00.000Z", "maxReviewRounds", 2, 3, "trial did not help", "rollback"],
+      ["2026-11-01T00:00:00.000Z", "maxReviewRounds", 3, 2, "rounds ran over", "rolled back"],
     ],
   );
   // Assert: three non-holdout stories after the promotion against the last three before it; holdout stories (cost 90, 5 rounds) leave no trace.
@@ -270,6 +283,6 @@ test("a failing source empties the stories and rows without throwing", async () 
   const report = await readLearningReport(root, "init", source, "2026-12-29");
 
   // Assert: file-based parts survive.
-  assert.deepEqual(report.loopOnly, { count: 0, total: 0, all: false });
+  assert.deepEqual(report.untracked, { count: 0, total: 0, all: false });
   assert.equal(report.settings.length, 1);
 });
