@@ -201,7 +201,7 @@ export function learningReport(input: LearningInput): LearningReport {
     const meta = parseFrontmatter(story.text).meta;
     return "expected" in meta || "variance" in meta;
   };
-  // Loop-only stories carry no variance, so leaving them out of the tally keeps them from showing as "no target" zeros.
+  // Untracked stories carry no variance, so leaving them out of the tally keeps them from showing as "no target" zeros.
   const untracked = mine.filter((story) => !recorded(story)).length;
   return {
     targets: targetsOf(mine.filter(recorded)),
