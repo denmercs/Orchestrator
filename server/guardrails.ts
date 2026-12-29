@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { checkGuardrail, type GuardrailAction, type GuardrailPolicy, type RepoRule } from "../shared/guardrails";
+import { join } from "node:path";
+import { checkGuardrail, type GuardrailAction, type GuardrailPolicy, type RepoRule, type Violation } from "../shared/guardrails";
 import { blockOnGuardrail, type StoryFile } from "./initiative-loop/common";
 import { gitOrigin } from "./plugin-live";
 
@@ -75,24 +75,37 @@ function actionLabel(action: GuardrailAction): string {
   }
 }
 
-// True when the action may go ahead. On a violation the story is blocked with a guardrail alert and this returns
-// false. It never throws: anything that goes wrong becomes a policy-unreadable block, and if even that block
-// fails the answer is still false.
-export async function guard(story: StoryFile, action: GuardrailAction, home?: string): Promise<boolean> {
+// The repo root of a story file or state file: the path cut at its `/.harness/`. A repo root stays as it is.
+export function repoRootOf(path: string): string {
+  const cut = path.replace(/\\/g, "/").indexOf("/.harness/");
+  return cut === -1 ? path : path.slice(0, cut);
+}
+
+// The violation of `action` in the repo `path` belongs to (a repo root, or a story or state file inside one), or null.
+// It never throws: anything that goes wrong is a policy-unreadable violation, so the action is still refused.
+export async function violationAt(path: string, action: GuardrailAction, home?: string): Promise<Violation | null> {
   try {
-    const policy = readGuardrails(home);
-    // <repo>/.harness/initiatives/<i>/phases/<p>/stories/<file>
-    const root = [1, 2, 3, 4, 5, 6, 7].reduce((dir) => dirname(dir), story.path);
-    const violation = checkGuardrail(policy, { origin: await gitOrigin(root), path: root }, action);
-    if (!violation) return true;
-    blockOnGuardrail(story, violation.rule, `${actionLabel(action)}: ${violation.reason}`);
-    return false;
+    const root = repoRootOf(path);
+    const found = checkGuardrail(readGuardrails(home), { origin: await gitOrigin(root), path: root }, action);
+    return found ? { rule: found.rule, reason: `${actionLabel(action)}: ${found.reason}` } : null;
   } catch (error) {
-    try {
-      blockOnGuardrail(story, "policy-unreadable", `${actionLabel(action)}: the guardrail check failed (${error instanceof Error ? error.message : String(error)})`);
-    } catch {
-      // Nothing more to do: the action is still refused.
-    }
-    return false;
+    return { rule: "policy-unreadable", reason: `${actionLabel(action)}: the guardrail check failed (${error instanceof Error ? error.message : String(error)})` };
   }
+}
+
+// True when the action may go ahead. On a violation the story is blocked with a guardrail alert and this returns
+// false. It never throws: if even the block fails the answer is still false.
+export async function guard(story: StoryFile, action: GuardrailAction, home?: string): Promise<boolean> {
+  const violation = await violationAt(story.path, action, home);
+  return !violation || refuse(story, violation);
+}
+
+// Blocks the story on a violation and returns false. If even the block fails the action is still refused.
+export function refuse(story: StoryFile, violation: Violation): false {
+  try {
+    blockOnGuardrail(story, violation.rule, violation.reason);
+  } catch {
+    // Nothing more to do.
+  }
+  return false;
 }

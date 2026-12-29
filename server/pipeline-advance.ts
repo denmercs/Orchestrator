@@ -47,7 +47,10 @@ import { installSkills } from "./skill-sources";
 import { featureMapFailure, prepareFeatureMap } from "./feature-map";
 import { prepareStepRuntime, runtimeFailure } from "./runtime-evidence";
 import { prepareTestingSkill } from "./testing-skill";
-import { commitStory, currentBranch, failureText, openStoryPr, pushStoryFix } from "./story-git";
+import { commitStory, currentBranch, failureText, openStoryPr, PushRefused, pushStoryFix } from "./story-git";
+import type { Violation } from "../shared/guardrails";
+import { alertEvents } from "./alerts";
+import { GuardrailRefusal, hasRules, providerViolation, pushViolation, type GuardrailPorts } from "./guardrail-calls";
 import { createAgentInFolder } from "../shared/folder-agent";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -72,6 +75,36 @@ const readState = (cwd: string) => (existsSync(stateFile(cwd)) ? readFileSync(st
 
 function setMarker(cwd: string, marker: string) {
   writeFileSync(stateFile(cwd), writeMarker(readState(cwd), marker), "utf8");
+}
+
+// A policy refusal stops the story: the marker is `guardrail-blocked` (no step advances on it) and one alert goes out, built from
+// the state file the way the loop builds its own. The reason carries "by policy", the pipeline's record of who decided.
+async function recordRefusal(cwd: string | null, ticket: Ticket, violation: Violation, guardrails: GuardrailPorts) {
+  const why = `Guardrail ${violation.rule}: ${violation.reason} (by policy)`;
+  // With no folder there is no state file to mark; the alert is then keyed by the ticket.
+  if (cwd) setMarker(cwd, `guardrail-blocked\n${why}`);
+  const meta = { title: ticket.title, status: "blocked", alert: "guardrail", blocked_reason: why, blocked_at: new Date().toISOString() };
+  try {
+    for (const event of alertEvents("pipeline", { id: ticket.key, path: cwd ? stateFile(cwd) : `pipeline:${ticket.key}`, meta }, "")) await guardrails.alert(event);
+  } catch (error) {
+    console.warn("orchestrator: guardrail alert failed", ticket.key, error);
+  }
+}
+
+// The push check for the story in `cwd`, run by the git helper just before it pushes. A refusal is recorded here, and the helper's
+// PushRefused then ends the step; `refused()` says whether it was this check.
+function pushGuard(cwd: string, ticket: Ticket, guardrails: GuardrailPorts | undefined) {
+  let refused = false;
+  const beforePush = guardrails
+    ? async () => {
+        const violation = await pushViolation(guardrails.home, cwd, cwd, BASE);
+        if (!violation) return true;
+        refused = true;
+        await recordRefusal(cwd, ticket, violation, guardrails);
+        return false;
+      }
+    : undefined;
+  return { beforePush, refused: () => refused };
 }
 
 // The CI watch of the PR the pipeline opened, beside state.md so it survives a restart. `done` stops
@@ -100,6 +133,7 @@ export async function startStory(
   hostConfig: PipelineConfig,
   input: { workspaceId: string; key: string; title: string; url: string | null },
   agentConfig: AgentCreateConfig,
+  guardrails?: GuardrailPorts,
 ) {
   const workspace = paseo.workspaces.ref(input.workspaceId);
   const cwd = workspace.directory ?? (await workspace.refresh())?.workspaceDirectory ?? null;
@@ -124,7 +158,7 @@ export async function startStory(
     workspaceId: input.workspaceId,
     cwd,
     agentConfig,
-  });
+  }, {}, guardrails);
   if (!result) {
     throw new Error(`${input.key} already has a ${plan.label} agent running.`);
   }
@@ -136,6 +170,7 @@ export async function advancePipeline(
   event: { agent: PluginHookAgent; outcome: PluginTurnOutcome },
   readConfig: ReadConfig,
   readAgentConfig: ReadAgentConfig,
+  guardrails?: GuardrailPorts,
 ) {
   if (event.outcome.kind !== "completed") {
     return;
@@ -170,6 +205,7 @@ export async function advancePipeline(
       nextLabels,
       { workspaceId: event.agent.workspaceId, cwd, agentConfig: await readAgentConfig(paseo) },
       { cycle, plan: readSection(state, "Plan") },
+      guardrails,
     ).catch((error) => {
       console.warn("orchestrator: unable to start next phase", ticket.key, next.id, error);
     });
@@ -194,18 +230,20 @@ export async function advancePipeline(
     const after = afterReview(state, marker, round, reviewLimit(tunedReviewRounds(loopRepoRoot(cwd, labels["loop-repo"]), config.reviewRounds), labels["extra-rounds"]));
     if (after.kind === "fix") await start(phase("implement"), round + 1);
     else if (after.kind === "blocked") setMarker(cwd, `review-blocked\n${after.reason}`);
-    else await openPr(cwd, ticket, commitSubject(state, "Commit remaining changes"), after.unfixed);
+    else await openPr(cwd, ticket, commitSubject(state, "Commit remaining changes"), after.unfixed, guardrails);
   } else if (phaseId === FIX_CI.id && marker === MARKERS.fixDone) {
-    await finishFix(cwd, state);
+    await finishFix(cwd, state, ticket, guardrails);
   }
 }
 
 // A Fix CI agent finished: commit and push its change so CI runs again. The tick watches the new head.
-async function finishFix(cwd: string, state: string) {
+async function finishFix(cwd: string, state: string, ticket: Ticket, guardrails?: GuardrailPorts) {
+  const guard = pushGuard(cwd, ticket, guardrails);
   try {
-    await pushStoryFix(cwd, commitSubject(state, "Fix failing CI checks"));
+    await pushStoryFix(cwd, commitSubject(state, "Fix failing CI checks"), guard.beforePush);
     setMarker(cwd, `${MARKERS.prDone}\n${readCi(cwd)?.url ?? ""}`);
   } catch (error) {
+    if (error instanceof PushRefused && guard.refused()) return;
     const reason = failureText(error);
     setMarker(cwd, `fix-failed\n${reason}`);
     console.warn("orchestrator: unable to push the CI fix", cwd, reason);
@@ -214,7 +252,7 @@ async function finishFix(cwd: string, state: string) {
 
 // The 30-second tick: the CI watcher checks each PR the pipeline opened. A failing head starts a Fix CI
 // agent in the story's worktree; past maxFixes the story stops with `ci-failed` and the reason.
-export async function watchPipelinePrs(paseo: PaseoApi, readConfig: ReadConfig, readAgentConfig: ReadAgentConfig) {
+export async function watchPipelinePrs(paseo: PaseoApi, readConfig: ReadConfig, readAgentConfig: ReadAgentConfig, guardrails?: GuardrailPorts) {
   const hostConfig = await readConfig();
   if (!hostConfig) return;
   const checked = new Set<string>();
@@ -261,6 +299,7 @@ export async function watchPipelinePrs(paseo: PaseoApi, readConfig: ReadConfig, 
         labels,
         { workspaceId: agent.workspaceId ?? null, cwd, agentConfig: await readAgentConfig(paseo) },
         { failing: await failureReport(cwd, pr.failing) },
+        guardrails,
       ).catch((error) => {
         console.warn("orchestrator: unable to start Fix CI", labels.jira, error);
       });
@@ -272,20 +311,22 @@ export async function watchPipelinePrs(paseo: PaseoApi, readConfig: ReadConfig, 
 }
 
 // Review passed: Done is plain code. Commit leftovers, push, open the PR, then wait for the merge.
-async function openPr(cwd: string, ticket: Ticket, subject: string, unfixed: string[] = []) {
+async function openPr(cwd: string, ticket: Ticket, subject: string, unfixed: string[] = [], guardrails?: GuardrailPorts) {
   const dedupe = `${cwd}:${ticket.key}:pr`;
   if (started.has(dedupe)) {
     return;
   }
   started.add(dedupe);
+  const guard = pushGuard(cwd, ticket, guardrails);
   try {
     const branch = await currentBranch(cwd);
-    const pr = await openStoryPr(cwd, { id: ticket.key, title: ticket.title, jira: true, branch, base: BASE, subject, unfixed });
+    const pr = await openStoryPr(cwd, { id: ticket.key, title: ticket.title, jira: true, branch, base: BASE, subject, unfixed }, guard.beforePush);
     if (!pr) throw new Error(`${branch} has no commits over ${BASE}; there is nothing to open a PR for.`);
     setMarker(cwd, `${MARKERS.prDone}\n${pr.url}`);
     if (readCi(cwd)?.pr !== pr.number) writeCi(cwd, { pr: pr.number, url: pr.url, fixedSha: null, attempts: 0 });
   } catch (error) {
     started.delete(dedupe);
+    if (error instanceof PushRefused && guard.refused()) return;
     const reason = error instanceof Error ? error.message : String(error);
     setMarker(cwd, `pr-failed\n${reason}`);
     console.warn("orchestrator: unable to open the PR", ticket.key, reason);
@@ -326,6 +367,7 @@ async function startPhase(
   target: { workspaceId: string | null; cwd: string | null; agentConfig: AgentCreateConfig },
   // `failing` makes this a Fix CI agent, with `phase` (Implement) giving it its skills.
   step: { cycle?: Cycle; plan?: string; failing?: string } = {},
+  guardrails?: GuardrailPorts,
 ) {
   const round = baseLabels.round ?? "1";
   const fix = step.failing !== undefined;
@@ -420,6 +462,19 @@ async function startPhase(
           console.warn("orchestrator: loop step models", ticket.key, error);
         }
       }
+    }
+    // The policy's model check on the provider this agent would start on: a refusal stops the story before any agent exists.
+    // With no folder there is no repo to find the rules for, so with a policy in force the start is refused, not skipped.
+    const refused = !guardrails
+      ? null
+      : cwd
+        ? await providerViolation(guardrails.home, cwd, agentConfig.provider ?? null)
+        : hasRules(guardrails.home)
+          ? { rule: "policy-unreadable", reason: "model: no folder to find the repo's rules for" }
+          : null;
+    if (refused && guardrails) {
+      await recordRefusal(cwd, ticket, refused, guardrails);
+      throw new GuardrailRefusal(refused);
     }
     const options = {
       title: phaseTitle(ticket.key, ticket.title, label),

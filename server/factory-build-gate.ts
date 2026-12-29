@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { FactorySlice } from "../shared/factory";
 import { factoryDir, sliceDir } from "./factory-layout";
+import { GuardrailRefusal, commandViolation, slicePolicyPath } from "./guardrail-calls";
 import { frontmatter } from "./harness-layout";
 import { QUICKPRESS_REA_MISSION } from "./mission-models";
 import { atHead } from "../shared/head-check";
@@ -147,7 +148,8 @@ async function preCommitEvidenceValid(worktree: string): Promise<boolean> {
 
 // Every problem the finished build has; empty when it may go to QA. A gate that can't run (no git, no base) is reported,
 // not skipped, so a broken setup can't pass it.
-export async function buildGateProblems(root: string, slice: FactorySlice): Promise<string[]> {
+// With a `guardrails` port, a format or gate command the policy denies is never run: this throws GuardrailRefusal instead.
+export async function buildGateProblems(root: string, slice: FactorySlice, guardrails?: { home: string }): Promise<string[]> {
   const worktree = slice.state.worktree;
   const fields = frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")));
   const command = formatCheckCommand(root, slice);
@@ -155,6 +157,10 @@ export async function buildGateProblems(root: string, slice: FactorySlice): Prom
   const shipProven = fields.ship_proven === "on";
   const evidenceGate = evidenceGateEnabled(root, slice);
   if (!command && !gateCommand && !shipProven && !evidenceGate) return [];
+  if (guardrails) {
+    const denied = await commandViolation(guardrails.home, slicePolicyPath(slice), [command, gateCommand].filter(Boolean));
+    if (denied) throw new GuardrailRefusal(denied);
+  }
   let base = "";
   try {
     base = await mergeBase(worktree);

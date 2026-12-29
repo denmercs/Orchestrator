@@ -1,0 +1,72 @@
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+import type { FactorySlice } from "../shared/factory";
+import type { Violation } from "../shared/guardrails";
+import { STORY_FILE, alertEvents, type AlertStory } from "./alerts";
+import { buildGateProblems } from "./factory-build-gate";
+import { writeSliceState } from "./factory-layout";
+import { GuardrailRefusal } from "./guardrail-calls";
+import { frontmatter, readStoryFiles } from "./harness-layout";
+import { blockOnGuardrail } from "./initiative-loop/common";
+import type { TickPaseo, TickResult } from "./factory-tick";
+import { noteFailedRound } from "./factory-stuck-cap";
+import { readText, sliceHarnessPath } from "./factory-seat-state";
+
+// A slice that cannot go on tells the manager once and leaves the runnable set (`ready: blocked`), so the next slice can run.
+// The manager clears `ready` in the slice's state.md to put it back. Also the block for a seat that looks stuck at its turn end.
+export async function block(
+  root: string,
+  slice: FactorySlice,
+  ports: Pick<TickPaseo, "steer">,
+  why: string,
+  how = "Clear `ready` in its state.md once it is sorted out.",
+  failedRound = true,
+): Promise<TickResult> {
+  // A block ends the round without passing: the manager clearing `ready` starts the next one, so it counts.
+  if (failedRound) noteFailedRound(root, slice, "block", why);
+  const line = `Slice ${slice.id} is blocked: ${why} ${how}`;
+  await ports.steer?.(line, slice.mission);
+  writeSliceState(root, slice.mission, slice.id, { ready: "blocked" });
+  return { kind: "waiting", slice: slice.id, why };
+}
+
+// The build gate's problems, or the slice's block when the policy denies one of the gate's commands.
+export async function runBuildGate(root: string, slice: FactorySlice, ports: TickPaseo): Promise<string[] | TickResult> {
+  try {
+    return await (ports.buildGate ?? ((r, s) => buildGateProblems(r, s, ports.guardrails)))(root, slice);
+  } catch (error) {
+    if (error instanceof GuardrailRefusal) return blockSliceOnGuardrail(root, slice, ports, error.violation);
+    throw error;
+  }
+}
+
+// A guardrail refusal ends the slice's step without a retry: the slice goes `ready: blocked` and is not counted as a failed round.
+// An initiative story gets the loop's own guardrail block (status, `alert: guardrail`, a `policy` decision); any other slice gets
+// the same alert built from its worktree state file. One alert goes out, with the loop's key, so the loop's sweep dedupes it.
+export async function blockSliceOnGuardrail(
+  root: string,
+  slice: FactorySlice,
+  ports: Pick<TickPaseo, "steer" | "guardrails">,
+  violation: Violation,
+): Promise<TickResult> {
+  const why = `Guardrail ${violation.rule}: ${violation.reason}`;
+  const path = slice.state.story;
+  const story = path && existsSync(path) && STORY_FILE.test(path) ? readStoryFiles(dirname(dirname(path))).find((file) => file.path === path) : undefined;
+  let alertStory: AlertStory;
+  let slug: string;
+  if (story) {
+    blockOnGuardrail(story, violation.rule, violation.reason);
+    alertStory = { id: story.id, path: story.path, meta: frontmatter(readText(story.path)) };
+    slug = /[\\/]initiatives[\\/]([^\\/]+)[\\/]/.exec(story.path)?.[1] ?? slice.mission;
+  } else {
+    const meta = { title: slice.id, status: "blocked", alert: "guardrail", blocked_reason: why, blocked_at: new Date().toISOString() };
+    alertStory = { id: slice.id, path: sliceHarnessPath(root, slice), meta };
+    slug = slice.mission;
+  }
+  try {
+    for (const event of alertEvents(slug, alertStory, "")) await ports.guardrails?.alert(event);
+  } catch (error) {
+    console.warn("orchestrator: guardrail alert failed", slice.id, error);
+  }
+  return block(root, slice, ports, `${why} (by policy).`, undefined, false);
+}

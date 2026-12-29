@@ -14,6 +14,7 @@ import type { RepoTargetsView } from "../../shared/control-room";
 import type { createInitiativeLoop, ReadCost } from "../initiative-loop";
 import type { createLoopTrees } from "../loop-trees";
 import type { Ask } from "../claude-cli";
+import type { GuardrailPorts } from "../guardrail-calls";
 import type { CompatRun } from "../compat-score";
 
 // The shared singletons `index.server.ts` builds once and hands to every `register<Area>(server, deps)`.
@@ -48,6 +49,8 @@ export type RpcDeps = {
   // The loop setting with the Control Room's parallel override applied (the board and hold window read it).
   readLoopConfig: () => Promise<LoopConfig>;
   readCost: ReadCost;
+  // The org policy for Factory slices and the Story pipeline: its home and where a block's alert goes. Absent: nothing there is guarded.
+  guardrails?: GuardrailPorts;
   // Where the Control Room keeps its files and which repos it lists; tests move or stub them.
   controlRoom: {
     roomFile?: string;

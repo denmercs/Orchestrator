@@ -18,7 +18,7 @@ import { mergeAllowed } from "../../shared/verify";
 import { gateOf, ingestVerify, repoVerify, rerunVerify, requeueVerifyForScope, secondReviewStaleOf, startStoryVerify, verifyFixReport } from "../verify-gate";
 import { syncVerifyStatus } from "../verify-status";
 import { PushRefused, failureText, openStoryPr, pushStoryFix } from "../story-git";
-import { guardPush } from "../guardrail-calls";
+import { guardHome, guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
 import { promoteRoutes } from "./model-routing";
 import { recordVariance } from "./story-targets";
@@ -42,7 +42,7 @@ export async function openPr(ctx: LoopContext, init: Initiative, phaseDir: strin
   const storyCtx = storyContext(init, phaseDir, story);
   try {
     const subject = commitSubject(readText(stateFile(meta.worktree)), "Commit remaining changes");
-    const pr = await openStoryPr(meta.worktree, { id: story.id, title: storyCtx.title, jira: false, branch: meta.branch ?? "", base: storyCtx.base, subject, unfixed }, () => guardPush(ctx, story, meta.worktree!, storyCtx.base));
+    const pr = await openStoryPr(meta.worktree, { id: story.id, title: storyCtx.title, jira: false, branch: meta.branch ?? "", base: storyCtx.base, subject, unfixed }, () => guardPush(guardHome(ctx), story, meta.worktree!, storyCtx.base));
     // Nothing to ship: the work is already on the base, so the story is done and its dependents can go.
     if (!pr) {
       recordOutcome(story, { kind: "no-change" });
@@ -82,7 +82,7 @@ export async function finishFix(ctx: LoopContext, story: StoryFile, init: Initia
   const state = readText(stateFile(meta.worktree));
   if (readMarker(state).marker !== MARKERS.fixDone) return;
   try {
-    const committed = await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"), () => guardPush(ctx, story, meta.worktree!, storyContext(init, dirname(dirname(story.path)), story).base));
+    const committed = await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"), () => guardPush(guardHome(ctx), story, meta.worktree!, storyContext(init, dirname(dirname(story.path)), story).base));
     // Nothing to push: the Fix may only have explained scope, which Verify has to look at again.
     if (!committed) requeueVerifyForScope(story, init, repoVerify(init.root) ?? repoVerify(meta.worktree));
   } catch (error) {
