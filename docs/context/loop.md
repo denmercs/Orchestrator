@@ -255,3 +255,13 @@ What a person should look at, as `AttentionItem`s (`story`, `kind`, `reason` in 
 ## Phase summary
 
 When acceptance files a `pass`, `finishAcceptance` calls `summarizeAfterPass` (`server/phase-summary.ts`), which replaces the `## Summary` section of `phase.md`: Shipped (each merged story with its PR), Gap register (added rows of `docs/agent-loop-gaps.md` in each PR diff, read with `gh pr diff`; "unavailable" when `gh` fails), Spend (telemetry cost against the sum of `cost_cap_usd`, naming stories with no cost or no cap) and Attention (`attentionFor` over this phase only). The PR comes from the story record `record.json` (`ci`), else frontmatter `pr`. When every phase is accepted it writes the same under `## Summary` in `initiative.md`, per phase, outside the index markers. No agent runs; a failure logs one `acceptance` decision line and the verdict stays `pass`. `gaps`, `failed` and unreadable verdicts write no Summary.
+
+## Story targets
+
+A story is compared with what stories of its size usually cost. Nothing here calls a model; a failure only logs a warning and never stops the plan step or the merge.
+
+- At plan approval (the plan handler in `server/initiative-loop/turn-end.ts`), `recordExpected` counts the files in the `## Plan` Files list and writes `planned_files` and `expected` to the story's frontmatter. `expected` is one line of JSON (`costUsd`, `reviewRounds`, `fixAttempts`, `minutes`) or `null`.
+- Size buckets: 1-3, 4-8 and 9+ planned files. A plan with no Files list has no bucket, so `expected: null` and no `planned_files`.
+- `expected` is, per metric, the median of the last 20 merged stories in the same bucket (`expectedFor` in `server/story-targets.ts`). It is `null` when fewer than 5 comparable stories exist, and a single metric is `null` when under 5 stories have it. Cost and minutes come from the telemetry rows (`ctx.readCost`, or the telemetry file when the loop has none, as in the headless loop).
+- At merge, `recordVariance` (called from `recordMerged` after `merged_at` is written) computes the story's actual numbers (`storyActuals`) and adds a `### Actual vs expected` entry under `## Outcome`, one line per metric, or the single line "No expected result" when `expected` is null. It also writes `variance` (actual divided by expected, to 2 places, one-line JSON; `null` with no expected).
+- Not yet: the expected result is not injected into Plan's prompt, and there is no per-initiative report (agent-memory Phase 5 L5).

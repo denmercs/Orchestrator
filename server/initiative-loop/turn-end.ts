@@ -36,6 +36,7 @@ import { KIND, ACTIVE, SUPERVISED, SUPERVISED_STEPS, STEP_ANSWERS, STEP_DONE, PA
 import { initiativeAt, labelledStory, adopted } from "./registry";
 import { resumeSkills, startStep, advance } from "./steps";
 import { openPr, finishFix } from "./pr";
+import { recordExpected } from "./story-targets";
 import { enterVerify, runVerifyNode } from "./verify-node";
 import type { LoopContext } from "./context";
 
@@ -118,7 +119,10 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
   const blocked = (reason: string): Outcome => ({ kind: "block", reason, cause: "bad-output" });
   const handlers: Partial<Record<PhaseKind, () => Promise<Outcome>>> = {
     plan: async () => {
-      if (marker === MARKERS.planDone) return PASS;
+      if (marker === MARKERS.planDone) {
+        await recordExpected(ctx, init, story, state);
+        return PASS;
+      }
       // `approve: auto` approves a plan once per story, with the Approve button's message; a second ask waits for you.
       // A planner that wrote no `## Plan` didn't plan (its session died, or a usage limit stopped it): nothing to approve.
       const planned = readSection(state, "Plan").trim().length > 0;

@@ -6,7 +6,8 @@ export type OutcomeEvent =
   | { kind: "blocked"; reason: string }
   | { kind: "resolved"; step: string }
   | { kind: "merged" }
-  | { kind: "no-change" };
+  | { kind: "no-change" }
+  | { kind: "actual-vs-expected"; lines: string[] };
 
 export type OutcomeEntry = { title: string; lines: string[] };
 export type Outcome = { reviewRounds: number; fixAttempts: number; failedChecks: string[]; entries: OutcomeEntry[] };
@@ -113,6 +114,10 @@ export function appendOutcome(text: string, event: OutcomeEvent): string {
       if (has("Merged")) return text;
       const rounds = plural(outcome.reviewRounds + 1, "review round");
       return addEntry(text, "Merged", [`- ${rounds}, ${plural(outcome.fixAttempts, "CI fix attempt")}`]);
+    }
+    case "actual-vs-expected": {
+      if (has("Actual vs expected")) return text;
+      return addEntry(text, "Actual vs expected", event.lines);
     }
     case "no-change": {
       if (has("Nothing to ship")) return text;
