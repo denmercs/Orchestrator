@@ -8,6 +8,7 @@ import { resolveCommit } from "./debrief-git";
 import type { RenderDebriefInput } from "./debrief-render";
 import { readFactory } from "./factory-layout";
 import { frontmatter } from "./harness-layout";
+import { debriefPageUrl } from "./plan-server";
 import { missionRoot, sliceStory } from "./factory-slice-story";
 
 // What one Debrief is about: a factory slice, or a harness story file. Either names a worktree on disk.
@@ -38,6 +39,12 @@ function storyKey(path: string, meta: Record<string, string>) {
   return { repoRoot: inside ? inside[1] : dirname(path), key: inside ? `${inside[2]}-${id}` : meta.jira || id };
 }
 
+// A story's repo name and debrief folder key: the one place that computes them.
+export function storyDebriefKey(path: string, meta: Record<string, string>) {
+  const { repoRoot, key } = storyKey(path, meta);
+  return { repo: basename(repoRoot), key };
+}
+
 // A target's repo and folder key without needing its worktree on disk, so a merged or dropped one still finds its folder.
 // Null when the story file or the slice's repo can't be found.
 export async function debriefKeyOf(target: DebriefTarget, readFactoryRoot: () => Promise<string | null>): Promise<{ repo: string; key: string } | null> {
@@ -46,8 +53,29 @@ export async function debriefKeyOf(target: DebriefTarget, readFactoryRoot: () =>
     return root ? { repo: basename(root), key: target.slice.id } : null;
   }
   if (!target.path || !existsSync(target.path)) return null;
-  const { repoRoot, key } = storyKey(target.path, frontmatter(readFileSync(target.path, "utf8")));
-  return { repo: basename(repoRoot), key };
+  return storyDebriefKey(target.path, frontmatter(readFileSync(target.path, "utf8")));
+}
+
+// Whether a story has a rendered debrief page to open. Cheap enough for the board to ask per story.
+export function hasDebriefPage(home: string, storyPath: string) {
+  try {
+    const { repo, key } = storyDebriefKey(storyPath, frontmatter(readFileSync(storyPath, "utf8")));
+    return existsSync(join(debriefDir(home, repo, key), "debrief.html"));
+  } catch {
+    return false;
+  }
+}
+
+// The loopback URL of a target's rendered debrief page, whose Done button records that it was read. Needs no worktree,
+// only the render, so it works after the worktree is gone. Tokens are per-process, so ask again after a restart.
+export async function openDebrief(target: DebriefTarget, deps: { home: string; readFactoryRoot: () => Promise<string | null> }): Promise<{ ok: boolean; error: string | null; url: string | null }> {
+  const found = await debriefKeyOf(target, deps.readFactoryRoot);
+  if (!found) return { ok: false, error: "That story was not found.", url: null };
+  const { repo, key } = found;
+  const dir = debriefDir(deps.home, repo, key);
+  if (!existsSync(join(dir, "debrief.html"))) return { ok: false, error: `${key} has no rendered Debrief yet.`, url: null };
+  const url = await debriefPageUrl(`${deps.home}\n${repo}\n${key}`, { dir, done: () => debriefRead(deps.home, repo, key) });
+  return { ok: true, error: null, url };
 }
 
 // Deletes a target's debrief folder; nothing when it has none. The one call a merge or a dropped slice makes.

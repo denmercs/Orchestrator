@@ -110,7 +110,7 @@ const board = "Couldn't reach the board. Open this page from the board to press 
 button.addEventListener("click", async () => {
   try {
     const response = await fetch("done", { method: "POST" });
-    note.textContent = response.ok ? "Done. The plugin is opening the PR." : board;
+    note.textContent = response.ok ? "Done. Recorded that you read it." : board;
   } catch {
     note.textContent = board;
   }

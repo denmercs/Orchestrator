@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { boardPhase } from "./harness-board";
+import { boardPhase, loadHarnessBoard } from "./harness-board";
 import { readStories } from "./harness-layout";
 
 const ROOT = resolve("/repos/app");
@@ -58,5 +58,31 @@ test("a board story carries the path of its story file, so the drawer can name i
     assert.deepEqual(readStories(epicDir).map((story) => story.path), [join(epicDir, "stories", "01-first.md")]);
   } finally {
     rmSync(epicDir, { recursive: true, force: true });
+  }
+});
+
+test("a board story is marked debrief only when its rendered page exists", async () => {
+  const parent = mkdtempSync(join(tmpdir(), "board-debrief-"));
+  try {
+    const repo = join(parent, "orch");
+    const home = join(parent, "home");
+    const epic = ".harness/initiatives/search/phases/1-p";
+    mkdirSync(join(repo, epic, "stories"), { recursive: true });
+    writeFileSync(join(repo, epic, "phase.md"), "---\nphase: 1\ntitle: P\n---\n");
+    writeFileSync(join(repo, epic, "stories", "01-a.md"), "---\nid: S1\ntitle: A\n---\n");
+    writeFileSync(join(repo, epic, "stories", "02-b.md"), "---\nid: S2\ntitle: B\n---\n");
+    const page = join(home, ".orchestrator", "debriefs", "orch", "search-S1");
+    mkdirSync(page, { recursive: true });
+    writeFileSync(join(page, "debrief.html"), "<html></html>");
+    // A folder with only a record is not a page to open.
+    mkdirSync(join(home, ".orchestrator", "debriefs", "orch", "search-S2"), { recursive: true });
+    writeFileSync(join(home, ".orchestrator", "debriefs", "orch", "search-S2", "debrief.json"), "{}");
+
+    const board = await loadHarnessBoard({ repo, epic }, home);
+
+    assert.equal(board.error, null);
+    assert.deepEqual(board.state?.stories.map((story) => [story.id, story.debrief]), [["S1", true], ["S2", false]]);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
   }
 });
