@@ -15,12 +15,12 @@ const keyOf = (initiative, story) => `${initiative}/${story}`;
 
 // stories: [{ initiative, id, title?, body? }]; `body` is the story file without frontmatter and `## Outcome`. agents: loopAgents() records.
 // prCommits: { "initiative/story": [{ oid, committedDate, parent?, parentDate? }] }, oldest first, `parent` and `parentDate` set on the first commit. findingsByRound: { "initiative/story": { [round]: string[] } }.
-// plans: { "initiative/story": { plan, cycles } }.
+// plans: { "initiative/story": { plan, cycles } }. outcomes: { "initiative/story": { rounds, fixAttempts } } from each story's frontmatter.
 // Failed rows: every Review round before the story's last (it merged, so each earlier round failed).
-// Controls: round-1 Reviews of stories that never failed, most recent first; `controls` defaults to the number of failed rows.
-export function corpusRows({ stories = [], agents = [], prCommits = {}, findingsByRound = {}, plans = {}, controls } = {}) {
+// Controls (a round with recorded findings is never one): round-1 Reviews of stories that never failed ("first-pass") and the last Review of stories that did ("final-pass"), and the last round of stories with no agent record ("story-record"), most recent first; `controls` defaults to the number of failed rows.
+export function corpusRows({ stories = [], agents = [], prCommits = {}, findingsByRound = {}, plans = {}, outcomes = {}, controls } = {}) {
   const reviews = agents.filter((a) => a.step === "review" && Number.isFinite(a.round));
-  const build = (story, agent, kind) => {
+  const build = (story, agent, kind, source) => {
     const key = keyOf(story.initiative, story.id);
     const commits = prCommits[key] ?? [];
     const head = commits.filter((c) => Date.parse(c.committedDate) <= Date.parse(agent.createdAt)).pop();
@@ -32,6 +32,7 @@ export function corpusRows({ stories = [], agents = [], prCommits = {}, findings
       body: story.body ?? "",
       round: agent.round,
       kind,
+      ...(source ? { source } : {}),
       commit: head.oid,
       base: commits[0].parent ?? null,
       asOf: commits[0].parentDate ?? commits[0].committedDate, // d5: the story's base, not its first commit
@@ -41,20 +42,27 @@ export function corpusRows({ stories = [], agents = [], prCommits = {}, findings
     };
   };
   const failed = [];
-  const firstPass = [];
+  const candidates = [];
   for (const story of stories) {
     const mine = reviews.filter((a) => a.initiative === story.initiative && a.story === story.id).sort((a, b) => a.round - b.round);
     const last = mine.length ? mine[mine.length - 1].round : 0;
+    // No local agent record: a merged story whose Review passed its last round with no CI fix after it was replayed on the PR's last commit.
+    const record = outcomes[keyOf(story.initiative, story.id)];
+    const commits = prCommits[keyOf(story.initiative, story.id)] ?? [];
+    if (!mine.length && record?.rounds >= 1 && record.fixAttempts === 0 && commits.length) {
+      candidates.push([story, { round: record.rounds, createdAt: commits[commits.length - 1].committedDate }, "story-record"]);
+    }
     for (const agent of mine) {
       if (agent.round < last) failed.push([story, agent]);
-      else if (last === 1) firstPass.push([story, agent]);
+      else candidates.push([story, agent, last === 1 ? "first-pass" : "final-pass"]);
     }
   }
   const rows = failed.map(([s, a]) => build(s, a, "failed")).filter(Boolean);
   const take = controls ?? rows.length;
-  const picked = firstPass
+  const picked = candidates
     .sort((a, b) => byText(b[1].createdAt ?? "", a[1].createdAt ?? ""))
-    .map(([s, a]) => build(s, a, "control"))
+    .filter(([s, a]) => !findingsByRound[keyOf(s.initiative, s.id)]?.[a.round]?.length)
+    .map(([s, a, source]) => build(s, a, "control", source))
     .filter(Boolean)
     .slice(0, take);
   return [...rows, ...picked];
@@ -178,8 +186,14 @@ export function main(argv = process.argv, deps = {}) {
     if (planAgent) plans[key] = planSections(readEntries(planAgent.transcript));
   }
 
+  const outcomes = {};
+  for (const f of files) {
+    const o = readOutcome(f.text);
+    // review_rounds counts the failed rounds; the round that passed is the next one, and only a Merged entry says one did.
+    if (o.entries.some((e) => e.title === "Merged")) outcomes[keyOf(f.initiative, f.id)] = { rounds: o.reviewRounds + 1, fixAttempts: o.fixAttempts };
+  }
   const stories = files.map((f) => ({ initiative: f.initiative, id: f.id, title: f.title, body: f.body }));
-  const rows = corpusRows({ stories, agents: all, prCommits, findingsByRound, plans, controls });
+  const rows = corpusRows({ stories, agents: all, prCommits, findingsByRound, plans, outcomes, controls });
   const out = join(repo, ".harness", "replay", "corpus.jsonl");
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));

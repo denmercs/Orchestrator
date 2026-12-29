@@ -138,6 +138,13 @@ const PREAMBLE = [
   "",
 ];
 
+// Where each control round came from, as corpus.mjs tags it; a round the corpus doesn't list (an older corpus) counts as first-pass.
+const CONTROL_SOURCES = [
+  ["first-pass", "a story's first Review, which passed with no findings"],
+  ["final-pass", "the last Review of a story whose earlier rounds failed, which passed with no findings"],
+  ["story-record", "the last round in a story's record with no local agent run, merged with no CI fix after it"],
+];
+
 export function taskSuccess(data) {
   const out = ["## Task success", ""];
   const { complete: ok, leftOut } = completeRounds(data.rows ?? []);
@@ -148,6 +155,10 @@ export function taskSuccess(data) {
   const rounds = new Set(ok.map(roundKey)).size;
   const who = (data.findingsLabeledBy ?? "human") === "model" ? "the model's" : "the human's";
   out.push(`n = ${rounds} rounds replayed. New findings are split by ${who} yes/no labels.`, "");
+  const sourceOf = new Map((data.corpus ?? []).map((c) => [roundKey(c), c.source]));
+  const controlRounds = new Map(ok.filter((r) => r.kind === "control").map((r) => [roundKey(r), sourceOf.get(roundKey(r)) ?? "first-pass"]));
+  const listed = CONTROL_SOURCES.map(([name, what]) => [name, what, [...controlRounds.values()].filter((v) => v === name).length]).filter(([, , n]) => n > 0);
+  if (listed.length) out.push("Control sources (complete control rounds):", "", ...listed.map(([name, what, n]) => `- ${name}: ${n} — ${what}`), "");
   out.push("| Arm | Rounds | Caught | Missed | Valid new | Wrong new | Unlabelled | Verdict |", "|---|---|---:|---:|---:|---:|---:|---|");
   const arms = successByArm(data.rows, data.labels);
   const provisional = meetsMinimum(arms) ? "" : " (provisional)";
@@ -421,6 +432,7 @@ export function main(argv = [], { out = join(dirname(fileURLToPath(import.meta.u
     const dedupeText = readText(join(dir, "dedupe-sample.md"));
     const data = {
       rows: readRows(join(dir, "results.jsonl")),
+      corpus: readRows(join(dir, "..", "corpus.jsonl")),
       labels: parseLabels(findingsText),
       memory,
       baseline: BASELINE,
