@@ -81,6 +81,18 @@ test("a loop Implement agent whose repo tunes contextAct.implement 75 compacts a
   assert.equal(status?.red, 150_000);
 });
 
+test("a loop-arm: holdout agent keeps the host act % even when its repo tunes contextAct", async () => {
+  // Arrange: the same tuned repo as above, but the story is in the holdout arm.
+  const labels = { ...loopLabels(repoTuning(TUNES_75)), "loop-arm": "holdout" };
+  const { watch, sent } = watched({ a1: agent(labels) });
+
+  await watch.onTurnEnded(turn("a1"));
+
+  assert.deepEqual(sent, []);
+  const [status] = await watch.sessions(["a1"]);
+  assert.equal(status?.red, 170_000);
+});
+
 test("a repo with no tuning file keeps the host act %", async () => {
   const { watch, sent } = watched({ a1: agent(loopLabels(repoTuning())) });
 

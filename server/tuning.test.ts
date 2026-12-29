@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { MEMORY_DIR } from "./memory";
-import { TUNING_FILE, readTuning, setTuning } from "./tuning";
+import { TUNING_FILE, readTuning, setTuning, tunedReviewRounds } from "./tuning";
 
 function repoWith(content?: string): string {
   const root = mkdtempSync(join(tmpdir(), "tuning-"));
@@ -165,4 +165,16 @@ test("setTuning writes choice and id keys without int bounds", () => {
   setTuning(root, "profile.fix", "cheap-fixer", "cheaper", "t2");
   assert.deepEqual(readTuning(root), { overrides: { "reviewMode.srv": "light", "profile.fix": "cheap-fixer" }, warnings: [] });
   assert.equal(stored(root).settings["reviewMode.srv"].default, "full");
+});
+
+test("a holdout story reads defaults: no overrides and the fallback review limit, while other arms still tune", () => {
+  // Holdout runs on defaults so the tuner has a fair control group to compare against.
+  const root = repoWith(settings({ reviewRounds: 2, implementCycles: 4 }));
+
+  assert.deepEqual(readTuning(root, "holdout"), { overrides: {}, warnings: [] });
+  assert.equal(tunedReviewRounds(root, 5, "holdout"), 5);
+  // The same file still tunes a story on another arm or with no arm.
+  assert.deepEqual(readTuning(root, "memory").overrides, { reviewRounds: 2, implementCycles: 4 });
+  assert.equal(tunedReviewRounds(root, 5, "memory"), 2);
+  assert.equal(tunedReviewRounds(root, 5), 2);
 });

@@ -21,6 +21,7 @@ import { PushRefused, failureText, openStoryPr, pushStoryFix } from "../story-gi
 import { guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
 import { recordVariance } from "./story-targets";
+import { autoTune } from "./tuner";
 import { recordStory } from "../story-record";
 import { removeDebrief } from "../debrief";
 import { type StoryFile, type StoryRef, type Initiative, FACTORY_OWNS, isCheckout, readText, stateFile, recordOutcome, storyContext, block } from "./common";
@@ -92,11 +93,12 @@ export async function finishFix(ctx: LoopContext, story: StoryFile, init: Initia
 // A story's PR is merged: record the outcome and the merge commit, archive its workspace, refresh the index.
 export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: Initiative, story: StoryFile, pr: PrStatus) {
   const verifyAsked = Boolean(repoVerify(init.root) ?? repoVerify(isCheckout(story.meta.worktree) ? story.meta.worktree : init.root));
+  const mergedAt = pr.mergedAt || new Date().toISOString();
   recordOutcome(story, { kind: "merged" });
   recordDecision(story, { kind: "merge", text: `${story.id} merged (PR #${pr.number})`, by: "policy", why: "the PR merged and the story is recorded as done" });
   writeFrontmatter(story.path, {
     status: "merged",
-    merged_at: pr.mergedAt || new Date().toISOString(),
+    merged_at: mergedAt,
     // Whether the head that merged is the head Verify passed on; only a repo that asks for Verify has an answer.
     ...(verifyAsked ? { merged_verified: story.meta.verified_sha && story.meta.verified_sha === pr.headSha ? "yes" : "no" } : {}),
     ...(pr.mergeCommit ? { merge_commit: pr.mergeCommit } : {}),
@@ -106,6 +108,7 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   await recordVariance(ctx, init, story);
   // Memory upkeep reads the worktree and its state.md, so it runs before the workspace is archived.
   await memoryUpkeep(ctx, init, story, pr);
+  await autoTune(ctx, init, story, mergedAt);
   if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
   // A merged story's Debrief folder has no more use; a failure to delete it never undoes the merge.
   if (ctx.debriefHome) await removeDebrief({ path: story.path }, { home: ctx.debriefHome, readFactoryRoot: ctx.readFactoryRoot }).catch(() => undefined);

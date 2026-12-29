@@ -9,7 +9,7 @@ import type { Initiative, StoryFile } from "./common";
 import type { LoopContext } from "./context";
 
 // The telemetry rows: the loop's own reader when it has one, else the telemetry file (the headless/MCP loop has no `readCost`).
-const rowsOf = (ctx: LoopContext) => (ctx.readCost ? ctx.readCost.rows() : fileSource().telemetry());
+export const rowsOf = (ctx: LoopContext) => (ctx.readCost ? ctx.readCost.rows() : fileSource().telemetry());
 
 // Writes `planned_files` and `expected` (one-line JSON, or `null`) to the story from its `## Plan` and the repo's merged stories.
 // A failure only warns: it never fails the plan step.

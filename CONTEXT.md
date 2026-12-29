@@ -56,6 +56,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Guardrails** · docs/context/loop.md · One org policy file (`~/.orchestrator/guardrails.json`) and the check `guard` runs before a model start, push, Verify command or phone push.
 - **Story targets** · docs/context/loop.md · A story's expected result (`planned_files`, `expected`) written at plan approval and its `variance` plus `### Actual vs expected` Outcome entry written at merge. Names: recordExpected, recordVariance, expectedFor, storyActuals, varianceOf.
 - **Tuning file** · docs/context/loop.md · `.harness/memory/tuning.json`: the per-repo settings the L3 tuner may change, with code-owned bounds, a protected list and one reader that returns only valid overrides. Names: readTuning, setTuning, TUNABLES, PROTECTED, tunedReviewRounds.
+- **Auto-tuner** · docs/context/loop.md · after each merge, changes one tuning setting when a metric runs over expected, keeps it or rolls it back after 12 stories, and leaves holdout stories on defaults. Names: planTune, applyTune, autoTune, NUDGES, windowStories.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.
 - **Tighten** · docs/context/context-and-usage.md · The user-facing name of the rephrase feature (code still says Rephrase).
 - **Start input** · docs/context/board.md · The Initiatives tab input and the route pill (Jira ticket, URL, free text).
