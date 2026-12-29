@@ -64,9 +64,11 @@ export function tuningProblem(key: string, value: unknown): string | null {
 
 export type Tuning = { overrides: Record<string, number | string>; warnings: string[] };
 
-// Valid in-bounds overrides plus one warning for everything ignored. A missing file is not a warning.
-export function readTuning(root: string): Tuning {
+// Valid in-bounds overrides plus one warning for everything ignored. A missing file is not a warning. A `holdout`
+// arm reads defaults (nothing is read), so the tuner has a control group.
+export function readTuning(root: string, arm?: string): Tuning {
   const result: Tuning = { overrides: {}, warnings: [] };
+  if (arm === "holdout") return result;
   const file = join(root, TUNING_FILE);
   if (!existsSync(file)) return result;
   let parsed: unknown;
@@ -138,7 +140,7 @@ export function tuningChangedAt(root: string, key: string): string | null {
 
 // The review-round limit for a repo: its tuned `reviewRounds` when valid, else `fallback` (the repo pipeline or host
 // limit). Re-reads the file silently; warnings are raised once, at step start. A phase's own `retries` is applied by the caller.
-export function tunedReviewRounds(root: string, fallback: number): number {
-  const tuned = readTuning(root).overrides.reviewRounds;
+export function tunedReviewRounds(root: string, fallback: number, arm?: string): number {
+  const tuned = readTuning(root, arm).overrides.reviewRounds;
   return typeof tuned === "number" ? tuned : fallback;
 }

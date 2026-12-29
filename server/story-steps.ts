@@ -28,7 +28,6 @@ import {
 import { briefTag, installBrief } from "./brief-install";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { applyRouteTrial, parseRouteRecord, type RouteRecord } from "./model-routing";
-import { readArm } from "./holdout";
 import { prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { missingPaths, planPaths } from "./plan-paths";
@@ -226,7 +225,9 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     }
   }
   // A repo's tuned `profile.<step>` replaces the config above when the host has that profile; an unknown id only warns.
-  const tuning = readTuning(loopRepoRoot(worktree, labels["loop-repo"]));
+  // A holdout story reads no tuning (the tuner's control group) and says so in its labels.
+  const arm = frontmatter(readText(storyFile)).memory_arm;
+  const tuning = readTuning(loopRepoRoot(worktree, labels["loop-repo"]), arm);
   warnings.push(...tuning.warnings);
   const tunedId = tuning.overrides[`profile.${step}`];
   if (typeof tunedId === "string") {
@@ -253,7 +254,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     const profiles = profilesFromConfigGet(await api.config.get());
     const secondId = repoSecondReview(worktree)?.profile;
     const secondOne = secondId ? pickProfile(profiles, secondId) : null;
-    const trial = readArm(storyFile, key) === "holdout"
+    const trial = arm === "holdout"
       ? null
       : applyRouteTrial({
           key,
@@ -346,7 +347,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
       config: agentConfig,
       prompt: input.attempt ? `${fullPrompt}\n\n${input.resumeLine ?? RESTART_LINE}` : fullPrompt,
       // The brief's line count rides to telemetry; added here only, so the started-key and the existing-agent check stay as they were.
-      labels: { ...labels, ...(input.brief?.length ? { "loop-brief": String(input.brief.length) } : {}) },
+      labels: { ...labels, ...(arm === "holdout" ? { "loop-arm": "holdout" } : {}), ...(input.brief?.length ? { "loop-brief": String(input.brief.length) } : {}) },
     }),
   );
   if (input.recheck) {

@@ -8,7 +8,7 @@ import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { readMarker, type StoryContext } from "../shared/story-method";
-import { frontmatter, initiativesDir } from "./harness-layout";
+import { frontmatter, initiativesDir, writeFrontmatter } from "./harness-layout";
 import { loadExplicitPhaseConfig, loadPhaseConfig, loadStepConfig } from "./agent-runner";
 import { memoryArm } from "./holdout";
 import { routeTrialFor, type RouteDir } from "./model-routing";
@@ -440,8 +440,9 @@ function tunedRepo(settings?: Record<string, { value: unknown }> | string) {
 }
 
 // Starts one step of a fresh story on `repo` and returns what the agent was given and the story's skill warnings.
-async function launchOn(repo: string, step: "plan" | "implement" | "review", extra: Partial<Parameters<typeof launchStep>[0]> = {}, loopLabels: Record<string, string> = {}) {
+async function launchOn(repo: string, step: "plan" | "implement" | "review", extra: Partial<Parameters<typeof launchStep>[0]> = {}, loopLabels: Record<string, string> = {}, arm?: string) {
   const { worktree, storyFile, ctx } = bare();
+  if (arm) writeFrontmatter(storyFile, { memory_arm: arm });
   const created: Spec[] = [];
   await launchStep({
     api: stepProfiles,
@@ -497,6 +498,22 @@ test("launchStep starts Implement on the host profile named by profile.implement
   assert.deepEqual(implement.spec.config, { provider: "cursor/composer-2.5" });
   assert.notDeepEqual(untuned.spec.config, implement.spec.config);
   assert.deepEqual(review.spec.config, reviewUntuned.spec.config);
+});
+
+test("a holdout story starts on today's config and is labelled loop-arm: holdout, while a memory story is tuned", async () => {
+  // Arrange: the repo tunes a profile, an implement-cycle cap and nothing else; holdout is the control group.
+  const repo = tunedRepo({ "profile.implement": { value: "p_comp" }, implementCycles: { value: 2 } });
+  const untuned = await launchOn(tunedRepo(), "implement");
+  // Act
+  const holdout = await launchOn(repo, "implement", {}, {}, "holdout");
+  const holdoutPlan = await launchOn(repo, "plan", {}, {}, "holdout");
+  const memory = await launchOn(repo, "implement", {}, {}, "memory");
+  // Assert: holdout gets no tuned profile or cycle cap and the label; the memory arm still tunes and gets no label.
+  assert.deepEqual(holdout.spec.config, untuned.spec.config);
+  assert.equal(holdout.spec.labels["loop-arm"], "holdout");
+  assert.doesNotMatch(holdoutPlan.spec.prompt, /Implement cycles\./);
+  assert.deepEqual(memory.spec.config, { provider: "cursor/composer-2.5" });
+  assert.equal(memory.spec.labels["loop-arm"], undefined);
 });
 
 test("launchStep tells Plan to plan at most implementCycles Implement cycles, and no other step", async () => {
