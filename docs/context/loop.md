@@ -125,6 +125,16 @@ Runs the initiative loop with no Paseo. `createInitiativeLoop` is unchanged; a s
 
 _Avoid_: CLI adapter, headless mode (say Headless runner).
 
+## Loop MCP server
+
+Runs the initiative loop for an IDE agent with no Paseo. The engine is unchanged; a third `LoopHost`, `mcpLoopHost` in `server/loop-host-mcp.ts`, runs no process. `startStepAgent` and `sendToStep` put a prompt in a per-repo queue file (a pending session, idle with no active turn); `take()` hands the oldest one out and marks the session running; `complete(id)` returns a `completed` `LoopTurnEnded`. The worktree methods come from `cliLoopHost`.
+
+`createLoopMcp` in `server/loop-mcp.ts` builds the loop with `createCliInitiativeLoop` (shared with `runHeadless`) and a registry of its own. Every tool starts each target initiative once per process, then ticks, so supervision, CI watch and merges move on. The tools are plain functions plus `createLoopMcpServer` (stdio, `orchestrator mcp`): `loop_status` lists initiatives, phases and story statuses; `next_step` hands out the queued prompt with its story, step and worktree (the same step again until it is recorded), or says `waiting for plan approval`, `waiting for merge` or `blocked: <reason>` with no prompt; `record_marker` checks the marker against the step's answers, writes it into the worktree's `.harness/state.md` and reports the turn end to `loop.onTurnEnded`; `open_pr` returns the PR the engine opened, or reopens a story blocked at the PR step so the engine retries.
+
+Plan approval is the human's, in chat, then `record_marker plan-done`; a Plan turn ends with `record_marker` and no marker once `## Plan` is written, which the engine turns into `awaiting-approval`. No mid-turn steering, timelines, permission events or plan usage. One host per initiative: no lock stops a Paseo plugin and this server driving the same one. The portable skill is `skills/plan/orchestrator-loop/SKILL.md`.
+
+_Avoid_: IDE plugin, MCP adapter (say Loop MCP server).
+
 ## Block cause
 
 Why the initiative loop blocked a story, written as frontmatter `block_cause` by `block()` beside `block_kind`. One of 16 names from `shared/block-cause.ts` (`session-died`, `provider-error`, `usage-limit`, `context-full`, `same-test-failing`, `idle`, `ceremony`, `bad-output`, `pr-conflict`, `cost-ceiling`, `second-review`, `guardrail`, `verify`, `ci`, `permission`, `paused`), each with plain words in `PLAIN_CAUSE`. `causeOf` is the one classifier: a stuck signal, a failed turn's error or a dead session's `lastError` (through `classifyFailure`; a full context wins), a conflicting PR or a gate. `block_kind` still says what Retry redoes and is unchanged; the cause says what went wrong. A tree-less setup stop is `guardrail`, a PR a person closed is `paused`, an agent-declared `*-blocked` marker is `bad-output`. Every `block(` call must pass one (a source-scan test checks), and every `block_kind: null` clear also clears `block_cause`. The Control Room card shows the plain words in its header and the Manager push line names them. Factory slices and the Story pipeline write `block_kind` alone. Stories blocked before this are not backfilled.

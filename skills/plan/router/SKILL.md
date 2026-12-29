@@ -71,6 +71,7 @@ Each kit skill appears once, so every one is reachable from here.
 | `jira-close-story` | A merged story's Jira issues need closing. |
 | `jira-write-ticket` | Writing a Jira bug, story or task in the team's style. |
 | `major-feature-roadmap` | Planning an initiative that spans epics and releases. |
+| `orchestrator-loop` | Working the story loop through the loop MCP tools in an IDE agent (suggest only). |
 | `orbit` | Running an initiative through the story loop (suggest only). |
 | `peer-review` | Reviewing someone else's pull request, or your own branch (Own branch mode, also the loop's Review step). |
 | `plan-html` | Rendering a plan as a living HTML page. |

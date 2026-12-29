@@ -21,6 +21,7 @@
     "./skills/plan/jira-write-ticket",
     "./skills/plan/major-feature-roadmap",
     "./skills/plan/orbit",
+    "./skills/plan/orchestrator-loop",
     "./skills/plan/plan-html",
     "./skills/plan/prototype",
     "./skills/plan/router",
