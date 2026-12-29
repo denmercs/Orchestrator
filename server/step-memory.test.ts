@@ -207,6 +207,7 @@ const stepInput = (root: string, storyFile: string) => ({
   inflight: new Map<string, Promise<void>>(),
   seed: noSeed,
   diffPaths: () => ["server/a.ts"],
+  autoOff: async () => null,
   read,
 });
 
@@ -347,4 +348,33 @@ test("stepMemory: a readable but unwritable story that loaded notes stays in the
   // Assert: the memory pass ran (not skipped as holdout); the failed write is only a warning.
   assert.equal(loads, 1);
   assert.match(result.warnings[0], /^memory arm failed: /);
+});
+
+const offRecord = { at: "2026-12-29T00:00:00.000Z", memory: { n: 12, success: 1, tokens: 1, exploration: 1, rounds: 1, fixes: 0 }, holdout: { n: 12, success: 1, tokens: 1, exploration: 1, rounds: 1, fixes: 0 }, missed: ["More CI fixes with memory"] };
+
+test("stepMemory: a repo that is off gets an empty brief, no arm written, and nothing seeded or read", async () => {
+  const { root, storyFile } = repo(false);
+  let seeded = 0;
+  const result = await stepMemory({
+    ...stepInput(root, storyFile),
+    autoOff: async () => offRecord,
+    seed: async () => void seeded++,
+    loadMemory: neverCalled("loadMemory"),
+  });
+  assert.deepEqual(result, { brief: [], warnings: [] });
+  assert.equal(seeded, 0);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, undefined);
+});
+
+test("stepMemory: an off-check that throws warns, and memory still runs", async () => {
+  const { root, storyFile } = repo(false);
+  writeFixtureMemory(root);
+  const result = await stepMemory({
+    ...stepInput(root, storyFile),
+    autoOff: async () => {
+      throw new Error("bad json");
+    },
+  });
+  assert.deepEqual(result.warnings, ["memory auto-off check failed: bad json"]);
+  assert.ok(frontmatter(readFileSync(storyFile, "utf8")).memory_arm);
 });

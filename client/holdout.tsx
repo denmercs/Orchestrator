@@ -45,10 +45,18 @@ export function HoldoutCard({ theme, compact }: { theme: Theme; compact: boolean
     <View style={styles.card}>
       <Text style={styles.title}>Memory vs holdout</Text>
       {repos.map((repo) => {
-        const { head, rows } = holdoutRows(repo);
+        const { head, rows, off } = holdoutRows(repo);
         return (
           <View key={repo.repo} style={styles.block}>
             <Text style={styles.repo}>{repoName(repo.repo)}</Text>
+            {off && (
+              <View style={styles.off}>
+                <Text style={styles.offTitle}>{off.title}</Text>
+                {off.missed.map((line) => (
+                  <Text key={line} style={styles.offLine}>{line}</Text>
+                ))}
+              </View>
+            )}
             <View style={styles.row}>
               <Text style={[styles.label, styles.head]} />
               <Text style={[styles.value, styles.head]}>{head.memory}</Text>
@@ -82,6 +90,9 @@ function createStyles(theme: Theme, compact: boolean) {
     title: { fontSize: 12, color: c.foregroundMuted },
     block: { gap: 2 },
     repo: { fontSize: 13, fontWeight: "600" as const, color: c.foreground },
+    off: { gap: 1, paddingVertical: 2 },
+    offTitle: { fontSize: 12.5, fontWeight: "600" as const, color: c.foreground },
+    offLine: { fontSize: 12, color: c.foregroundMuted },
     row: { flexDirection: "row" as const, gap: 10 },
     label: { flex: 1.2, fontSize: 12.5, color: c.foreground },
     value: { flex: 1, fontSize: 12.5, color: c.foreground },
