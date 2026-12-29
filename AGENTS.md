@@ -18,4 +18,4 @@ If a story closes or narrows a gap in `docs/agent-loop-gaps.md`, update that row
 ## Checks
 
 - Light type-check: `.harness/bin/brief npm run typecheck` (`tsc --noEmit` over the whole project; it is fast).
-- Changed-files lint: `npx biome check --changed --error-on-warnings` (whole repo: `npm run lint`). Config is `biome.json`; warnings fail, formatter and assist are off.
+- Changed-files lint: `npx biome check --changed --error-on-warnings` (whole repo: `npm run lint`). Config is `biome.json`; warnings fail, formatter and assist are off. Verify runs the same lint on the story's changed files (the `lint` key in `.orchestrator/pipeline.json`) alongside `verify.commands`.

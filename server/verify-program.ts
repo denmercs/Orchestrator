@@ -12,10 +12,12 @@ import { TESTORCH_PROGRAM } from "./verify-testorch";
 //   1. fetch origin <branch> when given, then check the commit exists (a missing commit is a failed run);
 //   2. `git worktree add --detach <tmp>/ov/<jobId> <sha>`;
 //   3. dependencies: one install per lockfile hash in <home>/.orchestrator/verify-deps/<hash>/, linked in as node_modules;
-//   4. each command, stopping at the first failure, with a scrubbed env and a timeout that kills the whole process tree. When a
+//   4. when the repo sets `lint`: the story's changed files (merge-base of the base and the sha, deletions dropped) are linted in
+//      the checkout, one row tagged kind "lint"; no changed files means no row. A failed lint fails the run but the commands still run;
+//   5. each command, stopping at the first failure, with a scrubbed env and a timeout that kills the whole process tree. When a
 //      command runs testorch, its history.jsonl is seeded from <home>/.orchestrator/verify-testorch/<repo hash>/ before the
 //      commands and the new lines are saved back after them (pass, fail or timeout), so testorch can see flaky tests across runs;
-//   5. <home>/.orchestrator/verify-jobs/<jobId>/result.json, written atomically:
+//   6. <home>/.orchestrator/verify-jobs/<jobId>/result.json, written atomically:
 //        { sha, tree, ok, commands: [{ cmd, exit, ms, tail }], reason, scope }
 // The checkout is left for the caller; `cleanupCheckout` removes it (`finishVerify`), and `sweep` removes what a dead runner left.
 //
@@ -39,6 +41,7 @@ const SWEEP_AGE_MS = 24 * 60 * 60 * 1000;
 
 const tail = (text) => String(text || "").split(/\r?\n/).filter((line) => line.trim()).slice(-TAIL_LINES).join("\n");
 const errorText = (error) => String((error && error.message) || error);
+const shellQuote = (text) => "'" + String(text).replace(/'/g, "'\\''") + "'";
 const jobsDir = (ports) => path.join(ports.home, ".orchestrator", "verify-jobs");
 
 // The real side effects. Overrides replace any of them (home and tmp are how tests and the launcher choose the folders).
@@ -259,6 +262,19 @@ async function verifyCommit(job, ports) {
       const dir = historyCacheDir(ports, job.repoKey || job.repo);
       history = { dir, seeded: seedHistory(ports, dir, checkout) };
     }
+    let lintFailed = null;
+    if (job.config.lint) {
+      const base = await ports.git(["merge-base", job.base, job.sha], job.repo);
+      const names = await ports.git(["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "--diff-filter=d", base, job.sha], job.repo);
+      const files = names.split(/\r?\n/).filter((line) => line.trim());
+      if (files.length > 0) {
+        const ran = await runCommand(ports, job.config.lint + " " + files.map(shellQuote).join(" "), checkout, timeoutMs);
+        const row = Object.assign({}, ran.row, { cmd: job.config.lint, kind: "lint", lintFiles: files.length });
+        commands.push(row);
+        if (ran.timedOut) return finish(false, "timed out after " + job.config.timeoutMinutes + " min");
+        if (row.exit !== 0) lintFailed = job.config.lint + " exited with " + row.exit;
+      }
+    }
     for (const cmd of job.config.commands) {
       const startedMs = ports.now();
       const ran = await runCommand(ports, cmd, checkout, timeoutMs);
@@ -272,6 +288,7 @@ async function verifyCommit(job, ports) {
         return finish(false, cmd + " exited with " + ran.row.exit);
       }
     }
+    if (lintFailed) return finish(false, lintFailed);
     return finish(true, null);
   } catch (error) {
     return finish(false, "verify could not run: " + errorText(error));

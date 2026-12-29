@@ -298,3 +298,14 @@ test("lintOf returns the repo's lint command, or null without one", () => {
   // An empty command is refused rather than read as a lint command
   assert.notEqual(parseRepoPipeline(JSON.stringify({ lint: "  " })).error, null);
 });
+
+test("verifyOf carries the repo's lint command when set, and is unchanged without it", () => {
+  // Arrange: the same verify block with and without a top-level lint
+  const verify = { commands: ["npm test"] };
+  const withLint = parseRepoPipeline(JSON.stringify({ lint: "npx biome check", verify })).override;
+  const without = parseRepoPipeline(JSON.stringify({ verify })).override;
+  // Assert: lint rides along when set; otherwise no lint key at all, so runs stay as they were
+  assert.deepEqual(verifyOf(withLint), { commands: ["npm test"], lint: "npx biome check", timeoutMinutes: 20, scope: "strict", githubStatus: false, parallel: 1 });
+  assert.deepEqual(verifyOf(without), { commands: ["npm test"], timeoutMinutes: 20, scope: "strict", githubStatus: false, parallel: 1 });
+  assert.equal("lint" in (verifyOf(without) ?? {}), false);
+});

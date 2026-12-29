@@ -37,7 +37,9 @@ export type TelemetryEvent =
   | "remind"
   | "skip-auto"
   // A loop step ended (done, blocked, failed or canceled), from A4 on.
-  | "step.end";
+  | "step.end"
+  // A Verify run whose lint failed, from the lint-in-Verify story on; `lintFiles` is how many changed files it checked.
+  | "verify.lint";
 
 export type TelemetryRow = {
   at: string;
@@ -96,6 +98,8 @@ export type TelemetryRow = {
   toolErrors?: number;
   // On `turn` and `turn.stopped` rows of a loop step that got a memory brief (label `loop-brief`): how many lines it had.
   brief?: number;
+  // On `verify.lint` rows: how many changed files the failed lint run checked.
+  lintFiles?: number;
 };
 
 // The factory's own agents that carry no seat labels (its managers), by agent id. The factory tick writes it; the

@@ -44,7 +44,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Review findings** · docs/context/loop.md · The Review checklist in state.md and the plugin's decision from it. Names: Finding, Review lists only, Fix round, Re-review, Decision, Light review.
 - **Size guard** · docs/context/loop.md · The check that stops a source file passing 1,000 lines. Names: Limit, Allowlist, Raising a ceiling.
 - **CI watch** · docs/context/loop.md · How a story PR's checks are followed to merge: merged, wait, fix, skip, give-up; Merge commit, Conflict fixer.
-- **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work, with timeout, scope and GitHub status.
+- **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work (plus the top-level `lint` on changed files), with timeout, scope and GitHub status.
 - **Second review** · docs/context/loop.md · The repo pipeline file's `secondReview` block: high-risk path globs and the profile that reviews them twice.
 - **Alerts** · docs/context/loop.md · The pass that sends one ntfy and host alert per HITL-1 exception, keyed so none repeats.
 - **Repo targets** · docs/context/loop.md · Per-repo targets from the last 20 merged stories (none under 5) and the breach alert after 3 stories in a row past 1.5×.
