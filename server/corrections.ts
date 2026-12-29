@@ -1,7 +1,6 @@
 // Observations: things that went wrong, each with a date, a source story and an evidence link.
 // Pure: only node:crypto, no Paseo imports.
 import { createHash } from "node:crypto";
-import type { AskModel } from "./ask";
 import { CORRECTION_CATEGORIES, globToRegExp, type Note, noteId } from "./memory";
 import { emptyNote } from "./repo-facts";
 import { readOutcome } from "../shared/story-outcome";
@@ -138,6 +137,11 @@ const SYSTEM_OVERHEAD_CHARS = 2000;
 export const INPUT_USD_PER_TOKEN = 1 / 1_000_000;
 export const OUTPUT_USD_PER_TOKEN = 5 / 1_000_000;
 
+// The one-shot model in use: its name (part of the correction cache key) and USD per token (the cost cap's worst case).
+// Defined here, not in ask.ts, which imports this file.
+export type AskModel = { name: string; inputUsdPerToken: number; outputUsdPerToken: number };
+export const HAIKU_MODEL: AskModel = { name: MODEL, inputUsdPerToken: INPUT_USD_PER_TOKEN, outputUsdPerToken: OUTPUT_USD_PER_TOKEN };
+
 export type FileOptions = {
   cache: Record<string, Filing>;
   classify: Classify;
@@ -154,7 +158,7 @@ export type FileResult = { filed: Filing[]; cache: Record<string, Filing>; spent
 // (input chars / 4 at the model's input price, plus MAX_TOKENS at its output price) must stay within the cap, else the run stops with what it has.
 export async function fileObservations(observations: Observation[], options: FileOptions): Promise<FileResult> {
   const { classify, areas, log, batchSize = BATCH_SIZE } = options;
-  const model = options.model ?? { name: MODEL, inputUsdPerToken: INPUT_USD_PER_TOKEN, outputUsdPerToken: OUTPUT_USD_PER_TOKEN };
+  const model = options.model ?? HAIKU_MODEL;
   // A cap that is not a finite, non-negative number fails closed: nothing is spent.
   const costCap = Number.isFinite(options.costCap) && options.costCap >= 0 ? options.costCap : 0;
   const cache = { ...options.cache };

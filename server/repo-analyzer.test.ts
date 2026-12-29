@@ -338,3 +338,21 @@ test("analyze keys the filings cache by the model it is given", async () => {
     done();
   }
 });
+
+test("analyze skips the corrections pass and still completes when ask.json is broken", async () => {
+  const { dir, write, commit, done } = repo();
+  try {
+    write(".gitignore", ".harness/\n");
+    write("src/a.ts", "export const a = 1;\n");
+    commit("2024-01-10T12:00:00Z", "add a");
+    const askFile = join(dir, "ask.json");
+    writeFileSync(askFile, "{ not json");
+    const logs: string[] = [];
+    const result = await analyze(dir, { askFile, log: (l) => logs.push(l) });
+    assert.ok(logs.some((l) => l.startsWith("corrections skipped: ")));
+    assert.ok(existsSync(join(dir, ".harness", "memory", "SUMMARY.md")));
+    assert.ok(result);
+  } finally {
+    done();
+  }
+});

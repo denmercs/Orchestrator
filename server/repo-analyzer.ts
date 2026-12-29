@@ -173,6 +173,8 @@ export type AnalyzeOptions = {
   classify?: Classify;
   // The one-shot model `classify` uses, for the cache key and the cost cap. Default: the configured one, unless `classify` is injected.
   model?: AskModel;
+  // The ask.json to read the model from; default ~/.orchestrator/ask.json.
+  askFile?: string;
   // `warn` reports a source that could not be read; the run then removes no stale corrections.
   sources?: (warn: (message: string) => void) => Promise<Observation[]>;
   log?: (line: string) => void;
@@ -286,7 +288,7 @@ async function correctionsPass(
   const classify = opts.classify ?? haikuClassifier();
   let model: AskModel | undefined;
   try {
-    model = opts.model ?? (opts.classify ? undefined : askModel());
+    model = opts.model ?? (opts.classify ? undefined : askModel(opts.askFile));
   } catch (error) {
     log(`corrections skipped: ${error instanceof Error ? error.message : String(error)}`);
     return null;

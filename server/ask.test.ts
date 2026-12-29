@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { askModel, askUnavailable, openAiAsk, readAskConfig, type AskConfig } from "./ask";
-import { INPUT_USD_PER_TOKEN, MAX_TOKENS, MODEL, OUTPUT_USD_PER_TOKEN } from "./corrections";
+import { HAIKU_MODEL, MAX_TOKENS } from "./corrections";
 
 const config: AskConfig = { url: "https://api.x.ai/v1/", model: "grok-4-fast", keyEnv: "XAI_API_KEY", inputUsdPerMTok: 2, outputUsdPerMTok: 10 };
 
@@ -64,7 +64,7 @@ test("readAskConfig: no file is null, a valid file parses, a broken one throws",
 });
 
 test("askModel: no file is Haiku, a priced file its own name and prices, a missing price falls back to Haiku, a broken file throws", () => {
-  const haiku = { name: MODEL, inputUsdPerToken: INPUT_USD_PER_TOKEN, outputUsdPerToken: OUTPUT_USD_PER_TOKEN };
+  const haiku = HAIKU_MODEL;
   assert.deepEqual(askModel(join(tmpdir(), "no-such-dir", "ask.json")), haiku);
   assert.deepEqual(askModel(askFile(config)), { name: "grok-4-fast", inputUsdPerToken: 2 / 1e6, outputUsdPerToken: 10 / 1e6 });
   assert.deepEqual(askModel(askFile({ url: config.url, model: "llama3" })), { ...haiku, name: "llama3" });

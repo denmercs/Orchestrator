@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  type AskModel,
   areaFor,
   type Classify,
   type Filing,
@@ -14,7 +15,6 @@ import {
   reviewObservations,
   storyObservations,
 } from "./corrections";
-import type { AskModel } from "./ask";
 import { noteId } from "./memory";
 import { emptyNote, readAreaNames, renderSummary } from "./repo-facts";
 import { appendOutcome } from "../shared/story-outcome";
@@ -168,32 +168,41 @@ test("fileObservations takes the area from code first, the model's area only if 
   assert.ok(logs.some((l) => l.includes("boom")));
 });
 
-test("fileObservations keys the cache by the model's name and sizes the cap by its prices", async () => {
-  const o = (id: string): Observation => ({ id, source: "finding", story: "S1", date: "", link: "", text: "x" });
+const modelObs = (id: string): Observation => ({ id, source: "finding", story: "S1", date: "", link: "", text: "x" });
+const named = (name: string, inputUsdPerToken = 1e-6, outputUsdPerToken = 5e-6): AskModel => ({ name, inputUsdPerToken, outputUsdPerToken });
+
+test("fileObservations misses the cache under another model's name and hits under the same one", async () => {
   const calls: string[][] = [];
   const classify: Classify = async (batch) => {
     calls.push(batch.map((x) => x.id));
     return { filings: batch.map((x) => ({ id: x.id, category: "types", area: null, phrase: "p" })), costUsd: 0 };
   };
-  const run = (model: AskModel | undefined, cache: Record<string, Filing>, costCap = 3) =>
-    fileObservations([o("a")], { cache, classify, costCap, areas: [], log: () => {}, model });
-  const named = (name: string, inputUsdPerToken = 1e-6, outputUsdPerToken = 5e-6) => ({ name, inputUsdPerToken, outputUsdPerToken });
+  const run = (model: AskModel, cache: Record<string, Filing>) =>
+    fileObservations([modelObs("a")], { cache, classify, costCap: 3, areas: [], log: () => {}, model });
 
   const filed = await run(named("grok-4-fast"), {});
-  assert.ok(filed.cache[`${PROMPT_VERSION}:grok-4-fast:a`]);
-  assert.equal(Object.keys(filed.cache).length, 1);
+  assert.deepEqual(Object.keys(filed.cache), [`${PROMPT_VERSION}:grok-4-fast:a`]);
   calls.length = 0;
   await run(named("grok-4-fast"), filed.cache);
   assert.deepEqual(calls, []);
   await run(named("llama3"), filed.cache);
   assert.deepEqual(calls, [["a"]]);
+});
+
+test("fileObservations sizes the cost cap by the model's prices", async () => {
+  const calls: string[][] = [];
+  const classify: Classify = async (batch) => {
+    calls.push(batch.map((x) => x.id));
+    return { filings: batch.map((x) => ({ id: x.id, category: "types", area: null, phrase: "p" })), costUsd: 0 };
+  };
+  const run = (model: AskModel | undefined, costCap: number) =>
+    fileObservations([modelObs("a")], { cache: {}, classify, costCap, areas: [], log: () => {}, model });
 
   // the same batch fits a Haiku-priced cap, not a model ten times dearer, and a cheaper model fits a cap Haiku does not
-  calls.length = 0;
-  assert.equal((await run(undefined, {}, 0.011)).stopped, null);
-  assert.equal((await run(named("dear", 1e-5, 5e-5), {}, 0.011)).stopped, "cap");
-  assert.equal((await run(undefined, {}, 0.002)).stopped, "cap");
-  assert.equal((await run(named("cheap", 1e-7, 5e-7), {}, 0.002)).stopped, null);
+  assert.equal((await run(undefined, 0.011)).stopped, null);
+  assert.equal((await run(named("dear", 1e-5, 5e-5), 0.011)).stopped, "cap");
+  assert.equal((await run(undefined, 0.002)).stopped, "cap");
+  assert.equal((await run(named("cheap", 1e-7, 5e-7), 0.002)).stopped, null);
   assert.deepEqual(calls, [["a"], ["a"]]);
 });
 

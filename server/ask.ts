@@ -6,7 +6,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { type Ask, claudeCli, claudeSignedIn } from "./claude-cli";
-import { INPUT_USD_PER_TOKEN, MAX_TOKENS, MODEL, OUTPUT_USD_PER_TOKEN } from "./corrections";
+import { type AskModel, HAIKU_MODEL, MAX_TOKENS } from "./corrections";
+
+export type { AskModel };
 
 const TIMEOUT_MS = 120_000;
 
@@ -31,18 +33,15 @@ export function readAskConfig(file = askFilePath()): AskConfig | null {
   return parsed.data;
 }
 
-// The one-shot model in use: its name (part of the correction cache key) and USD per token (the cost cap's worst case).
-export type AskModel = { name: string; inputUsdPerToken: number; outputUsdPerToken: number };
-
 // With no ask.json that is the Claude CLI's Haiku. A configured model with no price borrows the Haiku price, so a pricier
 // unpriced model can overrun the cap until its prices are set. A broken file throws, as in readAskConfig.
 export function askModel(file = askFilePath()): AskModel {
   const config = readAskConfig(file);
-  if (!config) return { name: MODEL, inputUsdPerToken: INPUT_USD_PER_TOKEN, outputUsdPerToken: OUTPUT_USD_PER_TOKEN };
+  if (!config) return HAIKU_MODEL;
   return {
     name: config.model,
-    inputUsdPerToken: config.inputUsdPerMTok === undefined ? INPUT_USD_PER_TOKEN : config.inputUsdPerMTok / 1_000_000,
-    outputUsdPerToken: config.outputUsdPerMTok === undefined ? OUTPUT_USD_PER_TOKEN : config.outputUsdPerMTok / 1_000_000,
+    inputUsdPerToken: config.inputUsdPerMTok === undefined ? HAIKU_MODEL.inputUsdPerToken : config.inputUsdPerMTok / 1_000_000,
+    outputUsdPerToken: config.outputUsdPerMTok === undefined ? HAIKU_MODEL.outputUsdPerToken : config.outputUsdPerMTok / 1_000_000,
   };
 }
 
