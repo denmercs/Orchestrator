@@ -20,7 +20,8 @@ export type NoteChange = {
     | "expired"
     | "confirmed"
     | "rewritten"
-    | "superseded";
+    | "superseded"
+    | "retired";
 };
 
 export type UpkeepInput = {
@@ -289,7 +290,7 @@ export async function mergeUpkeep(input: MergeUpkeepInput): Promise<{ warnings: 
         warnings.push(`memory distill failed: ${message(error)}`);
       }
     }
-    writeMergeChanges(root, changed, story);
+    writeMergeChanges(root, changed.filter((c) => c.why !== "used"), story);
     return { warnings, changed };
   } catch (error) {
     return { warnings: [...warnings, `memory upkeep failed: ${message(error)}`], changed: [] };

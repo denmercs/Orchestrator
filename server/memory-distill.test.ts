@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Ask } from "./claude-cli";
-import { MEMORY_DIR, citationHash, globToRegExp, liveBrief, noteId, type Memory, type Note } from "./memory";
+import { MEMORY_DIR, citationHash, liveBrief, noteId, type Memory, type Note } from "./memory";
 import {
   applyAnswer,
   buildCitations,
@@ -39,6 +39,10 @@ test("parseAnswer returns null for anything that is not a well-formed answer", (
     "null",
     JSON.stringify({ action: "delete", citations: [CITE] }),
     JSON.stringify({ action: "confirm" }),
+    JSON.stringify({ action: "confirm", citations: [] }),
+    JSON.stringify({ action: "rewrite", body: "x", citations: [] }),
+    JSON.stringify({ action: "confirm", citations: [{ ...CITE, path: "../../etc/passwd" }] }),
+    JSON.stringify({ action: "confirm", citations: [{ ...CITE, path: "/etc/passwd" }] }),
     JSON.stringify({ action: "confirm", citations: [{ ...CITE, from: "2" }] }),
     JSON.stringify({ action: "rewrite", citations: [CITE] }),
     JSON.stringify({ action: "supersede", body: "x", citations: [CITE] }),
@@ -115,7 +119,7 @@ test("applyAnswer supersede writes a new active note and retires the old one", (
   // Assert
   const fresh = changes.find((c) => c.note.slug !== "old-fact")!;
   const old = changes.find((c) => c.note.slug === "old-fact")!;
-  assert.deepEqual([changes.length, fresh.why, old.why], [2, "superseded", "superseded"]);
+  assert.deepEqual([changes.length, fresh.why, old.why], [2, "superseded", "retired"]);
   assert.equal(fresh.note.slug, "new-fact-2");
   assert.deepEqual(
     [fresh.note.status, fresh.note.type, fresh.note.area, fresh.note.body, fresh.note.learned_in],
@@ -204,7 +208,6 @@ test("distillUnverified sends only unverified, unvetoed fact and decision notes 
   assert.equal(result.changed.length, 2);
   assert.equal(Math.round(result.spentUsd * 100) / 100, 0.02);
   assert.equal(result.stopped, null);
-  assert.ok(globToRegExp("src/**").test("src/a.ts"));
 });
 
 test("distillUnverified lands each answer kind, and leaves a note on a garbage reply or a throw", async () => {
@@ -228,7 +231,7 @@ test("distillUnverified lands each answer kind, and leaves a note on a garbage r
   // Assert: the run goes on past the bad two; the failed call's reported cost is counted and logged
   assert.deepEqual(
     result.changed.map((c) => [c.note.slug, c.why]),
-    [["n1-confirm", "confirmed"], ["n2-rewrite", "rewritten"], ["n5-new", "superseded"], ["n5-supersede", "superseded"]],
+    [["n1-confirm", "confirmed"], ["n2-rewrite", "rewritten"], ["n5-new", "superseded"], ["n5-supersede", "retired"]],
   );
   assert.equal(Math.round(result.spentUsd * 100) / 100, 0.06);
   assert.equal(result.stopped, null);
@@ -255,9 +258,10 @@ test("distillUnverified stops before a call the cap cannot cover and keeps what 
   assert.equal(Math.round(result.spentUsd * 100) / 100, 0.6);
   assert.equal(log[0], "cost cap $1.00");
   assert.ok(log.some((line) => line.startsWith("stopped at cap")));
+  assert.equal(log[log.length - 1], "spent $0.6000");
 });
 
-const changeOf = (slug: string, body: string, why: "confirmed" | "rewritten" | "superseded") => ({
+const changeOf = (slug: string, body: string, why: "confirmed" | "rewritten" | "superseded" | "retired") => ({
   note: { ...emptyNote(slug, "fact", "2026-12-01"), body },
   why,
 });

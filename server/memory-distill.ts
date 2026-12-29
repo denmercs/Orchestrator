@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type { Ask } from "./claude-cli";
 import { unfence } from "./correction-classifier";
 import { MAX_TOKENS, type AskModel } from "./corrections";
@@ -18,7 +18,13 @@ export type DistillAnswer =
 const isRange = (c: unknown): c is CitedRange => {
   const r = c as Partial<CitedRange> | null;
   return (
-    typeof r?.path === "string" && typeof r.quote === "string" && Number.isInteger(r.from) && Number.isInteger(r.to)
+    typeof r?.path === "string" &&
+    r.path !== "" &&
+    !isAbsolute(r.path) &&
+    !r.path.split(/[\\/]/).includes("..") &&
+    typeof r.quote === "string" &&
+    Number.isInteger(r.from) &&
+    Number.isInteger(r.to)
   );
 };
 
@@ -32,7 +38,7 @@ export function parseAnswer(text: string): DistillAnswer | null {
   } catch {
     return null;
   }
-  if (!raw || typeof raw !== "object" || !Array.isArray(raw.citations) || !raw.citations.every(isRange)) return null;
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.citations) || raw.citations.length === 0 || !raw.citations.every(isRange)) return null;
   const citations = raw.citations as CitedRange[];
   if (raw.action === "confirm") return { action: "confirm", citations };
   if (raw.action === "rewrite" && nonEmpty(raw.body)) return { action: "rewrite", body: raw.body, citations };
@@ -100,7 +106,7 @@ export function applyAnswer(
   const old: Note = { ...note, status: "superseded", superseded_by: [...note.superseded_by, noteId(fresh)] };
   return [
     { note: fresh, why: "superseded" },
-    { note: old, why: "superseded" },
+    { note: old, why: "retired" },
   ];
 }
 
@@ -185,6 +191,7 @@ export async function distillUnverified(options: DistillOptions): Promise<Distil
       log(`distill failed for ${noteId(note)}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  log(`spent $${spentUsd.toFixed(4)}`);
   return { changed, spentUsd, stopped };
 }
 
