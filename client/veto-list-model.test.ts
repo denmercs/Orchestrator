@@ -33,3 +33,7 @@ test("the text is the phrase and the meta lists category, area, count and date",
 test("a note with no area says so", () => {
   assert.equal(vetoRow(item({ area: null })).meta, "testing · no area · 3× · 2026-12-28");
 });
+
+test("a rewritten fact has no category, so the meta skips it instead of opening with a separator", () => {
+  assert.equal(vetoRow(item({ category: "", kind: "rewritten" })).meta, "server · 3× · 2026-12-28");
+});

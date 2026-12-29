@@ -326,6 +326,55 @@ test("a throwing refresh is a warning and upkeep still runs", async () => {
   }
 });
 
+test("mergeUpkeep runs distill after upkeep's writes, saves its changes and the SUMMARY section, and logs through log", async () => {
+  const m = merge();
+  try {
+    writeNote(m.root, cite({ slug: "loaded-one", body: "Retries stop after three tries.\n" }));
+    const logged: string[] = [];
+    const seen: { statuses: string[]; diff: string[]; diffText: string; line: string | null; story: string }[] = [];
+    // The fake sees the notes as upkeep left them, so the note the report just unverified is in what it is sent.
+    const distill: NonNullable<Parameters<typeof mergeUpkeep>[0]["distill"]> = async (input) => {
+      seen.push({
+        statuses: input.notes.filter((n) => n.slug === "loaded-one").map((n) => n.status),
+        diff: input.diff,
+        diffText: input.diffText,
+        line: input.read("server/a.ts")?.split("\n")[0] ?? null,
+        story: input.story,
+      });
+      input.log("distill ran");
+      const before = input.notes.find((n) => n.slug === "loaded-one")!;
+      return [{ note: { ...before, status: "active", body: "Retries stop after five tries.\n" }, why: "rewritten" }];
+    };
+
+    const result = await m.run({ distill, diffText: () => "diff --git a/server/a.ts b/server/a.ts", log: (line) => logged.push(line) });
+
+    assert.deepEqual(result.warnings, []);
+    assert.deepEqual(seen, [{ statuses: ["unverified"], diff: ["server/a.ts"], diffText: "diff --git a/server/a.ts b/server/a.ts", line: "new top", story: "s1" }]);
+    assert.deepEqual(logged, ["distill ran"]);
+    assert.equal(m.read("notes/loaded-one").status, "active");
+    assert.match(m.read("notes/loaded-one").body, /five tries/);
+    assert.ok(result.changed.some((c) => c.why === "rewritten"));
+    const summary = readFileSync(m.memory("SUMMARY.md"), "utf8");
+    assert.match(summary, /## Changed at last merge/);
+    assert.match(summary, /rewritten: notes\/loaded-one: Retries stop after five tries\. \(s1\)/);
+  } finally {
+    m.done();
+  }
+});
+
+test("a throwing distill is a warning and upkeep's writes stand", async () => {
+  const m = merge();
+  try {
+    writeNote(m.root, cite({ slug: "loaded-one", body: "Retries stop after three tries.\n" }));
+    const result = await m.run({ distill: async () => { throw new Error("model down"); }, diffText: () => "" });
+    assert.match(result.warnings.join("\n"), /distill failed: model down/);
+    assert.equal(m.read("notes/loaded-one").status, "unverified");
+    assert.match(readFileSync(m.memory("SUMMARY.md"), "utf8"), /reported: notes\/loaded-one/);
+  } finally {
+    m.done();
+  }
+});
+
 test("a failing upkeep returns a warning, throws nothing, and keeps the flags", async () => {
   const m = merge();
   try {

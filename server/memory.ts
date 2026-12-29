@@ -329,6 +329,23 @@ const MAX_LINE = 200;
 
 export type Flag = { note: string; citation: string; reason: "moved" | "missing" };
 
+// Every citation or file of a note that no longer holds; empty when the note is still good.
+export function brokenCitations(n: Note, read: (path: string) => string | null): Flag[] {
+  const flags: Flag[] = [];
+  for (const c of n.citations) {
+    const text = read(c.path);
+    const lines = text?.split("\n") ?? null;
+    if (lines === null) flags.push({ note: noteId(n), citation: formatCitation(c), reason: "missing" });
+    else if (c.to > lines.length || citationHash(lines.slice(c.from - 1, c.to)) !== c.hash) {
+      flags.push({ note: noteId(n), citation: formatCitation(c), reason: "moved" });
+    }
+  }
+  if (n.citations.length === 0) {
+    for (const f of n.files) if (read(f) === null) flags.push({ note: noteId(n), citation: f, reason: "missing" });
+  }
+  return flags;
+}
+
 // The brief a step gets live: only notes that are eligible now, in rank order.
 export function liveBrief(
   memory: Memory,
@@ -361,29 +378,14 @@ export function liveBrief(
         a.slug.localeCompare(b.slug),
     );
 
-  const cache = new Map<string, string[] | null>();
-  const lookup = (path: string) => {
-    if (!cache.has(path)) cache.set(path, read(path)?.split("\n") ?? null);
+  const cache = new Map<string, string | null>();
+  const cachedRead = (path: string) => {
+    if (!cache.has(path)) cache.set(path, read(path));
     return cache.get(path) ?? null;
-  };
-  // Every citation or file that no longer holds; empty when the note is still good.
-  const broken = (n: Note): Flag[] => {
-    const flags: Flag[] = [];
-    for (const c of n.citations) {
-      const lines = lookup(c.path);
-      if (lines === null) flags.push({ note: noteId(n), citation: formatCitation(c), reason: "missing" });
-      else if (c.to > lines.length || citationHash(lines.slice(c.from - 1, c.to)) !== c.hash) {
-        flags.push({ note: noteId(n), citation: formatCitation(c), reason: "moved" });
-      }
-    }
-    if (n.citations.length === 0) {
-      for (const f of n.files) if (lookup(f) === null) flags.push({ note: noteId(n), citation: f, reason: "missing" });
-    }
-    return flags;
   };
   const flagged: Flag[] = [];
   const kept = notes.filter((n) => {
-    const flags = broken(n);
+    const flags = brokenCitations(n, cachedRead);
     flagged.push(...flags);
     return flags.length === 0;
   });

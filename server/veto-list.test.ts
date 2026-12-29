@@ -91,6 +91,24 @@ test("vetoed, expired, fact and decision notes are left out", () => {
   assert.deepEqual(ids(notes), ["corrections/testing/kept:activated"]);
 });
 
+test("a fact or decision rewritten in the window is listed with an empty category, an unstamped one is not", () => {
+  // Arrange: model rewrites stamp `rewritten_at` on facts and decisions; the unstamped fact and the stale one stay off
+  const model = { type: "fact", category: null } as const;
+  const notes = [
+    correction("fact-new", { rewritten_at: "2026-12-28" }, model),
+    correction("dec-new", { rewritten_at: "2026-12-27" }, { ...model, type: "decision" }),
+    correction("fact-plain", {}, model),
+    correction("fact-old", { rewritten_at: "2026-12-01" }, model),
+  ];
+  // Act
+  const items = vetoItems("/repo", notes, TODAY);
+  // Assert
+  assert.deepEqual(items.map((i) => `${i.id}:${i.kind}:${JSON.stringify(i.category)}`), [
+    'notes/fact-new:rewritten:""',
+    'decisions/dec-new:rewritten:""',
+  ]);
+});
+
 test("rows are sorted newest first and carry the note's fields", () => {
   // Arrange: older note first, so the order must come from the sort
   const notes = [
@@ -175,4 +193,23 @@ test("vetoCorrection refuses an unknown id, a non-correction id and a path outsi
     assert.match(result.error ?? "", /veto/i, id);
   }
   assert.equal(read(root, "corrections/testing/real").extra.vetoed, undefined);
+});
+
+test("vetoCorrection vetoes a rewritten fact or decision by its id and refuses an unstamped one", () => {
+  // Arrange: a rewritten fact, a rewritten decision and a fact the model never touched
+  const model = { category: null } as const;
+  const root = repoWith([
+    correction("f", { rewritten_at: "2026-12-28" }, { ...model, type: "fact" }),
+    correction("d", { rewritten_at: "2026-12-28" }, { ...model, type: "decision" }),
+    correction("plain", {}, { ...model, type: "fact" }),
+  ]);
+  // Act + Assert: both rewritten notes are vetoed and leave the list
+  assert.deepEqual(vetoCorrection(root, "notes/f", TODAY), { ok: true, error: null });
+  assert.deepEqual(vetoCorrection(root, "decisions/d", TODAY), { ok: true, error: null });
+  assert.equal(read(root, "notes/f").extra.vetoed, TODAY);
+  assert.equal(read(root, "decisions/d").extra.vetoed, TODAY);
+  assert.deepEqual(readVetoList([root], TODAY), []);
+  // Assert: the unstamped fact is refused and left alone
+  assert.equal(vetoCorrection(root, "notes/plain", TODAY).ok, false);
+  assert.equal(read(root, "notes/plain").extra.vetoed, undefined);
 });

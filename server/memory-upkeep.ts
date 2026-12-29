@@ -4,12 +4,23 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 import { readSection } from "../shared/story-method";
 import { frontmatter } from "./harness-layout";
+import { writeMergeChanges, type DistillOptions } from "./memory-distill";
 import { citationHash, MEMORY_DIR, noteId, readMemory, writeNote, type Flag, type Note } from "./memory";
 import { changedPaths } from "./second-review";
 
 export type NoteChange = {
   note: Note;
-  why: "verified" | "recited" | "unverified" | "flagged" | "reported" | "used" | "expired";
+  why:
+    | "verified"
+    | "recited"
+    | "unverified"
+    | "flagged"
+    | "reported"
+    | "used"
+    | "expired"
+    | "confirmed"
+    | "rewritten"
+    | "superseded";
 };
 
 export type UpkeepInput = {
@@ -150,6 +161,24 @@ export function mergedPaths(worktree: string, base: string, mergeCommit?: string
   return changedPaths(worktree, base);
 }
 
+// The merged diff as git prints it, picked the same way as `mergedPaths`.
+export function mergedDiff(worktree: string, base: string, mergeCommit?: string): string {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const head = git("rev-parse", "HEAD").trim();
+  const mergeBase = git("merge-base", base, "HEAD").trim();
+  if (mergeCommit && mergeBase === head) {
+    try {
+      return git("diff", `${mergeCommit}^1`, mergeCommit);
+    } catch {
+      // the merge commit is not local: fall through to the plain diff
+    }
+  }
+  return git("diff", mergeBase, "HEAD");
+}
+
+// What a merge hands the rewrite pass: the notes as upkeep left them, what the merge touched and the merged files.
+export type MergeDistillInput = Pick<DistillOptions, "notes" | "diff" | "diffText" | "read" | "now" | "story" | "log">;
+
 export type MergeUpkeepInput = {
   root: string;
   /** The story's checkout, still on disk; null when it has none. */
@@ -163,6 +192,10 @@ export type MergeUpkeepInput = {
   /** Re-seeds code-derived notes from the worktree HEAD before upkeep reads memory. */
   refresh?: (worktree: string) => Promise<unknown>;
   diffPaths?: (worktree: string, base: string) => string[];
+  /** Re-checks the notes upkeep left `unverified` (S18); its changes are written and listed in SUMMARY.md. */
+  distill?: (input: MergeDistillInput) => Promise<NoteChange[]>;
+  diffText?: (worktree: string, base: string) => string;
+  log?: (line: string) => void;
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -172,7 +205,7 @@ const readLines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8
 // The merge-time pass for one story, against its worktree. Never throws: every failure is a warning, and a
 // story already in merges.jsonl (or without a worktree) is skipped so a second tick changes nothing.
 export async function mergeUpkeep(input: MergeUpkeepInput): Promise<{ warnings: string[]; changed: NoteChange[] }> {
-  const { root, worktree, story, storyFile, base, now, mergeCommit, refresh, diffPaths = (w: string, b: string) => mergedPaths(w, b, mergeCommit) } = input;
+  const { root, worktree, story, storyFile, base, now, mergeCommit, refresh, distill, log = () => {}, diffPaths = (w: string, b: string) => mergedPaths(w, b, mergeCommit), diffText = (w: string, b: string) => mergedDiff(w, b, mergeCommit) } = input;
   const warnings: string[] = [];
   if (worktree === null) return { warnings: ["memory upkeep skipped: the story has no worktree"], changed: [] };
   let mergedCount: number;
@@ -235,6 +268,28 @@ export async function mergeUpkeep(input: MergeUpkeepInput): Promise<{ warnings: 
       const rest = flagLines.filter((l) => flagStory(l) !== story);
       writeFileSync(flagsFile, rest.length > 0 ? `${rest.join("\n")}\n` : "");
     }
+    if (distill) {
+      try {
+        const after = readMemory(root);
+        const distilled = await distill({
+          notes: [...after.areas, ...after.notes],
+          diff,
+          diffText: diffText(worktree, base),
+          read: (path) => {
+            const file = join(worktree, path);
+            return existsSync(file) ? readFileSync(file, "utf8") : null;
+          },
+          now,
+          story,
+          log,
+        });
+        for (const change of distilled) writeNote(root, change.note);
+        changed.push(...distilled);
+      } catch (error) {
+        warnings.push(`memory distill failed: ${message(error)}`);
+      }
+    }
+    writeMergeChanges(root, changed, story);
     return { warnings, changed };
   } catch (error) {
     return { warnings: [...warnings, `memory upkeep failed: ${message(error)}`], changed: [] };

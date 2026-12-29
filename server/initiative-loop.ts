@@ -23,9 +23,15 @@ import { register, initiativeAt } from "./initiative-loop/registry";
 import { captureCorrections as capture } from "./correction-capture";
 import { haikuClassifier, haikuMatcher } from "./correction-classifier";
 import { analyze } from "./repo-analyzer";
+import { defaultAsk, askModel } from "./ask";
+import { distillUnverified } from "./memory-distill";
 
 // A repo with no memory is analyzed once (capped at $3) before its first step.
 export const realSeedMemory: NonNullable<LoopContext["seedMemory"]> = (root) => analyze(root, { costCap: 3 }).then(() => undefined);
+
+// A merge re-seeds the code-derived notes from the story's worktree: no model, no corrections pass, nothing deleted.
+export const realRefreshMemory: NonNullable<LoopContext["refreshMemory"]> = (root, worktree) =>
+  analyze(worktree, { memoryRoot: root, costCap: 0, corrections: false, keepRemoved: true });
 
 export const realCaptureCorrections: NonNullable<LoopContext["captureCorrections"]> = (input) =>
   capture({
@@ -34,6 +40,15 @@ export const realCaptureCorrections: NonNullable<LoopContext["captureCorrections
     match: haikuMatcher(),
     git: (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
     log: (line) => console.warn("orchestrator: correction capture:", line),
+  });
+
+// The most one merge's rewrite pass may spend, in dollars.
+const DISTILL_COST_CAP = 1;
+
+export const realDistillMemory: NonNullable<LoopContext["distillMemory"]> = (input) =>
+  distillUnverified({ ...input, ask: defaultAsk(), model: askModel(), costCap: DISTILL_COST_CAP }).then((result) => {
+    input.log(`spent $${result.spentUsd.toFixed(4)}`);
+    return result.changed;
   });
 
 // The initiative loop, driven by Paseo events rather than a long-running process:
@@ -123,8 +138,10 @@ export function createInitiativeLoop(
   captureCorrections?: LoopContext["captureCorrections"],
   // Refreshes seeded notes from a merged story's worktree before merge upkeep; absent, none is refreshed (CLI loops).
   refreshMemory?: LoopContext["refreshMemory"],
+  // Re-checks a merged story's unverified notes after upkeep; absent, none is re-checked. Production passes `realDistillMemory`.
+  distillMemory?: LoopContext["distillMemory"],
 ) {
-  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome, seedMemory, captureCorrections, refreshMemory });
+  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome, seedMemory, captureCorrections, refreshMemory, distillMemory });
 
   return {
     // Review's agent config for a worktree (the profile acceptance uses); null when the runner config can't be read.

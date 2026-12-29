@@ -30,6 +30,8 @@ test("the entry module still exports the same runtime names", () => {
     "readRegistry",
     "readyStories",
     "realCaptureCorrections",
+    "realDistillMemory",
+    "realRefreshMemory",
     "realSeedMemory",
     "storyCap",
   ]);
