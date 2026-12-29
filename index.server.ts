@@ -17,6 +17,7 @@ import { closeMergedStories } from "./server/pipeline-advance";
 import { createLoopAdvance } from "./server/loop-advance";
 import { createInitiativeLoop, realCaptureCorrections, realSeedMemory, type ReadCost } from "./server/initiative-loop";
 import { createLoopTrees } from "./server/loop-trees";
+import { analyze } from "./server/repo-analyzer";
 import { repoPipelineConfig } from "./server/repo-pipeline";
 import { createManagerPush, managerPushFile } from "./server/manager-push";
 import { ntfyAllowed } from "./server/guardrail-calls";
