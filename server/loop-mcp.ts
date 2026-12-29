@@ -7,7 +7,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { dirsIn, frontmatter, initiativesDir, readStoryFiles } from "./harness-layout";
 import { createCliInitiativeLoop, storiesOf as initiativeStories } from "./headless-runner";
-import { initiativeAt } from "./initiative-loop";
+import { initiativeAt, realSeedMemory } from "./initiative-loop";
 import { readSection, writeMarker } from "../shared/story-method";
 import { prStatus } from "./pr-checks";
 import { mcpLoopHost, type StepHandout } from "./loop-host-mcp";
@@ -22,6 +22,8 @@ export type LoopMcpOptions = {
   home?: string;
   // Where story worktrees go (default <home>/.orchestrator/worktrees).
   worktrees?: string;
+  // Seeds a repo that has no memory; default the real analyzer, a test swaps a no-op.
+  seedMemory?: typeof realSeedMemory;
 };
 
 export type StoryStatus = { id: string; title: string; status: string; step?: string };
@@ -46,7 +48,7 @@ export function createLoopMcp(options: LoopMcpOptions) {
   const registry = join(state, `mcp-loops-${key}.json`);
   mkdirSync(state, { recursive: true });
   writeFileSync(registry, JSON.stringify([repo]), "utf8");
-  const loop = createCliInitiativeLoop({}, registry);
+  const loop = createCliInitiativeLoop({}, registry, options.seedMemory ?? realSeedMemory);
 
   const slugs = () => dirsIn(initiativesDir(repo)).filter((slug) => existsSync(join(initiativesDir(repo), slug, "initiative.md")));
   const loopFlag = (slug: string) => frontmatter(readText(join(initiativesDir(repo), slug, "initiative.md"))).loop ?? "off";

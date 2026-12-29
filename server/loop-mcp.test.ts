@@ -31,7 +31,7 @@ const { frontmatter, writeFrontmatter } = await import("./harness-layout");
 const { createLoopMcp, createLoopMcpServer } = await import("./loop-mcp");
 
 // A repo with an origin and one initiative: one phase, two todo stories.
-function setup() {
+function setup(seedMemory: (root: string) => Promise<void> = async () => {}) {
   rmSync(ghPrOpen, { force: true });
   const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-mcp-")));
   const repo = join(root, "repo");
@@ -50,7 +50,7 @@ function setup() {
   writeFileSync(join(phase, "phase.md"), "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
   writeFileSync(join(phase, "stories", "01-story.md"), "---\nid: S1\ntitle: Add search\nstatus: todo\n---\n\n## Goal\n\nShip it.\n", "utf8");
   writeFileSync(join(phase, "stories", "02-story.md"), "---\nid: S2\ntitle: Add filters\nstatus: todo\n---\n\n## Goal\n\nFilter it.\n", "utf8");
-  return { root, repo, mcp: createLoopMcp({ repo, home, worktrees: join(root, "worktrees") }) };
+  return { root, repo, mcp: createLoopMcp({ repo, home, worktrees: join(root, "worktrees"), seedMemory }) };
 }
 
 test("loopStatus lists the initiative, its phase and each story's status", async () => {
@@ -105,6 +105,20 @@ test("nextStep starts the loop and hands out the Plan prompt in the story worktr
   assert.match(first.prompt, /plan-done/);
   // The second ask is the same step, not a new one
   assert.deepEqual(again, first);
+});
+
+test("nextStep seeds the repo's memory through the seed the MCP loop was given, and still hands out the Plan prompt", async () => {
+  // Arrange: a spy seed; the repo has no .harness/memory/
+  const seeded: string[] = [];
+  const { repo, mcp } = setup(async (root) => void seeded.push(root));
+
+  // Act
+  const first = await mcp.nextStep();
+
+  // Assert: the MCP loop called the injected seed once with the repo, and the Plan step still started
+  assert.deepEqual(seeded, [repo]);
+  assert.ok("prompt" in first);
+  assert.equal(first.step, "plan");
 });
 
 test("nextStep says so when no story is ready", async () => {

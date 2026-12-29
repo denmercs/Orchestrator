@@ -13,6 +13,7 @@ import { nodeStub } from "../test-support/platform.mjs";
 import { AGENT_CLIS, AGENT_CLI_IDS, type AgentCli, type AgentCliId } from "./agent-clis";
 import { APPROVE_MESSAGE } from "./gate-actions";
 import { frontmatter } from "./harness-layout";
+import type { HeadlessOptions } from "./headless-runner";
 import { cliLoopHost } from "./loop-host-cli";
 
 // A home folder of this run's own: the runner's sessions, its loop registry and the fake gh live here.
@@ -72,7 +73,7 @@ const shape = (story: string) => {
 const sameAsLast = (list: object[], next: object) => JSON.stringify(list.at(-1)) === JSON.stringify(next);
 
 // One headless run to idle; `shapes` collects the story's shape after the start, the approval and each turn end.
-async function headless(repo: string, story: string, shapes: object[], extra: { approve?: string } = {}) {
+async function headless(repo: string, story: string, shapes: object[], extra: Pick<HeadlessOptions, "approve" | "seedMemory"> = {}) {
   const lines: string[] = [];
   await runHeadless({
     repo,
@@ -84,6 +85,8 @@ async function headless(repo: string, story: string, shapes: object[], extra: { 
     home,
     clis,
     worktrees: join(dirname(repo), "worktrees"),
+    // The real seed would start the repo analyzer (a paid agent run), so a run seeds nothing unless a test says so.
+    seedMemory: async () => {},
     log: (line) => lines.push(line),
     signal: AbortSignal.timeout(90_000),
     observe: () => {
@@ -166,6 +169,19 @@ test("one story goes Plan to awaiting-approval, then --approve runs Implement an
   // Assert: a PR was opened and nothing merged it
   assert.match(ghLog(), /pr create/);
   assert.doesNotMatch(ghLog(), /pr merge/);
+});
+
+test("a headless run on a repo with no memory seeds it once with the repo root, and Plan still starts", async () => {
+  // Arrange: a repo without .harness/memory/, and a seed that records its calls
+  const { repo, story } = setup();
+  const seeded: string[] = [];
+
+  // Act
+  await headless(repo, story, [], { seedMemory: async (root) => void seeded.push(root) });
+
+  // Assert
+  assert.deepEqual(seeded, [repo]);
+  assert.equal(shape(story).status, "awaiting-approval");
 });
 
 test("a plan-done written by hand is picked up without the approve message", async () => {
