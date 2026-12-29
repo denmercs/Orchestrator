@@ -21,6 +21,10 @@ export type LoopContext = {
   onCostCap?: (agentId: string) => void;
   readAdopted: (init: Initiative) => Set<string> | Promise<Set<string>>;
   readFactoryRoot: () => Promise<string | null>;
+  // Seeds a repo's `.harness/memory/` when it has none (the repo analyzer). Absent, a step starts without a seed and so without a brief.
+  seedMemory?: (root: string) => Promise<void>;
+  // The seed in flight per repo root, so parallel first steps share one run.
+  memorySeeds: Map<string, Promise<void>>;
   // The home folder a story's Debrief folder lives under, deleted when the story merges; absent, nothing is deleted.
   debriefHome?: string;
   onRoundNudge?: (agentId: string, line: string, spend?: string) => boolean | Promise<boolean>;
@@ -52,7 +56,7 @@ export type LoopContext = {
   serial: <T>(task: () => Promise<T>) => Promise<T>;
 };
 
-type Injected = Omit<LoopContext, "host" | "limits" | "stepProviders" | "started" | "turnSeen" | "warnedMissing" | "serial" | "verify"> & { verify?: VerifyDriver };
+type Injected = Omit<LoopContext, "host" | "limits" | "stepProviders" | "started" | "memorySeeds" | "turnSeen" | "warnedMissing" | "serial" | "verify"> & { verify?: VerifyDriver };
 
 export function createContext(injected: Injected): LoopContext {
   let chain: Promise<unknown> = Promise.resolve();
@@ -68,6 +72,7 @@ export function createContext(injected: Injected): LoopContext {
     limits: new Map(),
     stepProviders: new Map(),
     started: new Set(),
+    memorySeeds: new Map(),
     turnSeen: new Map(),
     warnedMissing: new Set(),
     serial,

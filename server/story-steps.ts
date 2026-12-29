@@ -121,6 +121,9 @@ export type LaunchInput = {
   recheck?: string;
   // Review only: override repo reviewMode when set (e.g. light review after QA verified the head).
   reviewMode?: ReviewMode;
+  // The memory brief lines for this step (plan, implement, review, fix) and the warnings the memory pass raised.
+  brief?: string[];
+  memoryWarnings?: string[];
   // The clock for `step_started_at`; tests inject one.
   now?: () => Date;
 };
@@ -143,7 +146,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   );
   // Skills help a step but never gate it: a failed read or copy becomes a warning on the story.
   const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
-  const warnings: string[] = [];
+  const warnings: string[] = [...(input.memoryWarnings ?? [])];
   const piped = await input.readPipeline().catch((error) => {
     warnings.push(`pipeline: ${reason(error)}`);
     return { phases: DEFAULT_PHASES, sources: [] };
@@ -236,6 +239,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     cycles: input.cycles,
     ...(input.advised ? { advised: true } : {}),
     plan: readSection(state, "Plan"),
+    ...(input.brief?.length ? { brief: input.brief } : {}),
     missing: planMissing(step, state, worktree),
     skills,
     testingSkill: testing.path,
@@ -258,7 +262,8 @@ export async function launchStep(input: LaunchInput): Promise<string> {
       title: secondProfile ? `${MARK} ${ctx.id} · Second review · ${secondProfile.name} — ${ctx.title}`.slice(0, 60) : `${MARK} ${ctx.id} · ${label} — ${ctx.title}`.slice(0, 60),
       config: agentConfig,
       prompt: input.attempt ? `${fullPrompt}\n\n${input.resumeLine ?? RESTART_LINE}` : fullPrompt,
-      labels,
+      // The brief's line count rides to telemetry; added here only, so the started-key and the existing-agent check stay as they were.
+      labels: { ...labels, ...(input.brief?.length ? { "loop-brief": String(input.brief.length) } : {}) },
     }),
   );
   if (input.recheck) {

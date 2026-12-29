@@ -1,0 +1,166 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { liveBrief, MEMORY_DIR, readMemory, type Flag, type Memory } from "./memory";
+import { changedPaths } from "./second-review";
+import { planTerms, stepPaths } from "./step-paths";
+
+// Builds the memory brief for one step: S15 picks what to match, S14 `liveBrief` keeps only the
+// notes that are eligible now. Pure: the loop passes in the plan, diff and a file reader.
+
+export type StepBriefInput = {
+  memory: Memory;
+  step: string;
+  plan: string;
+  storyText: string;
+  diff: string[];
+  cycle?: number;
+  failing?: string;
+  read: (path: string) => string | null;
+};
+
+// Plan has no diff yet, so it matches areas by name in the story text; every other step matches by paths.
+export function stepBrief({
+  memory,
+  step,
+  plan,
+  storyText,
+  diff,
+  cycle,
+  failing,
+  read,
+}: StepBriefInput): { lines: string[]; loaded: string[]; flagged: Flag[] } {
+  if (step === "plan") return liveBrief(memory, { step, paths: [], terms: planTerms(storyText, memory.areas) }, { read });
+  return liveBrief(memory, { step, paths: stepPaths(step, { plan, diff, cycle, failing }) }, { read });
+}
+
+// Notes the brief loaded go on the story as `memory_loaded` (deduped across steps); flagged citations go to flags.jsonl.
+export function recordBrief({
+  storyFile,
+  root,
+  story,
+  loaded,
+  flagged,
+  now = () => new Date(),
+}: {
+  storyFile: string;
+  root: string;
+  story: string;
+  loaded: string[];
+  flagged: Flag[];
+  now?: () => Date;
+}) {
+  if (loaded.length) {
+    const had = (frontmatter(readFileSync(storyFile, "utf8")).memory_loaded ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+    const ids = [...new Set([...had, ...loaded])];
+    writeFrontmatter(storyFile, { memory_loaded: ids.join(", ") });
+  }
+  if (!flagged.length) return;
+  const file = join(root, MEMORY_DIR, "flags.jsonl");
+  mkdirSync(dirname(file), { recursive: true });
+  const at = now().toISOString();
+  appendFileSync(file, flagged.map((flag) => `${JSON.stringify({ ...flag, story, at })}\n`).join(""));
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+// Seeds a missing memory once per repo root: parallel callers share the in-flight promise. Never throws;
+// a failed seed becomes a warning and the step starts without a brief.
+export async function ensureMemory(
+  root: string,
+  seed: (root: string) => Promise<void>,
+  inflight: Map<string, Promise<void>>,
+): Promise<{ warnings: string[] }> {
+  if (existsSync(join(root, MEMORY_DIR))) return { warnings: [] };
+  let run = inflight.get(root);
+  if (!run) {
+    // Promise.resolve().then also turns a synchronous throw in `seed` into a rejection.
+    run = Promise.resolve().then(() => seed(root)).finally(() => inflight.delete(root));
+    inflight.set(root, run);
+  }
+  try {
+    await run;
+    return { warnings: [] };
+  } catch (error) {
+    return { warnings: [`memory seed failed: ${message(error)}`] };
+  }
+}
+
+export type StepMemoryInput = {
+  root: string;
+  worktree: string;
+  storyFile: string;
+  story: string;
+  step: string;
+  plan: string;
+  storyText: string;
+  cycle?: number;
+  failing?: string;
+  base: string;
+  inflight: Map<string, Promise<void>>;
+  seed: (root: string) => Promise<void>;
+  diffPaths?: (worktree: string, base: string) => string[];
+  read?: (path: string) => string | null;
+  loadMemory?: (root: string) => Memory;
+};
+
+// The whole memory pass for one step: ensure -> read -> diff -> brief -> record. Never throws: any failure
+// gives an empty brief and a warning naming the stage, so the step still starts.
+export async function stepMemory({
+  root,
+  worktree,
+  storyFile,
+  story,
+  step,
+  plan,
+  storyText,
+  cycle,
+  failing,
+  base,
+  inflight,
+  seed,
+  diffPaths = changedPaths,
+  read = (path) => {
+    try {
+      return readFileSync(join(worktree, path), "utf8");
+    } catch {
+      return null;
+    }
+  },
+  loadMemory = readMemory,
+}: StepMemoryInput): Promise<{ brief: string[]; warnings: string[] }> {
+  const warnings = (await ensureMemory(root, seed, inflight)).warnings;
+  const failed = (stage: string, error: unknown) => ({ brief: [], warnings: [...warnings, `memory ${stage} failed: ${message(error)}`] });
+  if (warnings.length) return { brief: [], warnings };
+  let memory: Memory;
+  try {
+    memory = loadMemory(root);
+  } catch (error) {
+    return failed("read", error);
+  }
+  if (memory.errors.length) warnings.push(`memory has ${memory.errors.length} unreadable note(s)`);
+  // Nothing to brief from: skip the diff (and its git call) rather than warn about it.
+  if (!memory.areas.length && !memory.notes.length) return { brief: [], warnings };
+  let diff: string[] = [];
+  if (step !== "plan") {
+    try {
+      diff = diffPaths(worktree, base);
+    } catch (error) {
+      return failed("diff", error);
+    }
+  }
+  let brief: ReturnType<typeof stepBrief>;
+  try {
+    brief = stepBrief({ memory, step, plan, storyText, diff, cycle, failing, read });
+  } catch (error) {
+    return failed("brief", error);
+  }
+  if (brief.loaded.length || brief.flagged.length) {
+    try {
+      recordBrief({ storyFile, root, story, loaded: brief.loaded, flagged: brief.flagged });
+    } catch (error) {
+      return failed("record", error);
+    }
+  }
+  return { brief: brief.lines, warnings };
+}

@@ -12,18 +12,19 @@ import { claudeOnlyStepConfig, isOrchestratorRepo, loopRepoRoot, orchestratorSte
 import { repoReviewMode, repoSecondReview } from "../repo-pipeline";
 import { secondReviewPaths } from "../second-review";
 import { excludeHarness, initiativeLoopState, readStoryFiles, writeFrontmatter, slugOf } from "../harness-layout";
-import { STEP_LABELS, parseSkills, seedState, type Cycle, type LoopStep } from "../../shared/story-method";
+import { STEP_LABELS, parseSkills, readSection, seedState, type Cycle, type LoopStep } from "../../shared/story-method";
 import { MARK, launchStep, repoPhases } from "../story-steps";
 import { skillPaths } from "../skill-sources";
 import { uniqueBranch } from "../story-git";
 import { clockTime, providerName } from "../../shared/plan-usage";
+import { stepMemory } from "../step-memory";
 import { guardModel } from "../guardrail-calls";
 import type { LoopHost } from "../../shared/loop-host";
 import { inHoldWindow, planLimitUntil } from "../usage-limit";
 import { beginStory, snapshotPhase } from "../story-tree";
 import { runAcceptance } from "../phase-acceptance";
 import { recordDecision } from "../decision-log";
-import { type StoryFile, type Initiative, KIND, isMerged, ACTIVE, PERMISSION, profilesOf, phaseMeta, baseBranch, storyContext, stateFile, block } from "./common";
+import { type StoryFile, type Initiative, KIND, isMerged, ACTIVE, PERMISSION, profilesOf, phaseMeta, baseBranch, storyContext, stateFile, readText, block } from "./common";
 import { activePhase, phaseHeld, readyStories, adoptedSet } from "./registry";
 import type { LoopContext } from "./context";
 
@@ -203,6 +204,25 @@ export async function startStep(
   ctx.started.add(key);
   try {
     const storyCtx = storyContext(init, phaseDir, story);
+    // The memory brief: Plan, Implement, Review and Fix only, and not for the second Review or a recheck.
+    const memory =
+      ["plan", "implement", "review", "fix"].includes(step) && !extra.second && !extra.recheck
+        ? await stepMemory({
+            root: init.root,
+            worktree,
+            storyFile: story.path,
+            story: `${init.slug}/${story.id}`,
+            step,
+            plan: readSection(readText(stateFile(worktree)), "Plan"),
+            storyText: `${storyCtx.title}\n${storyCtx.body}`,
+            cycle: extra.cycle?.number,
+            failing: extra.failing,
+            base: story.meta.base || "origin/main",
+            // No injected seed means no seed: only the app wires the analyzer in.
+            seed: ctx.seedMemory ?? (async () => {}),
+            inflight: ctx.memorySeeds,
+          })
+        : { brief: [], warnings: [] };
     const agentId = await launchStep({
       api: profilesOf(loopHost),
       storyFile: story.path,
@@ -225,6 +245,8 @@ export async function startStep(
       resumeLine: extra.resumeLine,
       second: extra.second,
       recheck: extra.recheck,
+      brief: memory.brief,
+      memoryWarnings: memory.warnings,
     });
     if (extra.second) {
       const named = readStoryFiles(phaseDir).find((item) => item.id === story.id)?.meta.second_review;
