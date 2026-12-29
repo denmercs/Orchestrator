@@ -1,10 +1,10 @@
 // render(data) on fixture rows: task success per arm, the does-not-ship rule, and the empty case.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, completeRounds, parseLabels, render, successByArm, labelKey, tokensByArm, dedupeSample, correctionRepeats, decisions, parseDedupeLabels, dedupeTally, labeledBy } from "./verdict.mjs";
+import { main, completeRounds, parseLabels, render, successByArm, taskSuccess, labelKey, tokensByArm, dedupeSample, correctionRepeats, decisions, parseDedupeLabels, dedupeTally, labeledBy } from "./verdict.mjs";
 
 const SECTIONS = ["## Task success", "## Tokens and exploration", "## Dedupe accuracy", "## Repeat rate per area and category", "## Decisions"];
 const row = (story, round, kind, arm, outcome, extra = {}) => ({
@@ -87,6 +87,26 @@ test("render: heading, preamble, Task success first, per-arm lines", () => {
   assert.equal((text.match(/\*\*does not ship\*\*/g) ?? []).length, 2);
   assert.match(text, /n = 3 rounds replayed/);
   assert.equal(render({ rows, labels }), render({ rows: structuredClone(rows), labels }));
+});
+
+test("taskSuccess: complete control rounds per source with a one-line description; a round missing from the corpus is first-pass", () => {
+  const ctl = (story, round) => ["none", "facts", "facts+corrections"].map((a) => row(story, round, "control", a, out([], [])));
+  const errored = ["none", "facts", "facts+corrections"].map((a) => row("C9", 1, "control", a, out([], []), a === "facts" ? { error: "boom" } : {}));
+  const data = {
+    rows: [...ctl("C1", 1), ...ctl("C2", 2), ...ctl("C3", 1), ...ctl("C4", 3), ...errored],
+    corpus: [
+      { initiative: "i", story: "C2", round: 2, kind: "control", source: "final-pass" },
+      { initiative: "i", story: "C3", round: 1, kind: "control", source: "first-pass" },
+      { initiative: "i", story: "C4", round: 3, kind: "control", source: "story-record" },
+      { initiative: "i", story: "C9", round: 1, kind: "control", source: "final-pass" },
+    ],
+  };
+  const text = taskSuccess(data).join("\n");
+  assert.match(text, /- first-pass: 2 — [^\n]*first Review/);
+  assert.match(text, /- final-pass: 1 — [^\n]*last Review/);
+  assert.match(text, /- story-record: 1 — [^\n]*story's record/);
+  // Without a corpus every control round counts as first-pass.
+  assert.match(taskSuccess({ rows: data.rows }).join("\n"), /- first-pass: 4 — /);
 });
 
 test("render: no rows prints no replay data, n = 0 and no table", () => {
@@ -355,6 +375,19 @@ test("main: same git common dir as repoRoot writes out; another repo writes only
   assert.ok(!existsSync(join(runDir(worktree), "verdict.md")), "worktree of this repo updates committed out");
   main(["--root", other], { out: outFile, repoRoot: repo, commonDir, log: () => {} });
   assert.ok(existsSync(join(runDir(other), "verdict.md")));
+});
+
+test("main: control sources come from the corpus.jsonl beside the run dir", () => {
+  const repo = mk(), outFile = join(mk(), "verdict.md");
+  fixtureRoot(repo);
+  // A complete control round for S2 (every arm), tagged final-pass in the corpus.
+  const controls = ["none", "facts", "facts+corrections"].map((a) => JSON.stringify(row("S2", 1, "control", a, out([], [], []))));
+  appendFileSync(join(runDir(repo), "results.jsonl"), controls.join("\n") + "\n");
+  writeFileSync(join(repo, ".harness", "replay", "corpus.jsonl"), JSON.stringify({ initiative: "i", story: "S2", round: 1, kind: "control", source: "final-pass" }) + "\n");
+  main([], { out: outFile, repoRoot: repo, log: () => {} });
+  const text = readFileSync(outFile, "utf8");
+  assert.match(text, /- final-pass: 1 — /);
+  assert.doesNotMatch(text, /- first-pass: /);
 });
 
 test("main: labeled_by model in the run folder appears in the rendered verdict", () => {
