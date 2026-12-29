@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
+import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
+import { DEFAULT_PHASES } from "../shared/pipeline";
+import { fakeLoopHost } from "../test-support/fake-loop-host";
+import { frontmatter, readStoryFiles } from "./harness-layout";
+import { citationHash, type Note, writeNote } from "./memory";
+
+// A home folder of this run's own, so nothing touches the real one.
+process.env.HOME = mkdtempSync(join(tmpdir(), "loop-memory-home-"));
+const { createContext } = await import("./initiative-loop/context");
+const { startStep } = await import("./initiative-loop/steps");
+
+const SOURCE = "export const a = 1;\nexport const b = 2;";
+
+function note(over: Partial<Note>): Note {
+  return {
+    slug: "x",
+    type: "fact",
+    steps: [],
+    area: null,
+    files: [],
+    citations: [],
+    verified_at: null,
+    last_used: null,
+    status: "active",
+    learned_in: [],
+    supports: [],
+    supersedes: [],
+    superseded_by: [],
+    globs: [],
+    category: null,
+    count: 0,
+    evidence: [],
+    extra: {},
+    body: "",
+    ...over,
+  };
+}
+
+// A repo whose root is also the story's worktree, with the story at Plan. `memory` writes a fixture memory:
+// an area note and a fact note citing a file that exists here. `seedMemory` is the loop's injected seed.
+function fixture(opts: { memory: boolean; seedMemory?: (root: string) => Promise<void> }) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "loop-memory-")));
+  const dir = join(root, ".harness", "initiatives", "demo");
+  const phaseDir = join(dir, "phases", "1-meter");
+  mkdirSync(join(phaseDir, "stories"), { recursive: true });
+  mkdirSync(join(root, "server"), { recursive: true });
+  writeFileSync(join(root, "server", "a.ts"), SOURCE, "utf8");
+  writeFileSync(join(dir, "initiative.md"), "---\nloop: on\n---\n# Initiative: Demo\n", "utf8");
+  writeFileSync(join(phaseDir, "phase.md"), "---\nphase: 1\ntitle: Meter\n---\n", "utf8");
+  writeFileSync(
+    join(phaseDir, "stories", "01-story.md"),
+    `---\nid: S1\ntitle: Rework the server-harness loader\nstatus: planning\nworkspace: ws1\nworktree: ${root.replaceAll("\\", "/")}\n---\n\n## Goal\n\nShip it.\n`,
+    "utf8",
+  );
+  if (opts.memory) {
+    writeNote(root, note({ type: "area", slug: "server-harness", globs: ["server/**"], body: "\nServer area.\n" }));
+    writeNote(
+      root,
+      note({
+        slug: "loader-fact",
+        area: "server-harness",
+        files: ["server/a.ts"],
+        citations: [{ path: "server/a.ts", from: 1, to: 2, hash: citationHash(SOURCE.split("\n")) }],
+        body: "\nThe loader reads a and b together.\n",
+      }),
+    );
+  }
+  const fake = fakeLoopHost([]);
+  const ctx = createContext({
+    readConfig: async () => DEFAULT_LOOP_CONFIG,
+    readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+    readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+    readInitials: async () => "dm",
+    readAdopted: () => new Set<string>(),
+    readFactoryRoot: async () => null,
+    registryFile: join(root, "registry.json"),
+    seedMemory: opts.seedMemory,
+  });
+  const init = { root, slug: "demo", dir };
+  const storyFile = join(phaseDir, "stories", "01-story.md");
+  const start = () => startStep(ctx, fake.host, DEFAULT_LOOP_CONFIG, init, phaseDir, readStoryFiles(phaseDir)[0]!, "plan", 1);
+  return { fake, start, storyFile, root, phaseDir };
+}
+
+test("a Plan start with a memory carries the brief, a loop-brief label and memory_loaded", async () => {
+  // Arrange
+  const { fake, start, storyFile } = fixture({ memory: true });
+
+  // Act
+  await start();
+
+  // Assert: the prompt holds the brief and the fact line; the label counts its lines; the story names what loaded.
+  const [created] = fake.created;
+  assert.match(created!.prompt ?? "", /## Memory brief/);
+  assert.match(created!.prompt ?? "", /The loader reads a and b together\./);
+  const section = (created!.prompt ?? "").split("## Memory brief\n")[1]!.split("\nNotes in")[0]!;
+  assert.equal(created!.labels["loop-brief"], String(section.split("\n").length));
+  const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.match(meta.memory_loaded ?? "", /notes\/loader-fact/);
+  assert.equal(meta.skill_warnings ?? "", "");
+});
+
+test("a failing seed leaves the prompt as it was without memory, adds no loop-brief label and warns on the story", async () => {
+  // Arrange: one repo whose seed throws, one whose seed succeeds and writes nothing.
+  const failing = fixture({
+    memory: false,
+    seedMemory: async () => {
+      throw new Error("no budget");
+    },
+  });
+  const empty = fixture({ memory: false, seedMemory: async () => {} });
+
+  // Act
+  await failing.start();
+  await empty.start();
+
+  // Assert: the same prompt (each repo's own path aside), no label, and the failure named in skill_warnings.
+  const prompt = (run: typeof failing) => (run.fake.created[0]!.prompt ?? "").replaceAll(run.root, "<root>");
+  assert.doesNotMatch(prompt(failing), /Memory brief/);
+  assert.equal(prompt(failing), prompt(empty));
+  assert.equal(failing.fake.created[0]!.labels["loop-brief"], undefined);
+  assert.match(frontmatter(readFileSync(failing.storyFile, "utf8")).skill_warnings ?? "", /memory seed failed: no budget/);
+  assert.equal(frontmatter(readFileSync(empty.storyFile, "utf8")).skill_warnings ?? "", "");
+});
+
+test("with no injected seed and no memory, nothing is seeded and the step starts clean", async () => {
+  const { fake, start, storyFile } = fixture({ memory: false });
+
+  await start();
+
+  assert.equal(fake.created.length, 1);
+  assert.equal(fake.created[0]!.labels["loop-brief"], undefined);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).skill_warnings ?? "", "");
+});

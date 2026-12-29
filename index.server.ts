@@ -31,6 +31,7 @@ import { readTelemetry } from "./server/context-telemetry";
 import { createStoryRecords } from "./server/story-record";
 import { kiroUsageSource } from "./server/kiro-usage";
 import { createMemoryReplay } from "./server/memory-replay";
+import { analyze } from "./server/repo-analyzer";
 import { dirname, join } from "node:path";
 import { orchestratorStepConfig } from "./server/factory-manager";
 import { namedStories } from "./server/factory-layout";
@@ -211,6 +212,8 @@ export default function contribute(
     // Story records: a merged or given-up story's decisions and links, under ~/.orchestrator/stories, pruned after 90 days.
     createStoryRecords(),
     deps.debriefHome ?? homedir(),
+    // A repo with no memory is analyzed once (capped at $3) before its first step.
+    (root) => analyze(root, { costCap: 3 }).then(() => undefined),
   );
   // Every handler and event that gets a Paseo handle remembers it here: it arms the loop and is the handle the context watch reads.
   const connection = createControlRoomConnection({ loop: initiativeLoop, probeEveryMs: 30_000, probeTimeoutMs: 5_000 });

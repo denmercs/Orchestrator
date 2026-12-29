@@ -1,4 +1,4 @@
-// size-ceiling: 1187
+// size-ceiling: 1206
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -146,6 +146,24 @@ test("onTurnEnded: an advisor turn writes a turn row with step advisor and its s
   assert.deepEqual(
     rows.map((r) => [r.event, r.step, r.story, r.initiative]),
     [["turn", "advisor", "S4", "industry-parity"]],
+  );
+});
+
+test("onTurnEnded: a loop-brief label puts brief on turn and turn.stopped rows; no or a non-numeric label gives none", async () => {
+  const { port, rows } = fakePort({
+    a1: agent(40_000, { "loop-step": "implement", "loop-brief": "3" }),
+    a2: agent(40_000, { "loop-step": "implement" }),
+    a3: agent(40_000, { "loop-step": "implement", "loop-brief": "many" }),
+  });
+  const watch = createContextWatch(port);
+  await watch.onTurnEnded(turn("a1"));
+  await watch.onTurnEnded(turn("a1", [], { turnId: "t2", outcome: { kind: "canceled", reason: "user" } }));
+  await watch.onTurnEnded(turn("a2"));
+  await watch.onTurnEnded(turn("a3"));
+
+  assert.deepEqual(
+    rows.map((r) => [r.agentId, r.event, "brief" in r ? r.brief : "absent"]),
+    [["a1", "turn", 3], ["a1", "turn.stopped", 3], ["a2", "turn", "absent"], ["a3", "turn", "absent"]],
   );
 });
 

@@ -532,11 +532,46 @@ test("a memory brief adds a Memory brief block to the review step data and nothi
   assert.ok(withBrief.indexOf("## Memory brief") > withBrief.indexOf("Review for story S1"), "after the head");
 });
 
+const D9_LINE = "Notes in `## Memory brief` point at code; trust the code. If a note is wrong, add `- <note line> — <why>` under `## Memory reports` in `.harness/state.md`.";
+
+test("plan, implement, fix and review prompts carry the brief then the d9 line after the head, and stay byte-identical without it", () => {
+  const brief = ["area a: x/**", "A fact."];
+  const block = `## Memory brief\n- area a: x/**\n- A fact.\n${D9_LINE}`;
+  const cycles = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser"));
+  const extras: Record<string, StepExtra> = {
+    plan: { round: 1 },
+    implement: { round: 1 },
+    "implement parent": { round: 1, cycles },
+    "implement cycle": { round: 1, cycle: cycles[0], plan: "Plan body" },
+    fix: { round: 1, failing: "lint failed" },
+    review: { round: 1 },
+  };
+  for (const [name, extra] of Object.entries(extras)) {
+    const step = name.split(" ")[0] as LoopStep;
+    const plain = stepPrompt(step, story, extra);
+    // Empty or absent brief leaves the prompt exactly as it was.
+    assert.equal(stepPrompt(step, story, { ...extra, brief: [] }), plain, name);
+    assert.equal(stepPrompt(step, story, { ...extra, brief: undefined }), plain, name);
+    assert.doesNotMatch(plain, /## Memory brief/, name);
+    const prompt = stepPrompt(step, story, { ...extra, brief });
+    assert.ok(prompt.includes(`\n${block}\n`) || prompt.endsWith(`\n${block}`), name);
+    assert.ok(prompt.indexOf("## Memory brief") > prompt.indexOf(` for story ${story.id}`), `${name}: after the head`);
+  }
+  // A fix's brief follows its Failing checks block.
+  const fix = stepPrompt("fix", story, { round: 1, failing: "lint failed", brief });
+  assert.ok(fix.indexOf("## Memory brief") > fix.indexOf("## Failing checks"));
+  // The replay's findings-only Review keeps the brief lines but not the d9 line.
+  const replay = stepPrompt("review", story, { round: 1, findingsOnly: true, brief });
+  assert.match(replay, /\n## Memory brief\n- area a: x\/\*\*\n- A fact\.\n/);
+  assert.doesNotMatch(replay, /Memory reports/);
+});
+
 // sha256 of the live Review prompts. They moved when REVIEW_LOOK began pointing at peer-review, and in S26 (the
 // live Review lists findings and no longer fixes), and when the shared Rules stopped re-reading loaded instruction files.
+// The with-brief digest moved again when the d9 line was added to the Memory brief block.
 test("the live Review prompts match their pinned digests", () => {
   const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-  assert.equal(sha(stepPrompt("review", story, { round: 1, brief: ["area a: x/**", "A fact."] })), "2fb47ebaa2cfc7a15280440c18307768dc51ef0c610d5c8c1d13d9577b5a73b2");
+  assert.equal(sha(stepPrompt("review", story, { round: 1, brief: ["area a: x/**", "A fact."] })), "a0e93efb7f832a8b9037e5b1ff78c34f2a6bac55c7e6a96e2832b21c4cce4294");
   assert.equal(sha(stepPrompt("review", story, { round: 2 })), "e312bdbd51f4d421d9cca857c38f442fd581fd65ab775915ce56c8855f44c12c");
   assert.equal(stepPrompt("review", story, { round: 1, findingsOnly: false }), stepPrompt("review", story, { round: 1 }));
 });

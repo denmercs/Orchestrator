@@ -83,7 +83,7 @@ export type StepExtra = {
   skills?: StepSkill[];
   // Existing-path entries in `## Plan` that aren't in the worktree.
   missing?: string[];
-  // Review: memory brief lines, shown as `## Memory brief`. Absent or empty leaves the prompt unchanged.
+  // Plan, implement, review and fix: memory brief lines, shown as `## Memory brief`. Absent or empty leaves the prompt unchanged.
   brief?: string[];
   // Review: list findings only, no fixing or full suite. The memory replay uses it; the live loop never does.
   findingsOnly?: boolean;
@@ -517,19 +517,32 @@ If the failure is not caused by this branch (flaky infrastructure, a broken base
 on the line after \`${MARKERS.fixDone}\`.`,
 };
 
+const MEMORY_REPORT_LINE =
+  "Notes in `## Memory brief` point at code; trust the code. If a note is wrong, add `- <note line> — <why>` under `## Memory reports` in `.harness/state.md`.";
+
+// The `## Memory brief` block, then (when `report` is set) the line that says how to report a wrong note.
+// Empty when there are no lines, so the prompt is unchanged.
+function memoryBrief(brief: string[] | undefined, { report }: { report: boolean }) {
+  if (!brief?.length) return "";
+  const lines = brief.map((l) => `- ${l}`).join("\n");
+  return `## Memory brief\n${lines}${report ? `\n${MEMORY_REPORT_LINE}` : ""}`;
+}
+
 // Story-specific data a step needs, placed after the head so it does not break the shared prefix.
 const STEP_DATA: Partial<Record<LoopStep, (story: StoryContext, extra: StepExtra) => string>> = {
   diagnose: (story) => `## Bug
 ${[story.ticketKey, story.ticketUrl].filter(Boolean).join(" — ") || "(no ticket; the story body describes the bug)"}`,
-  implement: (_story, { round, cycle, cycles, plan, failing }) => {
+  plan: (_story, { brief }) => memoryBrief(brief, { report: true }),
+  implement: (_story, { round, cycle, cycles, plan, failing, brief }) => {
     // The checks a QA seat saw fail, for the Implement round that follows it.
     const failed = failing ? `## Failing checks\n${failing}` : "";
-    if (cycle) return [cycleData(cycle, plan), failed].filter(Boolean).join("\n\n");
-    return [cycles?.length && round === 1 ? cyclesData(cycles, plan) : "", failed].filter(Boolean).join("\n\n");
+    const memory = memoryBrief(brief, { report: true });
+    if (cycle) return [cycleData(cycle, plan), failed, memory].filter(Boolean).join("\n\n");
+    return [cycles?.length && round === 1 ? cyclesData(cycles, plan) : "", failed, memory].filter(Boolean).join("\n\n");
   },
-  review: (_story, { brief }) => (brief?.length ? `## Memory brief\n${brief.map((l) => `- ${l}`).join("\n")}` : ""),
-  fix: (_story, { failing }) => `## Failing checks
-${failing ?? "(see the PR's checks)"}`,
+  review: (_story, { brief, findingsOnly }) => memoryBrief(brief, { report: !findingsOnly }),
+  fix: (_story, { failing, brief }) =>
+    [`## Failing checks\n${failing ?? "(see the PR's checks)"}`, memoryBrief(brief, { report: true })].filter(Boolean).join("\n\n"),
   pr: (story) => `## PR commands
 - Push: \`git push -u origin ${story.branch}\`
 - Open: \`gh pr create --base ${story.base.replace(/^origin\//, "")} --head ${story.branch} --title "${prTitle({ ...story, jira: isJira(story) }).replace(/"/g, "'")}" --body-file .harness/pr-body.md\``,

@@ -101,8 +101,10 @@ export function createInitiativeLoop(
   storyRecord?: LoopContext["storyRecord"],
   // The home folder a merged story's Debrief folder is deleted from. Absent, nothing is deleted.
   debriefHome?: string,
+  // Seeds a repo's memory when it has none; absent, no seed runs (tests and CLI loops never call the analyzer).
+  seedMemory?: LoopContext["seedMemory"],
 ) {
-  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome });
+  const ctx = createContext({ readConfig, readAgentConfig, readPipeline, readInitials, readCost, onCostCap, readAdopted, readFactoryRoot, onRoundNudge, registryFile, managerPush, alerts, readTree, verify, storyRecord, debriefHome, seedMemory });
 
   return {
     // Review's agent config for a worktree (the profile acceptance uses); null when the runner config can't be read.

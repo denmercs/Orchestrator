@@ -94,6 +94,8 @@ export type TelemetryRow = {
   // On `turn` and `turn.stopped` rows: the turn's tool calls and how many of them failed.
   toolCalls?: number;
   toolErrors?: number;
+  // On `turn` and `turn.stopped` rows of a loop step that got a memory brief (label `loop-brief`): how many lines it had.
+  brief?: number;
 };
 
 // The factory's own agents that carry no seat labels (its managers), by agent id. The factory tick writes it; the
