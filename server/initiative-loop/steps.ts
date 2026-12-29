@@ -246,6 +246,7 @@ export async function startStep(
       attempt: extra.attempt,
       resumeLine: extra.resumeLine,
       second: extra.second,
+      routeLadder: config.routeLadder,
       recheck: extra.recheck,
       brief: memory.brief,
       memoryWarnings: memory.warnings,

@@ -22,6 +22,7 @@ export const TUNABLES: Record<string, TunableSpec> = {
   contextAct: { tunable: { kind: "int", min: 75, max: 95, step: 5, default: 85 }, suffixes: STEPS.slice(0, 3) },
   implementCycles: { tunable: { kind: "int", min: 1, max: 8, step: 1, default: 6 } },
   profile: { tunable: { kind: "id" }, suffixes: STEPS },
+  profileHighRisk: { tunable: { kind: "id" }, suffixes: STEPS.slice(1) },
 };
 
 // Prefix match, case-sensitive: these are never tunable, in the reader or the writer.
@@ -123,6 +124,18 @@ export function setTuning(root: string, key: string, value: number | string, why
   settings[key] = { ...bounds, value, history: [...history, { at: now, from, to: value, why }] };
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify({ settings }, null, 2)}\n`);
+}
+
+// When `key` was last set (its newest history entry), or null when it never was.
+export function tuningChangedAt(root: string, key: string): string | null {
+  try {
+    const settings = (JSON.parse(readFileSync(join(root, TUNING_FILE), "utf8")) as { settings?: Record<string, { history?: { at?: unknown }[] }> } | null)?.settings;
+    const history = settings?.[key]?.history;
+    const at = Array.isArray(history) ? history[history.length - 1]?.at : undefined;
+    return typeof at === "string" ? at : null;
+  } catch {
+    return null;
+  }
 }
 
 // The review-round limit for a repo: its tuned `reviewRounds` when valid, else `fallback` (the repo pipeline or host

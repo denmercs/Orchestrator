@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { MEMORY_DIR } from "./memory";
-import { TUNING_FILE, readTuning, setTuning, tunedReviewRounds } from "./tuning";
+import { TUNING_FILE, readTuning, setTuning, tunableFor, tunedReviewRounds, tuningProblem } from "./tuning";
 
 function repoWith(content?: string): string {
   const root = mkdtempSync(join(tmpdir(), "tuning-"));
@@ -165,6 +165,16 @@ test("setTuning writes choice and id keys without int bounds", () => {
   setTuning(root, "profile.fix", "cheap-fixer", "cheaper", "t2");
   assert.deepEqual(readTuning(root), { overrides: { "reviewMode.srv": "light", "profile.fix": "cheap-fixer" }, warnings: [] });
   assert.equal(stored(root).settings["reviewMode.srv"].default, "full");
+});
+
+test("profileHighRisk is an id tunable for implement, review and fix, not plan", () => {
+  for (const step of ["implement", "review", "fix"]) {
+    assert.deepEqual(tunableFor(`profileHighRisk.${step}`), { kind: "id" });
+    assert.equal(tuningProblem(`profileHighRisk.${step}`, "strong"), null);
+  }
+  // Plan has no diff yet, so it has no high-risk profile.
+  assert.equal(tunableFor("profileHighRisk.plan"), null);
+  assert.equal(tuningProblem("profileHighRisk.plan", "strong"), "unknown key");
 });
 
 test("a holdout story reads defaults: no overrides and the fallback review limit, while other arms still tune", () => {

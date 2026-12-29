@@ -20,6 +20,7 @@ import { syncVerifyStatus } from "../verify-status";
 import { PushRefused, failureText, openStoryPr, pushStoryFix } from "../story-git";
 import { guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
+import { promoteRoutes } from "./model-routing";
 import { recordVariance } from "./story-targets";
 import { autoTune } from "./tuner";
 import { recordStory } from "../story-record";
@@ -106,6 +107,8 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
     agent: null,
   });
   await recordVariance(ctx, init, story);
+  // A step whose trial stories beat the usual ones moves to the trialled profile; a failure only warns.
+  await promoteRoutes(init, story, loopHost);
   // Memory upkeep reads the worktree and its state.md, so it runs before the workspace is archived.
   await memoryUpkeep(ctx, init, story, pr);
   await autoTune(ctx, init, story, mergedAt);

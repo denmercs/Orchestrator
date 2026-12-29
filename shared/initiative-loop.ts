@@ -55,6 +55,8 @@ const loopValues = z.object({
       fix: z.string().default(""),
     })
     .prefault({}),
+  // Profile ids or names, cheapest first, for per-step model trials; empty turns model routing off.
+  routeLadder: z.array(z.string()).default([]),
   // Round-1 Implement with a cycle checklist: one agent that runs each cycle in a subagent, not one
   // agent per cycle.
   subagentCycles: z.boolean().default(true),

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentCreateConfig } from "../shared/agent-runner";
-import { materializeProfile, pickProfile } from "../shared/agent-profiles";
+import { materializeProfile, modelFamily, pickProfile } from "../shared/agent-profiles";
 import type { TreePhase } from "../shared/loop-tree";
 import { DEFAULT_PHASES, STEP_PHASES, pipelineSettings, reviewRoundSkills, stepSkills, type Phase, type ReviewMode, type SkillSource } from "../shared/pipeline";
 import {
@@ -27,12 +27,13 @@ import {
 } from "./factory-manager";
 import { briefTag, installBrief } from "./brief-install";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { applyRouteTrial, parseRouteRecord, type RouteRecord } from "./model-routing";
 import { prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { missingPaths, planPaths } from "./plan-paths";
-import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
+import { repoPipelineConfig, repoReviewMode, repoSecondReview } from "./repo-pipeline";
 import { readMemory, globToRegExp } from "./memory";
-import { changedPaths } from "./second-review";
+import { changedPaths, plannedSecondReviewPaths, secondReviewPaths } from "./second-review";
 import { readTuning, type Tuning } from "./tuning";
 import { installSkills, skillPaths } from "./skill-sources";
 import { featureMapFailure, prepareFeatureMap } from "./feature-map";
@@ -108,6 +109,19 @@ export function planMissing(step: LoopStep, state: string, worktree: string) {
   return missingPaths(planPaths(readSection(state, "Plan")), worktree);
 }
 
+// Whether the branch touches the repo's `secondReview.paths`. A branch with no commits yet (a round-1 Implement) is
+// judged by the paths the Plan names.
+function highRiskTouched(worktree: string, base: string, state: string) {
+  let changed: string[] = [];
+  try {
+    changed = changedPaths(worktree, base);
+  } catch {
+    // No git answer: fall back to the Plan's paths below.
+  }
+  if (changed.length > 0) return secondReviewPaths(worktree, base).length > 0;
+  return plannedSecondReviewPaths(worktree, planPaths(readSection(state, "Plan")).map((p) => p.path)).length > 0;
+}
+
 export type LaunchInput = {
   api: RunnerProfiles;
   storyFile: string;
@@ -134,6 +148,8 @@ export type LaunchInput = {
   attempt?: number;
   // The line a restarted prompt ends with; RESTART_LINE unless the caller says why it restarted.
   resumeLine?: string;
+  // The host's ordered profile ids or names, cheapest first, for model-routing trials; empty or missing turns them off.
+  routeLadder?: string[];
   // Review only: the second Review, by this profile (id or name), over these high-risk paths.
   second?: { profile: string; paths: string[] };
   // With `second`: a recheck of a PR head (its sha). The story keeps its status and step; only `second_review_recheck` is written.
@@ -219,8 +235,43 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     if (tuned) agentConfig = materializeProfile(tuned);
     else warnings.push(`tuning profile.${step} ignored: profile ${tunedId} isn't set up on this host`);
   }
+  // `profileHighRisk.<step>` replaces it too, but only when the branch touches the repo's secondReview paths.
+  const highId = tuning.overrides[`profileHighRisk.${step}`];
+  let highRisk = false;
+  if (typeof highId === "string" && !secondProfile && highRiskTouched(worktree, ctx.base, state)) {
+    const strong = pickProfile(profilesFromConfigGet(await api.config.get()), highId);
+    if (strong) {
+      agentConfig = materializeProfile(strong);
+      highRisk = true;
+    } else warnings.push(`tuning profileHighRisk.${step} ignored: profile ${highId} isn't set up on this host`);
+  }
+  // Model routing: a story in a trial bucket runs this step on the ladder's neighbouring profile. Not when the
+  // Claude-only rule, an explicit phase profile, the second Review, a high-risk profile or the memory holdout decides.
+  const claudeOnly = claudeOnlyStepConfig(step, labels["loop-repo"], labels["loop-initiative"]);
+  let routeFresh: RouteRecord | null = null;
+  if (input.routeLadder?.length && (step === "plan" || step === "implement" || step === "review" || step === "fix") && !explicitConfig && !secondProfile && !highRisk && !claudeOnly) {
+    const key = `${labels["loop-initiative"] ?? ""}/${ctx.id}`;
+    const profiles = profilesFromConfigGet(await api.config.get());
+    const secondId = repoSecondReview(worktree)?.profile;
+    const secondOne = secondId ? pickProfile(profiles, secondId) : null;
+    const trial = arm === "holdout"
+      ? null
+      : applyRouteTrial({
+          key,
+          step,
+          current: agentConfig,
+          ladder: input.routeLadder,
+          profiles,
+          existing: parseRouteRecord(frontmatter(readText(storyFile)).route_trial),
+          excludeFamily: secondOne ? modelFamily(materializeProfile(secondOne)) : undefined,
+        });
+    if (trial) {
+      agentConfig = trial.config;
+      if (trial.fresh) routeFresh = trial.record;
+    }
+  }
   // An initiative with `models: claude` runs on Claude only, whatever the pipeline or the repo would pick.
-  agentConfig = claudeOnlyStepConfig(step, labels["loop-repo"], labels["loop-initiative"]) ?? agentConfig;
+  agentConfig = claudeOnly ?? agentConfig;
   // The second Review runs on its own profile, whatever the product, orchestrator or Claude-only rules picked.
   if (secondProfile) agentConfig = materializeProfile(secondProfile);
   // Lean Review r2 on wiscodes-quickpress: step down delta re-review from Neon to Helium (keeps Neon for Review r1).
@@ -309,6 +360,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
       ? {}
       : { step: phase?.id ?? step, round, step_started_at: (input.now?.() ?? new Date()).toISOString(), cycle: input.cycle?.number ?? null, cycles: input.cycles ? "subagents" : null }),
     agent: agent.id,
+    ...(routeFresh ? { route_trial: JSON.stringify(routeFresh) } : {}),
     ...(step === "review" ? (secondProfile ? { second_review: secondProfile.name } : { review_model: agentConfig.provider }) : {}),
     blocked_reason: null,
     blocked_from: null,
