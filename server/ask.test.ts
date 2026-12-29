@@ -3,8 +3,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { askUnavailable, openAiAsk, readAskConfig, type AskConfig } from "./ask";
-import { MAX_TOKENS } from "./corrections";
+import { askModel, askUnavailable, openAiAsk, readAskConfig, type AskConfig } from "./ask";
+import { HAIKU_MODEL, MAX_TOKENS } from "./corrections";
 
 const config: AskConfig = { url: "https://api.x.ai/v1/", model: "grok-4-fast", keyEnv: "XAI_API_KEY", inputUsdPerMTok: 2, outputUsdPerMTok: 10 };
 
@@ -61,6 +61,15 @@ test("readAskConfig: no file is null, a valid file parses, a broken one throws",
   assert.equal(readAskConfig(join(tmpdir(), "no-such-dir", "ask.json")), null);
   assert.deepEqual(readAskConfig(askFile(config)), config);
   assert.throws(() => readAskConfig(askFile({ url: "not a url", model: "" })), /url|model/);
+});
+
+test("askModel: no file is Haiku, a priced file its own name and prices, a missing price falls back to Haiku, a broken file throws", () => {
+  const haiku = HAIKU_MODEL;
+  assert.deepEqual(askModel(join(tmpdir(), "no-such-dir", "ask.json")), haiku);
+  assert.deepEqual(askModel(askFile(config)), { name: "grok-4-fast", inputUsdPerToken: 2 / 1e6, outputUsdPerToken: 10 / 1e6 });
+  assert.deepEqual(askModel(askFile({ url: config.url, model: "llama3" })), { ...haiku, name: "llama3" });
+  assert.deepEqual(askModel(askFile({ url: config.url, model: "llama3", outputUsdPerMTok: 3 })), { ...haiku, name: "llama3", outputUsdPerToken: 3 / 1e6 });
+  assert.throws(() => askModel(askFile({ url: "not a url", model: "" })), /url|model/);
 });
 
 test("askUnavailable: Claude sign-in only matters without an ask.json", async () => {

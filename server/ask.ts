@@ -6,7 +6,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { type Ask, claudeCli, claudeSignedIn } from "./claude-cli";
-import { MAX_TOKENS } from "./corrections";
+import { type AskModel, HAIKU_MODEL, MAX_TOKENS } from "./corrections";
+
+export type { AskModel };
 
 const TIMEOUT_MS = 120_000;
 
@@ -29,6 +31,18 @@ export function readAskConfig(file = askFilePath()): AskConfig | null {
   const parsed = askFile.safeParse(JSON.parse(readFileSync(file, "utf8")));
   if (!parsed.success) throw new Error(`${file}: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
   return parsed.data;
+}
+
+// With no ask.json that is the Claude CLI's Haiku. A configured model with no price borrows the Haiku price, so a pricier
+// unpriced model can overrun the cap until its prices are set. A broken file throws, as in readAskConfig.
+export function askModel(file = askFilePath()): AskModel {
+  const config = readAskConfig(file);
+  if (!config) return HAIKU_MODEL;
+  return {
+    name: config.model,
+    inputUsdPerToken: config.inputUsdPerMTok === undefined ? HAIKU_MODEL.inputUsdPerToken : config.inputUsdPerMTok / 1_000_000,
+    outputUsdPerToken: config.outputUsdPerMTok === undefined ? HAIKU_MODEL.outputUsdPerToken : config.outputUsdPerMTok / 1_000_000,
+  };
 }
 
 export function openAiAsk(config: AskConfig, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch): Ask {

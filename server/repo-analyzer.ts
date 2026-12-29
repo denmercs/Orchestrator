@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
+import { askModel, type AskModel } from "./ask";
 import { fileObservations, mergeCorrections, observationsAsOf, renderTopCorrections } from "./corrections";
 import type { Classify, Filing, Observation } from "./corrections";
 import { formatNote, noteId, parseNote, writeNote } from "./memory";
@@ -170,6 +171,10 @@ export type AnalyzeOptions = {
   memoryRoot?: string;
   costCap?: number;
   classify?: Classify;
+  // The one-shot model `classify` uses, for the cache key and the cost cap. Default: the configured one, unless `classify` is injected.
+  model?: AskModel;
+  // The ask.json to read the model from; default ~/.orchestrator/ask.json.
+  askFile?: string;
   // `warn` reports a source that could not be read; the run then removes no stale corrections.
   sources?: (warn: (message: string) => void) => Promise<Observation[]>;
   log?: (line: string) => void;
@@ -281,6 +286,13 @@ async function correctionsPass(
 ): Promise<Note[] | null> {
   const memory = join(outRoot, ".harness", "memory");
   const classify = opts.classify ?? haikuClassifier();
+  let model: AskModel | undefined;
+  try {
+    model = opts.model ?? (opts.classify ? undefined : askModel(opts.askFile));
+  } catch (error) {
+    log(`corrections skipped: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
 
   let all: Observation[];
   let partial = false;
@@ -303,6 +315,7 @@ async function correctionsPass(
   const filing = await fileObservations(observations, {
     cache: { ...readCache(rootCacheFile), ...readCache(cacheFile) },
     classify,
+    model,
     costCap,
     areas,
     log: (line) => {
