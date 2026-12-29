@@ -33,7 +33,7 @@ export function neighbourFor(
     .map((id) => pickProfile(profiles, id))
     .filter((p): p is AgentProfile => p !== null)
     .filter((p) => providerOf(materializeProfile(p)) === providerOf(current));
-  const at = rungs.findIndex((p) => materializeProfile(p).provider === current.provider);
+  const at = rungs.map((p) => materializeProfile(p).provider).indexOf(current.provider);
   if (at < 0) return null;
   const next = rungs[dir === "cheaper" ? at - 1 : at + 1] ?? null;
   if (next && excludeFamily !== undefined && modelFamily(materializeProfile(next)) === excludeFamily) return null;

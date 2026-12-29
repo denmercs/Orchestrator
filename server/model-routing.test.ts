@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { materializeProfile, type AgentProfile } from "../shared/agent-profiles";
 import { neighbourFor, promotionFor, routeTrialFor, type ControlOutcome, type TrialOutcome } from "./model-routing";
@@ -126,4 +127,10 @@ test("promotionFor needs 10 stronger trials, and 10 of them on high-risk paths",
 test("promotionFor never promotes a stronger Plan", () => {
   const trials = many(10, () => trial({ dir: "stronger", profile: "claude-high", highRisk: true, extraRounds: 0 }));
   assert.equal(promotionFor("plan", trials, many(10, () => control({ highRisk: true, extraRounds: 3 })), FROM), null);
+});
+
+test("model-routing.ts compares providers by value, with no `provider ===` check", () => {
+  // The acceptance grep: matching or filtering on a provider literal would hard-code one provider into routing.
+  const source = readFileSync(new URL("./model-routing.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /provider ===/);
 });
