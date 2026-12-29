@@ -73,6 +73,17 @@ export function exploration(steps: readonly ToolStep[], { step }: { step: string
   return result;
 }
 
+// The distinct files opened by a `read` in the same window `exploration` counts: up to the first
+// edit or write outside `.harness/` (for Plan, up to the write that fills `## Plan`), in order.
+export function exploredPaths(steps: readonly ToolStep[], { step }: { step: string | null }): string[] {
+  const files = new Set<string>();
+  for (const item of steps) {
+    if (endsCount(item, step === "plan")) break;
+    if (item.kind === "read") for (const path of item.paths) files.add(path);
+  }
+  return [...files];
+}
+
 // A timeline item, structurally: compatible with the plugin's ProviderTimelineItem and wider
 // than the context panel's TimelineItem, which does not name the path and text fields.
 export type ToolItem = {

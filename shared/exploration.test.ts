@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exploration, toolCounts, toolSteps, type ToolStep } from "./exploration";
+import { exploration, exploredPaths, toolCounts, toolSteps, type ToolStep } from "./exploration";
 
 const read = (path: string, chars = 0): ToolStep => ({ kind: "read", paths: [path], chars, text: null });
 const search = (paths: string[], chars = 0): ToolStep => ({ kind: "search", paths, chars, text: null });
@@ -160,4 +160,17 @@ test("toolCounts counts tool_call items and the failed ones, and ignores other i
   ];
   assert.deepEqual(toolCounts(items), { toolCalls: 3, toolErrors: 1 });
   assert.deepEqual(toolCounts([{ type: "user_message" }]), { toolCalls: 0, toolErrors: 0 });
+});
+
+test("exploredPaths returns each path read before the count ends, once", () => {
+  // Reads after the first code edit are not part of the window.
+  const steps = [read("a.ts"), read("b.ts"), read("a.ts"), edit("src/a.ts"), read("c.ts")];
+  assert.deepEqual(exploredPaths(steps, { step: "implement" }), ["a.ts", "b.ts"]);
+});
+
+test("exploredPaths for Plan stops at the write that fills ## Plan", () => {
+  const filled = "# S1\n\n## Plan\nDo the thing.\n";
+  const steps = [read("a.ts"), edit("/repo/.harness/state.md", filled), read("c.ts")];
+  assert.deepEqual(exploredPaths(steps, { step: "plan" }), ["a.ts"]);
+  assert.deepEqual(exploredPaths(steps, { step: "implement" }), ["a.ts", "c.ts"]);
 });

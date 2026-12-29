@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { citationHash, MEMORY_DIR, noteId, parseNote, readMemory, writeNote, type Note } from "./memory";
+import { citationHash, MEMORY_DIR, noteId, parseNote, readMemory, writeNote, type Flag, type Note } from "./memory";
 import { mergedDiff, mergeUpkeep, upkeep, type UpkeepInput } from "./memory-upkeep";
 
 const NOW = "2026-12-29T10:00:00.000Z";
@@ -118,6 +118,37 @@ test("a flagged note becomes unverified even when its hash still matches", () =>
     diff: ["server/a.ts"],
     files: { "server/a.ts": text(LINES) },
   });
+  assert.equal(changes[0].why, "flagged");
+  assert.equal(changes[0].note.status, "unverified");
+});
+
+const REREAD: Flag = { note: LOADED_ID, citation: "", reason: "reread" };
+
+test("a reread flag keeps the status and counts a reread", () => {
+  const changes = run([LOADED_NOTE()], { flags: [REREAD], loaded: [LOADED_ID] });
+  assert.equal(changes[0].why, "reread");
+  assert.equal(changes[0].note.status, "active");
+  assert.equal(changes[0].note.extra.rereads, "1");
+  assert.equal(changes[0].note.extra.reread_at, NOW);
+});
+
+test("two reread flags from one story count once", () => {
+  const changes = run([LOADED_NOTE()], { flags: [REREAD, REREAD] });
+  assert.equal(changes[0].note.extra.rereads, "1");
+});
+
+test("the third reread expires the note", () => {
+  const two = run([LOADED_NOTE({ extra: { last_used_merge: "10", rereads: "1" } })], { flags: [REREAD] });
+  assert.equal(two[0].note.status, "active");
+  assert.equal(two[0].note.extra.rereads, "2");
+  const changes = run([LOADED_NOTE({ extra: { last_used_merge: "10", rereads: "2" } })], { flags: [REREAD] });
+  assert.equal(changes[0].why, "expired");
+  assert.equal(changes[0].note.status, "expired");
+  assert.equal(changes[0].note.extra.rereads, "3");
+});
+
+test("a moved flag still unverifies a note that also has a reread flag", () => {
+  const changes = run([LOADED_NOTE()], { flags: [REREAD, { note: LOADED_ID, citation: "server/a.ts:2-3", reason: "moved" }] });
   assert.equal(changes[0].why, "flagged");
   assert.equal(changes[0].note.status, "unverified");
 });
@@ -435,6 +466,25 @@ test("a story whose head is already on the base branch is still re-cited from th
     // Assert: the citation moved down one line and was re-cited, not left stale
     assert.deepEqual(result.warnings, []);
     assert.deepEqual(m.read("notes/cited-one").citations.map((c) => [c.from, c.to]), [[3, 4]]);
+  } finally {
+    m.done();
+  }
+});
+
+test("mergeUpkeep counts a reread flag on the note and drops the story's reread flags", async () => {
+  const m = merge();
+  try {
+    writeNote(m.root, note({ slug: "plain", body: "Plain note.\n" }));
+    writeFileSync(
+      m.flagsFile,
+      `${JSON.stringify({ note: "notes/plain", citation: "", reason: "reread", story: "s1", step: "implement", started: "t0", at: "t" })}\n${JSON.stringify({ note: "notes/plain", citation: "", reason: "reread", story: "s2", step: "plan", started: "t1", at: "t" })}\n`,
+    );
+    await m.run();
+    const plain = m.read("notes/plain");
+    assert.equal(plain.status, "active");
+    assert.equal(plain.extra.rereads, "1");
+    const flags = readFileSync(m.flagsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(flags.map((f) => f.story), ["s2"]);
   } finally {
     m.done();
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -171,6 +171,99 @@ test("a plain Review start gets the brief, but the second Review does not", asyn
   assert.ok(plainAgent.labels["loop-brief"]);
   assert.doesNotMatch(secondAgent.prompt ?? "", /## Memory brief/);
   assert.equal(secondAgent.labels["loop-brief"], undefined);
+});
+
+const { createInitiativeLoop } = await import("./initiative-loop");
+
+// A story at Implement whose brief loaded `notes/loader-fact`, with agent a1 live (and a second agent a2 on the
+// same story, which is not the story's current agent).
+function implementing() {
+  const run = fixture({ memory: true });
+  writeFrontmatter(run.storyFile, {
+    step: "implement",
+    round: 1,
+    status: "implementing",
+    agent: "a1",
+    step_started_at: "2026-12-29T09:00:00.000Z",
+    memory_step_loaded: "notes/loader-fact",
+  });
+  mkdirSync(join(run.root, ".harness"), { recursive: true });
+  writeFileSync(join(run.root, ".harness", "state.md"), "# S1\n\n## Status\nimplement-running\n", "utf8");
+  const labels = { kind: "initiative-loop", "loop-repo": run.root, "loop-initiative": "demo", "loop-phase": "1-meter", "loop-story": "S1", "loop-step": "implement", "loop-round": "1" };
+  const read = (path: string) => ({ type: "tool_call", status: "completed", detail: { type: "read", filePath: join(run.root, path), content: "x" } });
+  const edit = (path: string) => ({ type: "tool_call", status: "completed", detail: { type: "edit", filePath: join(run.root, path), newString: "y" } });
+  const timeline = [read("server/a.ts"), edit("server/a.ts")];
+  run.fake.live.push({ id: "a1", labels, timeline }, { id: "a2", labels, timeline });
+  const registry = join(run.root, "registry.json");
+  writeFileSync(registry, JSON.stringify([run.root]), "utf8");
+  const loop = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG, async () => FALLBACK_AGENT_CONFIG, async () => ({ phases: DEFAULT_PHASES, sources: [] }), async () => "dm",
+    undefined, undefined, undefined, undefined, undefined, registry,
+  );
+  const flagsFile = join(run.root, ".harness", "memory", "flags.jsonl");
+  const flags = () => (existsSync(flagsFile) ? readFileSync(flagsFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+  const end = (agentId: string, kind = "completed") => loop.onTurnEnded(run.fake.host, { agentId, outcome: { kind }, timeline: run.fake.live.find((a) => a.id === agentId)!.timeline } as never);
+  return { ...run, end, flags, read, edit, labels };
+}
+
+test("a completed turn end that read a loaded note's file before editing writes one reread flag", async () => {
+  const run = implementing();
+
+  await run.end("a1");
+  await run.end("a1");
+
+  // One flag for the two turn ends of the same step start.
+  assert.deepEqual(
+    run.flags().map(({ note, reason, story, step, started, citation }) => ({ note, reason, story, step, started, citation })),
+    [{ note: "notes/loader-fact", reason: "reread", story: "S1", step: "implement", started: "2026-12-29T09:00:00.000Z", citation: "" }],
+  );
+});
+
+test("a turn end from another agent writes no flag", async () => {
+  const run = implementing();
+
+  await run.end("a2");
+
+  assert.deepEqual(run.flags(), []);
+});
+
+test("a read after the first code edit writes no flag", async () => {
+  const run = implementing();
+  run.fake.live.find((a) => a.id === "a1")!.timeline = [run.edit("server/b.ts"), run.read("server/a.ts")];
+
+  await run.end("a1");
+
+  assert.deepEqual(run.flags(), []);
+});
+
+test("a canceled turn writes no flag", async () => {
+  const run = implementing();
+
+  await run.end("a1", "canceled");
+
+  assert.deepEqual(run.flags(), []);
+});
+
+test("a step started without a brief clears the last step's loaded notes, so its turn end writes no flag", async () => {
+  // Arrange: a second Review start (no brief) over a story whose frontmatter still lists an earlier step's loaded note.
+  const run = fixture({ memory: true });
+  writeFrontmatter(run.storyFile, { memory_step_loaded: "notes/loader-fact" });
+
+  // Act
+  await run.start("review", { second: { profile: "other", paths: ["server/a.ts"] } });
+
+  // Assert
+  assert.equal(frontmatter(readFileSync(run.storyFile, "utf8")).memory_step_loaded ?? "", "");
+});
+
+test("a failure while recording a reread is a skill_warnings warning, not a thrown turn end", async () => {
+  const run = implementing();
+  // A directory where flags.jsonl should be makes the append throw.
+  mkdirSync(join(run.root, ".harness", "memory", "flags.jsonl"), { recursive: true });
+
+  await run.end("a1");
+
+  assert.match(frontmatter(readFileSync(run.storyFile, "utf8")).skill_warnings ?? "", /memory use tracking failed/);
 });
 
 test("a holdout story's Plan prompt has no memory brief and its story keeps memory_arm: holdout", async () => {

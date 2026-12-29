@@ -204,6 +204,8 @@ export async function startStep(
   ctx.started.add(key);
   try {
     const storyCtx = storyContext(init, phaseDir, story);
+    // Every step start forgets the last step's loaded notes: a step that gets no brief (the second Review, an early return in stepMemory) must not be tracked against them.
+    if (!extra.recheck) writeFrontmatter(story.path, { memory_step_loaded: null });
     // The memory brief: Plan, Implement, Review and Fix only, and not for the second Review or a recheck.
     const memory =
       ["plan", "implement", "review", "fix"].includes(step) && !extra.second && !extra.recheck

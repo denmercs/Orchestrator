@@ -327,7 +327,7 @@ export const STEP_CAPS: Record<string, number> = { plan: 8, implement: 12, revie
 const DEFAULT_CAP = 8;
 const MAX_LINE = 200;
 
-export type Flag = { note: string; citation: string; reason: "moved" | "missing" };
+export type Flag = { note: string; citation: string; reason: "moved" | "missing" | "reread" };
 
 // Every citation or file of a note that no longer holds; empty when the note is still good.
 export function brokenCitations(n: Note, read: (path: string) => string | null): Flag[] {

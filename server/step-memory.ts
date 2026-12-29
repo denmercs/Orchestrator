@@ -37,7 +37,7 @@ export function stepBrief({
   return liveBrief(memory, { step, paths: stepPaths(step, { plan, diff, cycle, failing }) }, { read });
 }
 
-// Notes the brief loaded go on the story as `memory_loaded` (deduped across steps); flagged citations go to flags.jsonl.
+// Notes the brief loaded go on the story as `memory_loaded` (deduped across steps) and `memory_step_loaded` (this step only); flagged citations go to flags.jsonl.
 export function recordBrief({
   storyFile,
   root,
@@ -56,7 +56,10 @@ export function recordBrief({
   if (loaded.length) {
     const had = (frontmatter(readFileSync(storyFile, "utf8")).memory_loaded ?? "").split(",").map((id) => id.trim()).filter(Boolean);
     const ids = [...new Set([...had, ...loaded])];
-    writeFrontmatter(storyFile, { memory_loaded: ids.join(", ") });
+    writeFrontmatter(storyFile, { memory_loaded: ids.join(", "), memory_step_loaded: loaded.join(", ") });
+  } else {
+    // An empty brief clears it; the field is absent, not blank, when this step loaded nothing.
+    writeFrontmatter(storyFile, { memory_step_loaded: null });
   }
   if (!flagged.length) return;
   const file = join(root, MEMORY_DIR, "flags.jsonl");
@@ -178,12 +181,10 @@ export async function stepMemory({
   } catch (error) {
     return failed("brief", error);
   }
-  if (brief.loaded.length || brief.flagged.length) {
-    try {
-      recordBrief({ storyFile, root, story, loaded: brief.loaded, flagged: brief.flagged });
-    } catch (error) {
-      return failed("record", error);
-    }
+  try {
+    recordBrief({ storyFile, root, story, loaded: brief.loaded, flagged: brief.flagged });
+  } catch (error) {
+    return failed("record", error);
   }
   return { brief: brief.lines, warnings };
 }

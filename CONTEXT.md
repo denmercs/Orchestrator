@@ -61,7 +61,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Stats strip** · docs/context/board.md · The five numbers under the needs-you queue. Names: Running, Ready, Needs you, Merged, Spend today, Budget, Cost cap, Extra round, Auto-confirm, Round-3 nudge.
 - **Plan usage** · docs/context/context-and-usage.md · How much of each provider's plan is used, one line per provider.
 - **Kiro usage source** · docs/context/context-and-usage.md · The usage source the plugin registers for Kiro, which Paseo does not ship.
-- **Memory** · docs/context/memory.md · What the harness has learned about a repo, as notes in .harness/memory. Names: Frontmatter, Citation, Status, Backlinks, Brief, Live brief, Memory brief (live), Repo analyzer, stepPaths, planTerms, Merge upkeep, Promotion.
+- **Memory** · docs/context/memory.md · What the harness has learned about a repo, as notes in .harness/memory. Names: Frontmatter, Citation, Status, Backlinks, Brief, Live brief, Memory brief (live), Repo analyzer, stepPaths, planTerms, Merge upkeep, Use tracking, Promotion.
 - **Distill** · docs/context/memory.md · At merge, a cheap model rewrites `unverified` facts and decisions in touched areas; code checks its quoted citations and the $1 cap.
 - **Veto list** · docs/context/memory.md · This week's activated, rewritten or promoted corrections on the Initiatives tab, each with a Veto button.
 - **Holdout** · docs/context/memory.md · The 1-in-4 stories that run without the memory brief (`memory_arm: holdout`), compared with the rest on a card; a repo that misses the pass bar over 12 + 12 stories is switched off (`auto-off.json`).
