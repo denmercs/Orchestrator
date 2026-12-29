@@ -71,37 +71,25 @@ function wired() {
 
 const turnEnd = { agent: { id: "agent-1", provider: "claude" }, turnId: "t1", outcome: { kind: "completed" }, timeline: [] } as unknown as TurnEvent;
 
-// The fire-and-forget branches settle on later ticks.
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+// The fire-and-forget branches settle on later ticks: wait until every reader has been called.
+async function settle(...readers: unknown[][]) {
+  const deadline = Date.now() + 2000;
+  while (readers.some((got) => got.length === 0) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+}
 
-test("a turn end hands the fetched timeline to the initiative loop and the context watch with one fetch", async (t) => {
-  t.mock.method(console, "warn", () => {});
-  t.mock.method(console, "info", () => {});
-  const { turnEnded, loopGot, watchGot } = wired();
-  const { paseo, refetches } = fakePaseo({ entries: FETCHED.map((item) => ({ item })) });
-
-  turnEnded(turnEnd, { paseo });
-  await settle();
-
-  assert.deepEqual(loopGot.map((event) => event.timeline), [FETCHED]);
-  assert.deepEqual(watchGot.map((event) => event.timeline), [FETCHED]);
-  // One turn end, one timeline read, shared by both readers.
-  assert.equal(refetches.length, 1);
-});
-
-test("a turn end hands the fetched timeline to the factory seat too, still with one fetch", async (t) => {
+test("a turn end hands the fetched timeline to the initiative loop, the context watch and the factory seat with one fetch", async (t) => {
   t.mock.method(console, "warn", () => {});
   t.mock.method(console, "info", () => {});
   const { turnEnded, loopGot, watchGot, seatGot } = wired();
   const { paseo, refetches } = fakePaseo({ entries: FETCHED.map((item) => ({ item })) });
 
   turnEnded(turnEnd, { paseo });
-  await settle();
+  await settle(loopGot, watchGot, seatGot);
 
+  assert.deepEqual(loopGot.map((event) => event.timeline), [FETCHED]);
+  assert.deepEqual(watchGot.map((event) => event.timeline), [FETCHED]);
   assert.deepEqual(seatGot.map((event) => event.timeline), [FETCHED]);
-  // The loop and the context watch still get it, from the same single read.
-  assert.equal(loopGot.length, 1);
-  assert.equal(watchGot.length, 1);
+  // One turn end, one timeline read, shared by all three readers.
   assert.equal(refetches.length, 1);
 });
 
@@ -112,7 +100,7 @@ test("a failed timeline fetch gives every reader an empty timeline, with one fet
   const { paseo, refetches } = fakePaseo({ entries: [], error: "boom" });
 
   turnEnded(turnEnd, { paseo });
-  await settle();
+  await settle(loopGot, watchGot, seatGot);
 
   assert.deepEqual(loopGot.map((event) => event.timeline), [[]]);
   assert.deepEqual(watchGot.map((event) => event.timeline), [[]]);

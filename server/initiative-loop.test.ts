@@ -1,4 +1,4 @@
-// size-ceiling: 5115
+// size-ceiling: 5135
 import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -1452,6 +1452,24 @@ test("on a projected history whose last reply is the usage-limit notice, the sto
   // Assert: paused, not stalled
   assert.ok(Date.parse(storyMeta(story).paused_until ?? "") > Date.now());
   assert.equal(storyMeta(story).stalled, undefined);
+});
+
+test("on a projected history, an older turn that ended on the usage-limit notice does not pause this turn", async () => {
+  // Arrange: the older turn hit the limit; this turn ends on an ordinary reply
+  const { story, labels } = fixture("a1");
+  const { api } = fakePaseo([{ id: "a1", labels }]);
+  const timeline = [
+    { type: "user_message", text: "first" },
+    { type: "assistant_message", text: "You've hit your session limit · resets 2:30am (America/Chicago)" },
+    { type: "user_message", text: "this turn" },
+    { type: "assistant_message", text: "Cycle 1 done." },
+  ];
+
+  // Act
+  await loop().onTurnEnded(api, ended("a1", { kind: "completed" }, timeline));
+
+  // Assert: not paused by the old notice
+  assert.equal(storyMeta(story).paused_until, undefined);
 });
 
 test("a no-marker turn with no stuck evidence still stalls and counts a retry", async () => {
