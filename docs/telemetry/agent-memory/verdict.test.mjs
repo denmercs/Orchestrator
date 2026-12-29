@@ -1,7 +1,7 @@
 // render(data) on fixture rows: task success per arm, the does-not-ship rule, and the empty case.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { main, completeRounds, parseLabels, render, successByArm, taskSuccess, labelKey, tokensByArm, dedupeSample, correctionRepeats, decisions, parseDedupeLabels, dedupeTally, labeledBy } from "./verdict.mjs";
@@ -375,6 +375,19 @@ test("main: same git common dir as repoRoot writes out; another repo writes only
   assert.ok(!existsSync(join(runDir(worktree), "verdict.md")), "worktree of this repo updates committed out");
   main(["--root", other], { out: outFile, repoRoot: repo, commonDir, log: () => {} });
   assert.ok(existsSync(join(runDir(other), "verdict.md")));
+});
+
+test("main: control sources come from the corpus.jsonl beside the run dir", () => {
+  const repo = mk(), outFile = join(mk(), "verdict.md");
+  fixtureRoot(repo);
+  // A complete control round for S2 (every arm), tagged final-pass in the corpus.
+  const controls = ["none", "facts", "facts+corrections"].map((a) => JSON.stringify(row("S2", 1, "control", a, out([], [], []))));
+  appendFileSync(join(runDir(repo), "results.jsonl"), controls.join("\n") + "\n");
+  writeFileSync(join(repo, ".harness", "replay", "corpus.jsonl"), JSON.stringify({ initiative: "i", story: "S2", round: 1, kind: "control", source: "final-pass" }) + "\n");
+  main([], { out: outFile, repoRoot: repo, log: () => {} });
+  const text = readFileSync(outFile, "utf8");
+  assert.match(text, /- final-pass: 1 — /);
+  assert.doesNotMatch(text, /- first-pass: /);
 });
 
 test("main: labeled_by model in the run folder appears in the rendered verdict", () => {

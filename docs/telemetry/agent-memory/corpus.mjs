@@ -189,7 +189,8 @@ export function main(argv = process.argv, deps = {}) {
   const outcomes = {};
   for (const f of files) {
     const o = readOutcome(f.text);
-    outcomes[keyOf(f.initiative, f.id)] = { rounds: o.reviewRounds, fixAttempts: o.fixAttempts };
+    // review_rounds counts the failed rounds; the round that passed is the next one, and only a Merged entry says one did.
+    if (o.entries.some((e) => e.title === "Merged")) outcomes[keyOf(f.initiative, f.id)] = { rounds: o.reviewRounds + 1, fixAttempts: o.fixAttempts };
   }
   const stories = files.map((f) => ({ initiative: f.initiative, id: f.id, title: f.title, body: f.body }));
   const rows = corpusRows({ stories, agents: all, prCommits, findingsByRound, plans, outcomes, controls });
