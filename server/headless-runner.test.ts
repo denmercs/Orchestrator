@@ -13,6 +13,7 @@ import { nodeStub } from "../test-support/platform.mjs";
 import { AGENT_CLIS, AGENT_CLI_IDS, type AgentCli, type AgentCliId } from "./agent-clis";
 import { APPROVE_MESSAGE } from "./gate-actions";
 import { frontmatter } from "./harness-layout";
+import type { HeadlessOptions } from "./headless-runner";
 import { cliLoopHost } from "./loop-host-cli";
 
 // A home folder of this run's own: the runner's sessions, its loop registry and the fake gh live here.
@@ -72,7 +73,7 @@ const shape = (story: string) => {
 const sameAsLast = (list: object[], next: object) => JSON.stringify(list.at(-1)) === JSON.stringify(next);
 
 // One headless run to idle; `shapes` collects the story's shape after the start, the approval and each turn end.
-async function headless(repo: string, story: string, shapes: object[], extra: { approve?: string; seedMemory?: (root: string) => Promise<void> } = {}) {
+async function headless(repo: string, story: string, shapes: object[], extra: Pick<HeadlessOptions, "approve" | "seedMemory"> = {}) {
   const lines: string[] = [];
   await runHeadless({
     repo,
