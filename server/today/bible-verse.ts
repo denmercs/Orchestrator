@@ -1,4 +1,5 @@
 import type { DailyVerse } from "../../shared/orchestration";
+import { asRecord } from "../../shared/as-record";
 import { readKeychainSecret } from "../keychain";
 
 // Used when the Lifeway API is unavailable. Curated so a random pick never lands
@@ -151,10 +152,6 @@ async function callLifeway(apiKey: string, tool: string, args: Record<string, un
     structuredContent?: unknown;
     content?: { type?: string; text?: string }[];
   };
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
 // The tool returns a passage with a reference and one or more verses; accept either a
