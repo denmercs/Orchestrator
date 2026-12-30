@@ -101,6 +101,25 @@ export function readTuning(root: string, arm?: string): Tuning {
   return result;
 }
 
+type Settings = Record<string, Record<string, unknown>>;
+
+// The file's settings object; an unreadable or misshapen file gives {} (the reader already ignores it, a write replaces it).
+function readSettings(file: string): Settings {
+  if (!existsSync(file)) return {};
+  try {
+    const existing = (JSON.parse(readFileSync(file, "utf8")) as { settings?: unknown } | null)?.settings;
+    if (typeof existing === "object" && existing !== null && !Array.isArray(existing)) return existing as Settings;
+  } catch {
+    // An unreadable file is replaced; the reader already ignores it.
+  }
+  return {};
+}
+
+function writeSettings(file: string, settings: Settings): void {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ settings }, null, 2)}\n`);
+}
+
 // Set one tunable. Throws on protected, unknown and out-of-bounds keys (so reviewRounds < 1 too). The file
 // gets the code bounds, the new value and a history entry; other keys are kept as they are.
 export function setTuning(root: string, key: string, value: number | string, why: string, now: string): void {
@@ -108,22 +127,43 @@ export function setTuning(root: string, key: string, value: number | string, why
   if (problem) throw new Error(`tuning ${key} refused: ${problem}`);
   const tunable = tunableFor(key) as Tunable;
   const file = join(root, TUNING_FILE);
-  let settings: Record<string, Record<string, unknown>> = {};
-  if (existsSync(file)) {
-    try {
-      const existing = (JSON.parse(readFileSync(file, "utf8")) as { settings?: unknown } | null)?.settings;
-      if (typeof existing === "object" && existing !== null && !Array.isArray(existing)) settings = existing as typeof settings;
-    } catch {
-      // An unreadable file is replaced; the reader already ignores it.
-    }
-  }
+  const settings = readSettings(file);
   const entry = settings[key] ?? {};
   const history = Array.isArray(entry.history) ? entry.history : [];
   const from = entry.value !== undefined && tuningProblem(key, entry.value) === null ? entry.value : tunable.kind === "id" ? null : tunable.default;
   const bounds = tunable.kind === "int" ? { default: tunable.default, min: tunable.min, max: tunable.max, step: tunable.step } : tunable.kind === "choice" ? { default: tunable.default } : {};
   settings[key] = { ...bounds, value, history: [...history, { at: now, from, to: value, why }] };
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ settings }, null, 2)}\n`);
+  writeSettings(file, settings);
+}
+
+// Put a promoted key back: `to` null clears the override (the step goes back to its default), else it is validated like
+// setTuning. The history entry is marked `rollback: true` so the report and the promotion block can tell it from a change.
+export function revertTuning(root: string, key: string, to: number | string | null, why: string, now: string): void {
+  if (to !== null) {
+    const problem = tuningProblem(key, to);
+    if (problem) throw new Error(`tuning ${key} refused: ${problem}`);
+  }
+  const file = join(root, TUNING_FILE);
+  const settings = readSettings(file);
+  const { value: from, ...entry } = settings[key] ?? {};
+  const history = Array.isArray(entry.history) ? entry.history : [];
+  settings[key] = { ...entry, ...(to === null ? {} : { value: to }), history: [...history, { at: now, from: from ?? null, to, why, rollback: true }] };
+  writeSettings(file, settings);
+}
+
+export type TuningHistoryEntry = { at: string; key: string; from: unknown; to: unknown; why: string; rollback?: true };
+
+// Every well-formed history entry of a raw tuning file, with its key. `rollback` is only present when true.
+export function tuningHistory(raw: unknown): TuningHistoryEntry[] {
+  const settings = (raw as { settings?: unknown } | null | undefined)?.settings;
+  if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return [];
+  return Object.entries(settings).flatMap(([key, entry]) => {
+    const history = (entry as { history?: unknown } | null)?.history;
+    if (!Array.isArray(history)) return [];
+    return history
+      .filter((h) => typeof h?.at === "string" && Number.isFinite(Date.parse(h.at)))
+      .map((h) => ({ at: h.at as string, key, from: h.from, to: h.to, why: typeof h.why === "string" ? h.why : "", ...(h.rollback === true ? { rollback: true as const } : {}) }));
+  });
 }
 
 // When `key` was last set (its newest history entry), or null when it never was.

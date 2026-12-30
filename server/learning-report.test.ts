@@ -145,6 +145,30 @@ test("settings list tuner changes newest first with their state, and promotions 
   ]);
 });
 
+test("a rolled-back promotion carries when and why, and the rollback entry is listed with rollback: true", () => {
+  // Arrange: a promotion on 12-10 and its rollback on 12-14 (the key was set back to the default).
+  const tuning = {
+    settings: {
+      "profile.review": {
+        history: [
+          { at: "2026-12-10T00:00:00.000Z", from: null, to: "fast", why: "cheaper reviews" },
+          { at: "2026-12-14T00:00:00.000Z", from: "fast", to: null, why: "success 0.5 against 1", rollback: true },
+        ],
+      },
+    },
+  };
+
+  // Act
+  const { promotions, settings } = learningReport({ stories: [], initiative: null, tuning });
+
+  // Assert: newest first; the promotion says it was rolled back, the rollback is flagged, and neither is a setting change.
+  assert.deepEqual(promotions, [
+    { at: "2026-12-14T00:00:00.000Z", key: "profile.review", from: "fast", to: null, why: "success 0.5 against 1", rollback: true, after: null, before: null },
+    { at: "2026-12-10T00:00:00.000Z", key: "profile.review", from: null, to: "fast", why: "cheaper reviews", rolledBack: { at: "2026-12-14T00:00:00.000Z", why: "success 0.5 against 1" }, after: null, before: null },
+  ]);
+  assert.deepEqual(settings, []);
+});
+
 test("a promotion with no stories after it has no numbers yet, and no settings means empty lists", () => {
   // Arrange and act
   const tuning = { settings: { "profileHighRisk.build": { history: [{ at: "2026-12-20T00:00:00.000Z", from: "a", to: "b", why: "w" }] } } };

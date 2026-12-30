@@ -18,7 +18,7 @@ export function routeTrialFor(key: string): RouteTrial | null {
   return { step, dir: step === "plan" || bucket % 2 === 0 ? "cheaper" : "stronger" };
 }
 
-const providerOf = (config: Pick<AgentCreateConfig, "provider">) => config.provider.split("/")[0];
+export const providerOf = (config: Pick<AgentCreateConfig, "provider">) => config.provider.split("/")[0];
 
 // The ladder rung one step cheaper or stronger than the current config, among the rungs on the run's provider.
 // Null at the ladder's end, when the config is off the ladder, or when the neighbour's family is `excludeFamily`.
