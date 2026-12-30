@@ -3,9 +3,15 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { listTests, pickTests, ranLines, recordScenarios, runTest, testFiles } from "./debrief-coverage";
 import { type ChangedFile, changedFiles } from "./debrief-git";
+
+// Other test files run at the same time and make their own debrief-cov-* folders in the shared tmpdir, which the
+// "no folder left behind" cases would read as leaks. A private TMPDIR keeps this file's tmpdir() to itself.
+const privateTmp = realpathSync(mkdtempSync(join(tmpdir(), "debrief-coverage-root-")));
+process.env.TMPDIR = privateTmp;
+after(() => rmSync(privateTmp, { recursive: true, force: true }));
 
 const dirs: string[] = [];
 afterEach(() => {
