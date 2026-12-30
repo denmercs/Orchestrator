@@ -32,6 +32,9 @@ export const promotion = z.object({
   from: z.unknown(),
   to: z.unknown(),
   why: z.string(),
+  // The entry is a rollback (the key put back), or the promotion it put back and when.
+  rollback: z.literal(true).optional(),
+  rolledBack: z.object({ at: z.string(), why: z.string() }).optional(),
   after: promotionNumbers.nullable(),
   before: promotionNumbers.nullable(),
 });

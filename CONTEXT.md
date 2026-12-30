@@ -46,7 +46,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Dead code check** · docs/context/loop.md · `npm run deadcode` (knip): unused files, exports and dependencies. Names: Entry points, Ignored dependencies.
 - **Import boundaries** · docs/context/loop.md · Which folder may import which, enforced by Biome and a kit test. Names: Boundary, Skill folder.
 - **CI watch** · docs/context/loop.md · How a story PR's checks are followed to merge: merged, wait, fix, skip, give-up; Merge commit, Conflict fixer.
-- **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work, with timeout, scope and GitHub status.
+- **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work (plus the top-level `lint` on changed files), with timeout, scope and GitHub status.
 - **Second review** · docs/context/loop.md · The repo pipeline file's `secondReview` block: high-risk path globs and the profile that reviews them twice.
 - **Alerts** · docs/context/loop.md · The pass that sends one ntfy and host alert per HITL-1 exception, keyed so none repeats.
 - **Repo targets** · docs/context/loop.md · Per-repo targets from the last 20 merged stories (none under 5) and the breach alert after 3 stories in a row past 1.5×.
@@ -58,7 +58,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Guardrails** · docs/context/loop.md · One org policy file (`~/.orchestrator/guardrails.json`) and the check `guard` runs before a model start, push, Verify command or phone push.
 - **Story targets** · docs/context/loop.md · A story's expected result (`planned_files`, `expected`) written at plan approval and its `variance` plus `### Actual vs expected` Outcome entry written at merge. Names: recordExpected, recordVariance, expectedFor, storyActuals, varianceOf.
 - **Tuning file** · docs/context/loop.md · `.harness/memory/tuning.json`: the per-repo settings the L3 tuner may change, with code-owned bounds, a protected list and one reader that returns only valid overrides. Names: readTuning, setTuning, TUNABLES, PROTECTED, tunedReviewRounds.
-- **Model routing** · docs/context/loop.md · Per-step trials of the neighbouring model on a ladder (`routeLadder`), and promotion of a profile that does better into the tuning file after merge. Names: routeLadder, routeTrialFor, neighbourFor, applyRouteTrial, promotionFor, promoteRoutes, route_trial, profileHighRisk.
+- **Model routing** · docs/context/loop.md · Per-step trials of the neighbouring model on a ladder (`routeLadder`), and promotion of a profile that does better into the tuning file after merge, rolled back when its numbers get worse. Names: routeLadder, routeTrialFor, neighbourFor, applyRouteTrial, promotionFor, promoteRoutes, rollbacksFor, rollbackPromotions, promotionBlocked, revertTuning, route_trial, profileHighRisk.
 - **Auto-tuner** · docs/context/loop.md · after each merge, changes one tuning setting when a metric runs over expected, keeps it or rolls it back after 12 stories, and leaves holdout stories on defaults. Names: planTune, applyTune, autoTune, NUDGES, windowStories.
 - **Learning report** · docs/context/loop.md · read-only account of what the loop learned in one repo: targets, settings, promotions, memory, corrections, trend. Names: learningReport, readLearningReport, learningReportRpc, #learned.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.

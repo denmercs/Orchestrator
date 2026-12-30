@@ -40,6 +40,19 @@ test("learningRows gives a repo its promotion with date and numbers since, memor
   assert.ok(row.spark.length > 0);
 });
 
+test("learningRows ends a rolled-back promotion with its rollback date and reason, and lists the rollback itself", () => {
+  // Arrange: a promotion rolled back on 12-22, and the rollback entry (back to the default).
+  const rolledBack = { ...full.promotions[0], rolledBack: { at: "2026-12-22T09:00:00Z", why: "success 0.5 against 0.9" } };
+  const rollback = { at: "2026-12-22T09:00:00Z", key: "profile.review", from: "b", to: null, why: "success 0.5 against 0.9", rollback: true as const, after: null, before: null };
+
+  // Act
+  const [row] = learningRows([{ ...full, promotions: [rollback, rolledBack] }]);
+
+  // Assert
+  assert.ok(row.promotions[1].endsWith("rolled back 2026-12-22: success 0.5 against 0.9"), row.promotions[1]);
+  assert.match(row.promotions[0], /2026-12-22 profile\.review rolled back b → default: success 0\.5 against 0\.9/);
+});
+
 test("learningRows hides repos with no data and keeps those with some", () => {
   const rows = learningRows([empty, full]);
   assert.deepEqual(rows.map((r) => r.repo), ["/work/app"]);

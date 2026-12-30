@@ -447,7 +447,13 @@ function learnedSection(report: LearningReport): string {
 ${untracked.all ? `<h3>Settings</h3><p>${ONLY_OUTSIDE}</p>` : group("Settings", report.settings.map((c) => item(`${c.at} ${c.key}: ${shown(c.from)} → ${shown(c.to)} (${c.state}) ${c.why}`)), "No setting changes.")}
 ${untracked.all
   ? `<h3>Promotions</h3><p>${ONLY_OUTSIDE}</p>`
-  : group("Promotions", report.promotions.map((p) => item(`${p.at} ${p.key}: ${shown(p.from)} → ${shown(p.to)}; ${window("since", p.after)}; ${window("before", p.before)}`)), "No promotions.")}
+  : group("Promotions", report.promotions.map((p) =>
+      item(
+        p.rollback
+          ? `${p.at} ${p.key} rolled back ${shown(p.from)} → ${p.to === null ? "default" : shown(p.to)}: ${p.why}`
+          : `${p.at} ${p.key}: ${shown(p.from)} → ${shown(p.to)}; ${window("since", p.after)}; ${window("before", p.before)}${p.rolledBack ? `; rolled back ${p.rolledBack.at.slice(0, 10)}: ${p.rolledBack.why}` : ""}`,
+      ),
+    ), "No promotions.")}
 <h3>Memory</h3><ul>${memoryLines.map(item).join("\n")}</ul>
 ${group("Corrections", report.corrections.map((c) => item(`${c.at} ${c.kind} ${c.category}: ${c.phrase} (${c.count})`)), "No corrections.")}
 <h3>Trend</h3><ul>${item(`Cost: ${num(trend.costUsd.then)} → ${num(trend.costUsd.now)}`)}${item(`Review rounds: ${num(trend.reviewRounds.then)} → ${num(trend.reviewRounds.now)}`)}${item(`Exploration: ${num(trend.exploration.then)} → ${num(trend.exploration.now)}`)}</ul>${spark}

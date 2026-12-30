@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { MEMORY_DIR } from "./memory";
-import { TUNING_FILE, readTuning, setTuning, tunableFor, tunedReviewRounds, tuningProblem } from "./tuning";
+import { TUNING_FILE, readTuning, revertTuning, setTuning, tunableFor, tunedReviewRounds, tuningProblem } from "./tuning";
 
 function repoWith(content?: string): string {
   const root = mkdtempSync(join(tmpdir(), "tuning-"));
@@ -187,4 +187,28 @@ test("a holdout story reads defaults: no overrides and the fallback review limit
   assert.deepEqual(readTuning(root, "memory").overrides, { reviewRounds: 2, implementCycles: 4 });
   assert.equal(tunedReviewRounds(root, 5, "memory"), 2);
   assert.equal(tunedReviewRounds(root, 5), 2);
+});
+
+test("revertTuning with null clears the override and marks the history entry as a rollback", () => {
+  // Arrange: a promoted profile on a repo
+  const root = repoWith();
+  setTuning(root, "profile.implement", "p_cheap", "promoted", "2026-01-01T00:00:00Z");
+  // Act
+  revertTuning(root, "profile.implement", null, "worse numbers", "2026-02-01T00:00:00Z");
+  // Assert: no override is read, and the history says what was undone and why
+  assert.equal(readTuning(root).overrides["profile.implement"], undefined);
+  const history = JSON.parse(readFileSync(join(root, TUNING_FILE), "utf8")).settings["profile.implement"].history;
+  assert.deepEqual(history[history.length - 1], { at: "2026-02-01T00:00:00Z", from: "p_cheap", to: null, why: "worse numbers", rollback: true });
+});
+
+test("revertTuning to a profile id sets it, and refuses an invalid id", () => {
+  // Arrange: a promoted profile
+  const root = repoWith();
+  setTuning(root, "profile.implement", "p_cheap", "promoted", "2026-01-01T00:00:00Z");
+  // Act: put an older profile back
+  revertTuning(root, "profile.implement", "p_old", "worse", "2026-02-01T00:00:00Z");
+  // Assert: it is in force, and a blank id is refused without changing it
+  assert.equal(readTuning(root).overrides["profile.implement"], "p_old");
+  assert.throws(() => revertTuning(root, "profile.implement", "  ", "worse", "2026-03-01T00:00:00Z"), /refused/);
+  assert.equal(readTuning(root).overrides["profile.implement"], "p_old");
 });

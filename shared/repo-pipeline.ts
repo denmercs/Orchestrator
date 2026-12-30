@@ -54,7 +54,7 @@ export const repoPipelineFile = z.object({
   // merge to you. The initiative loop reads it from the repo's own checkout, so turning it on takes no new story.
   autoMerge: z.boolean().optional(),
   // The command that lints this repo, such as `npx biome check`. Promoting a repeated convention correction names it
-  // in the story it files; nothing runs it here.
+  // in the story it files, and Verify runs it on the story's changed files when the repo also sets `verify`.
   lint: z.string().trim().min(1).optional(),
   // How this repo proves a story's work (nothing reads it until the verify runner): commands run in order in the
   // story's worktree. `scope` is how a change outside the story's planned files is treated; strict by default.
@@ -125,6 +125,7 @@ export function lintOf(override: RepoPipeline | null): string | null {
 export type RepoVerify = {
   commands: string[];
   install?: string;
+  lint?: string;
   timeoutMinutes: number;
   scope: (typeof VERIFY_SCOPES)[number];
   githubStatus: boolean;
@@ -135,6 +136,7 @@ export function verifyOf(override: RepoPipeline | null): RepoVerify | null {
   if (!verify) return null;
   return {
     ...verify,
+    ...(override.lint ? { lint: override.lint } : {}),
     timeoutMinutes: verify.timeoutMinutes ?? 20,
     scope: verify.scope ?? "strict",
     githubStatus: verify.githubStatus ?? false,

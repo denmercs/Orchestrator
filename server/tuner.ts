@@ -15,7 +15,7 @@ export const MIN_STORIES = 12;
 
 // A metric is "consistently over" when at least this many of the window's values are above 1 and their median is at least MIN_GAP.
 const MIN_OVER = 8;
-const MIN_GAP = 1.1;
+export const MIN_GAP = 1.1;
 
 // What a trial is judged against: the stories it started from. Cost is null when no story has telemetry.
 export type Baseline = { successShare: number; medianCost: number | null; meanRounds: number };
@@ -29,7 +29,7 @@ export type Block = { key: string; direction: 1 | -1; at: string };
 export type TunerState = { trial: Trial | null; blocked: Block[]; lastAt: string | null };
 
 // Stories that must merge after a rollback before its key and direction may be tried again.
-const BLOCK_STORIES = 24;
+export const BLOCK_STORIES = 24;
 
 // What the tuner wants done now. `drop` ends a trial whose setting was edited by hand; the rest is as it reads.
 export type TuneAction =

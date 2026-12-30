@@ -169,6 +169,18 @@ test("handles startMemoryReplay: reads the corpus, passes the cap and starts the
   assert.equal(call.opts.root, root);
 });
 
+test("startMemoryReplay passes lostRounds to the runner, and leaves it off otherwise", async () => {
+  const { handlers, fake } = wired();
+  const handler = handlers.get(startMemoryReplay.name);
+  assert.ok(handler);
+  const root = repoWithCorpus([row("S1", "failed")]);
+  await handler({ root, lostRounds: true }, { paseo: {} });
+  assert.equal((fake.replayed[0] as { opts: { lostRounds?: boolean } }).opts.lostRounds, true);
+  await new Promise((r) => setTimeout(r, 10));
+  await handler({ root }, { paseo: {} });
+  assert.equal((fake.replayed[1] as { opts: { lostRounds?: boolean } }).opts.lostRounds, undefined);
+});
+
 test("startMemoryReplay takes the cap from the corpus's cost-cap file, and an explicit costCap wins", async () => {
   const { handlers, fake } = wired();
   const handler = handlers.get(startMemoryReplay.name);

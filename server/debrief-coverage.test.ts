@@ -3,9 +3,15 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { listTests, pickTests, ranLines, recordScenarios, runTest, testFiles } from "./debrief-coverage";
 import { type ChangedFile, changedFiles } from "./debrief-git";
+
+// Other test files run at the same time and make their own debrief-cov-* folders in the shared tmpdir, which the
+// "no folder left behind" cases would read as leaks. A private TMPDIR keeps this file's tmpdir() to itself.
+const privateTmp = realpathSync(mkdtempSync(join(tmpdir(), "debrief-coverage-root-")));
+process.env.TMPDIR = privateTmp;
+after(() => rmSync(privateTmp, { recursive: true, force: true }));
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -224,11 +230,12 @@ test("recordScenarios keeps a finished scenario when another one times out, with
   // Sleeps only in a recorded run (NODE_V8_COVERAGE is set), so the listing run finishes in time.
   const slow =
     'import { describe, test } from "node:test";\ndescribe("pick", () => {\n  test("a", () => {});\n' +
-    '  test("slow", async () => { if (process.env.NODE_V8_COVERAGE) await new Promise((resolve) => setTimeout(resolve, 2000)); });\n});\n';
+    '  test("slow", async () => { if (process.env.NODE_V8_COVERAGE) await new Promise((resolve) => setTimeout(resolve, 30_000)); });\n});\n';
   const { dir, head } = committed({ "src/slow.test.mjs": slow });
-  const result = await recordScenarios({ worktree: dir, head, changed: added("src/pick.mjs", "src/slow.test.mjs"), timeoutMs: 500 });
+  // The budget covers npm startup for the listing run and for "a", which can pass 500 ms under load; 4 s leaves room.
+  const result = await recordScenarios({ worktree: dir, head, changed: added("src/pick.mjs", "src/slow.test.mjs"), timeoutMs: 4000 });
   assert.deepEqual(result.scenarios.map((scenario) => scenario.name), ["pick > a"]);
-  assert.deepEqual(result.problems, ["scenarios: pick > slow timed out after 0.5s"]);
+  assert.deepEqual(result.problems, ["scenarios: pick > slow timed out after 4s"]);
 });
 
 test("pickTests sorts by name, keeps the first file for a repeated name, and caps at 8", () => {
