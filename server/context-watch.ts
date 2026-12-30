@@ -24,6 +24,7 @@ import { factoryAgentLookup } from "./factory-agents";
 import { createAgentInFolder } from "../shared/folder-agent";
 import { loopRepoRoot } from "./factory-manager";
 import { readTuning } from "./tuning";
+import { readToolMs } from "./claude-transcript";
 import type { ContextWatchSnapshot, ContextWatchStore } from "./context-watch-store";
 
 // The context watch (see CONTEXT.md, "Context watch"): on each turn end it takes a context
@@ -44,6 +45,9 @@ export type WatchAgent = {
   // Mid-turn now, and whether a permission request is waiting; both hold off an auto-compact.
   running: boolean;
   pendingPermissions: boolean;
+  // The agent's working folder and provider session id, used to find a Claude transcript. Absent when unknown.
+  cwd?: string;
+  sessionId?: string | null;
   // Whether the session has had a user message (`lastUserMessageAt` is set). Absent when unknown.
   started?: boolean;
   // Session title from Paseo (optional), used to recognise unlabeled supervisor threads.
@@ -163,6 +167,8 @@ export function paseoPort(
         tokens: usageTokens(refreshed.agent.lastUsage),
         running: refreshed.agent.status === "running",
         pendingPermissions: refreshed.agent.pendingPermissions.length > 0,
+        cwd: refreshed.agent.cwd,
+        sessionId: refreshed.agent.persistence?.sessionId ?? null,
         started: refreshed.agent.lastUserMessageAt !== null,
         title: refreshed.agent.title ?? null,
       };
@@ -245,6 +251,8 @@ type SessionState = {
   title?: string | null;
   // The `turnId` of the last turn end handled, so a repeat of it is skipped.
   lastTurnId: string | null;
+  // When the last turn end was handled (ms); the next turn's transcript window starts there. Absent until one is.
+  lastTurnAt?: number;
   // The session's `costUsd` at its last turn end; null when unknown (first sight mid-session).
   lastTurnCost: number | null;
   // Split inputs: system is the session's first reading, toolChars the tool output characters of
@@ -297,7 +305,7 @@ function tunedPolicy(config: ContextConfig, labels: Record<string, string>, mana
   return typeof act === "number" ? { ...policy, step: { ...policy.step, act } } : policy;
 }
 
-export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
+export function createContextWatch(port: WatchPort, store?: ContextWatchStore, toolMs: typeof readToolMs = readToolMs) {
   const sessions = new Map<string, SessionState>();
   const native = nativeCompactor(port.send);
   const fresh = freshCompactor(port.fresh);
@@ -325,6 +333,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
       ...(saved.replay === undefined ? {} : { replay: saved.replay }),
       ...(saved.labels ? { labels: saved.labels } : {}),
       lastTurnId: saved.lastTurnId,
+      ...(saved.lastTurnAt === undefined ? {} : { lastTurnAt: saved.lastTurnAt }),
       lastTurnCost: null,
       split: null,
       explore: null,
@@ -359,6 +368,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
         ...(state.labels ? { labels: state.labels } : {}),
         ...(state.replay === undefined ? {} : { replay: state.replay }),
         lastTurnId: state.lastTurnId,
+        ...(state.lastTurnAt === undefined ? {} : { lastTurnAt: state.lastTurnAt }),
       };
     }
     for (const [id, entry] of pendingFresh) snapshot.pendingFresh[id] = entry;
@@ -412,7 +422,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     state: SessionState,
     agent: WatchAgent,
     event: TelemetryEvent,
-    extra: Pick<TelemetryRow, "level" | "preTokens" | "explore" | "trigger" | "fallback" | "turnId" | "turnCostUsd" | "toolCalls" | "toolErrors" | "brief"> = {},
+    extra: Pick<TelemetryRow, "level" | "preTokens" | "explore" | "trigger" | "fallback" | "turnId" | "turnCostUsd" | "toolCalls" | "toolErrors" | "toolMs" | "brief"> = {},
   ): Promise<void> {
     const { labels } = agent;
     const rawCycle = labels["loop-cycle"];
@@ -562,7 +572,19 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore) {
     const turnEvent = event.outcome.kind === "completed" ? "turn" : "turn.stopped";
     const rawBrief = agent.labels["loop-brief"];
     const brief = rawBrief !== undefined && /^\d+$/.test(rawBrief) ? { brief: Number(rawBrief) } : {};
-    await record(agentId, state, agent, turnEvent, { ...counted, turnId: event.turnId, turnCostUsd, ...toolCounts(unseen), ...brief });
+    // Claude loop-story seats only (the only rows the Story page reads): tool durations come from the seat's transcript,
+    // over the time since the last turn end.
+    const turnEndedAt = Date.parse(port.now());
+    const timed = event.agent.provider === "claude" && agent.cwd && agent.labels["loop-story"] ? toolMs({ cwd: agent.cwd, ...(agent.sessionId ? { sessionId: agent.sessionId } : {}), from: state.lastTurnAt ?? 0, to: turnEndedAt }) : undefined;
+    state.lastTurnAt = turnEndedAt;
+    await record(agentId, state, agent, turnEvent, {
+      ...counted,
+      turnId: event.turnId,
+      turnCostUsd,
+      ...toolCounts(unseen),
+      ...(timed?.length ? { toolMs: timed } : {}),
+      ...brief,
+    });
     const warning = nextWarning(state.memory, reading);
     if (warning) {
       state.memory.warned.push(warning.level);

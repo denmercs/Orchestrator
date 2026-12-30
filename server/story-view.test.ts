@@ -480,6 +480,46 @@ test("a step with no durationMs, or no rows at all, leaves the duration unknown 
   assert.deepEqual(durations(none), [null, null, null]);
 });
 
+const turnRow = (step: string, toolMs?: { name: string; ms: number }[], event: "turn" | "turn.stopped" = "turn"): TelemetryRow => ({
+  at: "2026-12-09T10:00:00.000Z", agentId: "a1", provider: "claude", step, used: null, max: null, event,
+  story: "V1", initiative: "init", ...(toolMs ? { toolMs } : {}),
+});
+const slow = (trail: TrailNode[]) => trail.slice(0, 3).map((node) => node.slowTools);
+
+test("the trail lists each node's 3 slowest tool calls, longest first, folding fix into Implemented", () => {
+  // Arrange: implement spans two turns and a fix turn; review has a stopped turn; a step.end row must not leak in.
+  const rows = [
+    turnRow("plan", [{ name: "Read", ms: 300 }]),
+    turnRow("implement", [{ name: "Bash", ms: 130_000 }, { name: "Edit", ms: 80 }]),
+    turnRow("implement", [{ name: "Grep", ms: 2_000 }, { name: "Bash", ms: 9_000 }]),
+    turnRow("fix", [{ name: "Read", ms: 500 }], "turn.stopped"),
+    turnRow("review", [{ name: "Bash", ms: 4_000 }], "turn.stopped"),
+    turnRow("verify", [{ name: "Bash", ms: 999_000 }]),
+    stepEnd("implement", 100_000),
+  ];
+
+  // Act
+  const trail = storyTrail(story({ status: "reviewing", step: "review" }), { activity: [], live: "unknown", steps: rows });
+
+  // Assert: verify has no node; Implemented keeps only its top 3 of 5 calls.
+  assert.deepEqual(slow(trail), [
+    [{ name: "Read", ms: 300 }],
+    [{ name: "Bash", ms: 130_000 }, { name: "Bash", ms: 9_000 }, { name: "Grep", ms: 2_000 }],
+    [{ name: "Bash", ms: 4_000 }],
+  ]);
+  assert.equal(trail[3].slowTools, null);
+});
+
+test("a node with no toolMs on any turn row, or no rows at all, has null slowTools", () => {
+  // Arrange / Act
+  const noTimes = storyTrail(story({ status: "reviewing", step: "review" }), { activity: [], live: "unknown", steps: [turnRow("plan"), turnRow("implement", [{ name: "Bash", ms: 50 }])] });
+  const none = storyTrail(story({ status: "reviewing", step: "review" }), { activity: [], live: "unknown" });
+
+  // Assert
+  assert.deepEqual(slow(noTimes), [null, [{ name: "Bash", ms: 50 }], null]);
+  assert.deepEqual(slow(none), [null, null, null]);
+});
+
 test("the story view reads durations through the telemetry reader", async () => {
   // Arrange: a one-story initiative on disk.
   const repo = join(dir, "repo");

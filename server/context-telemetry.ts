@@ -102,6 +102,9 @@ export type TelemetryRow = {
   // On `turn` and `turn.stopped` rows: the turn's tool calls and how many of them failed.
   toolCalls?: number;
   toolErrors?: number;
+  // On `turn` and `turn.stopped` rows of a Claude seat: each paired tool call's name and milliseconds, read from the
+  // Claude transcript. Absent (never empty) for other providers or when nothing was read.
+  toolMs?: { name: string; ms: number }[];
   // On `turn` and `turn.stopped` rows of a loop step that got a memory brief (label `loop-brief`): how many lines it had.
   brief?: number;
   // On `verify.lint` rows: how many changed files the failed lint run checked.
