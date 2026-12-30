@@ -202,9 +202,12 @@ test("revertTuning with null clears the override and marks the history entry as 
 });
 
 test("revertTuning to a profile id sets it, and refuses an invalid id", () => {
+  // Arrange: a promoted profile
   const root = repoWith();
   setTuning(root, "profile.implement", "p_cheap", "promoted", "2026-01-01T00:00:00Z");
+  // Act: put an older profile back
   revertTuning(root, "profile.implement", "p_old", "worse", "2026-02-01T00:00:00Z");
+  // Assert: it is in force, and a blank id is refused without changing it
   assert.equal(readTuning(root).overrides["profile.implement"], "p_old");
   assert.throws(() => revertTuning(root, "profile.implement", "  ", "worse", "2026-03-01T00:00:00Z"), /refused/);
   assert.equal(readTuning(root).overrides["profile.implement"], "p_old");

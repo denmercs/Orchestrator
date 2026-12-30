@@ -59,7 +59,18 @@ test("11 worse stories after a promotion do nothing, 12 roll it back to the reco
   assert.equal(twelve.length, 1);
   assert.equal(twelve[0].key, KEY);
   assert.equal(twelve[0].to, "p_old");
-  assert.match(twelve[0].why, /success 0 against 1/);
+  assert.match(twelve[0].why, /success 0% against 100%/);
+});
+
+test("a promotion with fewer than 12 stories before it is still judged against what merged before", () => {
+  // Arrange: 3 clean stories before the promotion and 12 failing ones after
+  const w = world({ failing: 12 });
+  const stories = w.stories.filter((s) => !/^b([3-9]|1[01])$/.test(s.id));
+  // Act
+  const result = run({ ...w, stories });
+  // Assert: the short before-window is enough, and an empty one is not
+  assert.equal(result.length, 1);
+  assert.deepEqual(run({ ...w, stories: stories.filter((s) => !s.id.startsWith("b")) }), []);
 });
 
 test("holdout stories count toward neither the 12 nor the numbers", () => {
@@ -72,34 +83,43 @@ test("holdout stories count toward neither the 12 nor the numbers", () => {
 });
 
 test("equal or better numbers do nothing; a lower success share or cost of at least 1.1 times rolls back", () => {
+  // Arrange and act: the same 12 stories after, with no change, one failure, and costs at 1.1 and 1.05 times.
+  // Assert: only the worse ones roll back.
   assert.deepEqual(run(world()), []);
   assert.equal(run(world({ failing: 1 })).length, 1);
   assert.equal(run(world({ cost: 11 })).length, 1);
   // 1.05 times is inside the gap.
   assert.deepEqual(run(world({ cost: 10.5 })), []);
-  assert.match(run(world({ cost: 11 }))[0].why, /median cost 11 against 10/);
+  assert.match(run(world({ cost: 11 }))[0].why, /median cost 11\.00 against 10\.00/);
 });
 
 test("a promotion whose key was changed by hand since is left alone", () => {
+  // Arrange: 12 worse stories, but the override no longer reads as the promoted profile
   const w = world({ failing: 12 });
+  // Act and assert: a different value, or none, is not judged
   assert.deepEqual(run(w, [promotion()], { [KEY]: "p_manual" }), []);
   assert.deepEqual(run(w, [promotion()], {}), []);
 });
 
 test("a recorded profile on another provider, or one the host no longer has, is not rolled back to", () => {
+  // Arrange: 12 worse stories, so only the `from` profile decides
   const w = world({ failing: 12 });
+  // Act and assert: never mix providers, and never put back an id the host lacks
   assert.deepEqual(run(w, [promotion("p_claude")]), []);
   assert.deepEqual(run(w, [promotion("p_gone")]), []);
   assert.deepEqual(run(w, [promotion(42)]), []);
 });
 
 test("a promotion from the default (from null) rolls back to null, which clears the override", () => {
+  // Arrange and act: 12 worse stories after a promotion that replaced the default
   const result = run(world({ failing: 12 }), [promotion(null)]);
+  // Assert: the rollback target is null
   assert.equal(result.length, 1);
   assert.equal(result[0].to, null);
 });
 
 test("a rollback entry is never judged itself, and a promotion that was rolled back is not judged again", () => {
+  // Arrange: 12 worse stories, and a rollback entry newer than the promotion
   const w = world({ failing: 12 });
   const rolled = { at: hour(40), key: KEY, from: "p_cheap", to: "p_old", why: "worse", rollback: true as const };
   assert.deepEqual(run(w, [promotion(), rolled], { [KEY]: "p_old" }), []);
@@ -108,7 +128,9 @@ test("a rollback entry is never judged itself, and a promotion that was rolled b
 });
 
 test("only profile keys are judged", () => {
+  // Arrange: 12 worse stories after a tuner (non-profile) change
   const w = world({ failing: 12 });
+  // Act and assert: L3 rolls those back, not this rule
   assert.deepEqual(rollbacksFor({ history: [{ at: hour(20), key: "reviewRounds", from: 3, to: 2, why: "tuner" }], stories: w.stories, rows: w.rows, overrides: { reviewRounds: 2 }, profiles }), []);
 });
 

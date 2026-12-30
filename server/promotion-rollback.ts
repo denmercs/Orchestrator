@@ -11,6 +11,9 @@ export type Rollback = { key: string; to: string | null; why: string };
 
 const isPromotion = (key: string) => /^profile(HighRisk)?\./.test(key);
 
+const percent = (share: number) => `${Math.round(share * 100)}%`;
+const cost = (value: number | null) => (value === null ? "n/a" : value.toFixed(2));
+
 const mergedAfter = (window: StoryInput[], at: string) => window.filter((s) => Date.parse(s.mergedAt) > Date.parse(at));
 
 // The profiles to put back. A promotion is judged only while it is the key's newest history entry and still in force;
@@ -31,14 +34,14 @@ export function rollbacksFor(input: {
     if (newest !== entry) continue;
     const after = mergedAfter(window, entry.at).slice(0, MIN_STORIES);
     const before = window.filter((s) => Date.parse(s.mergedAt) <= Date.parse(entry.at)).slice(-MIN_STORIES);
-    if (after.length < MIN_STORIES || before.length < MIN_STORIES) continue;
+    if (after.length < MIN_STORIES || before.length === 0) continue;
     const to = backTo(entry, input.profiles);
     if (to === undefined) continue;
     const now = baselineOf(after, input.rows);
     const base = baselineOf(before, input.rows);
     const costlier = now.medianCost !== null && base.medianCost !== null && base.medianCost > 0 && now.medianCost / base.medianCost >= MIN_GAP;
     if (now.successShare >= base.successShare && !costlier) continue;
-    const why = `${entry.key} promotion to ${entry.to}: success ${now.successShare} against ${base.successShare}, median cost ${now.medianCost} against ${base.medianCost}`;
+    const why = `${entry.key} promotion to ${entry.to}: success ${percent(now.successShare)} against ${percent(base.successShare)}, median cost ${cost(now.medianCost)} against ${cost(base.medianCost)}`;
     result.push({ key: entry.key, to, why });
   }
   return result;

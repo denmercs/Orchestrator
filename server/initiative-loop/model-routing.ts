@@ -51,7 +51,7 @@ function readTuningFile(root: string): unknown {
 
 // After a merge: for each step, compares its trial stories with the last WINDOW merged non-trial, non-holdout stories
 // and writes a promoted profile to the tuning file. The step's default is its `profile.<step>` override when set (else
-// the `from` of its newest trial), and trials merged before the key's latest tuning change are ignored, so a manual
+// the `from` of its newest trial), and trials merged before the key's latest tuning change (the promoted key's own, for `profileHighRisk.<step>`) are ignored, so a manual
 // change or a rollback isn't promoted back over. A `profile.review` in the second Review's model family is refused, and so is a profile that
 // `rollbackPromotions` put back less than 24 window stories ago.
 // A failure only warns: it never undoes the merge.
@@ -76,12 +76,16 @@ export async function promoteRoutes(init: Initiative, story: StoryFile, host: Lo
     for (const step of PROFILE_STEPS) {
       const key = `profile.${step}`;
       const changed = tuningChangedAt(init.root, key);
-      const mine = trials.filter((t) => t.step === step && (!changed || t.mergedAt > changed)) as (TrialOutcome & { step: string })[];
+      const mine = trials.filter((t) => t.step === step && (!changed || t.mergedAt > changed)) as (TrialOutcome & { step: string; mergedAt: string })[];
       if (mine.length === 0) continue;
       const override = tuning.overrides[key];
       const tuned = typeof override === "string" ? pickProfile(profiles, override) : null;
       if (typeof override === "string" && !tuned) continue;
-      const promotion = promotionFor(step, mine, controls, tuned ? materializeProfile(tuned).provider : mine[mine.length - 1].from);
+      const from = tuned ? materializeProfile(tuned).provider : mine[mine.length - 1].from;
+      let promotion = promotionFor(step, mine, controls, from);
+      // A high-risk promotion also ignores trials merged before its own key's latest change (a rollback of it).
+      const highChanged = promotion && promotion.key !== key ? tuningChangedAt(init.root, promotion.key) : null;
+      if (promotion && highChanged) promotion = promotionFor(step, mine.filter((t) => t.mergedAt > highChanged), controls, from);
       if (!promotion || tuning.overrides[promotion.key] === promotion.profile) continue;
       if (promotion.key === key && step === "review") {
         const secondId = repoSecondReview(init.root)?.profile;
