@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import type { RpcDeps } from "../rpc/deps";
 import type { registerLoop } from "../rpc/loop";
 import type { registerSlackAndMemory } from "../rpc/slack-memory";
+import { must } from "../../shared/must";
 import type { PipelineConfig } from "../../shared/pipeline";
 import { pipelineSettings } from "../../shared/pipeline";
 import { loadStepConfig } from "../agent-runner";
@@ -102,7 +103,7 @@ export function startTimers(deps: TimersDeps) {
   });
   const paseoNow = () => connection.paseo() ?? handles.pipeline;
   const replayStartTimer = setInterval(() => {
-    void tickReplayStart(replayStart.file, () => paseoNow() !== null, (input) => startReplay(input, paseoNow()!)).catch(
+    void tickReplayStart(replayStart.file, () => paseoNow() !== null, (input) => startReplay(input, must(paseoNow(), "paseo connection"))).catch(
       (error) => console.warn("orchestrator: replay start file failed", error),
     );
   }, replayStart.everyMs);
@@ -110,7 +111,7 @@ export function startTimers(deps: TimersDeps) {
   // The same, filing the initiative's stories for the manager.
   const loopStart = deps.loopStart ?? { file: LOOP_START_FILE, everyMs: LOOP_START_POLL_MS };
   const loopStartTimer = setInterval(() => {
-    void tickLoopStart(loopStart.file, () => paseoNow() !== null, (input) => fileForManager(paseoNow()!)(input)).catch(
+    void tickLoopStart(loopStart.file, () => paseoNow() !== null, (input) => fileForManager(must(paseoNow(), "paseo connection"))(input)).catch(
       (error) => console.warn("orchestrator: initiative loop start file failed", error),
     );
   }, loopStart.everyMs);
@@ -120,8 +121,8 @@ export function startTimers(deps: TimersDeps) {
   const orbitTimer = setInterval(() => {
     void tickOrbit(orbit.file, () => paseoNow() !== null, {
       plan: ({ repo, initiative, phase, title }) =>
-        createPhase({ repo, initiative, initiativeTitle: title, epicTitle: phase, tracker: "local" }, paseoNow()!),
-      start: ({ repo, initiative }) => startLoop({ repo, initiative }, paseoNow()!),
+        createPhase({ repo, initiative, initiativeTitle: title, epicTitle: phase, tracker: "local" }, must(paseoNow(), "paseo connection")),
+      start: ({ repo, initiative }) => startLoop({ repo, initiative }, must(paseoNow(), "paseo connection")),
       stop: ({ repo, initiative }) => initiativeLoop.stop({ repo, initiative }),
     }).catch((error) => console.warn("orchestrator: orbit file failed", error));
   }, orbit.everyMs);

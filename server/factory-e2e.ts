@@ -66,6 +66,7 @@ export function missionE2e(root: string, mission: string): E2eConfig | null {
   const minutes = Number(meta.e2e_timeout_minutes);
   const idleMin = Number(meta.e2e_watchdog_idle_minutes);
   const mergeEvery = Number(meta.e2e_merge_full_every);
+  const nightly = (meta.e2e_nightly ?? "").trim();
   return {
     command: fullSuite || full || ship,
     shipCommand: ship || full,
@@ -73,7 +74,7 @@ export function missionE2e(root: string, mission: string): E2eConfig | null {
     before: (meta.e2e_before ?? "").trim(),
     context: (meta.e2e_status ?? "").trim() || "e2e-local",
     timeoutMs: (Number.isFinite(minutes) && minutes > 0 ? minutes : 90) * 60_000,
-    nightly: /^\d{1,2}:\d{2}$/.test((meta.e2e_nightly ?? "").trim()) ? meta.e2e_nightly!.trim() : "",
+    nightly: /^\d{1,2}:\d{2}$/.test(nightly) ? nightly : "",
     fullWeekly: (meta.e2e_full_weekly ?? "").trim(),
     fullTz: (meta.e2e_full_tz ?? "America/Chicago").trim() || "America/Chicago",
     watchdogIdleMs: (Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 10) * 60_000,
@@ -453,9 +454,9 @@ export async function nightlySuite(root: string, mission: string, repo: string, 
   const today = localDate(now);
   const owner = `full@${today}`;
 
-  const finishRun = async () => {
+  const finishRun = async (log: string) => {
     dropLock(root, mission, owner);
-    const logText = readText(run.log!);
+    const logText = readText(log);
     const summary = parseE2eLog(logText);
     let report: FullSuiteReport = { failing: summary.failing };
     const reportFile = run.report ?? (run.log ? join(run.log.replace(/\.log$/, "-report.json")) : "");
@@ -473,7 +474,7 @@ export async function nightlySuite(root: string, mission: string, repo: string, 
   };
 
   if (run.state === "running" && run.log) {
-    if (existsSync(`${run.log}.exit`)) return finishRun();
+    if (existsSync(`${run.log}.exit`)) return finishRun(run.log);
     const started = Date.parse(run.started ?? "");
     if (e2e.alive(Number(run.pid)) && Number.isFinite(started) && now.getTime() - started <= config.timeoutMs) return null;
     dropLock(root, mission, owner);
@@ -487,7 +488,7 @@ export async function nightlySuite(root: string, mission: string, repo: string, 
   let dueNightly = false;
   if (!dueMerge && !dueWeekly && config.nightly) {
     const [hour, minute] = config.nightly.split(":").map(Number);
-    dueNightly = now.getHours() * 60 + now.getMinutes() >= hour! * 60 + minute! && run.date !== today;
+    dueNightly = now.getHours() * 60 + now.getMinutes() >= hour * 60 + minute && run.date !== today;
   }
   if (suiteRunning(root, mission, e2e)) return null;
   if (!dueMerge && !dueWeekly && !dueNightly) return null;

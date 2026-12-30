@@ -841,9 +841,10 @@ export async function leaveShip(
   // The policy's push check on the story's added lines, run by the git helper just before it pushes. A refusal blocks the slice
   // here and the helper's PushRefused ends the step, so the block is what the pass returns.
   let refused: TickResult | null = null;
-  const beforePush = ports.guardrails
+  const guardrails = ports.guardrails;
+  const beforePush = guardrails
     ? async () => {
-        const violation = await pushViolation(ports.guardrails!.home, slicePolicyPath(slice), state.worktree, ctx.base);
+        const violation = await pushViolation(guardrails.home, slicePolicyPath(slice), state.worktree, ctx.base);
         if (!violation) return true;
         refused = await blockSliceOnGuardrail(root, slice, ports, violation);
         return false;

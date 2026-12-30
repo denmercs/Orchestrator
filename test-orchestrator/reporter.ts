@@ -150,7 +150,8 @@ function textOf(
       return note ? `${failBlock(f)}\nflow ${note.flow}: ${note.notTested.join(", ")} not tested, no platform-only claim` : failBlock(f);
     }
     const explains = cause.links.map((l) => {
-      const e = byId.get(l.failure)!;
+      const e = byId.get(l.failure);
+      if (!e) throw new Error(`failure ${l.failure} is missing`);
       const tag = e.baseline ? ` [${e.baseline}]` : "";
       if (shortLowLinks && l.confidence === "low") return `  explains (low) [${e.id}]${tag}`;
       return `  explains (${l.confidence}) ${e.file}:${e.line} ${e.name} [${e.id}]${tag}`;

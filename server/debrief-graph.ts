@@ -2,6 +2,7 @@
 // findFunctions scans TS/JS with the same rules as the highlighter: strings, comments and templates are skipped,
 // and regex literals are not recognised.
 
+import { must } from "../shared/must";
 import type { Scenario } from "./debrief-coverage";
 import { type Hunk, SOURCE_EXT } from "./debrief-git";
 import { highlightLines } from "./debrief-highlight";
@@ -125,7 +126,7 @@ function branchesOf(masked: string, lineStarts: number[], path: string, func: Fu
     let end = line;
     if (keyword) {
       // The arm runs to the brace that closes the block opened after the condition; no brace means a one-line arm.
-      const open = masked.indexOf("(", lineStarts[line - 1]! + text.indexOf(keyword));
+      const open = masked.indexOf("(", lineStarts[line - 1] + text.indexOf(keyword));
       const condEnd = open < 0 ? -1 : closeOf(masked, open);
       const brace = condEnd < 0 ? -1 : masked.slice(condEnd + 1).search(/\S/);
       if (brace >= 0 && masked[condEnd + 1 + brace] === "{") {
@@ -215,16 +216,16 @@ export function layoutGraph(boxes: Box[], edges: Edge[]): Layout {
   const hasIn = new Set<string>();
   for (const edge of edges) {
     if (!out.has(edge.from) || !out.has(edge.to)) continue;
-    out.get(edge.from)!.push(edge.to);
+    must(out.get(edge.from), "edge source").push(edge.to);
     hasIn.add(edge.to);
   }
   const forward = new Map<string, string[]>(ids.map((id) => [id, []]));
   const state = new Map<string, 1 | 2>();
   const visit = (id: string) => {
     state.set(id, 1);
-    for (const to of [...out.get(id)!].sort(byText)) {
+    for (const to of [...must(out.get(id), "box")].sort(byText)) {
       if (state.get(to) === 1) continue;
-      forward.get(id)!.push(to);
+      must(forward.get(id), "box").push(to);
       if (!state.has(to)) visit(to);
     }
     state.set(id, 2);
@@ -234,15 +235,15 @@ export function layoutGraph(boxes: Box[], edges: Edge[]): Layout {
 
   const layers = new Map<string, number>(ids.map((id) => [id, 0]));
   const settle = (id: string, layer: number) => {
-    if (layer <= layers.get(id)!) return;
+    if (layer <= must(layers.get(id), "layer")) return;
     layers.set(id, layer);
-    for (const to of forward.get(id)!) settle(to, layer + 1);
+    for (const to of must(forward.get(id), "box")) settle(to, layer + 1);
   };
-  for (const id of ids) for (const to of forward.get(id)!) settle(to, layers.get(id)! + 1);
+  for (const id of ids) for (const to of must(forward.get(id), "box")) settle(to, must(layers.get(id), "layer") + 1);
 
   const filled = new Map<number, number>();
   const placed = boxes.map((box): PlacedBox => {
-    const layer = layers.get(box.id)!;
+    const layer = must(layers.get(box.id), "layer");
     const col = filled.get(layer) ?? 0;
     filled.set(layer, col + 1);
     return { ...box, layer, x: GAP_X + col * (BOX_WIDTH + GAP_X), y: GAP_Y / 2 + layer * (BOX_HEIGHT + GAP_Y), width: BOX_WIDTH, height: BOX_HEIGHT };
@@ -290,29 +291,41 @@ export function buildGraph(
   const merged = new Map<string, ReturnType<typeof mergeLines>>();
   const baseFuncs = new Map<string, FuncRange[]>();
   const peek = (cache: Map<string, string[]>, path: string, text: string, from: number, to: number) => {
-    if (!cache.has(path)) cache.set(path, highlightLines(text, path, isDefined));
-    return cache.get(path)!.slice(from - 1, to).join("\n");
+    let lines = cache.get(path);
+    if (!lines) {
+      lines = highlightLines(text, path, isDefined);
+      cache.set(path, lines);
+    }
+    return lines.slice(from - 1, to).join("\n");
   };
   const functionBase = (file: GraphFile, name: string) => {
     if (file.baseText === undefined) return undefined;
-    if (!baseFuncs.has(file.path)) baseFuncs.set(file.path, findFunctions(file.baseText));
-    const found = baseFuncs.get(file.path)!.find((f) => f.name === name);
+    let funcs = baseFuncs.get(file.path);
+    if (!funcs) {
+      funcs = findFunctions(file.baseText);
+      baseFuncs.set(file.path, funcs);
+    }
+    const found = funcs.find((f) => f.name === name);
     return found && { start: found.start, end: found.end };
   };
   // A branch maps to base through the `same` rows: new when its first line was added or its function is new.
   const branchBase = (file: GraphFile, box: Box, owner: GraphBox | undefined) => {
     if (file.baseText === undefined || owner?.isNew) return undefined;
-    if (!merged.has(file.path)) merged.set(file.path, mergeLines(file.headText, file.baseText, file.hunks));
-    const rows = merged.get(file.path)!;
+    let rows = merged.get(file.path);
+    if (!rows) {
+      rows = mergeLines(file.headText, file.baseText, file.hunks);
+      merged.set(file.path, rows);
+    }
     const first = rows.find((row) => row.n === box.start);
     if (first?.s !== "same" || first.o === null) return undefined;
-    const last = rows.filter((row) => row.s === "same" && row.n !== null && row.n >= box.start && row.n <= box.end).pop()!;
-    return { start: first.o, end: last.o! };
+    const last = rows.filter((row) => row.s === "same" && row.n !== null && row.n >= box.start && row.n <= box.end).pop();
+    if (last?.o == null) return undefined;
+    return { start: first.o, end: last.o };
   };
 
   const placed: GraphBox[] = [];
   for (const box of layout.boxes) {
-    const file = byPath.get(box.path)!;
+    const file = must(byPath.get(box.path), "file");
     const note = notes.get(box.id);
     const fallback = box.kind === "function" ? box.name : `${box.name} L${box.start}`;
     const owner = box.kind === "branch" ? placed.find((p) => p.kind === "function" && p.path === box.path && p.start <= box.start && box.end <= p.end) : undefined;

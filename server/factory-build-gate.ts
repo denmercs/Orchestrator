@@ -131,7 +131,8 @@ async function preCommitEvidenceValid(worktree: string): Promise<boolean> {
     );
     if (matching.length === 0) return false;
     const evidenceDir = join(worktree, ".harness", "evidence");
-    const newestEvidence = Math.max(...matching.map((f) => statSync(join(evidenceDir, f.file!)).mtimeMs));
+    const names = matching.flatMap((f) => (f.file ? [f.file] : []));
+    const newestEvidence = Math.max(...names.map((name) => statSync(join(evidenceDir, name)).mtimeMs));
     const changed = (await git(worktree, ["diff", "--name-only", "HEAD~1", "HEAD"]))
       .split(/\r?\n/)
       .map((line) => line.trim())

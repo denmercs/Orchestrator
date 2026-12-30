@@ -51,23 +51,24 @@ export function correlate(failures: Failing[], shared: ReadonlySet<string>): Roo
         if (!flow) continue;
         const twins = e2es.filter((f) => f.flow === flow && !joined.has(f.id));
         for (const t of twins) joined.add(t.id);
-        links.set(anchor, [...links.get(anchor)!, ...twins.map((t) => ({ failure: t.id, confidence, via: link.via, flow }))]);
+        links.set(anchor, [...(links.get(anchor) ?? mine), ...twins.map((t) => ({ failure: t.id, confidence, via: link.via, flow }))]);
       }
     }
   }
   // A flow key failing on 2+ platforms with no failure in a unit root cause is its own low root cause, anchored on its first failure.
   const flowCauses: RootCause[] = [];
-  const flows = new Set(e2es.filter((f) => f.flow && !joined.has(f.id)).map((f) => f.flow!));
+  const flows = new Set(e2es.filter((f) => f.flow && !joined.has(f.id)).flatMap((f) => (f.flow ? [f.flow] : [])));
   for (const flow of flows) {
     const group = e2es.filter((f) => f.flow === flow && !joined.has(f.id));
     if (new Set(group.map((f) => f.platform)).size < 2) continue;
     const [first, ...rest] = group;
     flowCauses.push({ failure: first.id, functions: [], flow, links: rest.map((f) => ({ failure: f.id, confidence: "low" as const, via: [], flow })) });
   }
-  const unitCauses = anchors.filter((a) => links.has(a.id)).map((a) => {
-    const mine = links.get(a.id)!;
+  const unitCauses = anchors.flatMap((a) => {
+    const mine = links.get(a.id);
+    if (!mine) return [];
     const functions = [...new Set(mine.flatMap((l) => l.via))];
-    return { failure: a.id, functions: [...functions.filter((fn) => !shared.has(fn)), ...functions.filter((fn) => shared.has(fn))], links: mine };
+    return [{ failure: a.id, functions: [...functions.filter((fn) => !shared.has(fn)), ...functions.filter((fn) => shared.has(fn))], links: mine }];
   });
   return [...unitCauses, ...flowCauses];
 }
@@ -94,7 +95,7 @@ export function notClaimed(failures: Failing[], rootCauses: RootCause[], context
 function loneFailures(failures: Failing[], rootCauses: RootCause[], context: PlatformContext): PlatformOnly[] {
   const inCause = new Set(rootCauses.flatMap((c) => [c.failure, ...c.links.map((l) => l.failure)]));
   const entries: PlatformOnly[] = [];
-  for (const flow of new Set(failures.filter((f) => f.layer === "e2e" && f.flow).map((f) => f.flow!))) {
+  for (const flow of new Set(failures.flatMap((f) => (f.layer === "e2e" && f.flow ? [f.flow] : [])))) {
     const group = failures.filter((f) => f.layer === "e2e" && f.flow === flow);
     const [only] = group;
     if (group.length !== 1 || !only.platform || inCause.has(only.id)) continue;

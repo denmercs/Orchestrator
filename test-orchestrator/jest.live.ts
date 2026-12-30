@@ -34,8 +34,10 @@ test("controls.spec.js passes on two real runs: clock, seed, random, zone and lo
 });
 
 test("the real Jest lists the fixture app's spec files", { skip }, async () => {
+  const { listSpecs } = jestAdapter();
+  assert.ok(listSpecs, "listSpecs is missing");
   // Act
-  const specs = await jestAdapter().listSpecs!(root, env);
+  const specs = await listSpecs(root, env);
 
   // Assert: the spec files on disk, relative to the root.
   assert.deepEqual([...specs].sort(), ["cart.spec.js", "controls.spec.js", "fake-timers.spec.js"]);

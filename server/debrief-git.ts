@@ -28,7 +28,7 @@ export async function changedFiles(cwd: string, from: string, head: string): Pro
   const out = await git(cwd, ["diff", "--name-status", "-z", "--no-renames", `${from}..${head}`, "--"]);
   const parts = out.split("\0").filter(Boolean);
   const files: ChangedFile[] = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) files.push({ status: parts[i]!, path: parts[i + 1]! });
+  for (let i = 0; i + 1 < parts.length; i += 2) files.push({ status: parts[i], path: parts[i + 1] });
   return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
@@ -63,7 +63,7 @@ export async function importersAt(cwd: string, head: string, file: string, exclu
     paths.map(async (path) => {
       const text = (await fileAt(cwd, head, path)) ?? "";
       return [...text.matchAll(SPECIFIER)].some((m) => {
-        const target = posix.join(posix.dirname(path), m[2]!).replace(SOURCE_EXT, "");
+        const target = posix.join(posix.dirname(path), m[2]).replace(SOURCE_EXT, "");
         return target === bare || (posix.basename(bare) === "index" && target === posix.dirname(bare));
       });
     }),
@@ -96,8 +96,8 @@ export async function diffHunks(cwd: string, from: string, head: string, path: s
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (m) {
       inHunk = true;
-      hunks.push({ oldStart: +m[1]!, oldLines: m[2] === undefined ? 1 : +m[2], newStart: +m[3]!, newLines: m[4] === undefined ? 1 : +m[4], removed: [] });
-    } else if (inHunk && line.startsWith("-")) hunks[hunks.length - 1]!.removed.push(line.slice(1));
+      hunks.push({ oldStart: +m[1], oldLines: m[2] === undefined ? 1 : +m[2], newStart: +m[3], newLines: m[4] === undefined ? 1 : +m[4], removed: [] });
+    } else if (inHunk && line.startsWith("-")) hunks[hunks.length - 1].removed.push(line.slice(1));
   }
   return hunks;
 }

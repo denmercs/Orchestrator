@@ -1,4 +1,5 @@
 import type { Digest, ItemKind, SlackItem } from "../shared/slack-drawer";
+import { must } from "../shared/must";
 
 /** "now", "5m", "3h", "2d" from a Slack ts (seconds with a fraction). */
 export function ago(ts: string, now: number = Date.now()): string {
@@ -117,7 +118,7 @@ export const AVATAR_COLORS = ["#3B4A6B", "#3F535E", "#3F5E4C", "#5E523F", "#5A3F
 /** A stable palette colour for a name. */
 export function avatarColor(name: string): string {
   let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
+  for (const char of name) hash = (hash * 31 + must(char.codePointAt(0), "code point")) >>> 0;
   return AVATAR_COLORS[hash % AVATAR_COLORS.length];
 }
 

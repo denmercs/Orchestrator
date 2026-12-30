@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { must } from "../shared/must";
 import type { FactorySlice } from "../shared/factory";
 import type { ReviewMode } from "../shared/pipeline";
 import type { LoopStep, readCycles } from "../shared/story-method";
@@ -59,7 +60,7 @@ export async function confirmDead(agents: TickPaseo["agents"], id: string | null
 export function sliceSpendKey(slice: FactorySlice): { initiative: string; story: string } {
   const file = slice.state.story;
   const slug = file ? /[\\/]\.harness[\\/]initiatives[\\/]([^\\/]+)[\\/]/.exec(file)?.[1] : undefined;
-  const id = slug && existsSync(file!) ? frontmatter(readText(file!)).id : undefined;
+  const id = slug && file && existsSync(file) ? frontmatter(readText(file)).id : undefined;
   return slug && id ? { initiative: slug, story: id } : { initiative: slice.mission, story: slice.id };
 }
 
@@ -138,7 +139,7 @@ export async function missionLaunchModel(
 // of a step whose session died: its prompt gets the refocus lines. `failing` is the checks a QA seat saw fail.
 export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Parameters<typeof launchStep>[0]["ctx"]) {
   const { id, mission, state } = slice;
-  const steps = ports.steps!;
+  const steps = must(ports.steps, "ports.steps");
   const factory = readFactory(root);
   const outcome = factory.missions.find((item) => item.id === mission)?.outcome ?? "";
   const spend = sliceSpendKey(slice);
