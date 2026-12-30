@@ -28,7 +28,7 @@ import {
 import { briefTag, installBrief } from "./brief-install";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { applyRouteTrial, parseRouteRecord, type RouteRecord } from "./model-routing";
-import { prepareRules } from "./kit-rules";
+import { engineeringPrinciples, prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { missingPaths, planPaths } from "./plan-paths";
 import { repoPipelineConfig, repoReviewMode, repoSecondReview } from "./repo-pipeline";
@@ -325,6 +325,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     missing: planMissing(step, state, worktree),
     skills,
     testingSkill: testing.path,
+    principles: engineeringPrinciples(),
     ...runtime,
     ...featureMap,
     ...(reviewMode === "light" ? { light: true } : {}),
