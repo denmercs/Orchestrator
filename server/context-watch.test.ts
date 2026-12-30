@@ -1,4 +1,4 @@
-// size-ceiling: 1272
+// size-ceiling: 1292
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -128,6 +128,7 @@ test("onTurnEnded: one turn end writes one turn row with provider and step", asy
       cycle: null,
       story: "S2",
       initiative: "telemetry",
+      phase: null,
       costUsd: 0.42,
       explore: { reads: 0, searches: 0, files: 0, chars: 0, edited: false },
       turnId: null,
@@ -208,6 +209,25 @@ test("onTurnEnded: a turn row carries the agent's model and its loop cycle, stor
     [
       ["a1", "opus", 2, "S6", "skills"],
       ["a2", null, null, null, null],
+    ],
+  );
+});
+
+test("onTurnEnded: a loop-phase label is recorded as the row's phase, and no label records null", async () => {
+  const { port, rows } = fakePort({
+    a1: agent(40_000, { "loop-step": "implement", "loop-story": "S1", "loop-initiative": "skills", "loop-phase": "2-b" }),
+    a2: agent(40_000, { "loop-step": "implement", "loop-story": "S1", "loop-initiative": "skills" }),
+  });
+  const watch = createContextWatch(port);
+  await watch.onTurnEnded(turn("a1"));
+  await watch.onTurnEnded(turn("a2"));
+
+  // Story ids repeat across phases, so the phase must reach the row for spend to be keyed apart.
+  assert.deepEqual(
+    rows.map((r) => [r.agentId, r.phase]),
+    [
+      ["a1", "2-b"],
+      ["a2", null],
     ],
   );
 });

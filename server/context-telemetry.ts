@@ -1,8 +1,10 @@
 import { appendFile, mkdir, readFile, rename, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import type { BlockCause } from "../shared/block-cause";
 import type { ContextSummary } from "../shared/context";
 import type { Explore } from "../shared/exploration";
+import { loopOverhead, overheadShares } from "./loop-overhead";
 
 // Context telemetry (see CONTEXT.md, "Telemetry row"): one JSON line per event, read back as
 // totals for the dashboard card. `provider` is recorded for analysis only and never branched on.
@@ -60,6 +62,10 @@ export type TelemetryRow = {
   story?: string | null;
   // Absent on rows written before S18. Story ids repeat across initiatives, so this tells them apart.
   initiative?: string | null;
+  // On `step.end` rows the loop ended with a known cause (a block, or recover's relaunch); absent otherwise.
+  cause?: BlockCause;
+  // Absent on rows written before the phase key. Story ids repeat across phases, so this tells them apart.
+  phase?: string | null;
   // The session's running total cost at this row (do not sum, use `turnCostUsd`); absent before S10, null when
   // the provider reports none.
   costUsd?: number | null;
@@ -197,17 +203,24 @@ export function storyHistory(rows: TelemetryRow[], key: StoryKey): StoryHistory 
   return { session: fresh.length + 1, compactions, turns };
 }
 
+// Whether a telemetry row belongs to the story the key names (the one rule storyCost and the repo targets share).
+export function rowMatchesStory(row: TelemetryRow, key: { initiative: string; story: string; phase?: string }): boolean {
+  if (row.initiative !== key.initiative || row.story !== key.story) return false;
+  // A row with no phase (written before the phase key) counts for every phase.
+  return key.phase === undefined || typeof row.phase !== "string" || row.phase === key.phase;
+}
+
 // Σ over the story's agents of each one's last `costUsd` (costs are cumulative per session);
 // null when none of its rows has a cost. Rows written before S18 have no initiative and never match.
 // `live` replaces that agent's last cost (and counts it when the agent has no rows yet).
 export function storyCost(
   rows: TelemetryRow[],
-  key: { initiative: string; story: string },
+  key: { initiative: string; story: string; phase?: string },
   live?: { agentId: string; costUsd: number },
 ): number | null {
   const last = new Map<string, number>();
   for (const row of rows) {
-    if (row.initiative !== key.initiative || row.story !== key.story || typeof row.costUsd !== "number") continue;
+    if (!rowMatchesStory(row, key) || typeof row.costUsd !== "number") continue;
     last.set(row.agentId, row.costUsd);
   }
   if (live) last.set(live.agentId, live.costUsd);
@@ -262,6 +275,7 @@ export async function summariseTelemetry(
     byStory: {},
     spendToday: 0,
     spendWeek: 0,
+    overhead: { spend: null, wall: null },
   };
   const sessions = new Set<string>();
   const overThreshold = new Set<string>();
@@ -356,5 +370,7 @@ export async function summariseTelemetry(
   else weekStart.setUTCDate(weekStart.getUTCDate() - 6);
   summary.spendToday = spendSince(costs, dayStart.toISOString());
   summary.spendWeek = spendSince(costs, weekStart.toISOString());
+  const weekAt = weekStart.toISOString();
+  summary.overhead = overheadShares(loopOverhead(allRows, (row) => row.at >= weekAt));
   return summary;
 }

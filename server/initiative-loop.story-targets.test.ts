@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mock, test } from "node:test";
@@ -128,13 +128,13 @@ test("with no readCost (headless loop) expected still reads the telemetry file",
 // Merge side: `recordMerged` records the actual numbers against the story's `expected`.
 const EXPECTED = { costUsd: 1, reviewRounds: 1, fixAttempts: 0, minutes: 60 };
 
-async function merge(expected: string | null, readCost: unknown) {
+async function merge(expected: string | null, readCost: unknown, worktree?: string) {
   const root = mkdtempSync(join(tmpdir(), "loop-merge-"));
   const dir = join(root, ".harness", "initiatives", "demo");
   const stories = join(dir, "phases", "1-meter", "stories");
   mkdirSync(stories, { recursive: true });
   const path = join(stories, "01-story.md");
-  const exp = expected === null ? "" : `expected: ${expected}\n`;
+  const exp = (expected === null ? "" : `expected: ${expected}\n`) + (worktree ? `worktree: ${worktree}\nbase: main\n` : "");
   writeFileSync(path, `---\nid: S1\ntitle: Demo\nstatus: pr-open\nstep: pr\nround: 1\npr: 7\nplanned_files: 2\n${exp}---\n\n## Goal\n\nShip it.\n`, "utf8");
   const { createContext } = await import("./initiative-loop/context");
   const { recordMerged } = await import("./initiative-loop/pr");
@@ -178,4 +178,42 @@ test("a failure in the variance helper only warns: the story is still merged wit
   assert.equal(meta.status, "merged");
   assert.match(text, /### Merged/);
   assert.ok(warn.mock.calls.some((c) => String(c.arguments[0]).includes("story targets (variance)")));
+});
+
+// A story checkout one commit ahead of main: 7 source lines and 30 test lines added.
+function checkout() {
+  const repo = mkdtempSync(join(tmpdir(), "loop-net-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  git("checkout", "-q", "-b", "story");
+  mkdirSync(join(repo, "server"));
+  writeFileSync(join(repo, "server", "a.ts"), "x\n".repeat(7));
+  writeFileSync(join(repo, "server", "a.test.ts"), "x\n".repeat(30));
+  git("add", ".");
+  git("commit", "-q", "-m", "story");
+  return repo;
+}
+
+test("a merge records the story's net source lines as net_lines, leaving tests out", async (t) => {
+  // Arrange: a checkout with 7 source and 30 test lines added
+  const repo = checkout();
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+
+  // Act
+  const { meta } = await merge(null, cost([turn]), repo);
+
+  // Assert: only the 7 source lines count
+  assert.equal(meta.net_lines, "7");
+});
+
+test("a merge whose worktree is gone records no net_lines and still merges", async () => {
+  // Arrange + Act: the story's worktree path does not exist
+  const { meta } = await merge(null, cost([turn]), join(tmpdir(), "no-such-checkout"));
+
+  // Assert: merged, with no net_lines written
+  assert.equal(meta.status, "merged");
+  assert.equal(meta.net_lines, undefined);
 });

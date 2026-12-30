@@ -442,6 +442,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore, t
       cycle: rawCycle !== undefined && /^\d+$/.test(rawCycle) ? Number(rawCycle) : null,
       story: labels["loop-story"] ?? labels["factory-slice"] ?? labels.slice ?? null,
       initiative: labels["loop-initiative"] ?? null,
+      phase: labels["loop-phase"] ?? null,
       costUsd: agent.costUsd,
       ...attribution(labels, known),
       ...(agent.tokens ? { tokens: agent.tokens } : {}),

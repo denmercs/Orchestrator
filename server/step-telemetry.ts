@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { BlockCause } from "../shared/block-cause";
 import { TELEMETRY_FILE, recordTelemetry, type TelemetryRow } from "./context-telemetry";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
@@ -16,7 +17,7 @@ function initiativeOf(path: string): string | null {
 }
 
 // The row for a step that ended now, or null when the story has no running step (no `step_started_at`).
-export function stepEndRow(story: StepStory, outcome: StepOutcome, errors: string[], now: Date): TelemetryRow | null {
+export function stepEndRow(story: StepStory, outcome: StepOutcome, errors: string[], now: Date, cause?: BlockCause): TelemetryRow | null {
   const startedAt = story.meta.step_started_at;
   if (!startedAt) return null;
   const started = Date.parse(startedAt);
@@ -37,6 +38,7 @@ export function stepEndRow(story: StepStory, outcome: StepOutcome, errors: strin
     ...duration,
     outcome,
     errors,
+    ...(cause ? { cause } : {}),
   };
 }
 
@@ -45,9 +47,9 @@ export async function endStep(
   story: StepStory,
   outcome: StepOutcome,
   errors: string[] = [],
-  options: { now?: Date; file?: string } = {},
+  options: { now?: Date; file?: string; cause?: BlockCause } = {},
 ): Promise<void> {
-  const row = stepEndRow(story, outcome, errors, options.now ?? new Date());
+  const row = stepEndRow(story, outcome, errors, options.now ?? new Date(), options.cause);
   if (!row) return;
   try {
     // The guard is read from disk: the caller's story may have been read before the loop ended this step.

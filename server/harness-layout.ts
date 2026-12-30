@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   phaseLabel,
   type EpicStory,
@@ -25,6 +25,8 @@ import {
 const PHASES_START = "<!-- harness:phases:start -->";
 const PHASES_END = "<!-- harness:phases:end -->";
 export const PHASES_DIR = "phases";
+// The phase folder name of a story file: `phases/<phase>/stories/<file>.md`.
+export const storyPhase = (storyPath: string): string => basename(dirname(dirname(storyPath)));
 export const PHASE_FILE = "phase.md";
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 
