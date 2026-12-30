@@ -13,6 +13,8 @@ Revision gate for **human-sounding prose**. Use it for **marketing copy** and fo
 
 **Not:** rewriting text to dodge AI detectors. **Is:** cutting tells, empty intensifiers, unexplained shorthand, and fake warmth so a person on the team could have written it.
 
+This skill covers prose only. Engineering principles for code live in `rules/engineering.md`.
+
 ## When to use
 
 | Use this | Skip |

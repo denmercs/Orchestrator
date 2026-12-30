@@ -7,6 +7,8 @@ thing `~/.claude/CLAUDE.md` imports — **add or remove rules here, never there.
 links those rules into `~/.claude/rules/` and `~/.kiro/steering/` (as `.md`, which
 is all Kiro loads). Re-run it after adding or removing a rule.
 
+`engineering.md` is loaded by the loop's step prompts and is not linked by link-kit (link-kit only reads the `@` lines / `.mdc`).
+
 **Note:** the `globs:` frontmatter in each `.mdc` is a Cursor feature. Claude
 Code and Kiro load every rule in every repo regardless. Each rule self-scopes in its
 own opening line — honour that, and skip a rule whose stack is not in play.

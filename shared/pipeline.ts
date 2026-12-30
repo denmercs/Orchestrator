@@ -361,6 +361,8 @@ export type PhasePromptOptions = {
   failing?: string;
   // Implement and Review: the worktree path of the testing-guidelines skill. Fix CI never gets it.
   testingSkill?: string;
+  // Plan, Implement and Review: the kit's engineering principles text, from rules/engineering.md.
+  principles?: string;
   // Review: the repo's review mode. Absent is "full".
   reviewMode?: ReviewMode;
   // Implement: tell the agent to run the app (UI story). Review: the runtime evidence verdict. Both come from the plugin.
@@ -392,6 +394,7 @@ export function phasePrompt(phase: Phase, ticket: Ticket, options: PhasePromptOp
       plan: options.plan,
       skills: light ? reviewRoundSkills(skillNames(phase), "light", round) : skillNames(phase),
       testingSkill: options.testingSkill,
+      principles: options.principles,
       runApp: options.runApp,
       evidence: options.evidence,
       featureMap: options.featureMap,

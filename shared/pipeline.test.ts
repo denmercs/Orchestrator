@@ -17,6 +17,7 @@ import {
   withoutSkillsync,
   pipelineSettings,
   type CatalogSkill,
+  type Phase,
 } from "./pipeline";
 import { LOOP_STEPS } from "./initiative-loop";
 
@@ -243,4 +244,15 @@ test("a Review that runs peer-review and lists it as an extra names it once", ()
   const review = { ...DEFAULT_PHASES.find((p) => p.id === "review")!, extras: [{ name: "peer-review", source: "kit" }] };
   const prompt = phasePrompt(review, { key: "KEY-1", title: "Example", url: null });
   assert.match(prompt, /Also use these skills: peer-review\./);
+});
+
+test("phasePrompt pastes the principles into Plan, Implement and Review, and not into Diagnose or Done", () => {
+  const ticket = { key: "KEY-1", title: "Example", url: null };
+  const principles = "PRINCIPLES-MARKER smallest diff";
+  const withIt = (id: string) => phasePrompt(DEFAULT_PHASES.find((phase) => phase.id === id) as Phase, ticket, { principles });
+
+  for (const id of ["plan", "implement", "review"]) {
+    assert.ok(withIt(id).includes(principles), id);
+  }
+  assert.equal(withIt("done").includes(principles), false);
 });
