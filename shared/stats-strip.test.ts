@@ -80,6 +80,8 @@ test("statsOf: the six stats in order, with value, sub and tone", () => {
 });
 
 test("statsOf: Loop overhead is a warning when either share is over the line", () => {
+  // Arrange: a helper that renders the stat for given shares. Act/Assert: either share above 15% warns, and
+  // exactly 15% does not, so a loop sitting on the line is not flagged.
   const over = (overhead: { spend: number | null; wall: number | null }) =>
     byLabel(statsOf({ boards: [], gates: [], spend: { ...SPEND, overhead }, budget: BUDGET }))["Loop overhead"];
   assert.equal(over({ spend: 0.2, wall: 0.01 }).tone, "warning");

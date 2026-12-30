@@ -1,5 +1,5 @@
 import type { Gate } from "./gates";
-import { SC6_LINE, type ContextSummary } from "./context";
+import { SC6_LINE, overLine, type ContextSummary } from "./context";
 import type { EpicBoard } from "./orchestration";
 
 // The stats strip's six numbers (see CONTEXT.md, "Stats strip"). Pure: the client maps `tone` to
@@ -15,8 +15,8 @@ export type Budget = { dailyBudgetUsd: number; storyCapUsd: number };
 const RUNNING = new Set(["planning", "implementing", "reviewing"]);
 
 export const money = (usd: number) => `$${usd.toFixed(2)}`;
-// Whole-dollar budgets read as "$25", others with cents.
 const percent = (share: number) => `${Math.round(share * 100)}%`;
+// Whole-dollar budgets read as "$25", others with cents.
 export const budgetMoney = (usd: number) => (Number.isInteger(usd) ? `$${usd}` : money(usd));
 
 // `boards` is null until the first read lands; the board stats show "—" until then.
@@ -50,7 +50,7 @@ export function statsOf(input: {
       label: "Loop overhead",
       value: shares?.spend != null ? percent(shares.spend) : "—",
       sub: shares?.wall != null ? `${percent(shares.wall)} of wall time · ${line}` : line,
-      tone: shares && ((shares.spend ?? 0) > SC6_LINE || (shares.wall ?? 0) > SC6_LINE) ? "warning" : "default",
+      tone: shares && overLine(shares) ? "warning" : "default",
     },
   ];
 }

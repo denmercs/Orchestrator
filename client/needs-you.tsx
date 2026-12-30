@@ -79,7 +79,7 @@ function usePlanUsage(): PlanUsageResult | null {
 const meterText = (meter: PlanUsageMeter) =>
   [meter.label, meter.percent, meter.amount, meter.resets, meter.runsOut].filter(Boolean).join(" · ");
 
-// The stats strip under the start input (see CONTEXT.md, "Stats strip"): five numbers from statsOf, then
+// The stats strip under the start input (see CONTEXT.md, "Stats strip"): six numbers from statsOf, then
 // the plan usage lines.
 export function StatsStrip({
   theme,

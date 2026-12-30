@@ -80,6 +80,8 @@ test("a zero total gives a null share", () => {
 });
 
 test("overLine is true when either share exceeds the line, false at or under it", () => {
+  // Arrange/Act/Assert per case: a loop that spends exactly 15% is on the line, not over it, so no warning;
+  // either share above it, even with the other null, warns.
   assert.equal(SC6_LINE, 0.15);
   assert.equal(overLine({ spend: 0.2, wall: 0.01 }), true);
   assert.equal(overLine({ spend: 0.01, wall: 0.2 }), true);

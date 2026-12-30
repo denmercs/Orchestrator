@@ -159,6 +159,11 @@ export const contextSummary = z.object({
 export type ContextSummary = z.infer<typeof contextSummary>;
 export type OverheadShares = z.infer<typeof overheadShares>;
 
+// Over the SC-6 line when either share is above it; exactly at the line is not over, and a null share never is.
+export function overLine(shares: OverheadShares): boolean {
+  return (shares.spend ?? 0) > SC6_LINE || (shares.wall ?? 0) > SC6_LINE;
+}
+
 // Telemetry totals for the dashboard card; `since` is an ISO time, or null for every row. `today`
 // is the ISO start of the caller's day for the spend windows; the server's local midnight without it.
 export const contextSummaryRpc = defineRpc({

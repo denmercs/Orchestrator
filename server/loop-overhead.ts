@@ -1,8 +1,8 @@
 import { LOOP_CAUSES } from "../shared/block-cause";
-import { SC6_LINE, type OverheadShares } from "../shared/context";
+import { SC6_LINE, overLine, type OverheadShares } from "../shared/context";
 import type { TelemetryRow } from "./context-telemetry";
 
-export { SC6_LINE, type OverheadShares };
+export { SC6_LINE, overLine, type OverheadShares };
 
 export type LoopOverhead = { wastedUsd: number; totalUsd: number; wastedMs: number; totalMs: number };
 
@@ -15,6 +15,8 @@ function wasted(row: TelemetryRow): boolean {
 }
 
 // `match` picks the rows in scope (an initiative, a set of stories, a time window); everything else is ignored.
+// Under a time window, a wasted attempt's wall time goes to the window it ended in (its full durationMs, no
+// clipping), while its spend counts only the turns inside the window.
 export function loopOverhead(rows: TelemetryRow[], match: (row: TelemetryRow) => boolean): LoopOverhead {
   const scoped = rows.filter(match);
   const result: LoopOverhead = { wastedUsd: 0, totalUsd: 0, wastedMs: 0, totalMs: 0 };
@@ -44,8 +46,4 @@ export function overheadShares(overhead: LoopOverhead): OverheadShares {
     spend: overhead.totalUsd > 0 ? overhead.wastedUsd / overhead.totalUsd : null,
     wall: overhead.totalMs > 0 ? overhead.wastedMs / overhead.totalMs : null,
   };
-}
-
-export function overLine(shares: OverheadShares): boolean {
-  return (shares.spend ?? 0) > SC6_LINE || (shares.wall ?? 0) > SC6_LINE;
 }
