@@ -13,7 +13,8 @@ import { failureReport, mergePr, prStatus, type PrStatus } from "../pr-checks";
 import { secondReviewPaths } from "../second-review";
 import { markAcceptanceDue } from "../phase-acceptance";
 import { requestHarnessSync } from "../harness-autosync";
-import { repoAutoMerge, repoMaxFixes, repoSecondReview } from "../repo-pipeline";
+import { repoAutoMerge, repoMaxFixes, repoSecondReview, repoSubtractLine } from "../repo-pipeline";
+import { gateSubtraction } from "../subtraction-gate";
 import { mergeAllowed } from "../../shared/verify";
 import { gateOf, ingestVerify, repoVerify, rerunVerify, requeueVerifyForScope, secondReviewStaleOf, startStoryVerify, verifyFixReport } from "../verify-gate";
 import { syncVerifyStatus } from "../verify-status";
@@ -122,7 +123,9 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   if (story.meta.workspace) await loopHost.archiveStoryWorkspace(story.meta.workspace);
   // A merged story's Debrief folder has no more use; a failure to delete it never undoes the merge.
   if (ctx.debriefHome) await removeDebrief({ path: story.path }, { home: ctx.debriefHome, readFactoryRoot: ctx.readFactoryRoot }).catch(() => undefined);
-  markAcceptanceDue(dirname(dirname(story.path)), story);
+  // A phase over the SC-7 line gets a subtract story first; acceptance waits until the gate is clear.
+  const phaseDir = dirname(dirname(story.path));
+  if (gateSubtraction(init, phaseDir, repoSubtractLine(init.root)) === "clear") markAcceptanceDue(phaseDir, story);
   refreshInitiativeIndex(init.dir);
   // Back the .harness up in the background; it never holds up or fails the merge.
   requestHarnessSync(init.root, init.dir);

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PipelineConfig, RepoPipelineErrorEntry, ReviewMode } from "../shared/pipeline";
-import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, type RepoSecondReview } from "../shared/repo-pipeline";
+import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, type RepoSecondReview } from "../shared/repo-pipeline";
 
 // The repo's own Fix CI limit from `.orchestrator/pipeline.json`, or null when it sets none (or the file is
 // missing or broken). The CI watch uses this first, then the host setting.
@@ -40,6 +40,15 @@ export function repoAutoMerge(cwd: string | null): boolean {
   const file = join(cwd, REPO_PIPELINE_FILE);
   if (!existsSync(file)) return false;
   return autoMergeOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
+}
+
+// The repo's `"subtractLine"` from `.orchestrator/pipeline.json`: SC7_PHASE_LINE when it sets none, or the file is
+// missing or broken. 0 is the repo's own choice to turn the subtraction gate off.
+export function repoSubtractLine(cwd: string | null): number {
+  if (!cwd) return SC7_PHASE_LINE;
+  const file = join(cwd, REPO_PIPELINE_FILE);
+  if (!existsSync(file)) return SC7_PHASE_LINE;
+  return subtractLineOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
 }
 
 // The repo's `"lint"` command from `.orchestrator/pipeline.json`: null when it sets none, or the file is missing or broken.

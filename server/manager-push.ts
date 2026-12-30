@@ -82,6 +82,9 @@ export function storyEvents(slug: string, story: PushStory, agent: LoopSession |
       events.push({ key: "merged", line: `${who} merged${Number(meta.pr) > 0 ? ` (PR #${meta.pr})` : ""} — nothing to do; the next ready story starts.` });
     }
   }
+  if (meta.status === "todo" && meta.discovered_from === "subtraction-gate") {
+    events.push({ key: "subtract-filed", line: `${who} was filed by the subtraction gate: the phase is over its line, and this story must merge net-negative.` });
+  }
   if (agent && agent.status === "error" && meta.agent === agent.id && meta.status !== "merged") {
     events.push({
       key: `error:${agent.id}`,

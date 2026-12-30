@@ -34,7 +34,7 @@ export function markAcceptanceDue(phaseDir: string, story: StoryFile) {
 
 type Gh = (args: string[], cwd: string) => Promise<string>;
 // Sets `acceptance` and replaces the `## Acceptance` section, so a re-run never leaves two.
-function setVerdict(file: string, state: string, body: string) {
+export function setVerdict(file: string, state: string, body: string) {
   const kept = readText(file).replace(/^##[ \t]+Acceptance[ \t]*\r?\n[\s\S]*?(?=^##[ \t]|(?![\s\S]))/m, "").trimEnd();
   writeFileSync(file, `${kept}\n\n## Acceptance\n\n${body}\n`, "utf8");
   writeFrontmatter(file, { acceptance: state });

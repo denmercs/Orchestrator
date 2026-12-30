@@ -5,7 +5,7 @@ import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
 import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
 import { DEFAULT_FEATURE_MAP } from "./feature-map";
 import { AGENT_CLI_IDS } from "../server/agent-clis";
-import { applyRepoPipeline, featureMapOf, HOST_CLI_IDS, lintOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
+import { applyRepoPipeline, featureMapOf, HOST_CLI_IDS, lintOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
 
 const host: PipelineConfig = {
   enabled: true,
@@ -308,4 +308,19 @@ test("verifyOf carries the repo's lint command when set, and is unchanged withou
   assert.deepEqual(verifyOf(withLint), { commands: ["npm test"], lint: "npx biome check", timeoutMinutes: 20, scope: "strict", githubStatus: false, parallel: 1 });
   assert.deepEqual(verifyOf(without), { commands: ["npm test"], timeoutMinutes: 20, scope: "strict", githubStatus: false, parallel: 1 });
   assert.equal("lint" in (verifyOf(without) ?? {}), false);
+});
+
+test("subtractLine takes 0 to 1,000,000, and subtractLineOf falls back to the SC-7 line", () => {
+  // Arrange and act: a set line, zero (gate off), and no key or no file
+  const set = parseRepoPipeline(JSON.stringify({ subtractLine: 8000 }));
+  const off = parseRepoPipeline(JSON.stringify({ subtractLine: 0 }));
+  // Assert
+  assert.equal(set.error, null);
+  assert.equal(subtractLineOf(set.override), 8000);
+  assert.equal(subtractLineOf(off.override), 0);
+  assert.equal(subtractLineOf(parseRepoPipeline(JSON.stringify({ autoMerge: true })).override), SC7_PHASE_LINE);
+  assert.equal(subtractLineOf(null), SC7_PHASE_LINE);
+  // A negative or fractional line is refused rather than read
+  assert.notEqual(parseRepoPipeline(JSON.stringify({ subtractLine: -1 })).error, null);
+  assert.notEqual(parseRepoPipeline(JSON.stringify({ subtractLine: 1.5 })).error, null);
 });

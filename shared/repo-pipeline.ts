@@ -53,6 +53,9 @@ export const repoPipelineFile = z.object({
   // Merge a story PR once Review has passed and every check on its head is green. Absent or false leaves the
   // merge to you. The initiative loop reads it from the repo's own checkout, so turning it on takes no new story.
   autoMerge: z.boolean().optional(),
+  // The phase net-lines line (SC-7): a fully merged phase over it gets one subtract story before acceptance. 0 turns
+  // the gate off for this repo. Absent uses SC7_PHASE_LINE.
+  subtractLine: z.number().int().min(0).max(1_000_000).optional(),
   // The command that lints this repo, such as `npx biome check`. Promoting a repeated convention correction names it
   // in the story it files, and Verify runs it on the story's changed files when the repo also sets `verify`.
   lint: z.string().trim().min(1).optional(),
@@ -113,6 +116,14 @@ export function rulesOf(override: RepoPipeline | null): string[] {
 // A repo-only setting: the host never merges for you, so a repo that sets none waits for your merge.
 export function autoMergeOf(override: RepoPipeline | null): boolean {
   return override?.autoMerge ?? false;
+}
+
+// The default phase net-lines line (SC-7), shared by the gate and the repo setting.
+export const SC7_PHASE_LINE = 5_000;
+
+// A repo-only setting: the phase net-lines line, SC7_PHASE_LINE when the repo sets none. 0 means the gate is off.
+export function subtractLineOf(override: RepoPipeline | null): number {
+  return override?.subtractLine ?? SC7_PHASE_LINE;
 }
 
 // A repo-only setting: the lint command, or null when the repo has none.
