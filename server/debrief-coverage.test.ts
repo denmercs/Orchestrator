@@ -230,11 +230,12 @@ test("recordScenarios keeps a finished scenario when another one times out, with
   // Sleeps only in a recorded run (NODE_V8_COVERAGE is set), so the listing run finishes in time.
   const slow =
     'import { describe, test } from "node:test";\ndescribe("pick", () => {\n  test("a", () => {});\n' +
-    '  test("slow", async () => { if (process.env.NODE_V8_COVERAGE) await new Promise((resolve) => setTimeout(resolve, 2000)); });\n});\n';
+    '  test("slow", async () => { if (process.env.NODE_V8_COVERAGE) await new Promise((resolve) => setTimeout(resolve, 30_000)); });\n});\n';
   const { dir, head } = committed({ "src/slow.test.mjs": slow });
-  const result = await recordScenarios({ worktree: dir, head, changed: added("src/pick.mjs", "src/slow.test.mjs"), timeoutMs: 500 });
+  // The budget covers npm startup for the listing run and for "a", which can pass 500 ms under load; 4 s leaves room.
+  const result = await recordScenarios({ worktree: dir, head, changed: added("src/pick.mjs", "src/slow.test.mjs"), timeoutMs: 4000 });
   assert.deepEqual(result.scenarios.map((scenario) => scenario.name), ["pick > a"]);
-  assert.deepEqual(result.problems, ["scenarios: pick > slow timed out after 0.5s"]);
+  assert.deepEqual(result.problems, ["scenarios: pick > slow timed out after 4s"]);
 });
 
 test("pickTests sorts by name, keeps the first file for a repeated name, and caps at 8", () => {
