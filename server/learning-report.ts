@@ -13,7 +13,6 @@ import { TUNING_FILE } from "./tuning";
 import { readVetoList } from "./veto-list";
 
 export type TargetMetric = keyof StoryNumbers;
-export const TARGET_METRICS: TargetMetric[] = ["costUsd", "reviewRounds", "fixAttempts", "minutes"];
 
 // Per metric: stories on target (variance <= 1), over it (> 1) and without a target, and the worst misses.
 export type MetricTally = { hit: number; missed: number; none: number; worst: { id: string; variance: number }[] };

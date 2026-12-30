@@ -62,7 +62,6 @@ export const learningReport = z.object({
   trend: z.object({ points: z.array(trendPoint), costUsd: shift, reviewRounds: shift, exploration: shift }),
   untracked: z.object({ count: z.number(), total: z.number(), all: z.boolean() }),
 });
-export type LearningReportData = z.infer<typeof learningReport>;
 
 export const repoLearningReport = learningReport.extend({ repo: z.string() });
 export type RepoLearningReport = z.infer<typeof repoLearningReport>;

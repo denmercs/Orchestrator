@@ -22,5 +22,14 @@
         "noNonNullAssertion": "off"
       }
     }
-  }
+  },
+  "overrides": [
+    { "includes": ["shared/**", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../**/server/**", "../**/client/**"], "message": "shared/ is the bottom layer: it never imports server/ or client/." }] } } } } } },
+    { "includes": ["client/**", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../**/server/**"], "message": "client/ never imports server/." }] } } } } } },
+    { "includes": ["server/**", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../**/client/**"], "message": "server/ never imports client/." }] } } } } } },
+    { "includes": ["web/**", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../**/server/**", "../**/client/**", "../**/shared/**"], "message": "web/ is a static page: it never imports server/, client/ or shared/." }] } } } } } },
+    { "includes": ["test-orchestrator/**", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../**/server/**", "../**/client/**", "../**/shared/**"], "message": "test-orchestrator/ ships standalone: it never imports server/, client/ or shared/." }] } } } } } },
+    { "includes": ["skills/*/*/scripts/*", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../../**"], "message": "A skill script stays inside its skill folder." }] } } } } } },
+    { "includes": ["skills/*/*/scripts/*/*", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../../../**"], "message": "A skill script stays inside its skill folder." }] } } } } } }
+  ]
 }

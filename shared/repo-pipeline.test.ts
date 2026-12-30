@@ -251,12 +251,12 @@ test("a bad secondReview block is refused with an error naming the key", () => {
   }
 });
 
-test("this repo's own pipeline file parses and verifies with typecheck and test", () => {
+test("this repo's own pipeline file parses and verifies with typecheck, test and deadcode", () => {
   // Reads the tracked file, so a bad edit to it fails here rather than in the server log
   const text = readFileSync(new URL(`../${REPO_PIPELINE_FILE}`, import.meta.url), "utf8");
   const { override, error } = parseRepoPipeline(text);
   assert.equal(error, null);
-  assert.deepEqual(verifyOf(override)?.commands, ["npm run typecheck", "npm test"]);
+  assert.deepEqual(verifyOf(override)?.commands, ["npm run typecheck", "npm test", "npm run deadcode"]);
 });
 
 test("this repo's own pipeline file asks for a second Review on the loop and verify paths", () => {

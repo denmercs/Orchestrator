@@ -43,6 +43,8 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Manager push** · docs/context/loop.md · The loop telling a repo's factory manager what needs the human.
 - **Review findings** · docs/context/loop.md · The Review checklist in state.md and the plugin's decision from it. Names: Finding, Review lists only, Fix round, Re-review, Decision, Light review.
 - **Size guard** · docs/context/loop.md · The check that stops a source file passing 1,000 lines. Names: Limit, Allowlist, Raising a ceiling.
+- **Dead code check** · docs/context/loop.md · `npm run deadcode` (knip): unused files, exports and dependencies. Names: Entry points, Ignored dependencies.
+- **Import boundaries** · docs/context/loop.md · Which folder may import which, enforced by Biome and a kit test. Names: Boundary, Skill folder.
 - **CI watch** · docs/context/loop.md · How a story PR's checks are followed to merge: merged, wait, fix, skip, give-up; Merge commit, Conflict fixer.
 - **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work (plus the top-level `lint` on changed files), with timeout, scope and GitHub status.
 - **Second review** · docs/context/loop.md · The repo pipeline file's `secondReview` block: high-risk path globs and the profile that reviews them twice.
