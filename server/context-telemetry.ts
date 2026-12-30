@@ -1,8 +1,10 @@
 import { appendFile, mkdir, readFile, rename, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import type { BlockCause } from "../shared/block-cause";
 import type { ContextSummary } from "../shared/context";
 import type { Explore } from "../shared/exploration";
+import { loopOverhead, overheadShares } from "./loop-overhead";
 
 // Context telemetry (see CONTEXT.md, "Telemetry row"): one JSON line per event, read back as
 // totals for the dashboard card. `provider` is recorded for analysis only and never branched on.
@@ -60,6 +62,8 @@ export type TelemetryRow = {
   story?: string | null;
   // Absent on rows written before S18. Story ids repeat across initiatives, so this tells them apart.
   initiative?: string | null;
+  // On `step.end` rows the loop ended with a known cause (a block, or recover's relaunch); absent otherwise.
+  cause?: BlockCause;
   // The session's running total cost at this row (do not sum, use `turnCostUsd`); absent before S10, null when
   // the provider reports none.
   costUsd?: number | null;
@@ -259,6 +263,7 @@ export async function summariseTelemetry(
     byStory: {},
     spendToday: 0,
     spendWeek: 0,
+    overhead: { spend: null, wall: null },
   };
   const sessions = new Set<string>();
   const overThreshold = new Set<string>();
@@ -353,5 +358,7 @@ export async function summariseTelemetry(
   else weekStart.setUTCDate(weekStart.getUTCDate() - 6);
   summary.spendToday = spendSince(costs, dayStart.toISOString());
   summary.spendWeek = spendSince(costs, weekStart.toISOString());
+  const weekAt = weekStart.toISOString();
+  summary.overhead = overheadShares(loopOverhead(allRows, (row) => row.at >= weekAt));
   return summary;
 }

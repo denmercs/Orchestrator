@@ -112,3 +112,26 @@ test("a failed telemetry write does not throw", async () => {
   // Act + Assert: endStep still resolves.
   await assert.doesNotReject(endStep(story, "done", [], { now: NOW, file: root }));
 });
+
+test("stepEndRow writes the cause on the row, and leaves it off when none is given", async () => {
+  const story = await storyWith("s4", `step: implement\nstep_started_at: ${STARTED}`);
+
+  // A loop-ended attempt names why; the reader of the row tells loop-caused from story-caused by it.
+  const caused = stepEndRow(story, "blocked", ["gone"], NOW, "session-died");
+  assert.equal(caused?.cause, "session-died");
+
+  // Without one the key is absent (old rows and story-caused ends look the same).
+  const plain = stepEndRow(story, "done", [], NOW);
+  assert.ok(plain);
+  assert.equal("cause" in plain, false);
+});
+
+test("endStep records the cause in the telemetry file", async () => {
+  const story = await storyWith("s5", `step: implement\nstep_started_at: ${STARTED}`);
+
+  await endStep(story, "failed", ["died"], { now: NOW, file, cause: "provider-error" });
+
+  const rows = (await readTelemetry(file)).filter((row) => row.story === "s5");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].cause, "provider-error");
+});

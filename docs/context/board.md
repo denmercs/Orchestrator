@@ -56,13 +56,14 @@ _Avoid_: inbox, approvals list.
 
 ## Stats strip
 
-The five numbers under the needs-you queue, from the epic boards, the gates and the spend summary:
+The six numbers under the needs-you queue, from the epic boards, the gates and the spend summary:
 
 - **Running**: stories in `planning`, `implementing` or `reviewing` (an agent is mid-step; `awaiting-approval` and `pr-open` are waits). Sub "agents working".
 - **Ready**: stories with `ready`. Sub "waiting to start".
 - **Needs you**: the gate count, amber above 0. Sub "agents paused at gates".
 - **Merged**: merged / total stories, summed over every board with state (each board holds its current phase). Sub "stories across initiatives".
 - **Spend today**: `$x.xx`, sub "of <budget> budget · $y.yy this week"; "—" until the summary loads or while it fails. Polled every 60 s from `orchestration.context.summary` with `today` = local midnight.
+- **Loop overhead**: this week's share of spend in loop-caused attempts (`ContextSummary.overhead`, from `loopOverhead` in `server/loop-overhead.ts`), sub "<wall share> of wall time · line 15%" (just "line 15%" when wall share is unknown); amber when either share is over `SC6_LINE` (15%); "—" without data or while the summary fails.
 
 Running, Ready and Merged show "—" until the boards first load. Each stat has a coloured dot by its label (green, blue, amber, grey) as in the design. The strip wraps on narrow layouts. Code: `statsOf` and `startOfDay` in `shared/stats-strip.ts`, `StatsStrip` and `useSpend` in `client/needs-you.tsx`.
 

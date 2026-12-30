@@ -32,7 +32,7 @@ function useSpend(): Spend | null {
       const today = startOfDay(new Date()).toISOString();
       load({ since: today, today })
         .then((summary) => {
-          if (active) setSpend({ spendToday: summary.spendToday, spendWeek: summary.spendWeek });
+          if (active) setSpend({ spendToday: summary.spendToday, spendWeek: summary.spendWeek, overhead: summary.overhead });
         })
         .catch(() => undefined);
     };

@@ -104,6 +104,12 @@ export const contextAct = defineRpc({
   }),
 });
 
+// SC-6: the loop's own failures should stay under this share of spend and of wall time.
+export const SC6_LINE = 0.15;
+
+// The loop-caused share of spend and of wall time; null, never 0, when there is nothing to divide by.
+const overheadShares = z.object({ spend: z.number().nullable(), wall: z.number().nullable() });
+
 export const contextSummary = z.object({
   turns: z.number(),
   sessions: z.number(),
@@ -146,9 +152,12 @@ export const contextSummary = z.object({
   // cumulative `costUsd`; ignores `since`. Raw, unrounded.
   spendToday: z.number(),
   spendWeek: z.number(),
+  // Loop overhead (SC-6) over the same 7 days as `spendWeek`; ignores `since`.
+  overhead: overheadShares,
 });
 
 export type ContextSummary = z.infer<typeof contextSummary>;
+export type OverheadShares = z.infer<typeof overheadShares>;
 
 // Telemetry totals for the dashboard card; `since` is an ISO time, or null for every row. `today`
 // is the ISO start of the caller's day for the spend windows; the server's local midnight without it.

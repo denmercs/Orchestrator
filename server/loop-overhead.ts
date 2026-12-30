@@ -1,0 +1,51 @@
+import { LOOP_CAUSES } from "../shared/block-cause";
+import { SC6_LINE, type OverheadShares } from "../shared/context";
+import type { TelemetryRow } from "./context-telemetry";
+
+export { SC6_LINE, type OverheadShares };
+
+export type LoopOverhead = { wastedUsd: number; totalUsd: number; wastedMs: number; totalMs: number };
+
+// An attempt is wasted when it ended failed/blocked with a loop cause. Rows from before `cause` existed: only
+// recover's relaunch wrote `failed`, so that counts as the loop's; a blocked one without a cause does not.
+function wasted(row: TelemetryRow): boolean {
+  if (row.outcome !== "failed" && row.outcome !== "blocked") return false;
+  if (row.cause) return LOOP_CAUSES.includes(row.cause);
+  return row.outcome === "failed";
+}
+
+// `match` picks the rows in scope (an initiative, a set of stories, a time window); everything else is ignored.
+export function loopOverhead(rows: TelemetryRow[], match: (row: TelemetryRow) => boolean): LoopOverhead {
+  const scoped = rows.filter(match);
+  const result: LoopOverhead = { wastedUsd: 0, totalUsd: 0, wastedMs: 0, totalMs: 0 };
+  const turns = scoped.filter(
+    (row) => (row.event === "turn" || row.event === "turn.stopped") && typeof row.turnCostUsd === "number",
+  );
+  for (const turn of turns) result.totalUsd += turn.turnCostUsd ?? 0;
+  for (const row of scoped) {
+    if (row.event !== "step.end" || typeof row.durationMs !== "number") continue;
+    result.totalMs += row.durationMs;
+    if (!wasted(row)) continue;
+    result.wastedMs += row.durationMs;
+    const { startedAt } = row;
+    if (!startedAt) continue;
+    for (const turn of turns) {
+      if (turn.story === row.story && turn.initiative === row.initiative && turn.at >= startedAt && turn.at <= row.at) {
+        result.wastedUsd += turn.turnCostUsd ?? 0;
+      }
+    }
+  }
+  return result;
+}
+
+// A share is null, never 0 or NaN, when there is nothing to divide by.
+export function overheadShares(overhead: LoopOverhead): OverheadShares {
+  return {
+    spend: overhead.totalUsd > 0 ? overhead.wastedUsd / overhead.totalUsd : null,
+    wall: overhead.totalMs > 0 ? overhead.wastedMs / overhead.totalMs : null,
+  };
+}
+
+export function overLine(shares: OverheadShares): boolean {
+  return (shares.spend ?? 0) > SC6_LINE || (shares.wall ?? 0) > SC6_LINE;
+}

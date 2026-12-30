@@ -47,6 +47,7 @@ test("summariseTelemetry counts recorded rows", async () => {
     byStory: {},
     spendToday: 0,
     spendWeek: 0,
+    overhead: { spend: null, wall: null },
   });
 });
 
@@ -201,6 +202,29 @@ test("summariseTelemetry steps the week back whole days from the caller's today,
   // Week start is 2026-10-30T05:00Z exactly, so the 04:30Z row is the baseline.
   const summary = await summariseTelemetry(null, file, today);
   assert.equal(summary.spendWeek, 3);
+});
+
+test("summariseTelemetry measures loop overhead over the same 7 days as spendWeek", async () => {
+  const file = join(root, "overhead.jsonl");
+  const today = "2026-10-08T00:00:00.000Z";
+  const story = { story: "s1", initiative: "init-a" };
+  const end = (at: string, startedAt: string, durationMs: number, outcome: "done" | "failed", extra: Partial<TelemetryRow> = {}) =>
+    row(at, "a1", 10_000, "step.end", { ...story, startedAt, durationMs, outcome, errors: [], ...extra });
+  const rows: TelemetryRow[] = [
+    // Before the week (starts 2026-10-02T00:00Z): a big wasted attempt that must not count.
+    row("2026-10-01T10:05:00.000Z", "a1", 10_000, "turn", { ...story, turnCostUsd: 100 }),
+    end("2026-10-01T10:10:00.000Z", "2026-10-01T10:00:00.000Z", 3_600_000, "failed", { cause: "session-died" }),
+    // In the week: 3 of 10 dollars and 10 of 70 minutes wasted on a loop-caused failure.
+    row("2026-10-05T10:05:00.000Z", "a1", 10_000, "turn", { ...story, turnCostUsd: 3 }),
+    end("2026-10-05T10:10:00.000Z", "2026-10-05T10:00:00.000Z", 600_000, "failed", { cause: "session-died" }),
+    row("2026-10-05T11:30:00.000Z", "a1", 10_000, "turn", { ...story, turnCostUsd: 7 }),
+    end("2026-10-05T12:00:00.000Z", "2026-10-05T11:00:00.000Z", 3_600_000, "done"),
+  ];
+  for (const r of rows) await recordTelemetry(r, file);
+
+  const summary = await summariseTelemetry(null, file, today);
+  assert.equal(summary.overhead.spend, 0.3);
+  assert.equal(summary.overhead.wall, 600_000 / 4_200_000);
 });
 
 test("readTelemetry reads the rotated file, then the current one", async () => {

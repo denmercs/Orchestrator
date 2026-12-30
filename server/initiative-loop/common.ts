@@ -135,7 +135,7 @@ export function storyCap(meta: Record<string, string>, base: number) {
 export function block(story: StoryFile, reason: string, cause: BlockCause, kind?: BlockKind, record = true, signal?: StuckSignal, alert?: BlockCause, by = "plugin") {
   const blockedAt = new Date().toISOString();
   // A step that was running ends here; a story that was already blocked, in a PR or merged has no running step.
-  if (story.meta.step_started_at && !["blocked", "pr-open", "merged"].includes(story.meta.status ?? "")) void endStep(story, "blocked", [reason]);
+  if (story.meta.step_started_at && !["blocked", "pr-open", "merged"].includes(story.meta.status ?? "")) void endStep(story, "blocked", [reason], { cause });
   if (record) recordOutcome(story, { kind: "blocked", reason });
   writeFrontmatter(story.path, {
     status: "blocked",
