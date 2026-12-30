@@ -292,6 +292,18 @@ test("storyCost replaces an agent's last cost with a live figure, and counts an 
   assert.equal(storyCost(rows, S11), 3.25);
 });
 
+test("storyCost counts only the key's phase, and a row with no phase counts for every phase", () => {
+  // Story ids repeat across phases of one initiative; a legacy row has no phase and still counts.
+  const rows: TelemetryRow[] = [
+    row("2026-10-01T10:00:00.000Z", "a1", 30_000, "turn", { initiative: "init", story: "S1", phase: "1-a", costUsd: 9 }),
+    row("2026-10-01T10:01:00.000Z", "a2", 30_000, "turn", { initiative: "init", story: "S1", phase: "2-b", costUsd: 1 }),
+    row("2026-10-01T10:02:00.000Z", "a3", 30_000, "turn", { initiative: "init", story: "S1", costUsd: 2 }),
+  ];
+
+  assert.equal(storyCost(rows, { initiative: "init", story: "S1", phase: "2-b" }), 3);
+  assert.equal(storyCost(rows, { initiative: "init", story: "S1" }), 12);
+});
+
 test("summariseTelemetry sums each agent's last explore per step and counts null as unknown", async () => {
   const file = join(root, "explore.jsonl");
   const count = (reads: number, files: number, chars: number, edited: boolean) => ({ reads, searches: 1, files, chars, edited });

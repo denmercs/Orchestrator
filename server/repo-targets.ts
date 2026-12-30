@@ -4,11 +4,12 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { AlertEvent } from "./alerts";
 import { readOutcome } from "../shared/story-outcome";
-import { TELEMETRY_FILE, readTelemetry, storyCost, type TelemetryRow } from "./context-telemetry";
+import { TELEMETRY_FILE, readTelemetry, rowMatchesStory, storyCost, type TelemetryRow } from "./context-telemetry";
 import { PHASES_DIR, dirsIn, initiativesDir, readStoryFiles } from "./harness-layout";
 
 // A merged story as the targets read it: where it lives, when it merged and its file text (frontmatter + `## Outcome`).
-export type StoryInput = { initiative: string; id: string; mergedAt: string; text: string };
+// `phase` is the phase folder name; absent, the story matches rows of any phase.
+export type StoryInput = { initiative: string; id: string; mergedAt: string; text: string; phase?: string };
 
 // One story's five values; each telemetry value is null when the story has no matching rows.
 export type StoryMetrics = {
@@ -25,7 +26,7 @@ export type StoryMetrics = {
 };
 
 export function storyMetrics(story: StoryInput, rows: TelemetryRow[]): StoryMetrics {
-  const mine = rows.filter((row) => row.initiative === story.initiative && row.story === story.id);
+  const mine = rows.filter((row) => rowMatchesStory(row, { initiative: story.initiative, story: story.id, phase: story.phase }));
   const blocked = readOutcome(story.text).entries.filter((entry) => entry.title.startsWith("Blocked")).length;
 
   const span = new Map<string, { first: number; last: number }>();
@@ -45,7 +46,7 @@ export function storyMetrics(story: StoryInput, rows: TelemetryRow[]): StoryMetr
   const turns = mine.filter((row) => row.event === "turn" || row.event === "turn.stopped");
 
   return {
-    cost: storyCost(mine, { initiative: story.initiative, story: story.id }),
+    cost: storyCost(mine, { initiative: story.initiative, story: story.id, phase: story.phase }),
     cycleMinutes: spans.length ? spans.reduce((a, b) => a + b, 0) / spans.length : null,
     errorRate: turns.length ? turns.filter((row) => row.event === "turn.stopped").length / turns.length : null,
     stuckRate: runs.size ? blocked / runs.size : null,
@@ -66,7 +67,7 @@ export function fileSource(telemetryFile?: string): TargetSource {
         for (const phaseDir of dirsIn(join(initiativeDir, PHASES_DIR))) {
           for (const { path, id, meta } of readStoryFiles(join(initiativeDir, PHASES_DIR, phaseDir))) {
             if (meta.status !== "merged") continue;
-            out.push({ initiative, id, mergedAt: meta.merged_at ?? "", text: readFileSync(path, "utf8") });
+            out.push({ initiative, id, mergedAt: meta.merged_at ?? "", text: readFileSync(path, "utf8"), phase: phaseDir });
           }
         }
       }

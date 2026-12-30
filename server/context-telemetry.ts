@@ -60,6 +60,8 @@ export type TelemetryRow = {
   story?: string | null;
   // Absent on rows written before S18. Story ids repeat across initiatives, so this tells them apart.
   initiative?: string | null;
+  // Absent on rows written before the phase key. Story ids repeat across phases, so this tells them apart.
+  phase?: string | null;
   // The session's running total cost at this row (do not sum, use `turnCostUsd`); absent before S10, null when
   // the provider reports none.
   costUsd?: number | null;
@@ -194,17 +196,24 @@ export function storyHistory(rows: TelemetryRow[], key: StoryKey): StoryHistory 
   return { session: fresh.length + 1, compactions, turns };
 }
 
+// Whether a telemetry row belongs to the story the key names (the one rule storyCost and the repo targets share).
+export function rowMatchesStory(row: TelemetryRow, key: { initiative: string; story: string; phase?: string }): boolean {
+  if (row.initiative !== key.initiative || row.story !== key.story) return false;
+  // A row with no phase (written before the phase key) counts for every phase.
+  return key.phase === undefined || typeof row.phase !== "string" || row.phase === key.phase;
+}
+
 // Σ over the story's agents of each one's last `costUsd` (costs are cumulative per session);
 // null when none of its rows has a cost. Rows written before S18 have no initiative and never match.
 // `live` replaces that agent's last cost (and counts it when the agent has no rows yet).
 export function storyCost(
   rows: TelemetryRow[],
-  key: { initiative: string; story: string },
+  key: { initiative: string; story: string; phase?: string },
   live?: { agentId: string; costUsd: number },
 ): number | null {
   const last = new Map<string, number>();
   for (const row of rows) {
-    if (row.initiative !== key.initiative || row.story !== key.story || typeof row.costUsd !== "number") continue;
+    if (!rowMatchesStory(row, key) || typeof row.costUsd !== "number") continue;
     last.set(row.agentId, row.costUsd);
   }
   if (live) last.set(live.agentId, live.costUsd);

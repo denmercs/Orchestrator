@@ -864,3 +864,16 @@ test("a story that is no longer blocked shows no cause even if a stale block_cau
   assert.equal(byStory(cards, "S8").kind, "plan");
   assert.equal(byStory(cards, "S8").cause, null);
 });
+
+test("the cap card's spent counts only its own phase's rows when story ids repeat across phases", () => {
+  // Arrange: S2 is capped in 1-first; an earlier phase's S2 (same id) spent $7 and this phase's spent $11.
+  story("1-first", "S2", blocked("cost-cap", "2026-12-01T10:00:00.000Z"));
+  const tagged = (phase: string, costUsd: number, agentId: string) => ({ ...row("S2", costUsd, agentId), phase });
+
+  // Act
+  const [card] = build({ rows: [tagged("0-older", 7, "a-old"), tagged("1-first", 11, "a-new")] });
+
+  // Assert: the other phase's $7 is not added in.
+  assert.equal(card.sentence, "Spent $11.00 of $10 cap.");
+  assert.equal(card.cap?.spentUsd, 11);
+});
