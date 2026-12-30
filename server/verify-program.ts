@@ -18,7 +18,7 @@ import { TESTORCH_PROGRAM } from "./verify-testorch";
 //      command runs testorch, its history.jsonl is seeded from <home>/.orchestrator/verify-testorch/<repo hash>/ before the
 //      commands and the new lines are saved back after them (pass, fail or timeout), so testorch can see flaky tests across runs;
 //   6. <home>/.orchestrator/verify-jobs/<jobId>/result.json, written atomically:
-//        { sha, tree, ok, commands: [{ cmd, exit, ms, tail }], reason, scope }
+//        { sha, tree, ok, commands: [{ cmd, exit, ms, tail, kind?, lintFiles? }], reason, scope }
 // The checkout is left for the caller; `cleanupCheckout` removes it (`finishVerify`), and `sweep` removes what a dead runner left.
 //
 // No backticks or dollar-brace in the source below: it sits inside a template literal.
@@ -264,9 +264,14 @@ async function verifyCommit(job, ports) {
     }
     let lintFailed = null;
     if (job.config.lint) {
-      const base = await ports.git(["merge-base", job.base, job.sha], job.repo);
-      const names = await ports.git(["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "--diff-filter=d", base, job.sha], job.repo);
-      const files = names.split(/\r?\n/).filter((line) => line.trim());
+      let files;
+      try {
+        const base = await ports.git(["merge-base", job.base, job.sha], job.repo);
+        const names = await ports.git(["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "--diff-filter=d", base, job.sha], job.repo);
+        files = names.split(/\r?\n/).filter((line) => line.trim());
+      } catch (error) {
+        return finish(false, "could not list the story's changes for lint: " + errorText(error));
+      }
       if (files.length > 0) {
         const ran = await runCommand(ports, job.config.lint + " " + files.map(shellQuote).join(" "), checkout, timeoutMs);
         const row = Object.assign({}, ran.row, { cmd: job.config.lint, kind: "lint", lintFiles: files.length });

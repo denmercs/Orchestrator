@@ -65,11 +65,14 @@ test("a run whose lint failed writes one verify.lint row, and a pass or a test-o
 });
 
 test("a telemetry write that fails does not fail the ingest", async () => {
+  // Arrange: a failed lint run, and a driver whose record port throws
   const lintFailed: VerifyResult = { ...okResult, ok: false, commands: [{ cmd: "npx biome check", exit: 1, ms: 5, tail: "bad", kind: "lint", lintFiles: 2 }], reason: "x" };
   const driver = fake(lintFailed, async () => {
     throw new Error("disk full");
   });
+  // Act
   await ingestVerify(driver, init, writeStory(), runConfig);
+  // Assert: the story is still marked failed
   assert.equal(metaOf().verify, "failed");
 });
 

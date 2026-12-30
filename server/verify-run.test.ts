@@ -778,9 +778,35 @@ test("lint: no changed files means no lint row and no lint run", async () => {
   assert.equal(result.ok, true);
 });
 
+test("lint: a lint run that times out fails the run with the timeout reason and the commands do not run", async () => {
+  // Arrange: lint never exits and the fake clock fires the timeout at once
+  const h = harness({ timesOut: true, git: lintGit("a.ts"), specs: { [`${LINT} 'a.ts'`]: { never: true } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ lint: LINT }) }), h.ports);
+  // Assert: the lint row is there, the reason names the timeout, and npm test never started
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "timed out after 5 min");
+  assert.deepEqual(result.commands.map((c) => c.kind), ["lint"]);
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), [`${LINT} 'a.ts'`]);
+});
+
+test("lint: git failing to list the changes fails the run with a named reason, even with scope off", async () => {
+  // Arrange: scope off so only lint asks git for the changes, and the merge-base call throws
+  const h = harness({ git: (args) => (args[0] === "merge-base" ? "throw" : undefined) });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ scope: "off", lint: LINT }) }), h.ports);
+  // Assert: a named reason rather than "verify could not run", and no command ran
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /^could not list the story's changes for lint: .*merge-base/);
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), []);
+});
+
 test("lint: a repo with no lint makes no extra git call and no lint row", async () => {
+  // Arrange: no lint configured
   const h = harness();
+  // Act
   const result = await verifyCommit(jobOf(h), h.ports);
+  // Assert: git never asked for a merge-base or diff, and the row is untagged
   assert.equal(h.calls.git.some((c) => c.args[0] === "merge-base" || c.args.includes("diff")), false);
   assert.deepEqual(result.commands.map((c) => c.kind), [undefined]);
 });
