@@ -9,6 +9,7 @@ import { readCoverageSnapshot } from "./coverage-snapshot";
 import { readStoryFiles } from "./harness-layout";
 import { isMerged, phaseAccepted, phaseDirs, phaseMeta, type Initiative, type StoryFile } from "./initiative-loop/common";
 import { phaseLabel } from "../shared/orchestration";
+import { SC6_LINE, loopOverhead, overLine, overheadShares, type OverheadShares } from "./loop-overhead";
 import { SC7_BASELINE } from "./net-lines";
 import { gh as defaultGh } from "./pr-checks";
 import { storyRecordDir } from "./story-record";
@@ -32,6 +33,8 @@ export type PhaseSummaryInput = {
   gapsUnavailable?: boolean;
   spend: SpendSummary;
   net: NetSummary;
+  /** Loop-caused share of the phase's spend and wall time (null: nothing recorded). */
+  overhead: OverheadShares;
   attention: AttentionItem[];
 };
 
@@ -70,11 +73,20 @@ export function summaryNetLines(net: NetSummary): string[] {
   ];
 }
 
-export function summaryAttention(items: AttentionItem[]): string[] {
-  return items.length === 0 ? ["Nothing needs a look."] : items.map((i) => `- ${i.story.id} — ${i.reason}`);
+const percent = (share: number) => `${Math.round(share * 100)}%`;
+const share = (value: number | null) => (value === null ? "not recorded" : percent(value));
+
+export function summaryOverhead(overhead: OverheadShares): string {
+  return `Spend ${share(overhead.spend)}, wall time ${share(overhead.wall)} (SC-6 line ${percent(SC6_LINE)}).`;
 }
 
-/** The phase's `## Summary` section: a heading, a written line, then Shipped, Gap register, Spend, Net lines, Attention. */
+export function summaryAttention(input: Pick<PhaseSummaryInput, "attention" | "overhead">): string[] {
+  const lines = input.attention.map((i) => `- ${i.story.id} — ${i.reason}`);
+  if (overLine(input.overhead)) lines.push(`- Loop overhead ${percent(Math.max(input.overhead.spend ?? 0, input.overhead.wall ?? 0))} is over the SC-6 line (${percent(SC6_LINE)})`);
+  return lines.length === 0 ? ["Nothing needs a look."] : lines;
+}
+
+/** The phase's `## Summary` section: a heading, a written line, then Shipped, Gap register, Spend, Net lines, Loop overhead, Attention. */
 export function renderPhaseSummary(input: PhaseSummaryInput): string {
   return [
     "## Summary",
@@ -93,8 +105,11 @@ export function renderPhaseSummary(input: PhaseSummaryInput): string {
     "### Net lines",
     ...summaryNetLines(input.net),
     "",
+    "### Loop overhead",
+    summaryOverhead(input.overhead),
+    "",
     "### Attention",
-    ...summaryAttention(input.attention),
+    ...summaryAttention(input),
     "",
   ].join("\n");
 }
@@ -181,13 +196,17 @@ export async function gatherPhaseSummary(init: Initiative, phaseDir: string, dep
     else spend.cap += cap;
   }
 
+  // All time, over every story of the phase (a blocked one wastes attempts too).
+  const ids = new Set(all.map((s) => s.id));
+  const overhead = overheadShares(loopOverhead(telemetry, (r) => r.initiative === init.slug && !!r.story && ids.has(r.story)));
+
   const activity = readActivity([activityFile(init.dir)]);
   const attention = attentionFor(
     all.map((s) => attentionStory(init.root, init.slug, s.id, s.meta, activity.filter((e) => e.story === s.id), readVerifyRuns(init.dir, s.id)[0], readCoverageSnapshot(init.dir, s.id))),
     0,
   );
   const written = (deps.now ?? new Date()).toISOString().slice(0, 10);
-  return { written, stories, gapRows, gapsUnavailable, spend, net: netOf(init, phaseDir, merged), attention };
+  return { written, stories, gapRows, gapsUnavailable, spend, net: netOf(init, phaseDir, merged), overhead, attention };
 }
 
 const SUMMARY_SECTION = /^##[ \t]+Summary[ \t]*\r?\n[\s\S]*?(?=^##[ \t]|(?![\s\S]))/m;
@@ -231,7 +250,7 @@ export function renderInitiativeSummary(phases: { label: string; title: string; 
   const cap = phases.reduce((n, p) => n + p.input.spend.cap, 0);
   const lines = ["## Summary", "", `Written ${written} from the story records and telemetry.`, "", `${phases.length} phases, ${stories} stories shipped, ${money(spent)} of ${money(cap)} in caps.`, ""];
   for (const { label, title, input } of phases) {
-    lines.push(`### ${label}${title ? ` — ${title}` : ""}`, "", "**Shipped**", ...summaryShipped(input.stories), "", "**Gap register**", ...summaryGaps(input), "", "**Spend**", summarySpend(input.spend), "", "**Net lines**", ...summaryNetLines(input.net), "", "**Attention**", ...summaryAttention(input.attention), "");
+    lines.push(`### ${label}${title ? ` — ${title}` : ""}`, "", "**Shipped**", ...summaryShipped(input.stories), "", "**Gap register**", ...summaryGaps(input), "", "**Spend**", summarySpend(input.spend), "", "**Net lines**", ...summaryNetLines(input.net), "", "**Loop overhead**", summaryOverhead(input.overhead), "", "**Attention**", ...summaryAttention(input), "");
   }
   return lines.join("\n");
 }

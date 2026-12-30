@@ -55,7 +55,7 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
   // The backoff was counted when it began; now only the restart is left.
   if (evidence.dueBackoff) {
     writeFrontmatter(story.path, { backoff_until: null });
-    return relaunch(ctx, story, evidence, tally[cause] ?? 1, undefined, false);
+    return relaunch(ctx, story, cause, evidence, tally[cause] ?? 1, undefined, false);
   }
   // The advisor speaks once per step and round, in the same format `adviseOnce` writes.
   const advised = story.meta.advised_for === `${story.meta.step || "implement"}:${Number(story.meta.round) || 1}`;
@@ -85,7 +85,7 @@ export async function recover(ctx: LoopContext, story: StoryFile, cause: BlockCa
   if (next.how === "nudge") return nudge(ctx, story, evidence);
   // A full context can't be nudged out of: fresh-compact starts a new session even when the old one is open.
   const fresh = next.how === "fresh-compact";
-  return relaunch(ctx, story, evidence, attempt, fresh ? RESUME_LINE : undefined, fresh);
+  return relaunch(ctx, story, cause, evidence, attempt, fresh ? RESUME_LINE : undefined, fresh);
 }
 
 // A conflicting PR: the attempt is counted, the story blocks on its PR (the board card and the Fix conflicts button
@@ -112,7 +112,7 @@ async function nudge(ctx: LoopContext, story: StoryFile, evidence: RecoveryEvide
 }
 
 // A live session is nudged; a dead one is replaced by a new session for the same step, resuming from state.md.
-async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEvidence, attempt: number, resumeLine: string | undefined, replaceLive: boolean): Promise<boolean> {
+async function relaunch(ctx: LoopContext, story: StoryFile, cause: BlockCause, evidence: RecoveryEvidence, attempt: number, resumeLine: string | undefined, replaceLive: boolean): Promise<boolean> {
   if ((evidence.alive && !replaceLive) || !ctx.host || !evidence.loop) return nudge(ctx, story, evidence);
   const { meta } = story;
   const { init, phaseDir } = evidence.loop;
@@ -123,7 +123,7 @@ async function relaunch(ctx: LoopContext, story: StoryFile, evidence: RecoveryEv
   const cycles = meta.cycles === "subagents" ? readCycles(state).filter((item) => !item.done) : undefined;
   const fresh = readStoryFiles(phaseDir).find((item) => item.id === story.id) ?? story;
   // The dead attempt ends here, before the new one's start time replaces its own.
-  await endStep(fresh, "failed", [evidence.reason]);
+  await endStep(fresh, "failed", [evidence.reason], { cause });
   await startStep(ctx, ctx.host, await ctx.readConfig(), init, phaseDir, fresh, step, Number(meta.round) || 1, {
     cycle, cycles, attempt, phase: meta.step, resumeLine,
   });

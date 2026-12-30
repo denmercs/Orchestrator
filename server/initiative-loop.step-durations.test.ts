@@ -118,6 +118,21 @@ test("blocking an implementing story writes one blocked row with the reason", as
   assert.deepEqual(rows[0]!.errors, ["Needs a decision from you."]);
 });
 
+test("a block with the verify cause writes a blocked row carrying that cause", async () => {
+  // Arrange
+  const fx = storyAt({ step: "implement", status: "implementing", state: "# S1 — Demo story\n\n## Status\nimplement-running\n" });
+  const before = (await stepRows()).length;
+
+  // Act
+  block(fx.file(), "Verify failed.", "verify", "step");
+
+  // Assert: the row names the cause, so the overhead reader can tell loop causes from story causes.
+  const rows = (await stepRows(before + 1)).slice(before);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.outcome, "blocked");
+  assert.equal(rows[0]!.cause, "verify");
+});
+
 test("blocking a story whose PR is open writes no row", async () => {
   // Arrange: an open-PR story still carrying an old step_started_at, and one implementing story as the positive control.
   const open = storyAt({ step: "implement", status: "pr-open", state: "# S1 — Demo story\n\n## Status\nimplement-done\n" });
@@ -151,6 +166,7 @@ test("a recovery relaunch of a dead session writes one failed row from the old s
   assert.equal(rows[0]!.step, "implement");
   assert.equal(rows[0]!.startedAt, STARTED);
   assert.deepEqual(rows[0]!.errors, ["Its session is gone."]);
+  assert.equal(rows[0]!.cause, "session-died");
 });
 
 test("a canceled turn of the step's own agent, still running, writes one canceled row", async () => {

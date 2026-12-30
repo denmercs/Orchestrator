@@ -5,6 +5,9 @@ export const BLOCK_CAUSES = [
 ] as const;
 export type BlockCause = (typeof BLOCK_CAUSES)[number];
 
+// The causes that are the loop's doing, not the story's: their attempts count as loop overhead (SC-6).
+export const LOOP_CAUSES: readonly BlockCause[] = ["session-died", "provider-error", "context-full", "idle", "ceremony"];
+
 // What the person would call each cause, for the card and the Manager push line.
 export const PLAIN_CAUSE: Record<BlockCause, string> = {
   "session-died": "the session died",

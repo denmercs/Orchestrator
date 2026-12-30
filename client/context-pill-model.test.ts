@@ -158,6 +158,7 @@ test("summaryTiles: over threshold, warnings, taken vs ignored, auto, tokens avo
     byStory: {},
     spendToday: 0,
     spendWeek: 0,
+    overhead: { spend: null, wall: null },
   });
   assert.deepEqual(tiles, [
     { label: "Sessions over threshold", value: "2" },
@@ -181,6 +182,7 @@ const emptySummary = {
   byStory: {},
   spendToday: 0,
   spendWeek: 0,
+  overhead: { spend: null, wall: null },
 };
 
 test("stepTiles: loop order then the rest A-Z, tokens · turns · models", () => {
