@@ -7,6 +7,8 @@ test("asRecord returns an object as the same object", () => {
   assert.equal(asRecord(value), value);
 });
 
+// Pins what the removed copies (jira, orchestration, bible-verse, agent-profiles) did.
+// server/host-mcp.ts keeps its own array-excluding variant on purpose.
 test("asRecord returns an array as a record", () => {
   const value = [1, 2];
   assert.equal(asRecord(value), value as unknown);

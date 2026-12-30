@@ -360,6 +360,7 @@ function parseJsonc(text: string): unknown {
   return JSON.parse(stripped);
 }
 
+// Rejects arrays on purpose, unlike the shared asRecord in shared/as-record.ts.
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
