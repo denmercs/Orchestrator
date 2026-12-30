@@ -114,3 +114,13 @@ export async function prepareRules(worktree: string, rulesDir?: string): Promise
   }
   return { written: known, warnings };
 }
+
+// The kit's engineering principles, for the step prompts. "" when the file is missing or unreadable (a kit that
+// predates it), so a prompt without it stays as it was.
+export function engineeringPrinciples(rulesDir?: string): string {
+  try {
+    return readFileSync(join(rulesDir ?? kitRulesDir(), "engineering.md"), "utf8");
+  } catch {
+    return "";
+  }
+}

@@ -295,9 +295,9 @@ test("a target folder that is itself a symlink is skipped and nothing is written
 const REPO = process.cwd();
 const REPO_RULES = ["backend-engineering", "frontend-engineering", "frontend-testing", "opus-review-before-ship", "react-patterns", "typescript-ai-rules"];
 
-test("the repo rules/ holds the index and six rules, and every @ line resolves", () => {
+test("the repo rules/ holds the index, engineering.md and six rules, and every @ line resolves", () => {
   const dir = join(REPO, "rules");
-  assert.deepEqual(readdirSync(dir).sort(), ["index.md", ...REPO_RULES.map((name) => `${name}.mdc`)].sort());
+  assert.deepEqual(readdirSync(dir).sort(), ["index.md", "engineering.md", ...REPO_RULES.map((name) => `${name}.mdc`)].sort());
 
   const index = readFileSync(join(dir, "index.md"), "utf8");
   assert.ok(!/skillsync|yarn rules:link/i.test(index));

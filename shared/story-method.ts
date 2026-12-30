@@ -95,6 +95,9 @@ export type StepExtra = {
   // Implement and Review: the worktree path of the testing-guidelines skill (shared/testing-skill.ts).
   // Ignored by every other step, so Plan, the PR step and Fix CI never name it.
   testingSkill?: string;
+  // Plan, Implement and Review: the text of rules/engineering.md, pasted into the shared step text
+  // (see principlesBlock). Absent or empty leaves the prompt unchanged.
+  principles?: string;
   // Implement: the story is a UI story, so the prompt tells the agent to run the app (shared/runtime-evidence.ts).
   // The caller sets it for a cycle agent only on the last unticked cycle.
   runApp?: boolean;
@@ -226,6 +229,16 @@ function secondReviewLine(second: { paths: string[] } | undefined) {
   return `You are the second reviewer, a deeper second look at these high-risk files: ${shown}${more}. Judge the diff yourself before you read the existing ## Review findings. Tag each finding you add \`[2nd]\`.`;
 }
 
+// The steering principles for a step. Empty outside plan, implement and review, or with no text. Review
+// also names the principle it cites, so findings can be counted.
+const PRINCIPLES_STEPS: readonly LoopStep[] = ["plan", "implement", "review"];
+const REVIEW_CITES = "When a finding flags added code, start \"what is wrong\" with the principle's name, for example `speculative abstraction: …`.";
+function principlesBlock(step: LoopStep, text: string | undefined): string {
+  const body = text?.trim();
+  if (!body || !PRINCIPLES_STEPS.includes(step)) return "";
+  return step === "review" ? `${body}\n${REVIEW_CITES}` : body;
+}
+
 export function stepPrompt(step: LoopStep, story: StoryContext, extra: StepExtra) {
   const label = extra.cycle ? `${STEP_LABELS[step]} cycle ${extra.cycle.number}` : STEP_LABELS[step];
   const head = `${label} for story ${story.id} — ${story.title}${extra.round > 1 ? ` (round ${extra.round})` : ""}.`;
@@ -237,13 +250,14 @@ export function stepPrompt(step: LoopStep, story: StoryContext, extra: StepExtra
   // The testing pointer is the same for every story in a repo, so it sits with the shared step text. The
   // subagent parent carries it inside its cycle brief instead, so each subagent gets it.
   const testing = isParent(step, extra) ? "" : testingLine(step, extra.testingSkill);
+  const principles = isParent(step, extra) ? "" : principlesBlock(step, extra.principles);
   const runApp = step === "implement" && extra.runApp && !isParent(step, extra) ? runAppLine() : "";
   const evidence = step === "review" && !extra.findingsOnly ? evidenceLine(extra.evidence) : "";
   const mapImplement = step === "implement" && !isParent(step, extra) ? featureMapImplementLine(extra.featureMap) : "";
   const mapReview = step === "review" && !extra.findingsOnly ? featureMapReviewLine(extra.featureCheck) : "";
   const second = step === "review" ? secondReviewLine(extra.second) : "";
   const advisor = step === "implement" && extra.advised ? ADVISED_LINE : "";
-  return [...(advisor ? [advisor] : []), FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, runApp, evidence, mapImplement, mapReview, second, "", head, skills, "", data, "", context(story, extra.missing)]
+  return [...(advisor ? [advisor] : []), FRESH, "", RULES(story), "", STEPS[step](extra, jira), testing, principles, runApp, evidence, mapImplement, mapReview, second, "", head, skills, "", data, "", context(story, extra.missing)]
     .filter((line, i, all) => line !== "" || all[i - 1] !== "")
     .join("\n");
 }
@@ -266,7 +280,7 @@ Work only this cycle; a fresh agent takes the next one. Then set \`## Status\` t
 If you cannot go on (a missing decision, broken tooling, a dependency that isn't there), set it to
 \`${MARKERS.implementBlocked}\` and put the reason on the next line.`;
 
-const implementParent = (testingSkill: string | undefined, runApp: boolean | undefined, featureMap: string) => `## This step: run the cycles in subagents
+const implementParent = (testingSkill: string | undefined, principles: string, runApp: boolean | undefined, featureMap: string) => `## This step: run the cycles in subagents
 The cycles to run are under \`## Cycles to run\` below the story head, in order, with the plan pasted there.
 1. Work the cycles one at a time, in order, never in parallel. For each, start a subagent and give it the
    \`## Cycle brief\` below plus that cycle's line. Run it in the foreground (\`run_in_background: false\`) and
@@ -286,7 +300,7 @@ from an earlier agent; check what is already there before you start.
 3. Revert the production change, confirm the test fails again, restore it, confirm it passes.
 4. Add one line to \`## Evidence\`: the command and the fail → pass result.
 Do not touch \`## Status\` or tick \`## Cycles\`; the parent does both. Report fail → pass, or why you
-cannot go on.${testingSkill ? `\n${testingLine("implement", testingSkill)}` : ""}`;
+cannot go on.${testingSkill ? `\n${testingLine("implement", testingSkill)}` : ""}${principles ? `\n${principles}` : ""}`;
 
 // What to look at. The live Review also runs the full suite; a findings-only one does not.
 const REVIEW_LOOK = `Review the diff with the \`peer-review\` skill in its Own branch mode. If the repo has
@@ -454,12 +468,12 @@ The bug's Jira ticket is under \`## Bug\` below the story head.
 If you cannot reproduce the bug or find its cause, set it to \`${MARKERS.diagnoseBlocked}\` and put the reason on
 the next line.`,
 
-  implement: ({ round, cycle, cycles, testingSkill, runApp, featureMap, verifyFailed }) => {
+  implement: ({ round, cycle, cycles, testingSkill, principles, runApp, featureMap, verifyFailed }) => {
     if (cycle) {
       return IMPLEMENT_CYCLE;
     }
     if (cycles?.length && round === 1) {
-      return implementParent(testingSkill, runApp, featureMapImplementLine(featureMap));
+      return implementParent(testingSkill, principlesBlock("implement", principles), runApp, featureMapImplementLine(featureMap));
     }
     if (round > 1 && verifyFailed) {
       return `## This step: fix the failing verify

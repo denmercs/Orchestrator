@@ -35,7 +35,7 @@ import { ciAction, type CiWatch } from "./ci-watch";
 import type { MergedPr } from "./github-prs";
 import type { McpScope } from "./host-mcp";
 import { closeIssue } from "./jira";
-import { prepareRules } from "./kit-rules";
+import { engineeringPrinciples, prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { failureReport, prStatus } from "./pr-checks";
 import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "./agent-runner";
@@ -434,6 +434,7 @@ async function startPhase(
           branch,
           base: BASE,
           testingSkill: testing.path,
+          principles: engineeringPrinciples(),
           ...runtime,
           ...featureMap,
           reviewMode,
