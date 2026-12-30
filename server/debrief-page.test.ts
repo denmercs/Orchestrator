@@ -607,6 +607,17 @@ test("the learned section and its nav link show what the loop learned, in plain 
   assert.ok(!/<button/.test(learnedHtml), "read-only");
 });
 
+test("a rolled-back promotion shows its rollback date and reason, and the rollback is listed", () => {
+  // Arrange: the fixture's promotion was rolled back on 12-14 to the default.
+  const [promoted] = learned.promotions;
+  const rollback = { at: "2026-12-14", key: "profile.review", from: "large", to: null, why: "success 0.5 against 0.8", rollback: true as const, after: null, before: null };
+  const html = section(debriefPage({ ...data, learned: { ...learned, promotions: [rollback, { ...promoted, rolledBack: { at: "2026-12-14", why: "success 0.5 against 0.8" } }] } }));
+
+  // Assert: the promotion line ends with the rollback, and the rollback has its own line.
+  assert.ok(html.includes("rolled back 2026-12-14: success 0.5 against 0.8</li>"), "promotion line");
+  assert.ok(html.includes("2026-12-14 profile.review rolled back large → default: success 0.5 against 0.8"), "rollback line");
+});
+
 test("when every merged story is untracked the section says so instead of listing targets", () => {
   const html = section(debriefPage({ ...data, learned: { ...learned, untracked: { count: 8, total: 8, all: true } } }));
   const sentence = "Every merged story came through factory or pipeline merges, which don't record targets, tune settings or route models.";

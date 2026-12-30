@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
@@ -12,7 +12,7 @@ import { frontmatter } from "./harness-layout";
 // Model routing in the loop: a merge promotes a step's trialled profile once enough trial stories beat the usual ones.
 const home = mkdtempSync(join(tmpdir(), "loop-model-routing-home-"));
 process.env.HOME = home;
-const { TUNING_FILE, setTuning } = await import("./tuning");
+const { TUNING_FILE, revertTuning, setTuning } = await import("./tuning");
 const { createContext } = await import("./initiative-loop/context");
 const { recordMerged } = await import("./initiative-loop/pr");
 const { readStoryFiles } = await import("./harness-layout");
@@ -103,4 +103,98 @@ test("a Review promotion into the second Review's model family is refused", asyn
   // Assert: the same trials promote when there is no second Review in that family.
   assert.throws(() => refused.tuning(), /ENOENT/);
   assert.equal(allowed.tuning().settings["profile.review"].value, "p_claude_low");
+});
+
+// `count` merged stories after the promotion at 2026-11-30, hour by hour from 01:00; `failing` ones failed their first review.
+function mergedAfterPromotion(root: string, count: number, failing: boolean) {
+  const stories = join(root, ".harness", "initiatives", "demo", "phases", "1-meter", "stories");
+  for (let i = 0; i < count; i++) {
+    const hour = String(i + 1).padStart(2, "0");
+    writeFileSync(join(stories, `${70 + i}-after.md`), `---\nid: A${i}\ntitle: After\nstatus: merged\nmerged_at: 2026-11-30T${hour}:00:00.000Z\n${failing ? "review_rounds: 1\n" : ""}---\n\n## Goal\n\nDone.\n`, "utf8");
+  }
+}
+
+const PROMOTED_AT = "2026-11-30T00:00:00.000Z";
+
+test("a merge 12 worse stories after a promotion puts the key back and writes a rollback entry", async () => {
+  // Arrange: profile.implement was promoted from the default after 20 clean stories, and the 12 since all failed review.
+  const run = await merge(0, (root) => {
+    setTuning(root, "profile.implement", "p_cheap", "trials won", PROMOTED_AT);
+    mergedAfterPromotion(root, 12, true);
+  }, { profiles: [{ id: "p_cheap", provider: "cursor", model: "composer-2.5" }] });
+
+  // Assert: the override is gone and the history says why.
+  const entry = run.tuning().settings["profile.implement"];
+  assert.equal(entry.value, undefined);
+  const last = entry.history[entry.history.length - 1];
+  assert.deepEqual([last.from, last.to, last.rollback], ["p_cheap", null, true]);
+  assert.match(last.why, /success 0% against 100%/);
+});
+
+test("12 stories that are not worse leave a promotion in place", async () => {
+  const run = await merge(0, (root) => {
+    setTuning(root, "profile.implement", "p_cheap", "trials won", PROMOTED_AT);
+    mergedAfterPromotion(root, 12, false);
+  });
+
+  assert.equal(run.tuning().settings["profile.implement"].value, "p_cheap");
+});
+
+// Root ignores file modes, so the read-only file would not make the revert throw there.
+test("a rollback that fails to write only warns: the story is still merged", { skip: process.getuid?.() === 0 }, async (t) => {
+  // Arrange: a read-only tuning file, so the revert throws.
+  const warn = mock.method(console, "warn", () => {});
+  t.after(() => warn.mock.restore());
+
+  const run = await merge(0, (root) => {
+    setTuning(root, "profile.implement", "p_cheap", "trials won", PROMOTED_AT);
+    mergedAfterPromotion(root, 12, true);
+    chmodSync(join(root, TUNING_FILE), 0o444);
+  });
+
+  assert.equal(run.status, "merged");
+  assert.equal(run.tuning().settings["profile.implement"].value, "p_cheap");
+  assert.ok(warn.mock.calls.some((c) => String(c.arguments[0]).includes("model routing (rollback)")));
+});
+
+// A merged story at `mergedAt` in the demo initiative; `extra` is more frontmatter.
+function storyAt(root: string, file: string, id: string, mergedAt: string, extra = "") {
+  const stories = join(root, ".harness", "initiatives", "demo", "phases", "1-meter", "stories");
+  writeFileSync(join(stories, file), `---\nid: ${id}\ntitle: Fresh\nstatus: merged\nmerged_at: ${mergedAt}\nvariance: {"costUsd":${extra ? 0.5 : 1}}\n${extra}---\n\n## Goal\n\nDone.\n`, "utf8");
+}
+
+// A promotion on 11-20 rolled back on 11-30, then 10 fresh winning trials and `fillers` usual stories merged after the rollback.
+function rolledBackThenWinning(fillers: number) {
+  return (root: string) => {
+    setTuning(root, "profile.implement", "p_cheap", "trials won", "2026-11-20T00:00:00.000Z");
+    revertTuning(root, "profile.implement", null, "worse", PROMOTED_AT);
+    for (let i = 0; i < 10; i++) storyAt(root, `${60 + i}-trial.md`, `T${i}`, `2026-11-30T01:${String(i).padStart(2, "0")}:00.000Z`, `route_trial: ${TRIAL}\n`);
+    for (let i = 0; i < fillers; i++) storyAt(root, `${80 + i}-filler.md`, `F${i}`, `2026-11-30T02:${String(i).padStart(2, "0")}:00.000Z`);
+  };
+}
+
+test("10 fresh winning trials do not re-promote a profile within 24 stories of its rollback, and do after them", async () => {
+  // Arrange and act: 10 trials + the merging story make 11 window stories since the rollback; 14 more make 25.
+  const blocked = await merge(0, rolledBackThenWinning(0));
+  const freed = await merge(0, rolledBackThenWinning(14));
+
+  // Assert: the block holds the key at its rolled-back state, then lets the same profile through.
+  assert.equal(blocked.tuning().settings["profile.implement"].value, undefined);
+  assert.equal(freed.tuning().settings["profile.implement"].value, "p_cheap");
+});
+
+test("a rolled-back profileHighRisk promotion is not won again by the trials that won it", async () => {
+  // Arrange: 10 high-risk "stronger" trials (no extra rounds) merged on 11-25 beat usual high-risk stories (2 rounds), promoted
+  // on 11-26 and rolled back on 11-30; then 26 usual high-risk stories merged, which is past the 24-story block.
+  const trial = JSON.stringify({ step: "implement", dir: "stronger", profile: "p_strong", from: "cursor/composer-2.5" });
+  const risky = "second_review: x\nreview_rounds: 2\n";
+  const run = await merge(0, (root) => {
+    setTuning(root, "profileHighRisk.implement", "p_strong", "trials won", "2026-11-26T00:00:00.000Z");
+    revertTuning(root, "profileHighRisk.implement", null, "worse", PROMOTED_AT);
+    for (let i = 0; i < 10; i++) storyAt(root, `${60 + i}-trial.md`, `T${i}`, `2026-11-25T01:${String(i).padStart(2, "0")}:00.000Z`, `route_trial: ${trial}\nsecond_review: x\n`);
+    for (let i = 0; i < 26; i++) storyAt(root, `${80 + i}-filler.md`, `F${i}`, `2026-11-30T02:${String(i).padStart(2, "0")}:00.000Z`, risky);
+  }, { profiles: [{ id: "p_strong", provider: "cursor", model: "grok-4.7" }] });
+
+  // Assert: the trials predate the rollback, so the key stays at its rolled-back state.
+  assert.equal(run.tuning().settings["profileHighRisk.implement"].value, undefined);
 });

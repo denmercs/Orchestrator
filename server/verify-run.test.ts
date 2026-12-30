@@ -724,3 +724,110 @@ test("verifyCommit: a testorch run that times out still saves the history line i
   assert.equal(folders.length, 1);
   assert.equal(readFileSync(join(h.home, ".orchestrator", "verify-testorch", folders[0], "history.jsonl"), "utf8"), `${line}\n`);
 });
+
+const LINT = "npx biome check --error-on-warnings";
+const lintGit = (files: string) => (args: string[]) => (args.includes("--diff-filter=d") ? files : args[0] === "merge-base" ? "base123" : undefined);
+
+test("lint: with config.lint the changed files are listed from the merge-base (deletions dropped) and linted in the checkout before the commands", async () => {
+  // Arrange: two changed files; every command passes
+  const h = harness({ git: lintGit("a.ts\nsrc/b c.ts\n") });
+  const job = jobOf(h, { config: config({ lint: LINT }) });
+  // Act
+  const result = await verifyCommit(job, h.ports);
+  // Assert: the diff names the merge-base and sha, the quoted files follow the lint command, and its row is first and counts the files
+  const diff = h.calls.git.find((c) => c.args.includes("--diff-filter=d"));
+  assert.deepEqual(diff?.args, ["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "--diff-filter=d", "base123", SHA]);
+  assert.equal(h.calls.git.some((c) => c.args[0] === "merge-base" && c.args[1] === "origin/main" && c.args[2] === SHA), true);
+  const checkout = join(h.tmp, "ov", job.jobId);
+  assert.deepEqual(h.calls.runs.map((r) => [r.cmd, r.cwd]), [[`${LINT} 'a.ts' 'src/b c.ts'`, checkout], ["npm test", checkout]]);
+  assert.deepEqual(result.commands.map((c) => [c.cmd, c.exit, c.kind, c.lintFiles]), [[LINT, 0, "lint", 2], ["npm test", 0, undefined, undefined]]);
+  assert.equal(result.ok, true);
+});
+
+test("lint: a failing lint fails the run with its reason, and the commands still run", async () => {
+  // Arrange: lint exits 1
+  const h = harness({ git: lintGit("a.ts"), specs: { [`${LINT} 'a.ts'`]: { code: 1, output: "a.ts:1 error" } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ lint: LINT }) }), h.ports);
+  // Assert
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, `${LINT} exited with 1`);
+  assert.deepEqual(result.commands.map((c) => [c.cmd, c.exit, c.kind]), [[LINT, 1, "lint"], ["npm test", 0, undefined]]);
+  assert.equal(result.commands[0].tail, "a.ts:1 error");
+});
+
+test("lint: lint and a failing command both leave their rows", async () => {
+  // Arrange: lint and the test command both fail
+  const h = harness({ git: lintGit("a.ts"), specs: { [`${LINT} 'a.ts'`]: { code: 1 }, "npm test": { code: 2 } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ lint: LINT }) }), h.ports);
+  // Assert: both rows are there and the run failed
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.commands.map((c) => c.exit), [1, 2]);
+});
+
+test("lint: no changed files means no lint row and no lint run", async () => {
+  // Arrange: the diff is empty
+  const h = harness({ git: lintGit("") });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ lint: LINT }) }), h.ports);
+  // Assert: the diff was asked, and only the command ran
+  assert.equal(h.calls.git.some((c) => c.args.includes("--diff-filter=d")), true);
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+  assert.deepEqual(result.commands.map((c) => c.cmd), ["npm test"]);
+  assert.equal(result.ok, true);
+});
+
+test("lint: a lint run that times out fails the run with the timeout reason and the commands do not run", async () => {
+  // Arrange: lint never exits and the fake clock fires the timeout at once
+  const h = harness({ timesOut: true, git: lintGit("a.ts"), specs: { [`${LINT} 'a.ts'`]: { never: true } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ lint: LINT }) }), h.ports);
+  // Assert: the lint row is there, the reason names the timeout, and npm test never started
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "timed out after 5 min");
+  assert.deepEqual(result.commands.map((c) => c.kind), ["lint"]);
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), [`${LINT} 'a.ts'`]);
+});
+
+test("lint: git failing to list the changes fails the run with a named reason, even with scope off", async () => {
+  // Arrange: scope off so only lint asks git for the changes, and the merge-base call throws
+  const h = harness({ git: (args) => (args[0] === "merge-base" ? "throw" : undefined) });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ scope: "off", lint: LINT }) }), h.ports);
+  // Assert: a named reason rather than "verify could not run", and no command ran
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /^could not list the story's changes for lint: .*merge-base/);
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), []);
+});
+
+test("lint: a repo with no lint makes no extra git call and no lint row", async () => {
+  // Arrange: no lint configured
+  const h = harness();
+  // Act
+  const result = await verifyCommit(jobOf(h), h.ports);
+  // Assert: git never asked for a merge-base or diff, and the row is untagged
+  assert.equal(h.calls.git.some((c) => c.args[0] === "merge-base" || c.args.includes("diff")), false);
+  assert.deepEqual(result.commands.map((c) => c.kind), [undefined]);
+});
+
+test("lint: a repo with no lint and scope off makes no diff or merge-base call and leaves no lint row", async () => {
+  // Arrange: scope off and no lint, so nothing should ask git about the changes; a lint-less run must look as before
+  const h = harness({ git: lintGit("a.ts") });
+  // Act
+  const result = await verifyCommit(jobOf(h, { plan: plan(["server/x.ts"]), config: config({ scope: "off" }) }), h.ports);
+  // Assert: only the command ran, its row is untagged, and git was never asked for a diff or merge-base
+  assert.equal(result.ok, true);
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+  assert.deepEqual(result.commands.map((c) => [c.cmd, c.kind, c.lintFiles]), [["npm test", undefined, undefined]]);
+  assert.equal(gitNames(h).some((n) => n === "merge-base" || n.includes("diff")), false);
+});
+
+test("lint: with scope off the lint step still lists changed files and runs", async () => {
+  // Arrange: scope off but lint set; lint's file listing does not depend on the scope check
+  const h = harness({ git: lintGit("a.ts") });
+  // Act
+  const result = await verifyCommit(jobOf(h, { config: config({ scope: "off", lint: LINT }) }), h.ports);
+  // Assert: the lint row comes first, then the command
+  assert.deepEqual(result.commands.map((c) => [c.cmd, c.kind]), [[LINT, "lint"], ["npm test", undefined]]);
+});

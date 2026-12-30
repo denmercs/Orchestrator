@@ -6,6 +6,7 @@ import { globMatch } from "../shared/runtime-evidence";
 import { baseBranch as conflictBase } from "../shared/story-method";
 import { REPO_PIPELINE_FILE, parseRepoPipeline, verifyOf, type RepoSecondReview, type RepoVerify } from "../shared/repo-pipeline";
 import type { VerifyGate, VerifyJob, VerifyResult, VerifyRun, VerifyState } from "../shared/verify";
+import { recordTelemetry, type TelemetryRow } from "./context-telemetry";
 import { writeFrontmatter } from "./harness-layout";
 import { recordDecision } from "./decision-log";
 import { block, isCheckout, type Initiative, type StoryFile } from "./initiative-loop/common";
@@ -47,6 +48,8 @@ export type VerifyDriver = {
   read: (jobId: string) => VerifyState;
   finish: (jobId: string) => Promise<void>;
   snapshot: (jobId: string, opts: { initiativeDir: string; storyId: string; base: string | null }) => Promise<string | null>;
+  // Writes a telemetry row; optional so a test driver can leave it out.
+  record?: (row: TelemetryRow) => Promise<void>;
 };
 
 export const realVerifyDriver: VerifyDriver = {
@@ -54,6 +57,7 @@ export const realVerifyDriver: VerifyDriver = {
   read: (jobId) => readVerify(jobId),
   finish: (jobId) => finishVerify(jobId),
   snapshot: (jobId, opts) => snapshotFromJob(jobId, opts),
+  record: (row) => recordTelemetry(row),
 };
 
 const shortSha = (sha: string) => sha.slice(0, 7);
@@ -151,7 +155,19 @@ export async function ingestVerify(driver: VerifyDriver, init: Initiative, story
   const failedWhy = failedCommand ? `\`${failedCommand.cmd}\` failed at ${short}` : `${result.reason ?? "it did not pass"} at ${short}`;
   recordDecision(story, { kind: "verify", text: `Verify ${result.ok ? "passed" : "failed"} on ${short}`, by: "plugin", why: result.ok ? `every command passed at ${short}` : failedWhy });
   recordScope(story, result);
+  await recordLint(driver, init, story, result, at);
   await driver.finish(jobId);
+}
+
+// One `verify.lint` row per run whose lint row failed, for counting saved Review rounds later. A failed write is caught: the log is a record, not a gate.
+async function recordLint(driver: VerifyDriver, init: Initiative, story: StoryFile, result: VerifyResult, at: string) {
+  const lint = result.commands.find((command) => command.kind === "lint" && command.exit !== 0);
+  if (!lint || !driver.record) return;
+  try {
+    await driver.record({ at, agentId: "", provider: "", step: "verify", used: null, max: null, event: "verify.lint", story: story.id, initiative: init.slug, lintFiles: lint.lintFiles });
+  } catch {
+    // Dropped on purpose.
+  }
 }
 
 // Files outside the plan are a decision of their own: what was found, and whether the story explained it. Nothing is written when no scope check found anything.
@@ -202,13 +218,18 @@ export function requeueVerifyForScope(story: StoryFile, init: Initiative, config
   return true;
 }
 
-// The Fix CI text for a failed run: the first failing command with its exit and tail, a scope failure with its files and
-// the way out, or else the run's reason.
+// The Fix CI text for a failed run: every failing command with its exit and tail (the lint row says it ran on the changed
+// files), a scope failure with its files and the way out, or else the run's reason.
 export function verifyFailureReport(run: VerifyRun): string {
-  const failed = run.commands.find((command) => command.exit !== 0);
-  if (failed) {
-    const how = failed.exit === null ? "timed out" : `exit ${failed.exit}`;
-    return `\`${failed.cmd}\` failed (${how}):\n${failed.tail}`;
+  const failed = run.commands.filter((command) => command.exit !== 0);
+  if (failed.length > 0) {
+    return failed
+      .map((command) => {
+        const how = command.exit === null ? "timed out" : `exit ${command.exit}`;
+        const where = command.kind === "lint" ? " on the changed files" : "";
+        return `\`${command.cmd}\` failed${where} (${how}):\n${command.tail}`;
+      })
+      .join("\n\n");
   }
   if (typeof run.scope === "object" && run.scope.outOfScope.length > 0) {
     const unreadable = run.scope.unreadable ?? [];
