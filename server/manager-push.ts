@@ -104,7 +104,7 @@ export function runningStep(story: PushStory, now: number): string | null {
 const pathKey = (path: string) => resolve(path.replace(/\\/g, "/")).replace(/[\\/]+$/, "").toLowerCase();
 const samePath = (a: string, b: string) => pathKey(a) === pathKey(b);
 const usable = (session: LoopSession | null | undefined): session is LoopSession =>
-  Boolean(session) && !replaceSession(session) && !STEP_KINDS.has(session!.labels?.kind ?? "");
+  session != null && !replaceSession(session) && !STEP_KINDS.has(session.labels?.kind ?? "");
 
 // The manager session for a repo, or null when it has none. In order:
 //   1. a live session labelled `loop-manager: <repo root>`;

@@ -57,10 +57,10 @@ const EXPORT_DEFAULT = /^export\s+default\b/m;
 const exportNames = (text: string | undefined): Set<string> => {
   const names = new Set<string>();
   if (text === undefined) return names;
-  for (const m of text.matchAll(EXPORT_DECL)) names.add(m[1]!);
+  for (const m of text.matchAll(EXPORT_DECL)) names.add(m[1]);
   for (const m of text.matchAll(EXPORT_LIST)) {
-    for (const part of m[1]!.split(",")) {
-      const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()!.trim();
+    for (const part of m[1].split(",")) {
+      const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()?.trim() ?? "";
       if (name) names.add(name);
     }
   }

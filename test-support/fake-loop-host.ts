@@ -74,10 +74,8 @@ export function fakeLoopHost(live: FakeAgent[], usage?: { providers: unknown[] |
       workspacesCreated += 1;
       const id = `ws${workspacesCreated}`;
       const listed = await host.listProjects();
-      const projectRoot =
-        input.projectId && listed.find((item) => item.projectId === input.projectId)?.projectRootPath
-          ? listed.find((item) => item.projectId === input.projectId)!.projectRootPath
-          : input.directory;
+      const listedRoot = input.projectId ? listed.find((item) => item.projectId === input.projectId)?.projectRootPath : undefined;
+      const projectRoot = listedRoot || input.directory;
       workspaces.push({ id, directory: input.directory, projectRootPath: projectRoot, busy: false });
       return { id, directory: input.directory };
     },

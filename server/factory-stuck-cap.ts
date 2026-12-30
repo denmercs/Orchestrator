@@ -110,7 +110,7 @@ export function failingChecks(lines: string[]): string[] {
   const keys = new Set<string>();
   for (const line of lines) {
     for (const match of line.matchAll(/[\w./\\-]+\.(?:spec|test)\.[cm]?[jt]sx?/gi)) keys.add(match[0].toLowerCase().replace(/\\/g, "/"));
-    for (const match of line.matchAll(/-g\s+["“']([^"”']+)["”']/gi)) keys.add(`-g ${match[1]!.toLowerCase()}`);
+    for (const match of line.matchAll(/-g\s+["“']([^"”']+)["”']/gi)) keys.add(`-g ${match[1].toLowerCase()}`);
   }
   return [...keys].sort();
 }

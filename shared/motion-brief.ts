@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { must } from "./must";
 import type { DiffFile } from "./motion-diff";
 
 // The Motion brief (see CONTEXT.md, "Motion brief"): `motion.json`, which the writer agent makes from
@@ -84,7 +85,7 @@ function sceneFails(scene: MotionScene, lines: Lines): string | null {
   if (decision) return decision;
   const texts = new Set(scene.labels.map((l) => l.text));
   for (const match of scene.visual.matchAll(/"([^"]+)"|“([^”]+)”/g)) {
-    const quoted = match[1] ?? match[2]!;
+    const quoted = match[1] ?? match[2];
     if (!texts.has(quoted)) return `label "${quoted}" in visual is not in labels`;
   }
   for (const label of scene.labels) {
@@ -149,7 +150,7 @@ export function checkMotion(raw: unknown, files: DiffFile[]): MotionCheck {
   if (scenes.length < 2) return { motion: null, problems: [...problems, NO_DECISION] };
   scenes.forEach((scene, i) => { problems.push(...captionWarnings(scene, i + 1)); });
   if (scenes.length < MIN_SCENES) problems.push(`scenes: ${scenes.length} passed the check, a brief wants ${MIN_SCENES} to ${MAX_SCENES}`);
-  const last = scenes.at(-1)!.name;
+  const last = must(scenes.at(-1), "last scene").name;
   if (last !== "Collapse" && !/finished/i.test(last)) problems.push('scenes: the last scene should be "Collapse" or show the finished result');
   const { title, subtitle, metaphor } = top.data;
   return { motion: { title, subtitle, metaphor, scenes }, problems };
@@ -184,11 +185,11 @@ export function renderMotion(motion: Motion, total = MOTION_SECONDS): string {
     `Make a ${total}-second animated explainer in ${motion.scenes.length} scenes, dark UI, clean technical style. ` +
     `Title: **"${bare(motion.title)}"** Subtitle: "${bare(motion.subtitle)}" Show ${bare(motion.metaphor)}. Use captions, no voiceover.`;
   const scenes = motion.scenes.map((scene, i) => {
-    const [a, b] = times[i]!;
+    const [a, b] = times[i];
     const captions =
       scene.beats.length === 1
-        ? `Caption: "${scene.beats[0]!.caption.trim()}"`
-        : `Beat one caption: "${scene.beats[0]!.caption.trim()}" Beat two caption: "${scene.beats[1]!.caption.trim()}"`;
+        ? `Caption: "${scene.beats[0].caption.trim()}"`
+        : `Beat one caption: "${scene.beats[0].caption.trim()}" Beat two caption: "${scene.beats[1].caption.trim()}"`;
     return `**Scene ${i + 1} (${a}–${b}s): ${bare(scene.name)}.** ${sentence(scene.visual)} ${captions}`;
   });
   return `${[header, ...scenes].join("\n\n")}\n`;

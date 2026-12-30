@@ -32,14 +32,14 @@ const names = (lines: string[]) =>
   unique(lines.flatMap((line) => {
     for (const pattern of NAME_PATTERNS) {
       const match = pattern.exec(line);
-      if (match) return [match[1]!];
+      if (match) return [match[1]];
     }
     return [];
   }));
-const tests = (lines: string[]) => unique(lines.flatMap((line) => [...line.matchAll(TEST_PATTERN)].map((m) => m[2]!)));
+const tests = (lines: string[]) => unique(lines.flatMap((line) => [...line.matchAll(TEST_PATTERN)].map((m) => m[2])));
 
 function fileOf(lines: string[]): DiffFile {
-  const header = lines[0]!;
+  const header = lines[0];
   let status: DiffFile["status"] = "M";
   // "diff --git a/P b/P": P from the header for a binary file, which has no ---/+++ lines.
   const rest = header.slice("diff --git ".length);

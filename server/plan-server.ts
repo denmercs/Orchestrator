@@ -104,13 +104,14 @@ const routes = [route(plans), route(debriefs)];
 
 function start() {
   port ??= new Promise((resolve, reject) => {
-    server = createServer((req, res) => {
+    const created = createServer((req, res) => {
       const m = /^\/([a-z]+)\/([a-f0-9]{48})(\/.*)?$/.exec(req.url?.split("?")[0] ?? "");
       const served = m && routes.find((item) => item.prefix === m[1])?.serve(m[2], m[3] ?? "", req, res);
       if (!served) res.writeHead(404).end();
     });
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve((server!.address() as AddressInfo).port));
+    server = created;
+    created.once("error", reject);
+    created.listen(0, "127.0.0.1", () => resolve((created.address() as AddressInfo).port));
   });
   return port;
 }
