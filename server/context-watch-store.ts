@@ -13,6 +13,7 @@ export type StoredSession = {
   labels?: Record<string, string>;
   replay?: boolean;
   lastTurnId: string | null;
+  lastTurnAt?: number;
 };
 
 export type StoredPendingFresh = { used: number | null; trigger?: "auto"; fallback?: "fresh" };
@@ -45,6 +46,7 @@ function storedSession(raw: unknown): StoredSession | null {
   if (reading !== null && (!isRecord(reading) || !isNumberOrNull(reading.used) || !isNumberOrNull(reading.max) || typeof reading.level !== "string")) return null;
   if (labels !== undefined && (!isRecord(labels) || !Object.values(labels).every((value) => typeof value === "string"))) return null;
   if (raw.lastTurnId !== undefined && raw.lastTurnId !== null && typeof raw.lastTurnId !== "string") return null;
+  if (raw.lastTurnAt !== undefined && typeof raw.lastTurnAt !== "number") return null;
   return { ...(raw as unknown as StoredSession), lastTurnId: typeof raw.lastTurnId === "string" ? raw.lastTurnId : null };
 }
 

@@ -32,12 +32,13 @@ function newestFirst(folder: string): string[] {
 
 /**
  * Tool-call durations for one turn from the seat's Claude Code transcript under
- * `<home>/.claude/projects/<cwd slug>/`. With a session id it reads that file; without, the newest `*.jsonl`
+ * `<home>/.claude/projects/<cwd slug>/`. It tries the session id's file first, then the newest `*.jsonl`
  * that has paired calls in [from, to]. Undefined when the folder or file is missing, unreadable or empty.
  */
 export function readToolMs(query: ToolMsQuery, home: string = homedir()): ToolTime[] | undefined {
   const folder = join(home, ".claude", "projects", query.cwd.replace(/[^a-zA-Z0-9]/g, "-"));
-  const files = query.sessionId ? [join(folder, `${query.sessionId}.jsonl`)] : newestFirst(folder);
+  // The named session first; if Paseo's id is not the file name or the file is empty, the newest files in the window.
+  const files = [...(query.sessionId ? [join(folder, `${query.sessionId}.jsonl`)] : []), ...newestFirst(folder)];
   for (const file of files) {
     const found = times(file, query);
     if (found.length) return found;

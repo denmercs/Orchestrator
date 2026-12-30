@@ -53,6 +53,15 @@ test("without a session id the newest file with calls in the window is used", ()
   assert.deepEqual(ms, [{ name: "Edit", ms: 2000 }]);
 });
 
+test("a session id whose file is absent falls back to the newest file with calls in the window", () => {
+  // Arrange: Paseo's id matches no file name; the folder has one file with a call in the window.
+  transcript("real-name.jsonl", call("t1", "Bash", 10, 5));
+  // Act
+  const ms = readToolMs({ cwd: CWD, sessionId: "paseo-id", ...window }, home);
+  // Assert
+  assert.deepEqual(ms, [{ name: "Bash", ms: 5000 }]);
+});
+
 test("a missing folder, a missing session file or no calls in the window give undefined", () => {
   // Act and assert: no folder at all
   assert.equal(readToolMs({ cwd: CWD, ...window }, home), undefined);

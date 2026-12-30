@@ -50,3 +50,31 @@ test("a window keeps only calls whose result lands inside it, ends included", ()
 test("no lines give an empty list", () => {
   assert.deepEqual(toolTimesFromTranscript([]), []);
 });
+
+// The repo has no property-testing library (no fast-check), so this is a seeded random-input test instead.
+test("any shuffle of finished calls, running calls and junk gives one entry per finished main-thread call", () => {
+  // Arrange: a small seeded generator, so a failure is reproducible.
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  for (let round = 0; round < 50; round++) {
+    const lines: string[] = [];
+    const expected: { name: string; ms: number }[] = [];
+    for (let i = 0; i < 12; i++) {
+      const at = Math.floor(rand() * 1000);
+      const ms = 1 + Math.floor(rand() * 90_000);
+      const kind = Math.floor(rand() * 4);
+      if (kind === 0) { lines.push(use(`r${i}`, "Edit", at)); continue; }
+      if (kind === 1) { lines.push("{junk", use(`s${i}`, "Grep", at, true), result(`s${i}`, at + ms / 1000, true)); continue; }
+      lines.push(use(`c${i}`, `Tool${i}`, at), result(`c${i}`, at + ms / 1000));
+      expected.push({ name: `Tool${i}`, ms });
+    }
+    // Act: the use/result order is kept per call, the calls are interleaved.
+    const times = toolTimesFromTranscript(lines);
+    // Assert
+    assert.deepEqual(times.map((t) => t.ms).sort((x, y) => x - y), expected.map((t) => t.ms).sort((x, y) => x - y));
+    assert.deepEqual(times.map((t) => t.name).sort(), expected.map((t) => t.name).sort());
+  }
+});

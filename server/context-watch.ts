@@ -333,6 +333,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore, t
       ...(saved.replay === undefined ? {} : { replay: saved.replay }),
       ...(saved.labels ? { labels: saved.labels } : {}),
       lastTurnId: saved.lastTurnId,
+      ...(saved.lastTurnAt === undefined ? {} : { lastTurnAt: saved.lastTurnAt }),
       lastTurnCost: null,
       split: null,
       explore: null,
@@ -367,6 +368,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore, t
         ...(state.labels ? { labels: state.labels } : {}),
         ...(state.replay === undefined ? {} : { replay: state.replay }),
         lastTurnId: state.lastTurnId,
+        ...(state.lastTurnAt === undefined ? {} : { lastTurnAt: state.lastTurnAt }),
       };
     }
     for (const [id, entry] of pendingFresh) snapshot.pendingFresh[id] = entry;
@@ -569,9 +571,10 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore, t
     const turnEvent = event.outcome.kind === "completed" ? "turn" : "turn.stopped";
     const rawBrief = agent.labels["loop-brief"];
     const brief = rawBrief !== undefined && /^\d+$/.test(rawBrief) ? { brief: Number(rawBrief) } : {};
-    // Claude seats only: tool durations come from the seat's transcript, over the time since the last turn end.
+    // Claude loop-story seats only (the only rows the Story page reads): tool durations come from the seat's transcript,
+    // over the time since the last turn end.
     const turnEndedAt = Date.parse(port.now());
-    const timed = event.agent.provider === "claude" && agent.cwd ? toolMs({ cwd: agent.cwd, ...(agent.sessionId ? { sessionId: agent.sessionId } : {}), from: state.lastTurnAt ?? 0, to: turnEndedAt }) : undefined;
+    const timed = event.agent.provider === "claude" && agent.cwd && agent.labels["loop-story"] ? toolMs({ cwd: agent.cwd, ...(agent.sessionId ? { sessionId: agent.sessionId } : {}), from: state.lastTurnAt ?? 0, to: turnEndedAt }) : undefined;
     state.lastTurnAt = turnEndedAt;
     await record(agentId, state, agent, turnEvent, {
       ...counted,

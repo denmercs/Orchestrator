@@ -1,4 +1,4 @@
-// size-ceiling: 1229
+// size-ceiling: 1272
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -6,6 +6,7 @@ import type { FreshPort } from "./compactor";
 import type { ContextAction, ContextConfig } from "../shared/context";
 import type { TelemetryRow } from "./context-telemetry";
 import { createContextWatch, MANAGER_STAYS, paseoPort, type LoopHandover, type TurnEnded, type WatchAgent, type WatchPort } from "./context-watch";
+import type { ContextWatchSnapshot, ContextWatchStore } from "./context-watch-store";
 
 type Item = TurnEnded["timeline"][number];
 
@@ -345,28 +346,69 @@ test("onTurnEnded: a turn row counts its tool calls and failures, only over item
   );
 });
 
-test("onTurnEnded: a Claude turn row carries toolMs from the transcript reader; undefined, empty or a non-Claude provider gives no key", async () => {
-  const times = [{ name: "Bash", ms: 88_000 }];
-  const calls: unknown[] = [];
-  const reader = (answer: typeof times | undefined) => (query: unknown) => {
-    calls.push(query);
-    return answer;
-  };
-  const withAgent = () => ({ ...agent(40_000), cwd: "/repo", sessionId: "s1" });
-  const rowFor = async (answer: typeof times | undefined, provider = "claude") => {
-    const { port, rows } = fakePort({ a1: withAgent() });
-    await createContextWatch(port, undefined, reader(answer)).onTurnEnded({ ...turn("a1"), agent: { id: "a1", provider } });
-    return rows[0];
-  };
+type Times = { name: string; ms: number }[];
+const BASH: Times = [{ name: "Bash", ms: 88_000 }];
 
-  assert.deepEqual((await rowFor(times)).toolMs, times);
-  // The reader gets the agent's folder and session over the turn's window (no earlier turn end: from 0).
-  assert.deepEqual(calls[0], { cwd: "/repo", sessionId: "s1", from: 0, to: Date.parse("2026-10-07T12:00:00.000Z") });
-  for (const row of [await rowFor(undefined), await rowFor([]), await rowFor(times, "cursor")]) {
-    assert.equal("toolMs" in row, false);
-  }
-  // The non-Claude provider never reaches the reader: three Claude reads above, one per Claude row.
-  assert.equal(calls.length, 3);
+// A Claude agent on a loop story (the only seats whose tool times are read), with the transcript reader faked.
+function toolMsRun(answer: Times | undefined, over: Partial<WatchAgent> = {}, provider = "claude", store?: ContextWatchStore) {
+  const queries: unknown[] = [];
+  const { port, rows } = fakePort({ a1: { ...agent(40_000, { "loop-story": "S1" }), cwd: "/repo", sessionId: "s1", ...over } });
+  const watch = createContextWatch(port, store, (query) => {
+    queries.push(query);
+    return answer;
+  });
+  const end = () => watch.onTurnEnded({ ...turn("a1"), agent: { id: "a1", provider } });
+  return { end, rows, queries };
+}
+
+test("onTurnEnded: a Claude loop-story turn row carries toolMs read over the agent's folder, session and window", async () => {
+  // Arrange
+  const { end, rows, queries } = toolMsRun(BASH);
+  // Act
+  await end();
+  // Assert: no earlier turn end, so the window starts at 0.
+  assert.deepEqual(rows[0].toolMs, BASH);
+  assert.deepEqual(queries, [{ cwd: "/repo", sessionId: "s1", from: 0, to: Date.parse("2026-10-07T12:00:00.000Z") }]);
+});
+
+test("onTurnEnded: no toolMs key when the reader finds nothing, or when the provider, loop-story label or cwd rules the read out", async () => {
+  // Arrange and act: each run would carry toolMs if the read happened, so the missing key shows the rule held.
+  const unreadable = toolMsRun(undefined);
+  const empty = toolMsRun([]);
+  const cursor = toolMsRun(BASH, {}, "cursor");
+  const unlabeled = toolMsRun(BASH, { labels: {} });
+  const noCwd = toolMsRun(BASH, { cwd: undefined });
+  const runs = [unreadable, empty, cursor, unlabeled, noCwd];
+  for (const run of runs) await run.end();
+  // Assert
+  for (const run of runs) assert.equal("toolMs" in run.rows[0], false);
+  assert.deepEqual(runs.map((r) => r.queries.length), [1, 1, 0, 0, 0]);
+});
+
+test("onTurnEnded: without a session id the query has no sessionId key", async () => {
+  // Arrange
+  const { end, queries } = toolMsRun(BASH, { sessionId: undefined });
+  // Act
+  await end();
+  // Assert: the reader falls back to the newest file in the window.
+  assert.deepEqual(queries, [{ cwd: "/repo", from: 0, to: Date.parse("2026-10-07T12:00:00.000Z") }]);
+});
+
+test("onTurnEnded: a restart keeps the last turn time, so the next window does not reread earlier calls", async () => {
+  // Arrange: a first run ends a turn and saves its snapshot.
+  let saved: ContextWatchSnapshot | undefined;
+  const store: ContextWatchStore = {
+    load: () => saved ?? { version: 1, sessions: {}, pendingFresh: {}, autoPending: [] },
+    save: (snapshot) => {
+      saved = snapshot;
+    },
+  };
+  await toolMsRun(BASH, {}, "claude", store).end();
+  // Act: a second run (the restart) ends the next turn.
+  const { end, queries } = toolMsRun(BASH, {}, "claude", store);
+  await end();
+  // Assert: the window starts at the first run's turn end, not 0.
+  assert.deepEqual(queries, [{ cwd: "/repo", sessionId: "s1", from: Date.parse("2026-10-07T12:00:00.000Z"), to: Date.parse("2026-10-07T12:00:00.000Z") }]);
 });
 
 test("onTurnEnded: only turn rows carry turnCostUsd", async () => {
