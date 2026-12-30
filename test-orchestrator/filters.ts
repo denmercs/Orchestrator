@@ -25,7 +25,7 @@ export const lineFilters = (root: string, filters: string[]): { paths: string[];
   for (const filter of filters) {
     const match = /^(.*):(\d+)$/.exec(filter);
     paths.add(match?.[1] ?? filter);
-    const title = match ? titleAt(root, match[1]!, Number(match[2])) : undefined;
+    const title = match ? titleAt(root, match[1], Number(match[2])) : undefined;
     if (title === undefined) readable = false;
     else titles.add(escapeRegExp(title));
   }

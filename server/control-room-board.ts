@@ -134,7 +134,7 @@ export function notLiveCard(live: LiveView | null | undefined): CardView | null 
   return {
     key: "not-live",
     kind: "not-live",
-    kindLabel: KIND_LABEL["not-live"]!,
+    kindLabel: KIND_LABEL["not-live"] ?? "not-live",
     story: null,
     since: null,
     sentence: live.reloadNeeded

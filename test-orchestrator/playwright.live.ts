@@ -99,8 +99,10 @@ test("a test that only uses the request fixture still records the server functio
 });
 
 test("the real Playwright lists the shop app's spec files", { skip }, async () => {
+  const { listSpecs } = playwrightAdapter();
+  assert.ok(listSpecs, "listSpecs is missing");
   // Act
-  const specs = await playwrightAdapter().listSpecs!(shopRoot, { ...process.env } as Record<string, string>);
+  const specs = await listSpecs(shopRoot, { ...process.env } as Record<string, string>);
 
   // Assert
   assert.deepEqual(specs, ["e2e/shop.e2e.js"]);

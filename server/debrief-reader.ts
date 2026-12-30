@@ -1,5 +1,6 @@
 import type { Scenario } from "./debrief-coverage";
 import type { Hunk } from "./debrief-git";
+import { must } from "../shared/must";
 import { highlightLines, isHighlighted } from "./debrief-highlight";
 
 // The code reader's line model (see CONTEXT.md, "Debrief renderer"). Pure: no git, no html yet.
@@ -31,12 +32,12 @@ export function mergeLines(headText: string | undefined, baseText: string | unde
   let n = 1;
   let o = 1;
   const sameUpTo = (last: number) => {
-    for (; n <= last && n <= head.length; n++, o++) lines.push({ n, o, s: "same", text: head[n - 1]! });
+    for (; n <= last && n <= head.length; n++, o++) lines.push({ n, o, s: "same", text: head[n - 1] });
   };
   for (const h of hunks) {
     sameUpTo(h.newLines === 0 ? h.newStart : h.newStart - 1);
     for (const text of h.removed) lines.push({ n: null, o: o++, s: "del", text });
-    for (let i = 0; i < h.newLines; i++, n++) lines.push({ n, o: null, s: "add", text: head[n - 1]! });
+    for (let i = 0; i < h.newLines; i++, n++) lines.push({ n, o: null, s: "add", text: head[n - 1] });
   }
   sameUpTo(head.length);
   return lines;
@@ -117,7 +118,7 @@ export function buildReader({ files, stops, notes, scenarios = [] }: ReaderInput
       const headHtml = f.headText === undefined ? [] : highlightLines(f.headText, f.path, isDefined);
       const baseHtml = f.baseText === undefined ? [] : highlightLines(f.baseText, f.path, isDefined);
       // Without a base text (added file) there are no del lines; a deleted file's lines all come from the base.
-      const htmlOf = (l: ReaderLine) => (l.s === "del" ? baseHtml[l.o! - 1] : headHtml[l.n! - 1]) ?? highlightLines(l.text, f.path, isDefined)[0]!;
+      const htmlOf = (l: ReaderLine) => (l.s === "del" ? baseHtml[must(l.o, "base line") - 1] : headHtml[must(l.n, "head line") - 1]) ?? highlightLines(l.text, f.path, isDefined)[0];
       return {
         path: f.path,
         status: f.status,

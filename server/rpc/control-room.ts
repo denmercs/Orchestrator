@@ -224,6 +224,7 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
   };
   // One background `testorch test` run per checkout, started by the Rerun tests button.
   const rerunRegistry = createRerunRegistry({ spawn: (cmd, args, opts) => spawn(cmd, args, { ...opts, stdio: ["ignore", "ignore", "pipe"], shell: process.platform === "win32", windowsHide: true }) });
+  const targets = deps.controlRoom.targets;
   let consoleServer: Promise<ConsoleServer> | null = null;
   const ensureConsoleServer = () => {
     consoleServer ??= startConsoleServer({
@@ -236,7 +237,7 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
       coverage: async (route, params) =>
         serveCoverage({ repos: await controlRepos(), route, params, registry: rerunRegistry }),
       // Only a listed repo is read, like api/landed: any other repo answers 404.
-      targets: deps.controlRoom.targets && (async (repo) => ((await controlRepos()).includes(repo) ? deps.controlRoom.targets!(repo) : null)),
+      targets: targets && (async (repo) => ((await controlRepos()).includes(repo) ? targets(repo) : null)),
       landed: async (params) =>
         resolveLanded({
           repos: await controlRepos(),

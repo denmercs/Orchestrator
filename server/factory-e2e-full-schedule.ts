@@ -18,7 +18,7 @@ export type FullSuiteReport = {
 export function weeklyFullDue(weekly: string, tz: string, now: Date, lastWeekKey: string | undefined): boolean {
   const m = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+(\d{1,2}):(\d{2})$/.exec(weekly.trim());
   if (!m) return false;
-  const wantDay = m[1]!;
+  const wantDay = m[1];
   const wantH = Number(m[2]);
   const wantM = Number(m[3]);
   const parts = new Intl.DateTimeFormat("en-US", {

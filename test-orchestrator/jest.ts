@@ -130,10 +130,11 @@ const runProcess: JestProcess = (args, { cwd, env, node }) =>
     const child = node
       ? spawnProcess(process.execPath, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] })
       : spawnProcess("npx", quoteForShell(args, process.platform), { cwd, env, shell: process.platform === "win32", stdio: ["ignore", "pipe", "pipe"] });
+    if (!child.stdout || !child.stderr) throw new Error("child output is missing");
     let stdout = "";
     let stderr = "";
-    child.stdout!.on("data", (chunk: Buffer) => (stdout += chunk));
-    child.stderr!.on("data", (chunk: Buffer) => (stderr += chunk));
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk));
     child.on("error", reject);
     child.on("close", () => resolve({ stdout, stderr }));
   });

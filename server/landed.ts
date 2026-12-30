@@ -41,8 +41,12 @@ export async function buildLanded(deps: LandedDeps): Promise<LandedRow[]> {
   const cache = new Map<string, Promise<NumstatFile[] | null>>();
   const files = (repo: string, commit: string) => {
     const key = `${repo}\0${commit}`;
-    if (!cache.has(key)) cache.set(key, numstat(repo, commit));
-    return cache.get(key)!;
+    let found = cache.get(key);
+    if (!found) {
+      found = numstat(repo, commit);
+      cache.set(key, found);
+    }
+    return found;
   };
   const rows: LandedRow[] = [];
   for (const repo of deps.repos) {

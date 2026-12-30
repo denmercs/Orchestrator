@@ -134,7 +134,7 @@ export type PromptPorts = {
 };
 
 const steered = async (steer: PromptPorts["steer"], line: string, mission?: string) =>
-  Boolean(steer) && (await Promise.resolve().then(() => steer!(line, mission)).catch(() => false)) !== false;
+  steer !== undefined && (await Promise.resolve().then(() => steer(line, mission)).catch(() => false)) !== false;
 
 // A live seat that waits on a permission prompt: the tick answers a prompt in the slice's scope (`judgePrompt`) and tells the
 // manager about the first one it won't answer, once, recorded as `prompt` in state.md. Once that one has waited

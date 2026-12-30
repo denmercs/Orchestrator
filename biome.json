@@ -19,11 +19,12 @@
         "useExhaustiveSwitchCases": "error"
       },
       "style": {
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "error"
       }
     }
   },
   "overrides": [
+    { "includes": ["**/*.test.*"], "linter": { "rules": { "style": { "noNonNullAssertion": "off" } } } },
     { "includes": ["shared/**", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../**/server/**", "../**/client/**"], "message": "shared/ is the bottom layer: it never imports server/ or client/." }] } } } } } },
     { "includes": ["client/**", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../**/server/**"], "message": "client/ never imports server/." }] } } } } } },
     { "includes": ["server/**", "!**/*.test.*"], "linter": { "rules": { "style": { "noRestrictedImports": { "level": "error", "options": { "patterns": [{ "group": ["../**/client/**"], "message": "server/ never imports client/." }] } } } } } },
