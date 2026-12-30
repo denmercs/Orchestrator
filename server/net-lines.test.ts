@@ -11,7 +11,7 @@ import { countsAsSource, netLinesOf, recordNetLines } from "./net-lines";
 test("tests, fixtures, docs and lockfiles do not count as source", () => {
   // Arrange + Act + Assert: source paths count, everything else does not
   for (const path of ["server/a.ts", "web/src/App.tsx", "scripts/run.mjs", "skills/x/scripts/count.mjs"]) assert.equal(countsAsSource(path), true, path);
-  for (const path of ["server/a.test.ts", "web/a.spec.tsx", "test-support/fake.ts", "server/fixtures/coverage/src/shop.ts", "README.md", "docs/context/loop.md", ".harness/state.md", "notes.txt", "package-lock.json", "web/yarn.lock", "Cargo.lock"]) {
+  for (const path of ["server/a.test.ts", "web/a.spec.tsx", "test-support/fake.ts", "server/fixtures/coverage/src/shop.ts", "README.md", "docs/context/loop.md", ".harness/state.md", "notes.txt", "package-lock.json", "web/yarn.lock", "Cargo.lock", "tests/helpers.ts", "test/a.ts", "web/__snapshots__/a.snap", "npm-shrinkwrap.json", "bun.lockb", "dist/index.js", "web/app.min.js", "web/app.js.map"]) {
     assert.equal(countsAsSource(path), false, path);
   }
 });

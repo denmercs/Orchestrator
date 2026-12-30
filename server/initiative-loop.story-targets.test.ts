@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mock, test } from "node:test";
@@ -197,15 +197,23 @@ function checkout() {
   return repo;
 }
 
-test("a merge records the story's net source lines as net_lines, leaving tests out", async () => {
-  const { meta } = await merge(null, cost([turn]), checkout());
+test("a merge records the story's net source lines as net_lines, leaving tests out", async (t) => {
+  // Arrange: a checkout with 7 source and 30 test lines added
+  const repo = checkout();
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
 
+  // Act
+  const { meta } = await merge(null, cost([turn]), repo);
+
+  // Assert: only the 7 source lines count
   assert.equal(meta.net_lines, "7");
 });
 
 test("a merge whose worktree is gone records no net_lines and still merges", async () => {
+  // Arrange + Act: the story's worktree path does not exist
   const { meta } = await merge(null, cost([turn]), join(tmpdir(), "no-such-checkout"));
 
+  // Assert: merged, with no net_lines written
   assert.equal(meta.status, "merged");
   assert.equal(meta.net_lines, undefined);
 });

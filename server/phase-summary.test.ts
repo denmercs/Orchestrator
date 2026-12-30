@@ -54,7 +54,7 @@ test("shows net lines per story, the phase total and the running total against t
   const md = renderPhaseSummary(base);
 
   // Assert: signed per-story values, "not recorded" for a story with none, +120 - 40 = +80, and 66,000 + 1,000
-  assert.match(md, /### Net lines\n- A1: \+120\n- A2: -40\n- A3: not recorded\nPhase total: \+80\.\nRunning total: 67,000 lines \(66,000 baseline, \+1,000 since\)\.\n/);
+  assert.match(md, /### Net lines\n- A1: \+120\n- A2: -40\n- A3: not recorded\nPhase total: \+80\.\nRunning total: 67,000 lines \(66,000 baseline \+ 1,000 from this initiative's stories\)\.\n/);
 });
 
 test("the initiative summary repeats the net lines part for each phase", () => {
@@ -188,6 +188,18 @@ test("gatherPhaseSummary reads net_lines per merged story and sums the running t
   // Assert: the blocked A3 is left out; "not recorded" is null; the running total stops at the phase asked for
   assert.deepEqual(first.net, { stories: [{ id: "A1", net: 120 }, { id: "A2", net: null }], running: 120 });
   assert.deepEqual(next.net, { stories: [{ id: "Z1", net: -40 }], running: 80 });
+});
+
+test("gatherPhaseSummary treats a blank net_lines as not recorded, not as zero", async () => {
+  // Arrange: A1 has an empty `net_lines:` field
+  const { init, phaseDir, home, telemetryFile } = fixture();
+  writeFileSync(join(phaseDir, "stories", "01-a.md"), story("A1", { status: "merged", pr: "11", net_lines: "" }));
+
+  // Act
+  const input = await gatherPhaseSummary(init, phaseDir, { home, telemetryFile, now: new Date("2026-12-14T10:00:00Z"), gh: async () => "" });
+
+  // Assert
+  assert.deepEqual(input.net.stories.find((s) => s.id === "A1"), { id: "A1", net: null });
 });
 
 test("gatherPhaseSummary marks the gap register unavailable when gh fails, and copes with no telemetry file", async () => {

@@ -66,7 +66,7 @@ export function summaryNetLines(net: NetSummary): string[] {
   return [
     ...net.stories.map((s) => `- ${s.id}: ${s.net === null ? "not recorded" : signed(s.net)}`),
     `Phase total: ${signed(total)}.`,
-    `Running total: ${(SC7_BASELINE + net.running).toLocaleString("en-US")} lines (${SC7_BASELINE.toLocaleString("en-US")} baseline, ${signed(net.running)} since).`,
+    `Running total: ${(SC7_BASELINE + net.running).toLocaleString("en-US")} lines (${SC7_BASELINE.toLocaleString("en-US")} baseline ${signed(net.running).replace(/^([+-])/, "$1 ")} from this initiative's stories).`,
   ];
 }
 
@@ -136,7 +136,7 @@ function prOf(init: Initiative, id: string, meta: Record<string, string>, home?:
   return meta.pr && Number.isFinite(number) ? { number } : undefined;
 }
 
-const recordedNet = (s: StoryFile) => (s.meta.net_lines !== undefined && Number.isFinite(Number(s.meta.net_lines)) ? Number(s.meta.net_lines) : null);
+const recordedNet = (s: StoryFile) => (/^-?\d+$/.test(String(s.meta.net_lines ?? "")) ? Number(s.meta.net_lines) : null);
 
 /** The merged stories' recorded net lines, and the running net over every merged story of this phase and the ones before it. */
 function netOf(init: Initiative, phaseDir: string, merged: StoryFile[]): NetSummary {

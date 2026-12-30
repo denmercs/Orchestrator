@@ -5,13 +5,14 @@ import { mergedDiff } from "./memory-upkeep";
 // SC-7's baseline: the size of the codebase on 2026-12-11, as the gap register states it.
 export const SC7_BASELINE = 66_000;
 
-// What does not count as source: tests (fixtures too), docs, lockfiles.
+// What does not count as source: tests (fixtures and snapshots too), docs, lockfiles, generated output.
 const NOT_SOURCE = [
   /(^|\/)[^/]+\.(test|spec)\.[cm]?[jt]sx?$/,
-  /(^|\/)(test-support|__tests__|fixtures)\//,
-  /\.(md|mdx|txt)$/,
+  /(^|\/)(test-support|__tests__|tests?|fixtures|dist)\//,
+  /\.(md|mdx|txt|snap|map)$/,
+  /\.min\.js$/,
   /(^|\/)(docs|\.harness)\//,
-  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|[^/]+\.lock)$/,
+  /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|bun\.lockb|[^/]+\.lock)$/,
 ];
 
 export const countsAsSource = (path: string): boolean => !NOT_SOURCE.some((pattern) => pattern.test(path));
