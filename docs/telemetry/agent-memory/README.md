@@ -196,7 +196,7 @@ do `unverified`, `superseded`, `expired` or (until Phase 3) corrections.
 | Memory files | `<repo>/.harness/memory/` (each repo keeps its own; nothing leaves it) |
 | Memory code | `server/memory.ts`, `server/repo-analyzer.ts`, `server/repo-facts.ts`, `server/corrections.ts`, `server/correction-*.ts` |
 | Seeding | `scripts/seed-memory.mjs` (and automatically on a repo's first step once S16 ships) |
-| Replay | `server/memory-replay.ts`, `server/replay*.ts`, started by writing `{"root": "/abs/repo"}` (optional `costCap`, `controls`) to `~/.orchestrator/replay-start.json`; the plugin picks it up within about 5 seconds and writes the outcome to `~/.orchestrator/replay-start.result.json` |
+| Replay | `server/memory-replay.ts`, `server/replay*.ts`, started by writing `{"root": "/abs/repo"}` (optional `costCap`, `controls`, `lostRounds`) to `~/.orchestrator/replay-start.json`; the plugin picks it up within about 5 seconds and writes the outcome to `~/.orchestrator/replay-start.result.json`. `"lostRounds": true` reruns only the pairs whose latest row is a usage-limit error, counts only its own spend against the cap, and stops at the first usage limit it hits again |
 | Measurement | this folder: `report.mjs` → `baseline.md`, `verdict.mjs` → `verdict.md` |
 | Full plan | `.harness/initiatives/agent-memory/` (local only) |
 

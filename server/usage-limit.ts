@@ -2,10 +2,10 @@ import type { ProviderUsage } from "../shared/plan-usage";
 
 // Claude's plan limit (the 5-hour session or a weekly one), as opposed to a transient rate limit:
 // a failed turn that says this will keep failing until the limit resets, so retrying is pointless.
-const LIMIT = /usage limit|hit your (?:[a-z]+ )?limit|limit reached|upgrade your plan to continue/i;
+const LIMIT = /usage limit|hit your (?:[\w-]+ )?limit|limit reached|upgrade your plan to continue/i;
 // Claude Code's own notice, which is the whole reply when it stops a turn on the plan limit: either
 // `Claude AI usage limit reached|<epoch>` or `You've hit your [session|weekly|...] limit · resets ...`.
-const NOTICE = /^(?:you[\u2019']ve hit your (?:[a-z]+ )?limit|claude ai usage limit reached)/i;
+const NOTICE = /^(?:you[\u2019']ve hit your (?:[\w-]+ )?limit|claude ai usage limit reached)/i;
 // Cursor's notice when its plan has run out (seen 2026-12-16): the whole reply, with no reset time in it.
 const CURSOR_NOTICE = /^upgrade your plan to continue\.?$/i;
 // The notice is short; a longer reply that happens to mention a limit is the agent talking.

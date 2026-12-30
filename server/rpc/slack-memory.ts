@@ -52,7 +52,7 @@ export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDep
     replaying = true;
     replayRoot = input.root;
     void memoryReplay
-      .replay(corpus, { run, root: input.root, runDir, costCap, arms })
+      .replay(corpus, { run, root: input.root, runDir, costCap, arms, ...(input.lostRounds ? { lostRounds: true } : {}) })
       .catch((error) => console.warn("orchestrator: memory replay failed", error))
       .finally(() => {
         replaying = false;
