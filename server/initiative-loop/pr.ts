@@ -22,6 +22,7 @@ import { guardHome, guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
 import { promoteRoutes, rollbackPromotions } from "./model-routing";
 import { recordVariance } from "./story-targets";
+import { recordNetLines } from "../net-lines";
 import { autoTune } from "./tuner";
 import { recordStory } from "../story-record";
 import { removeDebrief } from "../debrief";
@@ -109,6 +110,8 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
     agent: null,
   });
   await recordVariance(ctx, init, story);
+  // The net source lines come from the merge diff, so they are counted while the checkout still exists.
+  recordNetLines(story, pr.mergeCommit);
   // A promotion whose numbers got worse goes back first, so the promotion pass below sees the reverted key.
   await rollbackPromotions(ctx, init, story, loopHost);
   // A step whose trial stories beat the usual ones moves to the trialled profile; a failure only warns.

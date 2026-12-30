@@ -178,19 +178,19 @@ export function mergedPaths(worktree: string, base: string, mergeCommit?: string
   return changedPaths(worktree, base);
 }
 
-// The merged diff as git prints it, picked the same way as `mergedPaths`.
-export function mergedDiff(worktree: string, base: string, mergeCommit?: string): string {
+// The merged diff as git prints it, picked the same way as `mergedPaths`. `args` go to `git diff` (e.g. `--numstat`).
+export function mergedDiff(worktree: string, base: string, mergeCommit?: string, args: string[] = []): string {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const head = git("rev-parse", "HEAD").trim();
   const mergeBase = git("merge-base", base, "HEAD").trim();
   if (mergeCommit && mergeBase === head) {
     try {
-      return git("diff", `${mergeCommit}^1`, mergeCommit);
+      return git("diff", ...args, `${mergeCommit}^1`, mergeCommit);
     } catch {
       // the merge commit is not local: fall through to the plain diff
     }
   }
-  return git("diff", mergeBase, "HEAD");
+  return git("diff", ...args, mergeBase, "HEAD");
 }
 
 // What a merge hands the rewrite pass: the notes as upkeep left them, what the merge touched and the merged files.
