@@ -22,6 +22,7 @@ import { guardHome, guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
 import { promoteRoutes } from "./model-routing";
 import { recordVariance } from "./story-targets";
+import { recordNetLines } from "../net-lines";
 import { autoTune } from "./tuner";
 import { recordStory } from "../story-record";
 import { removeDebrief } from "../debrief";
@@ -107,6 +108,8 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
     agent: null,
   });
   await recordVariance(ctx, init, story);
+  // The net source lines come from the merge diff, so they are counted while the checkout still exists.
+  recordNetLines(story, pr.mergeCommit);
   // A step whose trial stories beat the usual ones moves to the trialled profile; a failure only warns.
   await promoteRoutes(init, story, loopHost);
   // Memory upkeep reads the worktree and its state.md, so it runs before the workspace is archived.

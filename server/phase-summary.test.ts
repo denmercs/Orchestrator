@@ -8,7 +8,7 @@ import { after } from "node:test";
 import { appendActivity } from "./activity-log";
 import { storyRecordDir } from "./story-record";
 import { readFileSync, readdirSync } from "node:fs";
-import { gapRowsChanged, gatherPhaseSummary, renderPhaseSummary, summarizeAfterPass, writePhaseSummary, type PhaseSummaryInput } from "./phase-summary";
+import { gapRowsChanged, gatherPhaseSummary, renderInitiativeSummary, renderPhaseSummary, summarizeAfterPass, writePhaseSummary, type PhaseSummaryInput } from "./phase-summary";
 import { readActivity, activityFile } from "./activity-log";
 
 const item = (id: string, reason: string): AttentionItem => ({
@@ -29,6 +29,8 @@ const base: PhaseSummaryInput = {
   gapRows: [{ story: "A6", pr: 447, rows: [{ id: "AGG-3", name: "Composed result", status: "✅" }] }],
   spend: { spent: 62.4, cap: 90, stories: 6, noCost: ["A2"], noCap: ["A5"] },
   attention: [item("A3", "blocked: the same tests keep failing")],
+  // A1 added 120, A2 removed 40, A3 has no record; earlier phases netted +920 more
+  net: { stories: [{ id: "A1", net: 120 }, { id: "A2", net: -40 }, { id: "A3", net: null }], running: 1000 },
 };
 
 test("renders the four parts in order, with PR links, gap rows, spend and attention", () => {
@@ -37,7 +39,7 @@ test("renders the four parts in order, with PR links, gap rows, spend and attent
 
   // Assert: each part, in order, with the content the reader needs
   const heads = [...md.matchAll(/^#{2,3} .*$/gm)].map((m) => m[0]);
-  assert.deepEqual(heads, ["## Summary", "### Shipped", "### Gap register", "### Spend", "### Attention"]);
+  assert.deepEqual(heads, ["## Summary", "### Shipped", "### Gap register", "### Spend", "### Net lines", "### Attention"]);
   assert.match(md, /Written 2026-12-14 from the story records and telemetry\./);
   assert.match(md, /- A1 — Read the acceptance verdict reliably: \[PR #440\]\(https:\/\/example\.test\/pull\/440\)/);
   assert.match(md, /- A2 — Keep a record: PR #441\n/);
@@ -45,6 +47,24 @@ test("renders the four parts in order, with PR links, gap rows, spend and attent
   assert.match(md, /- AGG-3 Composed result: ✅ \(A6, PR #447\)/);
   assert.match(md, /\$62\.40 of \$90\.00 across 5 stories' caps\. No cost recorded for A2\. No cap set for A5\./);
   assert.match(md, /- A3 — blocked: the same tests keep failing/);
+});
+
+test("shows net lines per story, the phase total and the running total against the 66,000 baseline", () => {
+  // Arrange + Act
+  const md = renderPhaseSummary(base);
+
+  // Assert: signed per-story values, "not recorded" for a story with none, +120 - 40 = +80, and 66,000 + 1,000
+  assert.match(md, /### Net lines\n- A1: \+120\n- A2: -40\n- A3: not recorded\nPhase total: \+80\.\nRunning total: 67,000 lines \(66,000 baseline, \+1,000 since\)\.\n/);
+});
+
+test("the initiative summary repeats the net lines part for each phase", () => {
+  // Arrange + Act
+  const md = renderInitiativeSummary([{ label: "Phase 1", title: "First", input: base }, { label: "Phase 2", title: "Second", input: { ...base, net: { stories: [{ id: "B1", net: 5 }], running: 1005 } } }], "2026-12-14");
+
+  // Assert: one part per phase, each with its own total and running total
+  assert.equal(md.match(/\*\*Net lines\*\*/g)?.length, 2);
+  assert.match(md, /Phase total: \+80\./);
+  assert.match(md, /- B1: \+5\nPhase total: \+5\.\nRunning total: 67,005 lines/);
 });
 
 test("uses the empty forms when no gap rows changed and nothing needs a look", () => {
@@ -148,6 +168,26 @@ test("gatherPhaseSummary reads PRs, gap rows, spend and this phase's attention f
   assert.equal(input.gapsUnavailable, false);
   assert.deepEqual(input.spend, { spent: 2.5, cap: 15, stories: 2, noCost: ["A2"], noCap: ["A2"] });
   assert.deepEqual(input.attention.map((i) => i.story.id), ["A3"]);
+});
+
+test("gatherPhaseSummary reads net_lines per merged story and sums the running total across this and earlier phases only", async () => {
+  // Arrange: phase 1 merged A1 (+120) and A2 (no record); phase 2 merged Z1 (-40); a later phase 3 merged Y1 (+9000)
+  const { init, phaseDir, home, telemetryFile } = fixture();
+  writeFileSync(join(phaseDir, "stories", "01-a.md"), story("A1", { status: "merged", pr: "11", net_lines: "120" }));
+  const second = join(init.dir, "phases", "2-second");
+  writeFileSync(join(second, "stories", "01-z.md"), story("Z1", { status: "merged", pr: "21", net_lines: "-40" }));
+  const third = join(init.dir, "phases", "3-third");
+  mkdirSync(join(third, "stories"), { recursive: true });
+  writeFileSync(join(third, "stories", "01-y.md"), story("Y1", { status: "merged", pr: "31", net_lines: "9000" }));
+  const deps = { home, telemetryFile, now: new Date("2026-12-14T10:00:00Z"), gh: async () => "" };
+
+  // Act
+  const first = await gatherPhaseSummary(init, phaseDir, deps);
+  const next = await gatherPhaseSummary(init, second, deps);
+
+  // Assert: the blocked A3 is left out; "not recorded" is null; the running total stops at the phase asked for
+  assert.deepEqual(first.net, { stories: [{ id: "A1", net: 120 }, { id: "A2", net: null }], running: 120 });
+  assert.deepEqual(next.net, { stories: [{ id: "Z1", net: -40 }], running: 80 });
 });
 
 test("gatherPhaseSummary marks the gap register unavailable when gh fails, and copes with no telemetry file", async () => {
