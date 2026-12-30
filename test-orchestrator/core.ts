@@ -44,6 +44,11 @@ import { jestAdapter } from "./jest.ts";
 
 const SCOPES: string[] = ["auto", "unit", "e2e", "all"];
 
+// Every result gets its adapter's layer when the run collects it, so a missing one is a bug.
+const unlayered = (result: TestResult): never => {
+  throw new Error(`result ${result.file} > ${result.name} has no layer`);
+};
+
 export type OrchestratorConfig = {
   root: string;
   adapters?: RunnerAdapter[];
@@ -412,7 +417,7 @@ export function createOrchestrator(config: OrchestratorConfig): Orchestrator {
     // Flaky failures leave the failures, so they are never a root cause nor explained by one.
     const failing = failuresOf(results, scrub)
       .filter(({ result }) => !flakyStats.has(scrub(`${result.file} > ${result.name}`)))
-      .map(({ result, summary }) => ({ id: summary.id, layer: result.layer ?? "unit", functions: functionsOf(result), flow: result.flow ?? flowKeys([result.name])[0], platform: result.platform }));
+      .map(({ result, summary }) => ({ id: summary.id, layer: result.layer ?? unlayered(result), functions: functionsOf(result), flow: result.flow ?? flowKeys([result.name])[0], platform: result.platform }));
     const rootCauses = correlate(failing, sharedFunctions(current?.tests ?? {}));
     const passes = results.flatMap((r) => {
       const flow = r.flow ?? flowKeys([r.name])[0];

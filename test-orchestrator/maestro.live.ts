@@ -34,9 +34,11 @@ const skip = platform ? false : hasMaestro ? "no booted Android emulator or iOS 
 if (skip) console.log(`maestro.live.ts skipped: ${skip}`);
 
 test("the real Maestro runs checkout.yaml on the first booted device and reports one result for it", { skip }, async () => {
+  assert.ok(platform, "booted platform is missing");
+
   // Act: a real run of one fixture flow.
   const outcome = await maestroAdapter().run({
-    root: appRoot, tests: [], env: { ...process.env } as Record<string, string>, controls: defaultControls, platforms: [platform ?? platforms[0]],
+    root: appRoot, tests: [], env: { ...process.env } as Record<string, string>, controls: defaultControls, platforms: [platform],
     flows: { selected: ["checkout"], twinned: ["checkout", "login", "settings"] },
   });
 

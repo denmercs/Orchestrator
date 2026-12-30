@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
+import { must } from "../shared/must";
 import { planPaths } from "./plan-paths";
 import { fileAt, importersAt, SOURCE_EXT, type ChangedFile } from "./debrief-git";
 
@@ -60,7 +61,7 @@ const exportNames = (text: string | undefined): Set<string> => {
   for (const m of text.matchAll(EXPORT_DECL)) names.add(m[1]);
   for (const m of text.matchAll(EXPORT_LIST)) {
     for (const part of m[1].split(",")) {
-      const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()?.trim() ?? "";
+      const name = must(part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop(), "export name").trim();
       if (name) names.add(name);
     }
   }
