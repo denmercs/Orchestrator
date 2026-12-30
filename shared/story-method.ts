@@ -233,7 +233,7 @@ function secondReviewLine(second: { paths: string[] } | undefined) {
 // also names the principle it cites, so findings can be counted.
 const PRINCIPLES_STEPS: readonly LoopStep[] = ["plan", "implement", "review"];
 const REVIEW_CITES = "When a finding flags added code, start \"what is wrong\" with the principle's name, for example `speculative abstraction: …`.";
-export function principlesBlock(step: LoopStep, text: string | undefined): string {
+function principlesBlock(step: LoopStep, text: string | undefined): string {
   const body = text?.trim();
   if (!body || !PRINCIPLES_STEPS.includes(step)) return "";
   return step === "review" ? `${body}\n${REVIEW_CITES}` : body;

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   DEFAULT_PHASES,
   DONE_DESCRIPTION,
+  fixPrompt,
   MACHINE_SOURCE,
   findRef,
   matchesRef,
@@ -246,7 +247,7 @@ test("a Review that runs peer-review and lists it as an extra names it once", ()
   assert.match(prompt, /Also use these skills: peer-review\./);
 });
 
-test("phasePrompt pastes the principles into Plan, Implement and Review, and not into Diagnose or Done", () => {
+test("phasePrompt pastes the principles into Plan, Implement and Review, and not into the Fix step", () => {
   const ticket = { key: "KEY-1", title: "Example", url: null };
   const principles = "PRINCIPLES-MARKER smallest diff";
   const withIt = (id: string) => phasePrompt(DEFAULT_PHASES.find((phase) => phase.id === id) as Phase, ticket, { principles });
@@ -254,5 +255,6 @@ test("phasePrompt pastes the principles into Plan, Implement and Review, and not
   for (const id of ["plan", "implement", "review"]) {
     assert.ok(withIt(id).includes(principles), id);
   }
-  assert.equal(withIt("done").includes(principles), false);
+  const implement = DEFAULT_PHASES.find((phase) => phase.id === "implement") as Phase;
+  assert.equal(fixPrompt(implement, ticket, { principles }).includes(principles), false);
 });

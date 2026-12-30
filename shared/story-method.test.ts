@@ -929,11 +929,12 @@ test("debriefPrompt writes only notes.json, from the diff and the plan, with unf
   assert.match(prompt, /non-blocking[^\n]*Watch/i);
 });
 
-test("principles are pasted into plan, implement (cycle, single, fix round, parent's cycle brief) and review, never diagnose, fix or pr", () => {
+const principles = "# Engineering principles\n## smallest diff\nPRINCIPLES-MARKER";
+const twoCycles = () => readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser\n- [ ] Cycle 2 — Rank: test order → sort"));
+
+test("principles are pasted before the story head into plan, implement (cycle, single, fix round) and review, never diagnose, fix or pr", () => {
   // Arrange
-  const principles = "# Engineering principles\n## smallest diff\nPRINCIPLES-MARKER";
-  const cycles = readCycles(state("- [ ] Cycle 1 — Parse: test parse → parser\n- [ ] Cycle 2 — Rank: test order → sort"));
-  const withText = (extra: StepExtra) => ({ ...extra, principles });
+  const cycles = twoCycles();
   const pasted: Array<[string, LoopStep, StepExtra]> = [
     ["plan", "plan", { round: 1 }],
     ["implement cycle", "implement", { round: 1, cycle: cycles[0] }],
@@ -941,19 +942,28 @@ test("principles are pasted into plan, implement (cycle, single, fix round, pare
     ["implement fix round", "implement", { round: 2 }],
     ["review", "review", { round: 1 }],
   ];
-  // Act and Assert: pasted before the story head, so it caches across stories
+  // Act and Assert: before the story head, so it caches across stories
   for (const [name, step, extra] of pasted) {
-    const prompt = stepPrompt(step, story, withText(extra));
+    const prompt = stepPrompt(step, story, { ...extra, principles });
     assert.match(prompt, /PRINCIPLES-MARKER/, name);
     assert.ok(prompt.indexOf("PRINCIPLES-MARKER") < prompt.indexOf(`for story ${story.id}`), name);
   }
-  // The parent carries it inside its cycle brief, so each subagent gets it, and once only
-  const parent = stepPrompt("implement", story, withText({ round: 1, cycles }));
+  for (const step of ["diagnose", "fix", "pr"] as LoopStep[]) {
+    assert.doesNotMatch(stepPrompt(step, story, { round: 1, principles }), /PRINCIPLES-MARKER/, step);
+  }
+});
+
+test("the implement parent carries the principles inside its cycle brief only, so each subagent gets them", () => {
+  // Act
+  const parent = stepPrompt("implement", story, { round: 1, cycles: twoCycles(), principles });
   const [before, brief] = parent.split("\n## Cycle brief\n");
+  // Assert
   assert.doesNotMatch(before, /PRINCIPLES-MARKER/);
   assert.match(brief, /PRINCIPLES-MARKER/);
-  // Every review variant (full, re-review, light, light re-review, findings only) tells the reviewer to
-  // start "what is wrong" with the principle's name, so findings can be counted per principle
+});
+
+test("every review variant tells the reviewer to cite the principle by name", () => {
+  // Arrange: full, re-review, light, light re-review and findings only
   const cites = 'start "what is wrong" with the principle\'s name, for example `speculative abstraction: …`';
   const variants: Array<[string, StepExtra]> = [
     ["full", { round: 1 }],
@@ -962,11 +972,9 @@ test("principles are pasted into plan, implement (cycle, single, fix round, pare
     ["light re-review", { round: 2, light: true }],
     ["findings only", { round: 1, findingsOnly: true }],
   ];
+  // Act and Assert
   for (const [name, extra] of variants) {
-    assert.ok(stepPrompt("review", story, withText(extra)).includes(cites), name);
-  }
-  for (const step of ["diagnose", "fix", "pr"] as LoopStep[]) {
-    assert.doesNotMatch(stepPrompt(step, story, withText({ round: 1 })), /PRINCIPLES-MARKER/, step);
+    assert.ok(stepPrompt("review", story, { ...extra, principles }).includes(cites), name);
   }
 });
 
