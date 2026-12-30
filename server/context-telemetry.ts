@@ -60,6 +60,8 @@ export type TelemetryRow = {
   story?: string | null;
   // Absent on rows written before S18. Story ids repeat across initiatives, so this tells them apart.
   initiative?: string | null;
+  // Absent on rows written before the phase key. Story ids repeat across phases, so this tells them apart.
+  phase?: string | null;
   // The session's running total cost at this row (do not sum, use `turnCostUsd`); absent before S10, null when
   // the provider reports none.
   costUsd?: number | null;
@@ -199,12 +201,14 @@ export function storyHistory(rows: TelemetryRow[], key: StoryKey): StoryHistory 
 // `live` replaces that agent's last cost (and counts it when the agent has no rows yet).
 export function storyCost(
   rows: TelemetryRow[],
-  key: { initiative: string; story: string },
+  key: { initiative: string; story: string; phase?: string },
   live?: { agentId: string; costUsd: number },
 ): number | null {
   const last = new Map<string, number>();
   for (const row of rows) {
     if (row.initiative !== key.initiative || row.story !== key.story || typeof row.costUsd !== "number") continue;
+    // A row with no phase (written before the phase key) counts for every phase.
+    if (key.phase !== undefined && typeof row.phase === "string" && row.phase !== key.phase) continue;
     last.set(row.agentId, row.costUsd);
   }
   if (live) last.set(live.agentId, live.costUsd);

@@ -1,4 +1,4 @@
-// size-ceiling: 5135
+// size-ceiling: 5177
 import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -3087,6 +3087,50 @@ test("a story's cost_cap_usd overrides the base cap; no cost data and a pr-open 
   writeFrontmatter(open.story, { status: "pr-open" });
   await open.end();
   assert.notEqual(storyMeta(open.story).block_kind, "cost-cap");
+});
+
+// Telemetry rows for story S1 in two phases: S1 of phase 2 ("2-b") has spent a lot, S1 of this fixture's phase ("1-meter") little.
+function twoPhaseRows(phaseOneCost: number, phaseTwoCost: number) {
+  const row = { at: "2026-10-01T10:00:00.000Z", step: "plan", event: "turn", initiative: "demo", story: "S1" };
+  return [
+    { ...row, agentId: "p1", phase: "1-meter", costUsd: phaseOneCost },
+    { ...row, agentId: "p2", phase: "2-b", costUsd: phaseTwoCost },
+  ] as unknown as TelemetryRow[];
+}
+
+test("the 3x ceiling counts only this story's phase: another phase's S1 over the cap does not block it", async () => {
+  // Arrange: a $5 cap; phase 2's S1 spent $20, but this phase 1 S1 only $1.
+  const fx = capped(0, 5, "completed", "implement-done");
+  const initiative = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    noExtras,
+    async () => null,
+    { cap: async () => 5, rows: async () => twoPhaseRows(1, 20) },
+  );
+  // Act
+  await initiative.onTurnEnded(fx.api, { agentId: "a1", outcome: { kind: "completed" } } as unknown as Parameters<typeof initiative.onTurnEnded>[1]);
+  // Assert: it moved on to review instead of blocking on a cost cap.
+  assert.notEqual(storyMeta(fx.story).block_kind, "cost-cap");
+  assert.deepEqual(fx.created.map((agent) => agent.labels["loop-step"]), ["review"]);
+});
+
+test("raiseCapTo measures spend in this story's phase only, so another phase's S1 spend doesn't refuse the cap", async () => {
+  // Arrange: blocked on a $5 cap with $2 spent in this phase and $6 in phase 2.
+  const fx = capBlocked("cost-cap", { cap_passed: "5.12" });
+  const initiative = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    noExtras,
+    async () => null,
+    { cap: async () => 5, rows: async () => twoPhaseRows(2, 6) },
+  );
+  // Act and assert: $3 is above this phase's $2 spend, so it is accepted and the story reopens.
+  assert.deepEqual(await initiative.raiseCapTo(fx.ref, 3), { error: null });
+  assert.equal(storyMeta(fx.story).status, "implementing");
+  // A cap at or below this phase's own spend is still refused.
+  const again = capBlocked("cost-cap", { cap_passed: "5.12" });
+  assert.notEqual((await initiative.raiseCapTo(again.ref, 2)).error, null);
 });
 
 test("a turn ending on a story that is already blocked keeps its block, even over the cap", async () => {

@@ -182,7 +182,7 @@ export function buildCards(inputs: BoardInputs): CardView[] {
             buttons = [button(ref, "approve", "Approve plan", true)];
           } else if (kind === "cap") {
             const capUsd = storyCap(meta, inputs.baseCap);
-            const spentUsd = storyCost(inputs.rows, { initiative, story: file.id }) ?? 0;
+            const spentUsd = storyCost(inputs.rows, { initiative, story: file.id, phase: phaseDir }) ?? 0;
             cap = { spentUsd, capUsd, nextCapUsd: capUsd + inputs.baseCap };
             sentence = `Spent $${spentUsd.toFixed(2)} of $${money(capUsd)} cap.`;
             buttons = [

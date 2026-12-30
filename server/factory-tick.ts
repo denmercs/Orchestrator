@@ -841,6 +841,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
           "loop-round": round,
           "loop-initiative": spend.initiative,
           "loop-story": spend.story,
+          ...(spend.phase ? { "loop-phase": spend.phase } : {}),
         },
       });
       // A prompt the old seat waited on went with it.

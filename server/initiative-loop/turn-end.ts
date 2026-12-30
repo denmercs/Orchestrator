@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { sliceStory } from "../factory-slice-story";
 import { writeSliceState } from "../factory-layout";
 import { APPROVE_MESSAGE } from "../gate-actions";
@@ -70,7 +70,7 @@ export async function roundNudge(ctx: LoopContext, init: Initiative, story: Stor
   if (!onRoundNudge || !roundNudgeDue(story.meta, round)) return;
   const spend = readCost
     ? {
-        spent: storyCost(await readCost.rows(), { initiative: init.slug, story: story.id }),
+        spent: storyCost(await readCost.rows(), { initiative: init.slug, story: story.id, phase: basename(dirname(dirname(story.path))) }),
         cap: storyCap(story.meta, await readCost.cap()),
       }
     : undefined;
@@ -409,7 +409,7 @@ export function turnEndMethods(ctx: LoopContext) {
           const live = refreshed?.lastUsage?.totalCostUsd;
           const spent = storyCost(
             await ctx.readCost.rows(),
-            { initiative: labels["loop-initiative"], story: story.id },
+            { initiative: labels["loop-initiative"], story: story.id, phase: basename(dirname(dirname(story.path))) },
             typeof live === "number" ? { agentId: event.agentId, costUsd: live } : undefined,
           );
           const cap = storyCap(story.meta, await ctx.readCost.cap());

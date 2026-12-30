@@ -56,11 +56,13 @@ export async function confirmDead(agents: TickPaseo["agents"], id: string | null
 
 // What telemetry attributes a slice's spend to. A story that lives in an initiative keeps that initiative's slug and its own id,
 // so spend from before the factory adopted it adds up; any other story is the mission and the slice.
-export function sliceSpendKey(slice: FactorySlice): { initiative: string; story: string } {
+export function sliceSpendKey(slice: FactorySlice): { initiative: string; story: string; phase?: string } {
   const file = slice.state.story;
   const slug = file ? /[\\/]\.harness[\\/]initiatives[\\/]([^\\/]+)[\\/]/.exec(file)?.[1] : undefined;
   const id = slug && existsSync(file!) ? frontmatter(readText(file!)).id : undefined;
-  return slug && id ? { initiative: slug, story: id } : { initiative: slice.mission, story: slice.id };
+  // Story ids repeat across an initiative's phases, so the phase folder tells them apart.
+  const phase = slug && id ? /[\\/]phases[\\/]([^\\/]+)[\\/]/.exec(file!)?.[1] : undefined;
+  return slug && id ? { initiative: slug, story: id, ...(phase ? { phase } : {}) } : { initiative: slice.mission, story: slice.id };
 }
 
 // Starts a seat's agent: through the host in the slice's workspace when it has one, else by `agents.create` in its worktree.
@@ -194,6 +196,7 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
           "factory-mission": mission,
           "loop-initiative": spend.initiative,
           "loop-story": spend.story,
+          ...(spend.phase ? { "loop-phase": spend.phase } : {}),
           "loop-step": step,
           "loop-round": String(round),
           ...(extra.cycles ? { "loop-cycles": "subagents" } : {}),
