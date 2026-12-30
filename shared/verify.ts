@@ -1,8 +1,8 @@
 // Verify: one commit proven in a clean checkout. The runner (server/verify-run.ts) makes these; the loop and the pages read them.
 import type { RepoVerify } from "./repo-pipeline";
 
-/** One command's row: `exit` is null when it timed out; `tail` is its last 40 non-empty lines. */
-export type VerifyCommand = { cmd: string; exit: number | null; ms: number; tail: string };
+/** One command's row: `exit` is null when it timed out; `tail` is its last 40 non-empty lines. `kind: "lint"` marks the lint step's row, whose `lintFiles` is how many changed files it checked. */
+export type VerifyCommand = { cmd: string; exit: number | null; ms: number; tail: string; kind?: "lint"; lintFiles?: number };
 
 /** How the story's changed files compared with its plan: the files outside it, and those listed under Scope changes; or why no check ran. */
 export type VerifyScope = { outOfScope: string[]; explained: string[]; unreadable?: string[] } | "no plan files" | "off" | "not run";

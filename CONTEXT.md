@@ -46,7 +46,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Dead code check** · docs/context/loop.md · `npm run deadcode` (knip): unused files, exports and dependencies. Names: Entry points, Ignored dependencies.
 - **Import boundaries** · docs/context/loop.md · Which folder may import which, enforced by Biome and a kit test. Names: Boundary, Skill folder.
 - **CI watch** · docs/context/loop.md · How a story PR's checks are followed to merge: merged, wait, fix, skip, give-up; Merge commit, Conflict fixer.
-- **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work, with timeout, scope and GitHub status.
+- **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work (plus the top-level `lint` on changed files), with timeout, scope and GitHub status.
 - **Second review** · docs/context/loop.md · The repo pipeline file's `secondReview` block: high-risk path globs and the profile that reviews them twice.
 - **Alerts** · docs/context/loop.md · The pass that sends one ntfy and host alert per HITL-1 exception, keyed so none repeats.
 - **Repo targets** · docs/context/loop.md · Per-repo targets from the last 20 merged stories (none under 5) and the breach alert after 3 stories in a row past 1.5×.
