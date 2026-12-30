@@ -23,6 +23,12 @@ test("a clock reset time is the next occurrence in local time, two minutes late"
   assert.deepEqual(usageLimitResumeAt("usage limit reached, resets 12am", at(23)), new Date(2026, 9, 10, 0, 2));
 });
 
+test("the 5-hour wording is a plan limit too, with its reset read", () => {
+  const notice = "You've hit your 5-hour limit · resets 1:30pm (America/Chicago)";
+  assert.deepEqual(usageLimitResumeAt(notice, at(9)), new Date(2026, 9, 9, 13, 32));
+  assert.deepEqual(limitNotice(notice, at(9)), new Date(2026, 9, 9, 13, 32));
+});
+
 test("a plan limit with no readable reset time waits an hour", () => {
   assert.deepEqual(usageLimitResumeAt("Usage limit reached", at(1)), at(2));
 });

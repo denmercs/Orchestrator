@@ -4,6 +4,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentCreateConfig } from "../shared/agent-runner";
+import { usageLimitResumeAt } from "./usage-limit";
 import { readMemory, type Memory } from "./memory";
 import {
   ARMS,
@@ -75,6 +76,9 @@ export type ReplayOptions = RunContext & {
   reserve?: number;
   timeoutMs?: number;
   pollMs?: number;
+  // Rerun only the pairs whose latest row is a usage-limit error. Other rows stay as they are, nothing is re-judged,
+  // the cap counts this run's spend only, and a usage-limit error again stops the queue.
+  lostRounds?: boolean;
 };
 
 export type ResultRow = {
@@ -137,6 +141,7 @@ export function createMemoryReplay(ports: ReplayPorts) {
   let cap: number | null = null;
   let timeoutMs = AGENT_TIMEOUT_MS;
   let capping = false;
+  let limited = false; // a row written since the last round started says the usage limit hit
   const briefOf =
     ports.brief ?? (async (dir: string, arm: Arm, paths: string[]) => armBrief(readMemory(dir) as Memory, arm, paths));
 
@@ -247,6 +252,7 @@ export function createMemoryReplay(ports: ReplayPorts) {
     mkdirSync(ctx.runDir, { recursive: true });
     appendFileSync(join(ctx.runDir, "results.jsonl"), `${JSON.stringify(result)}\n`, "utf8");
     spentDone += (result.tokens.costUsd ?? 0) + result.judgeCostUsd;
+    if (hitLimit(result)) limited = true;
     const lines = newFindingsLines(result);
     if (lines.length) appendFileSync(join(ctx.runDir, "new-findings.md"), `${lines.join("\n")}\n`, "utf8");
     return result;
@@ -418,6 +424,29 @@ export function createMemoryReplay(ports: ReplayPorts) {
     return done;
   }
 
+  // Every corpus pair except those whose latest row is a usage-limit error: those are the ones to run.
+  function notLostKeys(ctx: RunContext, corpus: CorpusRow[], arms: Arm[]): Set<string> {
+    const latest = new Map<string, ResultRow>();
+    for (const line of readText(join(ctx.runDir, "results.jsonl")).split("\n")) {
+      try {
+        const r = JSON.parse(line) as ResultRow;
+        latest.set(pairKey(r, r.arm), r);
+      } catch {
+        // a torn or blank line is skipped
+      }
+    }
+    const keep = new Set<string>();
+    for (const row of corpus) {
+      for (const arm of arms) {
+        const key = pairKey(row, arm);
+        if (!hitLimit(latest.get(key))) keep.add(key);
+      }
+    }
+    return keep;
+  }
+
+  const hitLimit = (r: ResultRow | undefined) => !!r?.error && usageLimitResumeAt(r.error, now()) !== null;
+
   function spentBefore(ctx: RunContext): number {
     let sum = 0;
     for (const line of readText(join(ctx.runDir, "results.jsonl")).split("\n")) {
@@ -432,7 +461,7 @@ export function createMemoryReplay(ports: ReplayPorts) {
   }
 
   // Drives the corpus: logs the cap, removes orphan worktrees, skips done pairs, runs one round at a time while it fits.
-  async function replay(corpus: CorpusRow[], opts: ReplayOptions): Promise<{ rounds: number; started: number; stoppedByCap: boolean }> {
+  async function replay(corpus: CorpusRow[], opts: ReplayOptions): Promise<{ rounds: number; started: number; stoppedByCap: boolean; stoppedByLimit: boolean }> {
     const costCap = opts.costCap ?? DEFAULT_COST_CAP_USD;
     const arms = opts.arms ?? ARMS;
     const reserve = opts.reserve ?? DEFAULT_RESERVE_USD;
@@ -440,10 +469,10 @@ export function createMemoryReplay(ports: ReplayPorts) {
     const ctx: RunContext = { run: opts.run, root: opts.root, runDir: opts.runDir };
     cap = costCap;
     timeoutMs = opts.timeoutMs ?? AGENT_TIMEOUT_MS;
-    spentDone = spentBefore(ctx);
+    spentDone = opts.lostRounds ? 0 : spentBefore(ctx);
     // A re-judged pair, verdict or not, is not rerun this time; a second failure waits for the next run.
-    const rejudged = await rejudge(ctx, corpus, arms);
-    const queue = replayQueue(corpus, new Set([...doneKeys(ctx), ...rejudged]), arms);
+    const rejudged = opts.lostRounds ? new Set<string>() : await rejudge(ctx, corpus, arms);
+    const queue = replayQueue(corpus, opts.lostRounds ? notLostKeys(ctx, corpus, arms) : new Set([...doneKeys(ctx), ...rejudged]), arms);
     log(ctx, `cost cap ${usd(costCap)} · ${queue.length} rounds × ${arms.length} arms (${arms.join(", ")}) · reserve ${usd(reserve)}`);
 
     const live = new Set([...pending.values()].map((p) => p.dir));
@@ -466,6 +495,7 @@ export function createMemoryReplay(ports: ReplayPorts) {
 
     let started = 0;
     let stoppedByCap = false;
+    let stoppedByLimit = false;
     for (const { row, arms } of queue) {
       const spent = await spentNow();
       if (!fits(spent, reserve, costCap, arms.length)) {
@@ -473,6 +503,7 @@ export function createMemoryReplay(ports: ReplayPorts) {
         stoppedByCap = true;
         break;
       }
+      limited = false;
       const { ids, error } = await launch(ctx, row, arms);
       if (error) log(ctx, `${row.story} r${row.round}: ${errorText(error)}`);
       started += ids.length;
@@ -494,8 +525,13 @@ export function createMemoryReplay(ports: ReplayPorts) {
         log(ctx, `cost cap reached: ${usd(spentDone)} of ${usd(costCap)}`);
         break;
       }
+      if (opts.lostRounds && limited) {
+        stoppedByLimit = true;
+        log(ctx, `stopping: ${row.story} r${row.round} hit the usage limit again, the next rounds are not started`);
+        break;
+      }
     }
-    return { rounds: queue.length, started, stoppedByCap };
+    return { rounds: queue.length, started, stoppedByCap, stoppedByLimit };
   }
 
   return { runRound, replay, onTurnEnded, onAgentFailed, pendingAgents: () => [...pending.keys()] };

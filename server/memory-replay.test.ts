@@ -639,3 +639,81 @@ test("a judge failure row without replay findings is rerun as a full review", as
   await done;
   rmSync(root, { recursive: true, force: true });
 });
+
+// ---- Lost-rounds mode: rerun only the rounds the usage limit killed ----
+const LIMIT_NOTICE = "You've hit your 5-hour limit · resets 1:30pm (America/Chicago)";
+const seededRow = (round: number, extra: object = {}) => ({
+  run: "run1",
+  initiative: row.initiative,
+  story: "S7",
+  round,
+  kind: "failed",
+  arm: "facts",
+  outcome: null,
+  marker: null,
+  tokens: { used: 1, costUsd: 0.25 },
+  judgeCostUsd: 0,
+  ...extra,
+});
+const lostCorpus = [1, 2, 3, 4, 5].map((round) => ({ ...row, round }));
+const seed = (runDir: string, rows: object[]) =>
+  writeFileSync(join(runDir, "results.jsonl"), `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
+
+test("lost-rounds mode reruns only the pair whose latest row is a usage-limit error", async () => {
+  const { root, runDir, calls, ports } = setup();
+  withCaps(ports);
+  seed(runDir, [
+    seededRow(1, { outcome: emptyOutcome, marker: "review-done" }),
+    seededRow(2, { error: LIMIT_NOTICE }),
+    seededRow(3, { error: "timeout after 45 minutes" }),
+    // round 4 was never run
+    judgeFailed("facts", { round: 5, replayFindings: ["parse has no test"] }),
+  ]);
+  const replay = createMemoryReplay(ports);
+  const done = replay.replay(lostCorpus, { run: "run1", root, runDir, arms: ["facts"], lostRounds: true });
+  await tick();
+  await tick();
+  // Only round 2 launched; the judge-failure row of round 5 was not judged again.
+  assert.deepEqual(calls.agents.map((a) => a.input.labels["replay-round"]), ["2"]);
+  await replay.onTurnEnded({ agentId: replay.pendingAgents()[0] });
+  const result = await done;
+  assert.equal(result.rounds, 1);
+  assert.equal(rowsOf(runDir).length, 5);
+  assert.equal(calls.judged.length, 0);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("lost-rounds mode counts only its own spend against the cap and logs the cap", async () => {
+  const { root, runDir, calls, ports } = setup();
+  withCaps(ports);
+  // Earlier rows already cost $48 of a $50 cap.
+  seed(runDir, [seededRow(2, { error: LIMIT_NOTICE, tokens: { used: 1, costUsd: 48 } })]);
+  const replay = createMemoryReplay(ports);
+  const done = replay.replay(lostCorpus, { run: "run1", root, runDir, arms: ["facts"], lostRounds: true, costCap: 50 });
+  await tick();
+  await tick();
+  assert.equal(calls.agents.length, 1);
+  assert.ok(calls.agents[0].input.title.endsWith("$0.00/$50.00"));
+  await replay.onTurnEnded({ agentId: replay.pendingAgents()[0] });
+  const result = await done;
+  assert.equal(result.stoppedByCap, false);
+  assert.match(readFileSync(join(runDir, "run.log"), "utf8"), /cost cap \$50\.00 · 1 rounds/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("lost-rounds mode stops at the next round when a round hits the usage limit again", async () => {
+  const { root, runDir, calls, ports } = setup();
+  withCaps(ports);
+  seed(runDir, [seededRow(1, { error: LIMIT_NOTICE }), seededRow(2, { error: LIMIT_NOTICE })]);
+  const replay = createMemoryReplay(ports);
+  const done = replay.replay(lostCorpus, { run: "run1", root, runDir, arms: ["facts"], lostRounds: true });
+  await tick();
+  await tick();
+  await replay.onAgentFailed({ agentId: replay.pendingAgents()[0], error: LIMIT_NOTICE });
+  const result = await done;
+  // Round 2 was never launched; the run says why.
+  assert.deepEqual(calls.agents.map((a) => a.input.labels["replay-round"]), ["1"]);
+  assert.equal(result.stoppedByLimit, true);
+  assert.match(readFileSync(join(runDir, "run.log"), "utf8"), /S7 r1 hit the usage limit again/);
+  rmSync(root, { recursive: true, force: true });
+});
