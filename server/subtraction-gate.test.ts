@@ -9,10 +9,11 @@ import { DEFAULT_PHASES } from "../shared/pipeline";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { activityFile, readActivity } from "./activity-log";
 import { readStoryFiles } from "./harness-layout";
-import type { Initiative } from "./initiative-loop/common";
+import type { Initiative, StoryFile } from "./initiative-loop/common";
 import { createContext } from "./initiative-loop/context";
 import { recordMerged } from "./initiative-loop/pr";
 import { phaseMeta } from "./initiative-loop/common";
+import type { PrStatus } from "./pr-checks";
 import { phaseAlertStory } from "./phase-acceptance";
 import { gateSubtraction, phaseNetLines, subtractionDone } from "./subtraction-gate";
 
@@ -87,6 +88,14 @@ test("a phase under the line is clear and files nothing", () => {
   assert.equal(decisions(init).length, 0);
 });
 
+test("a phase with a story still open files nothing, even over the line", () => {
+  // Filing mid-phase would let the subtract story merge before the open story adds its lines.
+  const { init, phaseDir } = initiativeWith([{ status: "merged", net: "6000" }, { status: "implementing", net: "" }]);
+  assert.equal(gateSubtraction(init, phaseDir, LINE), "clear");
+  assert.equal(readStoryFiles(phaseDir).length, 2);
+  assert.equal(decisions(init).length, 0);
+});
+
 test("a line of 0 turns the gate off", () => {
   const { init, phaseDir } = initiativeWith([{ status: "merged", net: "60000" }]);
   assert.equal(gateSubtraction(init, phaseDir, 0), "clear");
@@ -132,6 +141,20 @@ test("a subtract story merged without a net reduction blocks the phase once", ()
   assert.equal(decisions(init).length, 1);
 });
 
+test("a phase already blocked for another reason keeps that block", () => {
+  const { init, phaseDir } = initiativeWith([{ status: "merged", net: "6000" }, { status: "merged", net: "10", shape: "subtract" }]);
+  writeFileSync(join(phaseDir, "phase.md"), "---\nphase: 1\ntitle: Ship it\nacceptance: blocked\nblock_cause: bad-output\n---\nGoal: ship.\n");
+  assert.equal(gateSubtraction(init, phaseDir, LINE), "blocked");
+  assert.equal(phaseMeta(phaseDir).block_cause, "bad-output");
+  assert.equal(decisions(init).length, 0);
+});
+
+const PR_MERGED: PrStatus = { state: "merged", number: 7, url: "u", headSha: "abc", failing: [] };
+const must = (story: StoryFile | undefined) => {
+  if (!story) throw new Error("fixture story S9 is missing");
+  return story;
+};
+
 // recordMerged: a phase whose last open story (S2, `shape` as given, net_lines already stored) is merged by the loop.
 async function mergeLastStory(earlier: Spec[], last: { net: string; shape?: string }, pipeline?: string) {
   const root = mkdtempSync(join(tmpdir(), "subtraction-merge-"));
@@ -160,7 +183,7 @@ async function mergeLastStory(earlier: Spec[], last: { net: string; shape?: stri
   });
   ctx.host = host;
   const init: Initiative = { root, slug: "demo", dir };
-  const merge = () => recordMerged(ctx, host, init, readStoryFiles(phaseDir).find((story) => story.id === "S9") as never, { state: "merged", number: 7, url: "u", headSha: "abc", failing: [] } as never);
+  const merge = () => recordMerged(ctx, host, init, must(readStoryFiles(phaseDir).find((story) => story.id === "S9")), PR_MERGED);
   return { phaseDir, merge, subtractStories: () => readStoryFiles(phaseDir).filter((story) => story.meta.shape === "subtract"), acceptance: () => phaseMeta(phaseDir).acceptance };
 }
 

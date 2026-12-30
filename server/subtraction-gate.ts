@@ -16,13 +16,15 @@ export const subtractionDone = (stories: StoryFile[]) => stories.some((story) =>
 const BODY = "Delete, merge or simplify code in this phase until the phase's net source lines are lower than before this story. The story must merge net-negative (its `net_lines` below 0).";
 
 /**
- * Runs when a phase's stories have all merged, before acceptance is marked due.
- * `clear`: the phase is under `line` (0 turns the gate off) or a subtract story merged net-negative.
+ * Runs on every merge, before acceptance is marked due, but only acts once every non-subtract story has merged.
+ * `clear`: the phase is still open, is under `line` (0 turns the gate off) or a subtract story merged net-negative.
  * `filed`: over the line, so one `shape: subtract` todo story was filed. `waiting`: that story is still open.
- * `blocked`: a subtract story merged without a net reduction, so the phase is blocked instead of refiled (once).
+ * `blocked`: a subtract story merged without a net reduction, so the phase is blocked instead of refiled (once);
+ * a phase already blocked for another reason keeps that block.
  */
 export function gateSubtraction(init: Initiative, phaseDir: string, line: number): "clear" | "filed" | "waiting" | "blocked" {
   const stories = readStoryFiles(phaseDir);
+  if (!stories.filter((story) => story.meta.shape !== "subtract").every(isMerged)) return "clear";
   if (line <= 0 || phaseNetLines(stories) <= line || subtractionDone(stories)) return "clear";
   const subtract = stories.filter((story) => story.meta.shape === "subtract");
   const meta = phaseMeta(phaseDir);
@@ -30,7 +32,7 @@ export function gateSubtraction(init: Initiative, phaseDir: string, line: number
   const note = (text: string, why: string) => recordDecisionIn(init.dir, null, { kind: "acceptance", text, by: "subtraction gate", why });
   if (subtract.some((story) => !isMerged(story))) return "waiting";
   if (subtract.length > 0) {
-    if (meta.acceptance?.trim().toLowerCase() === "blocked" && meta.block_cause === "guardrail") return "blocked";
+    if (meta.acceptance?.trim().toLowerCase() === "blocked") return "blocked";
     const why = `The subtract story merged without a net reduction and ${label} is still over ${line} net lines.`;
     const file = join(phaseDir, "phase.md");
     setVerdict(file, "blocked", why);
