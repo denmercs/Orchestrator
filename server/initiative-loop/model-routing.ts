@@ -1,4 +1,7 @@
-// Model routing in the loop: at merge, a step whose trials beat the repo's usual stories moves to the trialled profile.
+// Model routing in the loop: at merge, a step whose trials beat the repo's usual stories moves to the trialled profile,
+// and a promotion whose first stories came out worse goes back.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseFrontmatter } from "../plan-render";
 import { readOutcome } from "../../shared/story-outcome";
 import { PROFILE_STEPS } from "../../shared/initiative-loop";
@@ -6,9 +9,12 @@ import { materializeProfile, modelFamily, pickProfile, profilesFromConfigGet } f
 import type { LoopHost } from "../../shared/loop-host";
 import { parseRouteRecord, promotionFor, type ControlOutcome, type TrialOutcome } from "../model-routing";
 import { WINDOW, fileSource, type StoryInput } from "../repo-targets";
+import { promotionBlocked, rollbacksFor } from "../promotion-rollback";
 import { repoSecondReview } from "../repo-pipeline";
-import { readTuning, setTuning, tuningChangedAt } from "../tuning";
+import { TUNING_FILE, readTuning, revertTuning, setTuning, tuningChangedAt, tuningHistory } from "../tuning";
 import type { Initiative, StoryFile } from "./common";
+import type { LoopContext } from "./context";
+import { rowsOf } from "./story-targets";
 
 const number = (value: string | undefined) => Number.parseInt(value ?? "", 10) || 0;
 
@@ -34,13 +40,24 @@ function outcomeOf(story: StoryInput, meta: Record<string, string>): ControlOutc
   };
 }
 
+// The raw tuning file, or null when there is none or it is not JSON (the reader already ignores such a file).
+function readTuningFile(root: string): unknown {
+  try {
+    return existsSync(join(root, TUNING_FILE)) ? JSON.parse(readFileSync(join(root, TUNING_FILE), "utf8")) : null;
+  } catch {
+    return null;
+  }
+}
+
 // After a merge: for each step, compares its trial stories with the last WINDOW merged non-trial, non-holdout stories
 // and writes a promoted profile to the tuning file. The step's default is its `profile.<step>` override when set (else
 // the `from` of its newest trial), and trials merged before the key's latest tuning change are ignored, so a manual
-// change or a rollback isn't promoted back over. A `profile.review` in the second Review's model family is refused.
+// change or a rollback isn't promoted back over. A `profile.review` in the second Review's model family is refused, and so is a profile that
+// `rollbackPromotions` put back less than 24 window stories ago.
 // A failure only warns: it never undoes the merge.
 export async function promoteRoutes(init: Initiative, story: StoryFile, host: LoopHost): Promise<void> {
   try {
+    const history = tuningHistory(readTuningFile(init.root));
     const merged = fileSource()
       .stories(init.root)
       .map((s) => ({ s, meta: parseFrontmatter(s.text).meta as Record<string, string> }))
@@ -72,9 +89,35 @@ export async function promoteRoutes(init: Initiative, story: StoryFile, host: Lo
         const next = pickProfile(profiles, promotion.profile);
         if (second && next && modelFamily(materializeProfile(next)) === modelFamily(materializeProfile(second))) continue;
       }
+      if (promotionBlocked(history, merged.map(({ s }) => s), promotion.key, promotion.profile)) continue;
       setTuning(init.root, promotion.key, promotion.profile, promotion.why, new Date().toISOString());
     }
   } catch (error) {
     console.warn("orchestrator: model routing (promote) failed", story.id, error);
+  }
+}
+
+// After a merge, before `promoteRoutes`: a current promotion whose first 12 window stories were worse than the 12 before it
+// is put back to its recorded `from` (see `rollbacksFor`). One failed revert warns and leaves the others; the merge stands.
+export async function rollbackPromotions(ctx: LoopContext, init: Initiative, story: StoryFile, host: LoopHost): Promise<void> {
+  try {
+    const history = tuningHistory(readTuningFile(init.root));
+    if (history.length === 0) return;
+    const rollbacks = rollbacksFor({
+      history,
+      stories: fileSource().stories(init.root),
+      rows: await rowsOf(ctx),
+      overrides: readTuning(init.root).overrides,
+      profiles: profilesFromConfigGet(await host.readRunnerProfiles()),
+    });
+    for (const rollback of rollbacks) {
+      try {
+        revertTuning(init.root, rollback.key, rollback.to, rollback.why, new Date().toISOString());
+      } catch (error) {
+        console.warn("orchestrator: model routing (rollback) failed", story.id, rollback.key, error);
+      }
+    }
+  } catch (error) {
+    console.warn("orchestrator: model routing (rollback) failed", story.id, error);
   }
 }

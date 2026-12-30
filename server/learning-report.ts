@@ -9,7 +9,7 @@ import { parseFrontmatter } from "./plan-render";
 import { median, type StoryInput, type TargetSource } from "./repo-targets";
 import { storyActuals, type StoryNumbers } from "./story-targets";
 import { baselineOf, readTuner, windowStories, type Baseline, type TunerState } from "./tuner";
-import { TUNING_FILE } from "./tuning";
+import { TUNING_FILE, tuningHistory, type TuningHistoryEntry } from "./tuning";
 import { readVetoList } from "./veto-list";
 
 export type TargetMetric = keyof StoryNumbers;
@@ -29,8 +29,9 @@ export type SettingChange = { at: string; key: string; from: unknown; to: unknow
 export type PromotionNumbers = Baseline & { count: number };
 
 // A `profile.<step>` or `profileHighRisk.<step>` change: the stories merged after it against the same number before it.
-// `after` is null until a story has merged since; `before` is null when none merged before.
-export type Promotion = { at: string; key: string; from: unknown; to: unknown; why: string; after: PromotionNumbers | null; before: PromotionNumbers | null };
+// `after` is null until a story has merged since; `before` is null when none merged before. `rollback` marks the entry that put
+// the key back; `rolledBack` is on the promotion it undid, with when and why.
+export type Promotion = { at: string; key: string; from: unknown; to: unknown; why: string; rollback?: true; rolledBack?: { at: string; why: string }; after: PromotionNumbers | null; before: PromotionNumbers | null };
 
 // Memory status: the off record (when and which lines were missed), the merged stories per arm (holdout counted), and the
 // pass bar: its missed lines once both arms have MIN_PER_ARM stories, else `bar` is null and `progress` reads "n of 12 each".
@@ -103,29 +104,14 @@ function targetsOf(stories: StoryInput[]): Record<TargetMetric, MetricTally> {
   return { costUsd: tally("costUsd"), reviewRounds: tally("reviewRounds"), fixAttempts: tally("fixAttempts"), minutes: tally("minutes") };
 }
 
-type HistoryEntry = { at: string; key: string; from: unknown; to: unknown; why: string };
-
-// Every well-formed history entry of the raw tuning file, with its key.
-function historyOf(tuning: unknown): HistoryEntry[] {
-  const settings = (tuning as { settings?: unknown } | null | undefined)?.settings;
-  if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return [];
-  return Object.entries(settings).flatMap(([key, entry]) => {
-    const history = (entry as { history?: unknown } | null)?.history;
-    if (!Array.isArray(history)) return [];
-    return history
-      .filter((h) => typeof h?.at === "string" && Number.isFinite(Date.parse(h.at)))
-      .map((h) => ({ at: h.at as string, key, from: h.from, to: h.to, why: typeof h.why === "string" ? h.why : "" }));
-  });
-}
-
 const isPromotion = (key: string) => /^profile(HighRisk)?\./.test(key);
 
 // The state comes from the history itself: the tuner stamps a rollback's block with the revert's own time, and a block is
 // pruned after a while, so `blocked` is only a hint for a revert whose start is not in the history.
-function settingsOf(history: HistoryEntry[], tuner: TunerState): SettingChange[] {
+function settingsOf(history: TuningHistoryEntry[], tuner: TunerState): SettingChange[] {
   const changes = history.filter((h) => !isPromotion(h.key)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  const reverses = (later: HistoryEntry, earlier: HistoryEntry) => later.key === earlier.key && Object.is(later.to, earlier.from) && Object.is(later.from, earlier.to);
-  const stateOf = (h: HistoryEntry, i: number): SettingState => {
+  const reverses = (later: TuningHistoryEntry, earlier: TuningHistoryEntry) => later.key === earlier.key && Object.is(later.to, earlier.from) && Object.is(later.from, earlier.to);
+  const stateOf = (h: TuningHistoryEntry, i: number): SettingState => {
     if (tuner.trial?.key === h.key && tuner.trial.at === h.at) return "trial";
     const earlier = changes.slice(0, i).reverse().find((e) => e.key === h.key);
     if ((earlier && reverses(h, earlier)) || tuner.blocked.some((b) => b.key === h.key && b.at === h.at)) return "rollback";
@@ -135,7 +121,7 @@ function settingsOf(history: HistoryEntry[], tuner: TunerState): SettingChange[]
   return changes.map((h, i) => ({ ...h, state: stateOf(h, i) })).reverse();
 }
 
-function promotionsOf(history: HistoryEntry[], stories: StoryInput[], rows: TelemetryRow[]): Promotion[] {
+function promotionsOf(history: TuningHistoryEntry[], stories: StoryInput[], rows: TelemetryRow[]): Promotion[] {
   const window = windowStories(stories);
   const numbers = (list: StoryInput[]): PromotionNumbers | null => (list.length ? { count: list.length, ...baselineOf(list, rows) } : null);
   return history
@@ -144,8 +130,10 @@ function promotionsOf(history: HistoryEntry[], stories: StoryInput[], rows: Tele
     .map((h) => {
       const after = window.filter((s) => Date.parse(s.mergedAt) > Date.parse(h.at));
       const before = window.filter((s) => Date.parse(s.mergedAt) <= Date.parse(h.at));
+      // The promotion's rollback is the key's next rollback entry away from the promoted profile.
+      const undone = history.filter((r) => r.rollback && r.key === h.key && r.from === h.to && Date.parse(r.at) > Date.parse(h.at)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
       // The same number of stories as after, the ones merged last before the change.
-      return { ...h, after: numbers(after), before: numbers(after.length ? before.slice(-after.length) : []) };
+      return { ...h, ...(undone && !h.rollback ? { rolledBack: { at: undone.at, why: undone.why } } : {}), after: numbers(after), before: numbers(after.length ? before.slice(-after.length) : []) };
     });
 }
 
@@ -194,7 +182,7 @@ function trendOf(stories: StoryInput[], rows: TelemetryRow[]): Trend {
 
 export function learningReport(input: LearningInput): LearningReport {
   const mine = input.stories.filter((story) => input.initiative === null || story.initiative === input.initiative);
-  const history = historyOf(input.tuning);
+  const history = tuningHistory(input.tuning);
   const tuner = input.tuner ?? { trial: null, blocked: [], lastAt: null };
   const recorded = (story: StoryInput) => {
     const meta = parseFrontmatter(story.text).meta;

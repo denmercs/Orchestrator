@@ -30,9 +30,10 @@ export function learningRows(reports: RepoLearningReport[]) {
         : (Object.keys(TARGET_LABEL) as (keyof typeof TARGET_LABEL)[]).map((metric) => `${TARGET_LABEL[metric]}: ${targets[metric].hit} hit, ${targets[metric].missed} missed`),
       settings: untracked.all ? [] : settings.map(({ at, key, from, to, state }) => `${at.slice(0, 10)} ${key} ${shown(from)} → ${shown(to)} (${state})`),
       corrections: corrections.map(({ kind, category, phrase }) => `${kind} ${category}: ${phrase}`),
-      promotions: (untracked.all ? [] : promotions).map(({ at, key, from, to, after }) => {
+      promotions: (untracked.all ? [] : promotions).map(({ at, key, from, to, why, after, rollback, rolledBack }) => {
+        if (rollback) return `${at.slice(0, 10)} ${key} rolled back ${String(from)} → ${to === null ? "default" : String(to)}: ${why}`;
         const since = after ? `since: ${share(after.successShare)} success, ${after.medianCost === null ? "—" : dollars(after.medianCost)} median cost, ${num(after.meanRounds)} rounds (${after.count} stories)` : "no story merged since";
-        return `${at.slice(0, 10)} ${key} ${String(from)} → ${String(to)}; ${since}`;
+        return `${at.slice(0, 10)} ${key} ${String(from)} → ${String(to)}; ${since}${rolledBack ? `; rolled back ${rolledBack.at.slice(0, 10)}: ${rolledBack.why}` : ""}`;
       }),
       memory: memory.off
         ? `Memory off since ${memory.off.at.slice(0, 10)}`
