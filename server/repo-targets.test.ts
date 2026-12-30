@@ -268,3 +268,18 @@ test("an edit to a merged story's text recomputes even when ids and the telemetr
 test("targetsLink opens the Landed section on the repo", () => {
   assert.equal(targetsLink("http://127.0.0.1:1/tok/", "C:\\a b"), "http://127.0.0.1:1/tok/?repo=C%3A%5Ca%20b&section=landed");
 });
+
+test("a story that carries its phase only counts its own phase's rows; a phaseless row still counts", () => {
+  // Arrange: id s1 reused in phase p2; one p1 row, one p2 row, one legacy row with no phase.
+  const rows = [
+    row("2026-10-01T10:00:00.000Z", "a1", "turn", { step: "implement", costUsd: 7, phase: "p1" }),
+    row("2026-10-02T10:00:00.000Z", "a2", "turn", { step: "implement", costUsd: 3, phase: "p2" }),
+    row("2026-10-02T11:00:00.000Z", "a3", "turn", { step: "implement", costUsd: 1 }),
+  ];
+
+  // Act
+  const own = storyMetrics({ ...story(CLEAN), phase: "p2" }, rows);
+
+  // Assert: p1's $7 is left out; the legacy row's $1 still counts.
+  assert.equal(own.cost, 4);
+});

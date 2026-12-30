@@ -13,7 +13,7 @@ import { afterClearReview, finishSecondRecheck, secondReviewPaths } from "../sec
 import { exploredPaths, toolSteps, type ToolItem } from "../../shared/exploration";
 import { readMemory } from "../memory";
 import { recordRereads, rereadNotes } from "../memory-use";
-import { PHASES_DIR, initiativeLoopState, readStoryFiles, writeFrontmatter } from "../harness-layout";
+import { PHASES_DIR, initiativeLoopState, readStoryFiles, storyPhase, writeFrontmatter } from "../harness-layout";
 import { prForBranch } from "../pr-checks";
 import { MARKERS, STEP_LABELS, afterImplement, afterReview, reviewLimit, commitSubject, finishedCycles, implementStart, readCycles, readFindings, readMarker, readSection, stepPrompt, type Cycle, type LoopStep } from "../../shared/story-method";
 import { finishAdvice } from "../advisor";
@@ -71,7 +71,7 @@ export async function roundNudge(ctx: LoopContext, init: Initiative, story: Stor
   if (!onRoundNudge || !roundNudgeDue(story.meta, round)) return;
   const spend = readCost
     ? {
-        spent: storyCost(await readCost.rows(), { initiative: init.slug, story: story.id }),
+        spent: storyCost(await readCost.rows(), { initiative: init.slug, story: story.id, phase: storyPhase(story.path) }),
         cap: storyCap(story.meta, await readCost.cap()),
       }
     : undefined;
@@ -411,7 +411,7 @@ export function turnEndMethods(ctx: LoopContext) {
           const live = refreshed?.lastUsage?.totalCostUsd;
           const spent = storyCost(
             await ctx.readCost.rows(),
-            { initiative: labels["loop-initiative"], story: story.id },
+            { initiative: labels["loop-initiative"], story: story.id, phase: storyPhase(story.path) },
             typeof live === "number" ? { agentId: event.agentId, costUsd: live } : undefined,
           );
           const cap = storyCap(story.meta, await ctx.readCost.cap());

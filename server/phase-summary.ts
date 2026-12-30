@@ -188,7 +188,7 @@ export async function gatherPhaseSummary(init: Initiative, phaseDir: string, dep
   const telemetry = await readTelemetry(deps.telemetryFile ?? TELEMETRY_FILE).catch(() => []);
   const spend: SpendSummary = { spent: 0, cap: 0, stories: merged.length, noCost: [], noCap: [] };
   for (const s of merged) {
-    const cost = storyCost(telemetry, { initiative: init.slug, story: s.id });
+    const cost = storyCost(telemetry, { initiative: init.slug, story: s.id, phase: basename(phaseDir) });
     if (cost === null) spend.noCost.push(s.id);
     else spend.spent += cost;
     const cap = Number(s.meta.cost_cap_usd);
