@@ -16,6 +16,8 @@ export const duration = (ms) => {
   const m = Math.round(s / 60);
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 };
+// A trail node's slowest tool calls as one line; nothing when the node has none (not a Claude seat, or no times).
+export const SlowTools = ({ slowTools }) => (slowTools?.length ? html`<span class="meta">slowest: ${slowTools.map((t) => `${t.name} ${duration(t.ms)}`).join(", ")}</span>` : "");
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // Where a story's page lives: under the page's own token, with its repo and initiative.
@@ -65,6 +67,7 @@ export const Story = ({ view, repo, initiative, base, card, onCopyTrace }) => {
           ${n.detail ? html`<button class="chip" aria-expanded=${open === n.key} onClick=${() => setOpen(open === n.key ? null : n.key)}>${MARK[n.state]} ${n.label}${duration(n.durationMs) ? ` · ${duration(n.durationMs)}` : ""}</button>` : html`<span>${MARK[n.state]} ${n.label}${duration(n.durationMs) ? ` · ${duration(n.durationMs)}` : ""}</span>`}
           ${n.round ? html` <span class="meta">round ${n.round}</span>` : ""}
           ${n.at ? html` <span class="meta">${when(n.at)}</span>` : ""}
+          <${SlowTools} slowTools=${n.slowTools} />
           ${open === n.key && n.detail ? html`<pre class="detail">${n.detail}</pre>` : ""}
         </li>`)}</ol>
       <${VerifySection} runs=${view.verify ?? []} />

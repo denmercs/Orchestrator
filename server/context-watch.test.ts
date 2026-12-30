@@ -1,4 +1,4 @@
-// size-ceiling: 1206
+// size-ceiling: 1229
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -343,6 +343,30 @@ test("onTurnEnded: a turn row counts its tool calls and failures, only over item
     rows.map((r) => [r.event, r.toolCalls, r.toolErrors]),
     [["turn", 3, 1], ["turn.stopped", 1, 0]],
   );
+});
+
+test("onTurnEnded: a Claude turn row carries toolMs from the transcript reader; undefined, empty or a non-Claude provider gives no key", async () => {
+  const times = [{ name: "Bash", ms: 88_000 }];
+  const calls: unknown[] = [];
+  const reader = (answer: typeof times | undefined) => (query: unknown) => {
+    calls.push(query);
+    return answer;
+  };
+  const withAgent = () => ({ ...agent(40_000), cwd: "/repo", sessionId: "s1" });
+  const rowFor = async (answer: typeof times | undefined, provider = "claude") => {
+    const { port, rows } = fakePort({ a1: withAgent() });
+    await createContextWatch(port, undefined, reader(answer)).onTurnEnded({ ...turn("a1"), agent: { id: "a1", provider } });
+    return rows[0];
+  };
+
+  assert.deepEqual((await rowFor(times)).toolMs, times);
+  // The reader gets the agent's folder and session over the turn's window (no earlier turn end: from 0).
+  assert.deepEqual(calls[0], { cwd: "/repo", sessionId: "s1", from: 0, to: Date.parse("2026-10-07T12:00:00.000Z") });
+  for (const row of [await rowFor(undefined), await rowFor([]), await rowFor(times, "cursor")]) {
+    assert.equal("toolMs" in row, false);
+  }
+  // The non-Claude provider never reaches the reader: three Claude reads above, one per Claude row.
+  assert.equal(calls.length, 3);
 });
 
 test("onTurnEnded: only turn rows carry turnCostUsd", async () => {

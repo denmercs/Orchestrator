@@ -225,3 +225,15 @@ test("the Story trail's duration text rounds to seconds, minutes, then hours, an
     last = value;
   }
 });
+
+test("the Story trail lists a node's slowest tool calls with their times, and shows nothing when there are none", async () => {
+  const { SlowTools } = await import(new URL("sections/story.js", dir));
+  const slowTools = [{ name: "Bash", ms: 130_000 }, { name: "Read", ms: 45_000 }];
+
+  const listed = words(SlowTools({ slowTools })).join(" ");
+
+  // Longest first, as the server sent them, each with its name and rounded time.
+  assert.match(listed, /slowest:\s+Bash 2m, Read 45s/);
+  // Unknown or absent is blank, never an empty "slowest:" line.
+  for (const none of [null, undefined, []]) assert.equal(words(SlowTools({ slowTools: none })).join("").trim(), "");
+});

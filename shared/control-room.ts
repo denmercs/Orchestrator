@@ -430,6 +430,8 @@ export type TrailNode = {
   detail: string | null;
   /** Summed step time in ms for Planned, Implemented and Reviewed; null when unknown (never 0 for missing). */
   durationMs?: number | null;
+  /** The 3 slowest tool calls of the node's steps, longest first; null when no turn row carries `toolMs` (Claude seats only). */
+  slowTools?: { name: string; ms: number }[] | null;
 };
 
 // Story page (H7). Allow-listed fields only; no cost anywhere. `notFound` stands alone for an unknown id.

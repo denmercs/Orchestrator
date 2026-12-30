@@ -17,7 +17,7 @@ import { readVerifyRuns } from "./verify-store";
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
 type TrailStory = { id: string; meta: Record<string, string>; body: string };
-type TrailInput = { activity: ActivityEntry[]; live: "live" | "not-live" | "unknown"; /** The story's recorded Verify runs, for the Verified node's re-verified count. */ verifyRuns?: { sha: string; ok: boolean }[]; /** The story's `step.end` telemetry rows, for the durations on Planned, Implemented and Reviewed. */ steps?: TelemetryRow[] };
+type TrailInput = { activity: ActivityEntry[]; live: "live" | "not-live" | "unknown"; /** The story's recorded Verify runs, for the Verified node's re-verified count. */ verifyRuns?: { sha: string; ok: boolean }[]; /** The story's `step.end` rows (durations) and `turn` / `turn.stopped` rows (slowest tool calls), for Planned, Implemented and Reviewed. */ steps?: TelemetryRow[] };
 
 // Which trail node a step's time counts toward; other steps (verify and so on) have no node.
 const STEP_NODE: Record<string, TrailNode["key"]> = { plan: "planned", implement: "implemented", fix: "implemented", review: "reviewed" };
@@ -47,8 +47,13 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
 
   // Summed over the node's step.end rows; null when none carries a durationMs (missing is unknown, never zero).
   const durationOf = (key: TrailNode["key"]) => {
-    const times = (input.steps ?? []).filter((r) => r.step && STEP_NODE[r.step] === key && typeof r.durationMs === "number").map((r) => r.durationMs as number);
+    const times = (input.steps ?? []).filter((r) => r.event === "step.end" && r.step && STEP_NODE[r.step] === key && typeof r.durationMs === "number").map((r) => r.durationMs as number);
     return times.length > 0 ? times.reduce((a, b) => a + b, 0) : null;
+  };
+  // The node's 3 slowest calls over its turn rows; null when no row carries `toolMs`.
+  const slowOf = (key: TrailNode["key"]) => {
+    const calls = (input.steps ?? []).filter((r) => (r.event === "turn" || r.event === "turn.stopped") && r.step && STEP_NODE[r.step] === key).flatMap((r) => r.toolMs ?? []);
+    return calls.length > 0 ? calls.sort((a, b) => b.ms - a.ms).slice(0, 3) : null;
   };
   const node = (index: number, key: TrailNode["key"], label: string, time: string | null, detail: string | null, withRound = false): TrailNode => ({
     key,
@@ -58,6 +63,7 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
     at: index <= at || merged || (index === 5 && ciFailed) ? time : null,
     detail,
     durationMs: durationOf(key),
+    slowTools: slowOf(key),
   });
 
   const passedRuns = (input.verifyRuns ?? []).filter((r) => r.ok).length;
