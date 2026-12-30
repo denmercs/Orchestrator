@@ -22,6 +22,7 @@ import { guardHome, guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
 import { promoteRoutes, rollbackPromotions } from "./model-routing";
 import { recordVariance } from "./story-targets";
+import { recordNetLines } from "../net-lines";
 import { autoTune } from "./tuner";
 import { recordStory } from "../story-record";
 import { removeDebrief } from "../debrief";
@@ -39,10 +40,11 @@ import type { LoopContext } from "./context";
 export async function openPr(ctx: LoopContext, init: Initiative, phaseDir: string, story: StoryFile, unfixed: string[] = []) {
   const { meta } = story;
   if (!meta.worktree) return;
+  const worktree = meta.worktree;
   const storyCtx = storyContext(init, phaseDir, story);
   try {
     const subject = commitSubject(readText(stateFile(meta.worktree)), "Commit remaining changes");
-    const pr = await openStoryPr(meta.worktree, { id: story.id, title: storyCtx.title, jira: false, branch: meta.branch ?? "", base: storyCtx.base, subject, unfixed }, () => guardPush(guardHome(ctx), story, meta.worktree!, storyCtx.base));
+    const pr = await openStoryPr(meta.worktree, { id: story.id, title: storyCtx.title, jira: false, branch: meta.branch ?? "", base: storyCtx.base, subject, unfixed }, () => guardPush(guardHome(ctx), story, worktree, storyCtx.base));
     // Nothing to ship: the work is already on the base, so the story is done and its dependents can go.
     if (!pr) {
       recordOutcome(story, { kind: "no-change" });
@@ -79,10 +81,11 @@ export async function openPr(ctx: LoopContext, init: Initiative, phaseDir: strin
 export async function finishFix(ctx: LoopContext, story: StoryFile, init: Initiative) {
   const { meta } = story;
   if (!meta.worktree || meta.status !== "pr-open") return;
+  const worktree = meta.worktree;
   const state = readText(stateFile(meta.worktree));
   if (readMarker(state).marker !== MARKERS.fixDone) return;
   try {
-    const committed = await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"), () => guardPush(guardHome(ctx), story, meta.worktree!, storyContext(init, dirname(dirname(story.path)), story).base));
+    const committed = await pushStoryFix(meta.worktree, commitSubject(state, "Fix failing CI checks"), () => guardPush(guardHome(ctx), story, worktree, storyContext(init, dirname(dirname(story.path)), story).base));
     // Nothing to push: the Fix may only have explained scope, which Verify has to look at again.
     if (!committed) requeueVerifyForScope(story, init, repoVerify(init.root) ?? repoVerify(meta.worktree));
   } catch (error) {
@@ -107,6 +110,8 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
     agent: null,
   });
   await recordVariance(ctx, init, story);
+  // The net source lines come from the merge diff, so they are counted while the checkout still exists.
+  recordNetLines(story, pr.mergeCommit);
   // A promotion whose numbers got worse goes back first, so the promotion pass below sees the reverted key.
   await rollbackPromotions(ctx, init, story, loopHost);
   // A step whose trial stories beat the usual ones moves to the trialled profile; a failure only warns.
@@ -136,6 +141,7 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
 // Re-verifies memory against the merged story. Never throws: a failure is a warning, not a failed merge.
 async function memoryUpkeep(ctx: LoopContext, init: Initiative, story: StoryFile, pr: PrStatus): Promise<void> {
   try {
+    const refreshMemory = ctx.refreshMemory;
     const { warnings } = await mergeUpkeep({
       root: init.root,
       worktree: isCheckout(story.meta.worktree) ? story.meta.worktree : null,
@@ -144,7 +150,7 @@ async function memoryUpkeep(ctx: LoopContext, init: Initiative, story: StoryFile
       base: story.meta.base || "origin/main",
       now: pr.mergedAt || new Date().toISOString(),
       mergeCommit: pr.mergeCommit,
-      refresh: ctx.refreshMemory && ((worktree) => ctx.refreshMemory!(init.root, worktree)),
+      refresh: refreshMemory && ((worktree) => refreshMemory(init.root, worktree)),
       distill: ctx.distillMemory,
       log: (line) => console.warn("orchestrator: memory distill:", line),
     });

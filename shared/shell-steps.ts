@@ -1,6 +1,8 @@
 // Classifies the simple commands inside one shell tool call (see CONTEXT.md, "Telemetry row"). Pure:
 // no node imports, and it reads the command text alone.
 
+import { must } from "./must";
+
 export type ShellKind = "read" | "search" | "edit" | "write" | "other";
 
 export type ShellCall = {
@@ -397,11 +399,11 @@ function run(command: string, state: State, calls: ShellCall[]): void {
     // A `cd` inside `( … )` ends with the subshell: remember the directory at each `(` and restore it at the `)`.
     const head = simple.words[0];
     const tail = simple.words[simple.words.length - 1];
-    const opens = head && !head.quoted ? /^\(*/.exec(head.text)![0].length : 0;
-    const closes = tail && !tail.quoted && !tail.text.includes("(") ? /\)*$/.exec(tail.text)![0].length : 0;
+    const opens = head && !head.quoted ? must(/^\(*/.exec(head.text), "paren run")[0].length : 0;
+    const closes = tail && !tail.quoted && !tail.text.includes("(") ? must(/\)*$/.exec(tail.text), "paren run")[0].length : 0;
     for (let n = 0; n < opens; n++) state.saved.push(state.dir);
     step(simple, state, calls);
-    for (let n = 0; n < closes && state.saved.length > 0; n++) state.dir = state.saved.pop()!;
+    for (let n = 0; n < closes && state.saved.length > 0; n++) state.dir = must(state.saved.pop(), "saved directory");
   }
 }
 

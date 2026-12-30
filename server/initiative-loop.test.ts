@@ -1,4 +1,4 @@
-// size-ceiling: 5177
+// size-ceiling: 5204
 import { APPROVE_MESSAGE } from "./gate-actions";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -3979,6 +3979,32 @@ test("the engine's Implement and Review prompts carry the testing-guidelines lin
   assert.ok(prompts.review.includes(`Judge every new or changed test against the testing guidelines in \`${path}\``), prompts.review);
   assert.equal(prompts.plan.includes("testing guidelines"), false);
   assert.equal(prompts.diagnose.includes("testing guidelines"), false);
+});
+
+test("the engine's Plan, Implement and Review prompts carry the kit's engineering principles; Diagnose does not", async () => {
+  // Arrange: an installed plugin whose rules/engineering.md holds a marker line.
+  const plugin = mkdtempSync(join(tmpdir(), "loop-principles-plugin-"));
+  const home = mkdtempSync(join(tmpdir(), "loop-principles-home-"));
+  const marker = "KIT-PRINCIPLES-MARKER smallest diff";
+  mkdirSync(join(plugin, "skills"), { recursive: true });
+  mkdirSync(join(plugin, "rules"), { recursive: true });
+  writeFileSync(join(plugin, "rules", "engineering.md"), `${marker}\n`);
+  writeFileSync(join(home, "config.json"), JSON.stringify({ plugins: { orchestrator: { path: plugin } } }));
+  const saved = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  try {
+    const prompts = await stepPrompts();
+
+    for (const prompt of [prompts.plan, prompts.implement, prompts.review]) {
+      assert.ok(prompt.includes(marker), prompt);
+    }
+    assert.equal(prompts.diagnose.includes(marker), false);
+  } finally {
+    if (saved === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = saved;
+    rmSync(plugin, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("with the default pipeline the engine's Plan, Implement and Review prompts name no kit skill", async () => {

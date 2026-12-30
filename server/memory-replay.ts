@@ -3,6 +3,7 @@
 // (Cycle 8) slot in around `runRound` and `onTurnEnded`; `finishArm` is the one place a worktree is removed.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { must } from "../shared/must";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { usageLimitResumeAt } from "./usage-limit";
 import { readMemory, type Memory } from "./memory";
@@ -213,8 +214,9 @@ export function createMemoryReplay(ports: ReplayPorts) {
         "replay-arm": arm,
         "replay-step": "review",
       };
+      const agentWorkspace = must(workspaceId, "workspace id");
       const agent = await withMcpScope(dir, "none", () =>
-        ports.paseo.createAgent(workspaceId!, {
+        ports.paseo.createAgent(agentWorkspace, {
           title: `${`replay ${row.story} r${row.round} · ${arm}`.slice(0, 44)}${cap === null ? "" : ` ${usd(spentDone)}/${usd(cap)}`}`,
           config,
           prompt,

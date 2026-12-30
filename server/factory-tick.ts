@@ -745,8 +745,9 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
       replaced = true;
     } else if (!(await confirmDead(ports.agents, state.agent, session))) {
       const ref = ports.agents.ref(state.agent);
+      const respondToPermission = ref.respondToPermission;
       await answerSeatPrompts(root, slice, session, {
-        respond: ref.respondToPermission && ((answer) => ref.respondToPermission!(answer)),
+        respond: respondToPermission && ((answer) => respondToPermission.call(ref, answer)),
         steer: ports.steer,
         now: ports.now,
       });

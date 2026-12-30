@@ -26,6 +26,7 @@ import { planMissing } from "../story-steps";
 import { prepareFeatureMap, featureMapFailure } from "../feature-map";
 import { prepareStepRuntime, runtimeFailure } from "../runtime-evidence";
 import { retryBadOutput, stepOutputProblems } from "../step-output";
+import { engineeringPrinciples } from "../kit-rules";
 import { prepareTestingSkill } from "../testing-skill";
 import { commitStory } from "../story-git";
 import { limitNotice, limitNoticeProvider, usageLimitResumeAt } from "../usage-limit";
@@ -295,6 +296,7 @@ export function turnEndMethods(ctx: LoopContext) {
         testingSkill: found.story.meta.worktree
           ? (await prepareTestingSkill(found.story.meta.worktree, step).catch(() => ({ path: undefined }))).path
           : undefined,
+        principles: engineeringPrinciples(),
         ...(light ? { light: true } : {}),
         ...(labels["loop-second"] && worktree ? { second: { paths: secondReviewPaths(worktree, found.story.meta.base || "origin/main") } } : {}),
         ...(step === "implement" && round > 1 && found.story.meta.verify === "failed" ? { verifyFailed: true } : {}),

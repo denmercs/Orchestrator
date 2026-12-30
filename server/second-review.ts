@@ -156,7 +156,7 @@ export async function afterClearReview(
       if (!at.on) return STAY;
       const started = await startStep(ctx, loopHost, config, init, phaseDir, story, "review", at.round, {
         phase: at.phase,
-        second: { profile: block!.profile, paths: decision.matched },
+        second: { profile: block.profile, paths: decision.matched },
       });
       if (started && decision.warn) recordDecision(story, { kind: "second-review", text: `Second Review for ${story.id} runs on the same model family as the first Review`, by: "policy", why: "the second Review profile shares a model family with the first Review" });
       return STAY;

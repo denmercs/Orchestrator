@@ -69,8 +69,8 @@ export async function buildRepoPicker(input: {
     if (byKey.has(key)) continue;
     byKey.set(key, { root, name: nameOf(root), hasInitiatives: existsSync(initiativesDir(root)), active: false, agents: 0, lastActivityAt: null, compat: input.compat?.(root) ?? null });
   }
-  const open = input.agents.filter((agent) => agent.cwd && !agent.archivedAt && agent.status !== "closed");
-  const repos = await Promise.all(open.map((agent) => input.resolveRepo(agent.cwd!).catch(() => null)));
+  const open = input.agents.flatMap((agent) => (agent.cwd && !agent.archivedAt && agent.status !== "closed" ? [{ ...agent, cwd: agent.cwd }] : []));
+  const repos = await Promise.all(open.map((agent) => input.resolveRepo(agent.cwd).catch(() => null)));
   open.forEach((agent, i) => {
     const repo = repos[i];
     const option = repo === null ? undefined : byKey.get(pathKey(repo));

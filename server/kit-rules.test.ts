@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { prepareRules } from "./kit-rules";
+import { engineeringPrinciples, prepareRules } from "./kit-rules";
 import { SKIP_NO_SYMLINKS } from "../test-support/platform.mjs";
 
 const CLAUDE = join(".claude", "rules", "orchestrator");
@@ -275,5 +275,19 @@ test("a path component that is a file, not a folder, is left alone with a warnin
     assert.equal(existsSync(join(dir, KIRO, "frontend-engineering.md")), true);
   } finally {
     done();
+  }
+});
+
+test("the kit's engineering.md names all six principles in under 40 lines, and a folder without it gives an empty string", () => {
+  const text = engineeringPrinciples(join(import.meta.dirname, "..", "rules"));
+  for (const name of ["smallest diff", "delete or reuse first", "speculative abstraction", "unmeasured subsystem", "unproven", "check over comment"]) {
+    assert.match(text, new RegExp(`^#+ ${name}$`, "m"), name);
+  }
+  assert.ok(text.trimEnd().split("\n").length < 40);
+  const empty = mkdtempSync(join(tmpdir(), "kit-rules-empty-"));
+  try {
+    assert.equal(engineeringPrinciples(empty), "");
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
   }
 });

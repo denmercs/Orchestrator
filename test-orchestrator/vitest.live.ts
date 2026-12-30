@@ -83,8 +83,10 @@ test("a different seed fails only the random test", { skip: skipDeterminism }, a
 });
 
 test("the real Vitest lists the fixture app's spec files", { skip }, async () => {
+  const { listSpecs } = vitestAdapter();
+  assert.ok(listSpecs, "listSpecs is missing");
   // Act
-  const specs = await vitestAdapter().listSpecs!(root, { ...process.env, ...env });
+  const specs = await listSpecs(root, { ...process.env, ...env });
 
   // Assert: the spec files on disk, relative to the root.
   assert.deepEqual([...specs].sort(), ["cart.spec.js"]);
