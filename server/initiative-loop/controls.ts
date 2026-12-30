@@ -1,6 +1,6 @@
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { phaseLabel } from "../../shared/orchestration";
-import { PHASE_FILE, writeFrontmatter } from "../harness-layout";
+import { PHASE_FILE, storyPhase, writeFrontmatter } from "../harness-layout";
 import type { LoopHost } from "../../shared/loop-host";
 import { STEP_LABELS, readCycles, readFindings, readMarker, reviewLimit, roundLimitBlock, type LoopStep } from "../../shared/story-method";
 import type { StuckSignal } from "../../shared/stuck";
@@ -28,7 +28,7 @@ export async function raiseCapTo(ctx: LoopContext, input: StoryRef, capUsd: numb
   }
   if (!story.meta.blocked_from) return { error: `${story.id} has no step to go back to.` };
   if (await adopted(ctx, found.init, story)) return { error: FACTORY_OWNS(story) };
-  const spent = storyCost(await ctx.readCost.rows(), { initiative: found.init.slug, story: story.id, phase: basename(dirname(dirname(story.path))) }) ?? 0;
+  const spent = storyCost(await ctx.readCost.rows(), { initiative: found.init.slug, story: story.id, phase: storyPhase(story.path) }) ?? 0;
   if (!(capUsd > spent)) return { error: `${story.id}'s cap must be above its spend of ${spent.toFixed(2)}.` };
   writeFrontmatter(story.path, {
     cost_cap_usd: capUsd,
@@ -407,7 +407,7 @@ export function controlMethods(ctx: LoopContext) {
         // A cost-cap block raises its cap first, so the fresh step isn't blocked again on its first turn end.
         if (ctx.readCost && (meta.block_kind === "cost-cap" || meta.block_kind === "cost-cap-left")) {
           const base = await ctx.readCost.cap();
-          const spent = storyCost(await ctx.readCost.rows(), { initiative: init.slug, story: story.id, phase: basename(dirname(dirname(story.path))) }) ?? 0;
+          const spent = storyCost(await ctx.readCost.rows(), { initiative: init.slug, story: story.id, phase: storyPhase(story.path) }) ?? 0;
           if (options.capUsd !== undefined && !(options.capUsd > spent)) {
             return { ok: false, error: `${story.id}'s cap must be above its spend of ${spent.toFixed(2)}.`, agentId: null };
           }

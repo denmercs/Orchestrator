@@ -7,7 +7,7 @@ import { profilesFromConfigGet, type AgentProfile } from "../shared/agent-runner
 import { GuardrailRefusal, providerViolation, slicePolicyPath } from "./guardrail-calls";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
-import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { frontmatter, storyPhase, writeFrontmatter } from "./harness-layout";
 import { launchStep } from "./story-steps";
 import { quickpressSeatLines } from "./quickpress-rea-factory";
 import { guardMissionSeat, missionModelsApply, missionStepModel, WISCODES_QUICKPRESS_MISSION, type MissionModel } from "./mission-models";
@@ -61,7 +61,7 @@ export function sliceSpendKey(slice: FactorySlice): { initiative: string; story:
   const slug = file ? /[\\/]\.harness[\\/]initiatives[\\/]([^\\/]+)[\\/]/.exec(file)?.[1] : undefined;
   const id = slug && existsSync(file!) ? frontmatter(readText(file!)).id : undefined;
   // Story ids repeat across an initiative's phases, so the phase folder tells them apart.
-  const phase = slug && id ? /[\\/]phases[\\/]([^\\/]+)[\\/]/.exec(file!)?.[1] : undefined;
+  const phase = slug && id ? storyPhase(file!) : undefined;
   return slug && id ? { initiative: slug, story: id, ...(phase ? { phase } : {}) } : { initiative: slice.mission, story: slice.id };
 }
 

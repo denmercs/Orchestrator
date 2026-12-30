@@ -632,6 +632,8 @@ test("a slice whose story lives in an initiative is labelled with that initiativ
   await runFactoryTick(ctx.root, paseo);
   assert.equal(created[0].labels["loop-initiative"], "init-a");
   assert.equal(created[0].labels["loop-story"], "S7");
+  // The launcher path tags the seat with the story's phase folder, so its rows carry `phase`.
+  assert.equal(created[0].labels["loop-phase"], "1-x");
 });
 
 test("a slice whose initiative story has no id is labelled with the mission and the slice", async () => {
@@ -641,6 +643,7 @@ test("a slice whose initiative story has no id is labelled with the mission and 
   await runFactoryTick(ctx.root, paseo);
   assert.equal(created[0].labels["loop-initiative"], "m1");
   assert.equal(created[0].labels["loop-story"], "s1");
+  assert.equal(created[0].labels["loop-phase"], undefined);
 });
 
 test("a diagnose-track story starts with Diagnose, not Plan", async () => {
@@ -2267,6 +2270,26 @@ test("cost cap: the QA seat carries the slice's spend labels, so its spend count
   assert.equal(created[0].labels.seat, "qa");
   assert.equal(created[0].labels["loop-initiative"], "m1");
   assert.equal(created[0].labels["loop-story"], "s1");
+});
+
+test("the restarted QA seat of an initiative story carries its phase, and a loose story's carries none", async () => {
+  // Arrange: the same slice twice, once with its story in phases/2-x of an initiative and once loose.
+  const inInitiative = testSlice("implement-done", "");
+  const story = join(inInitiative.ctx.root, ".harness", "initiatives", "init-a", "phases", "2-x", "stories", "01-y.md");
+  // The spend key only names a phase for a story that has an id.
+  put(story, readFileSync(inInitiative.story, "utf8").replace("---\n", "---\nid: S7\n"));
+  writeFileSync(inInitiative.ctx.stateFile, readFileSync(inInitiative.ctx.stateFile, "utf8").replace(inInitiative.story, story));
+  const loose = testSlice("implement-done", "");
+  // Act
+  const a = fakePaseo({ "i-1": { status: "idle" } });
+  await runFactoryTick(inInitiative.ctx.root, a.paseo);
+  const b = fakePaseo({ "i-1": { status: "idle" } });
+  await runFactoryTick(loose.ctx.root, b.paseo);
+  // Assert: the restart path labels the seat like the launcher does.
+  assert.equal(a.created[0].labels.seat, "qa");
+  assert.equal(a.created[0].labels["loop-phase"], "2-x");
+  assert.equal(b.created[0].labels.seat, "qa");
+  assert.equal(b.created[0].labels["loop-phase"], undefined);
 });
 
 test("cost cap: a ship slice over its cap is not blocked", async () => {

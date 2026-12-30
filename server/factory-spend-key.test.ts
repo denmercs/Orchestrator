@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { FactorySlice } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 const put = (file: string, text: string) => {
-  mkdirSync(join(file, "..", ), { recursive: true });
+  mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text);
 };
 

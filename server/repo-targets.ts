@@ -4,7 +4,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { AlertEvent } from "./alerts";
 import { readOutcome } from "../shared/story-outcome";
-import { TELEMETRY_FILE, readTelemetry, storyCost, type TelemetryRow } from "./context-telemetry";
+import { TELEMETRY_FILE, readTelemetry, rowMatchesStory, storyCost, type TelemetryRow } from "./context-telemetry";
 import { PHASES_DIR, dirsIn, initiativesDir, readStoryFiles } from "./harness-layout";
 
 // A merged story as the targets read it: where it lives, when it merged and its file text (frontmatter + `## Outcome`).
@@ -26,7 +26,7 @@ export type StoryMetrics = {
 };
 
 export function storyMetrics(story: StoryInput, rows: TelemetryRow[]): StoryMetrics {
-  const mine = rows.filter((row) => row.initiative === story.initiative && row.story === story.id && (story.phase === undefined || typeof row.phase !== "string" || row.phase === story.phase));
+  const mine = rows.filter((row) => rowMatchesStory(row, { initiative: story.initiative, story: story.id, phase: story.phase }));
   const blocked = readOutcome(story.text).entries.filter((entry) => entry.title.startsWith("Blocked")).length;
 
   const span = new Map<string, { first: number; last: number }>();

@@ -1,7 +1,6 @@
-import { basename, dirname } from "node:path";
 import type { LoopHost } from "../../shared/loop-host";
 import { conflictFixerPrompt, baseBranch as conflictBase } from "../../shared/story-method";
-import { writeFrontmatter } from "../harness-layout";
+import { storyPhase, writeFrontmatter } from "../harness-layout";
 import { MARK } from "../story-steps";
 import type { Initiative, StoryFile } from "./common";
 import type { LoopContext } from "./context";
@@ -34,7 +33,7 @@ export async function startConflictFixer(
         kind: "conflict-fixer",
         "loop-repo": init.root,
         "loop-initiative": init.slug,
-        "loop-phase": basename(dirname(dirname(story.path))),
+        "loop-phase": storyPhase(story.path),
         "loop-story": story.id,
       },
     });
