@@ -218,6 +218,7 @@ export function requeueVerifyForScope(story: StoryFile, init: Initiative, config
   return true;
 }
 
+// The same text is written in the string program in server/verify-program.ts, which cannot import it: change both together.
 const NO_PROOF = "no ## Proof in the plan";
 
 // The Fix CI text for a failed proof row: a plan with no proof says how to add one, any other names the proof and its tail.

@@ -296,6 +296,7 @@ async function verifyCommit(job, ports) {
       }
     }
     let proofFailed = null;
+    // The "no ## Proof in the plan" text is matched in server/verify-gate.ts (NO_PROOF), which cannot be imported here: change both together.
     // The run-it proof: after the commands pass; undefined and "exempt" add no row, null is a plan without one.
     if (job.proof === null) {
       commands.push({ cmd: "proof", exit: 1, ms: 0, tail: "no ## Proof in the plan", kind: "proof" });

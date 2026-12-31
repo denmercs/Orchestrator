@@ -180,13 +180,16 @@ test("a failing Verify writes ## Verify failures, restarts Implement at round + 
   assert.notEqual(first, second);
 });
 
-test("a passing run with a proof row passes Verify and opens the PR", async () => {
-  // Arrange: Review passed and the runner will report the commands and the run-it proof both green
+test("the Verify job carries the run-it proof from the worktree's ## Proof, and a passing run opens the PR", async () => {
+  // Arrange: Review passed on a plan that wrote a proof
   const fx = reviewPassed(true);
-  const { driver } = fakeDriver();
+  const { driver, started } = fakeDriver();
   const initiative = loopWith(driver);
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nreview-done\n\n## Proof\n**Run:** `node bin/x.mjs --help`\n**Expect:** Usage: x\n", "utf8");
   await initiative.onTurnEnded(fx.api, completed);
   const head = fx.git("rev-parse", "HEAD");
+  // Assert 1: the node job was started with that proof
+  assert.deepEqual(started[0].proof, { cmd: "node bin/x.mjs --help", expect: "Usage: x" });
   const rows = [
     { cmd: "npm test", exit: 0, ms: 5, tail: "" },
     { cmd: "node bin/x.mjs --help", exit: 0, ms: 5, tail: "Usage: x", kind: "proof" as const },
@@ -196,7 +199,7 @@ test("a passing run with a proof row passes Verify and opens the PR", async () =
   // Act
   await initiative.tick();
 
-  // Assert: verified at the head and on to the PR
+  // Assert 2: verified at the head and on to the PR
   const meta = metaOf(fx.story);
   assert.deepEqual([meta.verify, meta.verified_sha, meta.status, meta.pr], ["passed", head, "pr-open", "45"]);
 });
