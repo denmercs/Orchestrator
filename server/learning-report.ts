@@ -48,17 +48,15 @@ export type Shift = { then: number | null; now: number | null };
 export type TrendPoint = { id: string; costUsd: number | null; reviewRounds: number; exploration: number | null };
 export type Trend = { points: TrendPoint[]; costUsd: Shift; reviewRounds: Shift; exploration: Shift };
 
-<<<<<<< HEAD
 // Known mistakes: merged stories shown corrections (`loaded_corrections`) vs held them back (`held_corrections`), each with how
 // many recurred (`recurred_corrections`); `enough` once both sides have MIN_MISTAKES stories.
 export type MistakesSide = { n: number; recurred: number };
 export type MistakesStatus = { shown: MistakesSide; held: MistakesSide; enough: boolean };
-=======
+
 // One side of the expected-result comparison: merged stories with a variance, and the median variance of cost and review rounds (null when none has one).
 export type ExpectedSide = { n: number; costUsd: number | null; reviewRounds: number | null };
 // Stories that saw the `## Expected result` section against holdout stories; `enough` is false while either side has under MIN_STORIES.
 export type ExpectedComparison = { shown: ExpectedSide; holdout: ExpectedSide; enough: boolean };
->>>>>>> origin/main
 
 export type LearningReport = {
   targets: Record<TargetMetric, MetricTally>;

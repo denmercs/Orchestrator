@@ -5,11 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "../shared/pipeline";
 import { SC7_PHASE_LINE } from "../shared/repo-pipeline";
-<<<<<<< HEAD
-import { repoAutoMerge, repoKnownMistakes, repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
-=======
-import { repoAutoMerge, repoExpectedResult,repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
->>>>>>> origin/main
+import { repoAutoMerge, repoExpectedResult, repoKnownMistakes, repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
 
 const host: PipelineConfig = { enabled: true, phases: DEFAULT_PHASES, reviewRounds: 3, maxFixes: 3, closeOnMerge: true, sources: [] };
 

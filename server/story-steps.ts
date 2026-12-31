@@ -329,11 +329,8 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     ...(input.advised ? { advised: true } : {}),
     plan: readSection(state, "Plan"),
     ...(input.brief?.length ? { brief: input.brief } : {}),
-<<<<<<< HEAD
     ...(input.mistakes?.length ? { mistakes: input.mistakes } : {}),
-=======
     ...(input.expected ? { expected: input.expected } : {}),
->>>>>>> origin/main
     missing: planMissing(step, state, worktree),
     skills,
     testingSkill: testing.path,

@@ -1,11 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PipelineConfig, RepoPipelineErrorEntry, ReviewMode } from "../shared/pipeline";
-<<<<<<< HEAD
-import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, knownMistakesOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, type RepoSecondReview } from "../shared/repo-pipeline";
-=======
-import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, expectedResultOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, type RepoSecondReview } from "../shared/repo-pipeline";
->>>>>>> origin/main
+import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, expectedResultOf, knownMistakesOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, type RepoSecondReview } from "../shared/repo-pipeline";
 
 // The repo's own Fix CI limit from `.orchestrator/pipeline.json`, or null when it sets none (or the file is
 // missing or broken). The CI watch uses this first, then the host setting.

@@ -311,7 +311,6 @@ test("a failing source empties the stories and rows without throwing", async () 
   assert.equal(report.settings.length, 1);
 });
 
-<<<<<<< HEAD
 // A merged story with the correction fields the Plan step and capture write.
 function withCorrections(id: string, meta: { loaded?: string; held?: string; recurred?: string }): StoryInput {
   const lines = [
@@ -344,7 +343,8 @@ test("Known mistakes is not enough when either side has under 5 stories", () => 
 
   // Assert
   assert.deepEqual(mistakes, { shown: { n: 5, recurred: 0 }, held: { n: 4, recurred: 0 }, enough: false });
-=======
+});
+
 // A merged story with the arm and expected-section stamps the loop writes, and a variance of its own.
 function stamped(id: string, stamp: "expected_shown: true" | "memory_arm: holdout", variance: object | null): StoryInput {
   return { initiative: "init", id, mergedAt: "2026-12-01T00:00:00.000Z", text: `---\ntitle: ${id}\n${stamp}\nvariance: ${JSON.stringify(variance)}\n---\n\n## Outcome\n` };
@@ -379,5 +379,4 @@ test("Expected result is not enough under five stories on either side", () => {
   assert.equal(expectedResult.shown.n, 5);
   assert.equal(expectedResult.holdout.n, 4);
   assert.equal(expectedResult.holdout.costUsd, 2.5);
->>>>>>> origin/main
 });

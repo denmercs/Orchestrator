@@ -5,11 +5,7 @@ import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
 import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
 import { DEFAULT_FEATURE_MAP } from "./feature-map";
 import { AGENT_CLI_IDS } from "../server/agent-clis";
-<<<<<<< HEAD
-import { applyRepoPipeline, featureMapOf, HOST_CLI_IDS, knownMistakesOf, lintOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
-=======
-import { applyRepoPipeline, expectedResultOf, featureMapOf, HOST_CLI_IDS, lintOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
->>>>>>> origin/main
+import { applyRepoPipeline, expectedResultOf, featureMapOf, HOST_CLI_IDS, knownMistakesOf, lintOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
 
 const host: PipelineConfig = {
   enabled: true,

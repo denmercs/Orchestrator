@@ -294,7 +294,6 @@ test("a story with no arm gets one written when its first step starts", async ()
   assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, "memory");
 });
 
-<<<<<<< HEAD
 test("Known mistakes reach a Plan prompt after the brief, and a repo that switches them off gets no section", async () => {
   // Arrange: a memory with a matching correction.
   const { fake, start, storyFile, root } = fixture({ memory: true });
@@ -320,7 +319,8 @@ test("Known mistakes reach a Plan prompt after the brief, and a repo that switch
   assert.match(off.fake.created[0]!.prompt ?? "", /## Memory brief/);
   assert.doesNotMatch(off.fake.created[0]!.prompt ?? "", /## Known mistakes/);
   assert.equal(frontmatter(readFileSync(off.storyFile, "utf8")).loaded_corrections, undefined);
-=======
+});
+
 // A story at Implement with an expected result set, in a repo with no memory.
 const EXPECTED = JSON.stringify({ costUsd: 1.5, reviewRounds: 1, fixAttempts: 0, minutes: 30 });
 const withExpected = (storyFile: string) => writeFrontmatter(storyFile, { memory_arm: "memory", planned_files: 2, expected: EXPECTED, expected_n: 6 });
@@ -356,5 +356,4 @@ test("Expected result: the second Review gets no block and no stamp", async () =
   assert.equal(fake.created.length, 1);
   assert.doesNotMatch(fake.created[0]!.prompt ?? "", /## Expected result/);
   assert.equal(frontmatter(readFileSync(storyFile, "utf8")).expected_shown, undefined);
->>>>>>> origin/main
 });
