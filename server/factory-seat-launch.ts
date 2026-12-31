@@ -3,12 +3,16 @@ import { join } from "node:path";
 import { must } from "../shared/must";
 import type { FactorySlice } from "../shared/factory";
 import type { ReviewMode } from "../shared/pipeline";
-import type { LoopStep, readCycles } from "../shared/story-method";
+import { readSection, type LoopStep, type readCycles } from "../shared/story-method";
 import { profilesFromConfigGet, type AgentProfile } from "../shared/agent-runner";
 import { GuardrailRefusal, providerViolation, slicePolicyPath } from "./guardrail-calls";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
+import { sliceRepoFolder } from "./factory-repo";
 import { frontmatter, storyPhase, writeFrontmatter } from "./harness-layout";
+import { MEMORY_DIR } from "./memory";
+import { repoKnownMistakes } from "./repo-pipeline";
+import { stepMemory } from "./step-memory";
 import { launchStep } from "./story-steps";
 import { quickpressSeatLines } from "./quickpress-rea-factory";
 import { guardMissionSeat, missionModelsApply, missionStepModel, WISCODES_QUICKPRESS_MISSION, type MissionModel } from "./mission-models";
@@ -183,6 +187,34 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
     await noteSeatStart(root, slice, seat);
     // The policy refusing this seat's provider blocks the slice, with no retry and no restart counted.
     const { stateRel } = sliceHarness(root, slice);
+    const memoryRoot = sliceRepoFolder(root, slice);
+    const hasMemory = Boolean(state.worktree && state.story) && existsSync(join(memoryRoot, MEMORY_DIR));
+    if (hasMemory && existsSync(state.story)) {
+      try {
+        writeFrontmatter(state.story, { memory_step_loaded: null });
+      } catch {
+        // stepMemory will report story write failures as warnings without failing the seat.
+      }
+    }
+    const memory: Awaited<ReturnType<typeof stepMemory>> =
+      hasMemory && ["plan", "implement", "review", "fix"].includes(step)
+        ? await stepMemory({
+            root: memoryRoot,
+            worktree: state.worktree,
+            storyFile: state.story,
+            story: `${spend.initiative}/${spend.story}`,
+            step,
+            plan: readSection(readText(join(state.worktree, stateRel)), "Plan"),
+            storyText: `${ctx.title}\n${ctx.body}`,
+            cycle: extra.cycle?.number,
+            failing: extra.failing,
+            base: ctx.base || "origin/main",
+            // Factory seats never trigger model-cost seeding on their own; missing memory is a clean no-op above.
+            seed: async () => {},
+            inflight: new Map(),
+            knownMistakes: repoKnownMistakes(state.worktree),
+          })
+        : { brief: [], warnings: [] };
     let agent: string;
     try {
       agent = await launchStep({
@@ -208,6 +240,9 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
         readAgentConfig: () => steps.readAgentConfig(step, mission),
         // Factory merges run no model routing.
         routeLadder: [],
+        brief: memory.brief,
+        mistakes: memory.mistakes,
+        memoryWarnings: memory.warnings,
         create: (spec) => {
           // Honor the wiscodes-quickpress Review r2 step-down from Neon to Helium over pipeline.json's pinned reviewer model.
           const reviewR2Helium =
