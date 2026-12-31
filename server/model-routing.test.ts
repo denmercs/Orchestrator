@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { materializeProfile, type AgentProfile } from "../shared/agent-profiles";
-import { neighbourFor, promotionFor, routeTrialFor, type ControlOutcome, type TrialOutcome } from "./model-routing";
+import { defaultRouteLadder, neighbourFor, promotionFor, routeTrialFor, type ControlOutcome, type TrialOutcome } from "./model-routing";
 
 const keys = Array.from({ length: 1000 }, (_, i) => `agent-memory/S${i}`);
 
@@ -71,6 +71,24 @@ test("neighbourFor gives null when the current config is off the ladder", () => 
 test("neighbourFor gives null when the neighbour's family is excluded", () => {
   assert.equal(neighbourFor(ladder, profiles, on("claude-mid"), "stronger", "claude"), null);
   assert.equal(neighbourFor(ladder, profiles, on("claude-mid"), "stronger", "xai")?.id, "claude-high");
+});
+
+test("defaultRouteLadder lists host profiles cheapest first per provider and skips models the host lacks", () => {
+  // Listed out of price order, with a model off the default ladder, so only the ladder can set the order.
+  const host = [
+    profile("c-opus", "claude", "claude-opus-5-5"),
+    profile("x-grok", "cursor", "grok-4.7"),
+    profile("c-other", "claude", "claude-fable-5-1"),
+    profile("c-haiku", "claude", "claude-haiku-5-5"),
+    profile("x-composer", "cursor", "composer-2.5"),
+  ];
+  // Claude sonnet and cursor opus are missing on this host, so those rungs drop out.
+  assert.deepEqual(defaultRouteLadder(host), ["c-haiku", "c-opus", "x-composer", "x-grok"]);
+});
+
+test("defaultRouteLadder is empty when no host profile matches", () => {
+  assert.deepEqual(defaultRouteLadder([profile("o", "openai", "gpt-5")]), []);
+  assert.deepEqual(defaultRouteLadder([]), []);
 });
 
 const FROM = "claude/claude-sonnet-5-5";

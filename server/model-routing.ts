@@ -2,6 +2,8 @@
 import { createHash } from "node:crypto";
 import { materializeProfile, modelFamily, pickProfile, type AgentCreateConfig, type AgentProfile } from "../shared/agent-profiles";
 import type { ProfileStep } from "../shared/initiative-loop";
+import { readOutcome } from "../shared/story-outcome";
+import type { StoryInput } from "./repo-targets";
 
 export type RouteDir = "cheaper" | "stronger";
 export type RouteTrial = { step: ProfileStep; dir: RouteDir };
@@ -19,6 +21,19 @@ export function routeTrialFor(key: string): RouteTrial | null {
 }
 
 export const providerOf = (config: Pick<AgentCreateConfig, "provider">) => config.provider.split("/")[0];
+
+// The built-in ladder, cheapest first per provider; the models are matched against host profiles by provider and model.
+const DEFAULT_ROUTE_MODELS: Record<string, string[]> = {
+  claude: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+  cursor: ["composer-2.5", "grok-4.7", "claude-opus-5-5"],
+};
+
+// The host profile ids of the default ladder, cheapest first per provider. Models the host lacks are skipped.
+export function defaultRouteLadder(profiles: AgentProfile[]): string[] {
+  return Object.entries(DEFAULT_ROUTE_MODELS).flatMap(([provider, models]) =>
+    models.flatMap((model) => profiles.find((p) => providerOf(p) === provider && p.model === model)?.id ?? []),
+  );
+}
 
 // The ladder rung one step cheaper or stronger than the current config, among the rungs on the run's provider.
 // Null at the ladder's end, when the config is off the ladder, or when the neighbour's family is `excludeFamily`.
@@ -86,6 +101,30 @@ export type ControlOutcome = Omit<TrialOutcome, "dir" | "profile" | "from">;
 export type Promotion = { key: string; profile: string; why: string };
 
 export const MIN_TRIALS = 10;
+
+const number = (value: string | undefined) => Number.parseInt(value ?? "", 10) || 0;
+
+// `variance.costUsd` (actual ÷ expected), or null when the story has none.
+function costRatio(raw: string | undefined): number | null {
+  try {
+    const cost = (JSON.parse(raw ?? "null") as { costUsd?: unknown } | null)?.costUsd;
+    return typeof cost === "number" ? cost : null;
+  } catch {
+    return null;
+  }
+}
+
+export function outcomeOf(story: StoryInput, meta: Record<string, string>): ControlOutcome {
+  const fixes = number(meta.fix_attempts);
+  const blocked = readOutcome(story.text).entries.some((entry) => entry.title.startsWith("Blocked"));
+  return {
+    success: fixes === 0 && !blocked,
+    costRatio: costRatio(meta.variance),
+    extraRounds: number(meta.review_rounds) + fixes,
+    // A story whose second Review ran touched the repo's high-risk (`secondReview.paths`) files.
+    highRisk: Boolean(meta.second_review || meta.second_review_sha || meta.second_review_profile),
+  };
+}
 const MIN_DROP = 0.3;
 const MIN_ROUNDS_DROP = 0.5;
 

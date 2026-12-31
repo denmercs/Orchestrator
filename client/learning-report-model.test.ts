@@ -4,6 +4,7 @@ import type { RepoLearningReport } from "../shared/learning-report";
 import { learningRows } from "./learning-report-model";
 
 const tally = { hit: 0, missed: 0, none: 0, worst: [] };
+const noSide = { n: 0, costRatio: null, extraRounds: null, successShare: null };
 const empty: RepoLearningReport = {
   repo: "/work/empty",
   targets: { costUsd: tally, reviewRounds: tally, fixAttempts: tally, minutes: tally },
@@ -15,6 +16,7 @@ const empty: RepoLearningReport = {
   trend: { points: [], costUsd: { then: null, now: null }, reviewRounds: { then: null, now: null }, exploration: { then: null, now: null } },
   untracked: { count: 0, total: 0, all: false },
   expectedResult: { enough: false, shown: { n: 0, costUsd: null, reviewRounds: null }, holdout: { n: 0, costUsd: null, reviewRounds: null } },
+  routing: Object.fromEntries(["plan", "implement", "review", "fix"].map((step) => [step, { trial: noSide, usual: noSide, enough: false }])) as RepoLearningReport["routing"],
 };
 const numbers = { successShare: 0.9, medianCost: 2.5, meanRounds: 1.5, count: 4 };
 const full: RepoLearningReport = {

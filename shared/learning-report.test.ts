@@ -4,6 +4,8 @@ import { learningReportRpc, repoLearningReport, sparkPath } from "./learning-rep
 
 const tally = { hit: 3, missed: 1, none: 0, worst: [{ id: "S-1", variance: 1.4 }] };
 const shift = { then: 2, now: 1 };
+const side = { n: 5, costRatio: 0.9, extraRounds: 1, successShare: 0.8 };
+const route = { trial: side, usual: { ...side, costRatio: null }, enough: false };
 const numbers = { successShare: 0.8, medianCost: 1.5, meanRounds: 1.2, count: 5 };
 
 const report = {
@@ -17,6 +19,7 @@ const report = {
   trend: { points: [{ id: "S-1", costUsd: null, reviewRounds: 1, exploration: 5 }], costUsd: shift, reviewRounds: shift, exploration: { then: null, now: null } },
   untracked: { count: 1, total: 2, all: false },
   expectedResult: { shown: { n: 5, costUsd: 1.2, reviewRounds: 1 }, holdout: { n: 5, costUsd: null, reviewRounds: null }, enough: true },
+  routing: { plan: route, implement: route, review: route, fix: route },
 };
 
 test("the report schema parses a full learning report and the rpc names its route", () => {

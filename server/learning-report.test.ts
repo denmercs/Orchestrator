@@ -380,3 +380,31 @@ test("Expected result is not enough under five stories on either side", () => {
   assert.equal(expectedResult.holdout.n, 4);
   assert.equal(expectedResult.holdout.costUsd, 2.5);
 });
+
+// A merged story with the frontmatter routing reads: an optional route trial, the rounds, and a variance of its own.
+function routed(id: string, opts: { step?: string; cost: number; rounds?: number; fixes?: number; holdout?: boolean }): StoryInput {
+  const trial = opts.step ? `route_trial: ${JSON.stringify({ step: opts.step, dir: "cheaper", profile: "cheap", from: "usual" })}\n` : "";
+  const arm = opts.holdout ? "memory_arm: holdout\n" : "";
+  const meta = `${trial}${arm}review_rounds: ${opts.rounds ?? 1}\nfix_attempts: ${opts.fixes ?? 0}\nvariance: ${JSON.stringify({ ...ok, costUsd: opts.cost })}\n`;
+  return { initiative: "init", id, mergedAt: "2026-12-01T00:00:00.000Z", text: `---\ntitle: ${id}\n${meta}---\n\n## Outcome\n` };
+}
+
+test("Routing puts each step's trial stories next to the usual stories, without holdout, and needs 10 trials", () => {
+  // Arrange: ten Implement trials (two needed a fix), one Plan trial, four usual stories (one needed two fixes) and a costly holdout story.
+  const trials = Array.from({ length: 10 }, (_, i) => routed(`t${i}`, { step: "implement", cost: 0.5, fixes: i < 2 ? 1 : 0 }));
+  const usual = [1, 1, 2, 2].map((cost, i) => routed(`u${i}`, { cost, rounds: 2, fixes: i === 0 ? 2 : 0 }));
+  const stories = [...trials, routed("p0", { step: "plan", cost: 0.7 }), ...usual, routed("h0", { cost: 99, rounds: 9, holdout: true })];
+
+  // Act
+  const { routing } = learningReport({ stories, initiative: null });
+
+  // Assert: Implement has enough trials, and holdout leaves no trace on the usual side; Plan has one trial, so not enough.
+  assert.deepEqual(routing.implement, {
+    trial: { n: 10, costRatio: 0.5, extraRounds: 1.2, successShare: 0.8 },
+    usual: { n: 4, costRatio: 1.5, extraRounds: 2.5, successShare: 0.75 },
+    enough: true,
+  });
+  assert.equal(routing.plan.trial.n, 1);
+  assert.equal(routing.plan.enough, false);
+  assert.deepEqual(routing.review.trial, { n: 0, costRatio: null, extraRounds: null, successShare: null });
+});

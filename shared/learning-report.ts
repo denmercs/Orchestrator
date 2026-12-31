@@ -62,6 +62,9 @@ export const trendPoint = z.object({
 
 export const expectedSide = z.object({ n: z.number(), costUsd: z.number().nullable(), reviewRounds: z.number().nullable() });
 
+export const routeSide = z.object({ n: z.number(), costRatio: z.number().nullable(), extraRounds: z.number().nullable(), successShare: z.number().nullable() });
+export const routeComparison = z.object({ trial: routeSide, usual: routeSide, enough: z.boolean() });
+
 export const learningReport = z.object({
   targets: z.object({ costUsd: metricTally, reviewRounds: metricTally, fixAttempts: metricTally, minutes: metricTally }),
   settings: z.array(settingChange),
@@ -72,6 +75,7 @@ export const learningReport = z.object({
   trend: z.object({ points: z.array(trendPoint), costUsd: shift, reviewRounds: shift, exploration: shift }),
   untracked: z.object({ count: z.number(), total: z.number(), all: z.boolean() }),
   expectedResult: z.object({ shown: expectedSide, holdout: expectedSide, enough: z.boolean() }),
+  routing: z.object({ plan: routeComparison, implement: routeComparison, review: routeComparison, fix: routeComparison }),
 });
 
 export const repoLearningReport = learningReport.extend({ repo: z.string() });

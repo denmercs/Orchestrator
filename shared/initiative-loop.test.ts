@@ -23,7 +23,6 @@ test("stored loop settings without profiles or maxRetries still parse, with the 
     profiles: emptyProfiles,
     subagentCycles: true,
     managerPush: true,
-    routeLadder: [],
     alerts: { ntfyTopicUrl: "", host: true },
   });
 });
@@ -45,8 +44,9 @@ test("stuckTurns defaults to 8, parses within 3..30, and rejects 2 and 31", () =
   assert.equal(initiativeLoopSettings.schema.safeParse({ stuckTurns: 31 }).success, false);
 });
 
-test("the loop config's route ladder is empty by default and takes a list of profiles", () => {
-  // Routing is off until the host lists a ladder.
-  assert.deepEqual(DEFAULT_LOOP_CONFIG.routeLadder, []);
+test("the loop config's route ladder is unset by default, keeps an explicit [] and takes a list of profiles", () => {
+  // Unset means the built-in default ladder; an explicit [] turns routing off.
+  assert.equal(DEFAULT_LOOP_CONFIG.routeLadder, undefined);
+  assert.deepEqual(initiativeLoopSettings.schema.parse({ routeLadder: [] }).routeLadder, []);
   assert.deepEqual(initiativeLoopSettings.schema.parse({ routeLadder: ["cheap", "strong"] }).routeLadder, ["cheap", "strong"]);
 });
