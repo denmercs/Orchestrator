@@ -6,8 +6,9 @@ import { test } from "node:test";
 import { frontmatter } from "./harness-layout";
 import type { StoryInput } from "./repo-targets";
 import type { TelemetryRow } from "./context-telemetry";
-import { armComparison, assignArm, checkAutoOff, memoryArm, passBar, readHoldout, readMemoryOff } from "./holdout";
+import { armComparison, assignArm, checkAutoOff, memoryArm, passBar, readHoldout, readMemoryOff, scReport } from "./holdout";
 import type { ArmPair, ArmStats } from "../shared/holdout";
+import type { ActivityEntry } from "../shared/control-room";
 
 test("memoryArm is stable per key and only gives memory or holdout", () => {
   // Same key, same arm: a rerun must never flip a story between arms.
@@ -269,4 +270,126 @@ test("readHoldout keeps a repo's block when its off file is corrupt", async () =
   const { repos } = await readHoldout([repo.root], { stories: () => repo.source.stories(), telemetry: async () => [] });
   assert.equal(repos.length, 1);
   assert.equal(repos[0].off, null);
+});
+
+// SC-1 to SC-3 over `n` stories per arm. Each story costs `cost` USD; the memory arm's `memoryExtra` stories carry
+// one review round and the holdout's `holdoutExtra` stories carry one, so the arms differ only where asked.
+function armed(n: number, spec: { memoryCost: number; holdoutCost: number; memoryExtra: number; holdoutExtra: number; holdoutN?: number }) {
+  const stories: StoryInput[] = [];
+  const rows: TelemetryRow[] = [];
+  const add = (arm: "memory" | "holdout", count: number, cost: number, extra: number) => {
+    for (let i = 0; i < count; i++) {
+      const id = `${arm}-${i}`;
+      stories.push(story(id, { memory_arm: arm, review_rounds: i < extra ? 1 : 0, fix_attempts: 0 }));
+      rows.push({ ...turn(id, `${arm}-agent-${i}`, 10), turnCostUsd: cost });
+    }
+  };
+  add("memory", n, spec.memoryCost, spec.memoryExtra);
+  add("holdout", spec.holdoutN ?? n, spec.holdoutCost, spec.holdoutExtra);
+  return { stories, rows };
+}
+
+test("scReport meets SC-1 to SC-3 when memory is 30% cheaper with fewer extra rounds and equal success", () => {
+  // Arrange: 12 each; memory costs 0.70 vs 1.00; extra rounds 3 of 12 vs 6 of 12 (a 50% drop).
+  const { stories, rows } = armed(12, { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 });
+
+  // Act
+  const report = scReport(stories, rows, []);
+
+  // Assert
+  assert.deepEqual(report.n, { memory: 12, holdout: 12 });
+  assert.deepEqual(report.sc1, { memory: 0.7, holdout: 1, verdict: "met" });
+  assert.deepEqual(report.sc2, { memory: 0.25, holdout: 0.5, verdict: "met" });
+  assert.equal(report.sc3.verdict, "met");
+});
+
+test("scReport misses SC-1 or SC-2 on its own when only that one falls short", () => {
+  // Cost only 20% lower: SC-1 missed, SC-2 and SC-3 still met.
+  const dear = armed(12, { memoryCost: 0.8, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 });
+  const cost = scReport(dear.stories, dear.rows, []);
+  assert.deepEqual([cost.sc1.verdict, cost.sc2.verdict, cost.sc3.verdict], ["missed", "met", "met"]);
+  // Extra rounds only a sixth lower (5 vs 6 of 12): SC-2 missed; memory still succeeds more often, so SC-3 is met.
+  const slow = armed(12, { memoryCost: 0.5, holdoutCost: 1, memoryExtra: 5, holdoutExtra: 6 });
+  const rounds = scReport(slow.stories, slow.rows, []);
+  assert.deepEqual([rounds.sc1.verdict, rounds.sc2.verdict, rounds.sc3.verdict], ["met", "missed", "met"]);
+});
+
+test("scReport misses SC-3 when memory succeeds less often than holdout", () => {
+  // Memory has 8 extra rounds of 12 (success 4/12), holdout 6 of 12 (success 6/12).
+  const { stories, rows } = armed(12, { memoryCost: 0.5, holdoutCost: 1, memoryExtra: 8, holdoutExtra: 6 });
+  const report = scReport(stories, rows, []);
+  assert.equal(report.sc3.verdict, "missed");
+  assert.equal(report.sc2.verdict, "missed");
+});
+
+test("scReport SC-2: a holdout with no extra rounds needs memory to have none too", () => {
+  const clean = armed(12, { memoryCost: 0.5, holdoutCost: 1, memoryExtra: 0, holdoutExtra: 0 });
+  assert.equal(scReport(clean.stories, clean.rows, []).sc2.verdict, "met");
+  const some = armed(12, { memoryCost: 0.5, holdoutCost: 1, memoryExtra: 1, holdoutExtra: 0 });
+  assert.equal(scReport(some.stories, some.rows, []).sc2.verdict, "missed");
+});
+
+test("scReport reads not enough data yet for every criterion while the holdout has 11", () => {
+  const { stories, rows } = armed(12, { memoryCost: 0.5, holdoutCost: 1, memoryExtra: 0, holdoutExtra: 6, holdoutN: 11 });
+  const report = scReport(stories, rows, []);
+  assert.deepEqual(report.n, { memory: 12, holdout: 11 });
+  for (const sc of [report.sc1, report.sc2, report.sc3, report.sc4]) assert.equal(sc.verdict, "not enough data yet");
+});
+
+test("scReport reads not enough data yet when an arm has no telemetry cost", () => {
+  const { stories } = armed(12, { memoryCost: 0.5, holdoutCost: 1, memoryExtra: 0, holdoutExtra: 6 });
+  const report = scReport(stories, [], []);
+  assert.deepEqual([report.sc1.memory, report.sc1.holdout, report.sc1.verdict], [null, null, "not enough data yet"]);
+  assert.notEqual(report.sc2.verdict, "not enough data yet");
+});
+
+test("scReport on a repo with only memory stories has holdout n 0 and judges nothing", () => {
+  const stories = [story("S1", { memory_arm: "memory" }), story("S2", { memory_arm: "memory" })];
+  const report = scReport(stories, [], []);
+  assert.deepEqual(report.n, { memory: 2, holdout: 0 });
+  for (const sc of [report.sc1, report.sc2, report.sc3, report.sc4]) assert.equal(sc.verdict, "not enough data yet");
+});
+
+const line = (storyId: string | null, extra: Partial<ActivityEntry> = {}, initiative = "demo"): ActivityEntry => ({
+  at: "2026-12-01T00:00:00Z",
+  who: "loop",
+  text: "x",
+  story: storyId,
+  initiative,
+  ...extra,
+});
+
+test("scReport SC-4: the memory share of stories with no human line meets 90%, and exceptions are counted apart", () => {
+  // Arrange: 12 per arm. Memory has one human story, which also has an alert (an exception). Holdout has two human
+  // stories: one by `who`, one by `by`, neither with an alert. Lines for another initiative, another story and no story don't count.
+  const { stories, rows } = armed(12, { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 });
+  const entries = [
+    line("memory-0", { who: "you" }),
+    line("memory-0", { kind: "alert" }),
+    line("holdout-0", { who: "you" }),
+    line("holdout-1", { by: "you" }),
+    line("memory-5", { who: "you" }, "other"),
+    line("memory-6", { kind: "alert" }),
+    line(null, { who: "you" }),
+    line("unknown", { who: "you" }),
+  ];
+
+  // Act
+  const report = scReport(stories, rows, entries);
+
+  // Assert
+  assert.equal(report.sc4.memory, 11 / 12);
+  assert.equal(report.sc4.holdout, 10 / 12);
+  assert.equal(report.sc4.verdict, "met");
+  assert.deepEqual(report.sc4.outside, { memory: 0, holdout: 2 });
+});
+
+test("scReport SC-4 misses below 90% and counts a human story with no alert as outside an exception", () => {
+  const { stories, rows } = armed(12, { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 });
+  const entries = [line("memory-0", { who: "you" }), line("memory-0", { kind: "alert" }), line("memory-1", { who: "you" })];
+  const report = scReport(stories, rows, entries);
+  assert.equal(report.sc4.memory, 10 / 12);
+  assert.equal(report.sc4.holdout, 1);
+  assert.equal(report.sc4.verdict, "missed");
+  assert.deepEqual(report.sc4.outside, { memory: 1, holdout: 0 });
 });

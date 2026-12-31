@@ -1,10 +1,13 @@
 // Learning report (see CONTEXT.md, "Learning report"): a read-only account of what the loop learned, built from a repo's files.
-import type { MemoryOff } from "../shared/holdout";
+import type { ActivityEntry } from "../shared/control-room";
+import type { MemoryOff, ScReport } from "../shared/holdout";
 import type { VetoItem } from "../shared/veto-list";
 import type { TelemetryRow } from "./context-telemetry";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { armComparison, MIN_PER_ARM, passBar, readMemoryOff, storyTokens } from "./holdout";
+import { activityFile, readActivity } from "./activity-log";
+import { initiativesDir } from "./harness-layout";
+import { armComparison, MIN_PER_ARM, passBar, readMemoryOff, scReport, storyTokens } from "./holdout";
 import { PROFILE_STEPS, type ProfileStep } from "../shared/initiative-loop";
 import { MIN_TRIALS, outcomeOf, parseRouteRecord } from "./model-routing";
 import { parseFrontmatter } from "./plan-render";
@@ -76,6 +79,7 @@ export type LearningReport = {
   untracked: Untracked;
   expectedResult: ExpectedComparison;
   routing: Record<ProfileStep, RouteComparison>;
+  sc: ScReport;
 };
 
 // What the builder reads. Later cycles add settings, promotions, memory, corrections and trend here.
@@ -94,6 +98,8 @@ export type LearningInput = {
   off?: MemoryOff | null;
   // The repo's veto-list items (`readVetoList`).
   veto?: VetoItem[];
+  // The repo's activity lines (`readActivity`), for the no-human share; each carries its `initiative`.
+  activity?: ActivityEntry[];
 };
 
 const WORST = 3;
@@ -273,6 +279,7 @@ export function learningReport(input: LearningInput): LearningReport {
     trend: trendOf(input.stories, input.rows ?? []),
     expectedResult: expectedComparisonOf(mine),
     routing: routingOf(mine),
+    sc: scReport(input.stories, input.rows ?? [], input.activity ?? []),
     untracked: { count: untracked, total: mine.length, all: mine.length > 0 && untracked === mine.length },
   };
 }
@@ -286,8 +293,18 @@ export async function readLearningReport(root: string, initiative: string | null
       return empty;
     }
   };
+  const stories = await attempt(() => source.stories(root), []);
+  // Each initiative with a merged story has an activity file; its lines are stamped with the initiative when they lack one.
+  const activity = (
+    await Promise.all(
+      [...new Set(stories.map((story) => story.initiative))].map((name) =>
+        attempt(() => readActivity([activityFile(join(initiativesDir(root), name))]).map((entry) => ({ ...entry, initiative: entry.initiative ?? name })), []),
+      ),
+    )
+  ).flat();
   return learningReport({
-    stories: await attempt(() => source.stories(root), []),
+    stories,
+    activity,
     initiative,
     tuning: await attempt(() => JSON.parse(readFileSync(join(root, TUNING_FILE), "utf8")), undefined),
     tuner: await attempt(() => readTuner(root), undefined),

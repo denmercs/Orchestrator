@@ -408,3 +408,35 @@ test("Routing puts each step's trial stories next to the usual stories, without 
   assert.equal(routing.plan.enough, false);
   assert.deepEqual(routing.review.trial, { n: 0, costRatio: null, extraRounds: null, successShare: null });
 });
+
+test("learningReport returns the SC report, counting human lines from the activity it is given", () => {
+  // Arrange: 12 memory stories and 12 holdout stories, one memory story with a human line.
+  const stories = [
+    ...Array.from({ length: 12 }, (_, i) => armed(`m${i}`, i, "memory")),
+    ...Array.from({ length: 12 }, (_, i) => armed(`h${i}`, i, "holdout")),
+  ];
+  const activity = [{ at: "2026-12-01T00:00:00.000Z", who: "you" as const, text: "You approved m0", story: "m0", initiative: "init" }];
+
+  // Act
+  const { sc } = learningReport({ stories, initiative: null, activity });
+
+  // Assert: both arms are counted and the human line lowers the memory arm's no-human share.
+  assert.deepEqual(sc.n, { memory: 12, holdout: 12 });
+  assert.equal(sc.sc4.memory, 11 / 12);
+  assert.equal(sc.sc4.holdout, 1);
+});
+
+test("readLearningReport reads human lines from each initiative's activity.jsonl", async () => {
+  // Arrange: the reader repo plus an activity file for the initiative with a merged story.
+  const { root, source } = readerRepo();
+  const dir = join(root, ".harness", "initiatives", "init");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "activity.jsonl"), `${JSON.stringify({ at: "2026-12-01T00:00:00.000Z", who: "you", text: "You approved a", story: "a" })}\n`);
+
+  // Act
+  const { sc } = await readLearningReport(root, "init", source, "2026-12-29");
+
+  // Assert: story a (memory arm) counts as human-involved, so its arm's no-human share is 0.
+  assert.equal(sc.sc4.memory, 0);
+  assert.equal(sc.sc4.holdout, 1);
+});

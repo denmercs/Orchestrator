@@ -583,6 +583,13 @@ const learned: LearningReport = {
     review: { trial: { n: 0, costRatio: null, extraRounds: null, successShare: null }, usual: { n: 0, costRatio: null, extraRounds: null, successShare: null }, enough: false },
     fix: { trial: { n: 0, costRatio: null, extraRounds: null, successShare: null }, usual: { n: 0, costRatio: null, extraRounds: null, successShare: null }, enough: false },
   },
+  sc: {
+    n: { memory: 0, holdout: 0 },
+    sc1: { memory: null, holdout: null, verdict: "not enough data yet" },
+    sc2: { memory: null, holdout: null, verdict: "not enough data yet" },
+    sc3: { memory: null, holdout: null, verdict: "not enough data yet" },
+    sc4: { memory: null, holdout: null, verdict: "not enough data yet", outside: { memory: 0, holdout: 0 } },
+  },
 };
 
 const section = (html: string) => /<section id="learned">[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
@@ -619,6 +626,18 @@ test("the learned section and its nav link show what the loop learned, in plain 
 test("Known mistakes line shows recurrence when there is enough data", () => {
   const html = debriefPage({ ...data, learned: { ...learned, mistakes: { shown: { n: 6, recurred: 1 }, held: { n: 5, recurred: 3 }, enough: true } } });
   assert.ok(section(html).includes("Known mistakes: recurred 1/6 shown vs 3/5 held"));
+});
+
+test("the learned section has an Outcome criteria group with the SC lines", () => {
+  const html = section(debriefPage({ ...data, learned }));
+  assert.ok(html.includes("<h3>Outcome criteria</h3>"), "group heading");
+  for (const text of [
+    "SC-1 cost per story: not enough data yet (memory 0, holdout 0 of 12 each)",
+    "SC-4 no human involvement: not enough data yet",
+    "human = a `you` line in the story&#39;s decision log; exception = the story also has an alert",
+  ]) {
+    assert.ok(html.includes(text), text);
+  }
 });
 
 test("a rolled-back promotion shows its rollback date and reason, and the rollback is listed", () => {

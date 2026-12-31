@@ -2,12 +2,14 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { memoryOff, type ArmPair, type ArmStats, type MemoryArm, type MemoryOff, type RepoComparison } from "../shared/holdout";
+import type { ActivityEntry } from "../shared/control-room";
+import { memoryOff, type ArmPair, type ArmStats, type MemoryArm, type MemoryOff, type RepoComparison, type ScCriterion, type ScReport } from "../shared/holdout";
 import { readOutcome } from "../shared/story-outcome";
 import type { TelemetryRow } from "./context-telemetry";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { MEMORY_DIR } from "./memory";
 import type { StoryInput, TargetSource } from "./repo-targets";
+import { storyActuals } from "./story-targets";
 
 const isArm = (value: string | undefined): value is MemoryArm => value === "memory" || value === "holdout";
 
@@ -65,14 +67,20 @@ export function storyTokens(story: StoryInput, rows: TelemetryRow[]) {
 
 const present = (values: (number | null)[]) => values.filter((value): value is number => value !== null);
 
-// Both arms over a repo's merged stories. Stories without a valid `memory_arm`, and stories that are not
-// merged, are left out. Success is a first-time Review pass with CI green and no fixes.
-export function armComparison(stories: StoryInput[], rows: TelemetryRow[]): ArmPair {
+// A repo's merged stories split by arm. Stories without a valid `memory_arm`, and stories that are not merged,
+// are left out.
+function armGroups(stories: StoryInput[]): Record<MemoryArm, StoryInput[]> {
   const arms: Record<MemoryArm, StoryInput[]> = { memory: [], holdout: [] };
   for (const story of stories) {
     const head = frontmatter(story.text);
     if (head.status === "merged" && isArm(head.memory_arm)) arms[head.memory_arm].push(story);
   }
+  return arms;
+}
+
+// Both arms over a repo's merged stories. Success is a first-time Review pass with CI green and no fixes.
+export function armComparison(stories: StoryInput[], rows: TelemetryRow[]): ArmPair {
+  const arms = armGroups(stories);
   const stats = (group: StoryInput[]): ArmStats => {
     const outcomes = group.map((story) => readOutcome(story.text));
     const tokens = group.map((story) => storyTokens(story, rows));
@@ -115,6 +123,35 @@ export function passBar({ memory, holdout }: ArmPair): string[] {
   const fixes = both((s) => s.fixes);
   if (fixes && fixes.a > fixes.b) missed.push("More CI fixes with memory");
   return missed;
+}
+
+// The outcome criteria SC-1 to SC-4 per arm. A criterion reads "not enough data yet" while either arm has fewer
+// than MIN_PER_ARM merged stories or a value is missing on either side. SC-4 reads `entries`: a story involved a
+// human when it has a `you` line (`who` or `by`), and that is a HITL exception when it also has an alert line.
+export function scReport(stories: StoryInput[], rows: TelemetryRow[], entries: ActivityEntry[]): ScReport {
+  const arms = armGroups(stories);
+  const { memory, holdout } = armComparison(stories, rows);
+  const enough = memory.n >= MIN_PER_ARM && holdout.n >= MIN_PER_ARM;
+  const judge = (a: number | null, b: number | null, met: (a: number, b: number) => boolean): ScCriterion => ({
+    memory: a,
+    holdout: b,
+    verdict: !enough || a === null || b === null ? "not enough data yet" : met(a, b) ? "met" : "missed",
+  });
+  const cost = (arm: MemoryArm) => median(present(arms[arm].map((story) => storyActuals(story, rows).costUsd)));
+  const extra = (rounds: number | null) => (rounds === null ? null : rounds - 1);
+  const m = extra(memory.rounds);
+  const h = extra(holdout.rounds);
+  const linesFor = (story: StoryInput) => entries.filter((entry) => entry.initiative === story.initiative && entry.story === story.id);
+  const human = (arm: MemoryArm) => arms[arm].filter((story) => linesFor(story).some((entry) => entry.who === "you" || entry.by === "you"));
+  const share = (arm: MemoryArm) => (arms[arm].length === 0 ? null : 1 - human(arm).length / arms[arm].length);
+  const outside = (arm: MemoryArm) => human(arm).filter((story) => !linesFor(story).some((entry) => entry.kind === "alert")).length;
+  return {
+    n: { memory: memory.n, holdout: holdout.n },
+    sc1: judge(cost("memory"), cost("holdout"), (a, b) => a <= 0.7 * b),
+    sc2: judge(m, h, (a, b) => (b <= 0 ? a <= 0 : a <= 0.7 * b)),
+    sc3: judge(memory.success, holdout.success, (a, b) => a >= b),
+    sc4: { ...judge(share("memory"), share("holdout"), (a) => a >= 0.9), outside: { memory: outside("memory"), holdout: outside("holdout") } },
+  };
 }
 
 const offFile = (root: string) => join(root, MEMORY_DIR, "auto-off.json");

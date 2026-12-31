@@ -6,7 +6,7 @@ import type { Graph } from "./debrief-graph";
 import type { Reader, ReaderFile, ReaderNote } from "./debrief-reader";
 import type { ExpectationsReport } from "./debrief-expectations";
 import type { MotionResult } from "./motion-brief";
-import { mistakesLine, sparkPath } from "../shared/learning-report";
+import { mistakesLine, scLines, sparkPath } from "../shared/learning-report";
 import type { LearningReport, TargetMetric } from "./learning-report";
 
 // The Debrief page (see CONTEXT.md, "Debrief renderer"): one fixed template, one file, its own CSS,
@@ -466,6 +466,7 @@ ${untracked.all
     ), "No promotions.")}
 ${group("Routing", routingLines, "No routing.")}
 <h3>Memory</h3><ul>${memoryLines.map(item).join("\n")}</ul>
+<h3>Outcome criteria</h3><ul>${scLines(report.sc).map(item).join("\n")}</ul>
 ${group("Corrections", report.corrections.map((c) => item(`${c.at} ${c.kind} ${c.category}: ${c.phrase} (${c.count})`)), "No corrections.")}
 <h3>Trend</h3><ul>${item(`Cost: ${num(trend.costUsd.then)} → ${num(trend.costUsd.now)}`)}${item(`Review rounds: ${num(trend.reviewRounds.then)} → ${num(trend.reviewRounds.now)}`)}${item(`Exploration: ${num(trend.exploration.then)} → ${num(trend.exploration.now)}`)}</ul>${spark}
 <h3>Expected result</h3><ul>${item(expectedLine)}</ul>
