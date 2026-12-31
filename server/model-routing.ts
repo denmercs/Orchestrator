@@ -23,7 +23,7 @@ export function routeTrialFor(key: string): RouteTrial | null {
 export const providerOf = (config: Pick<AgentCreateConfig, "provider">) => config.provider.split("/")[0];
 
 // The built-in ladder, cheapest first per provider; the models are matched against host profiles by provider and model.
-export const DEFAULT_ROUTE_MODELS: Record<string, string[]> = {
+const DEFAULT_ROUTE_MODELS: Record<string, string[]> = {
   claude: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
   cursor: ["composer-2.5", "grok-4.7", "claude-opus-5-5"],
 };
@@ -105,7 +105,7 @@ export const MIN_TRIALS = 10;
 const number = (value: string | undefined) => Number.parseInt(value ?? "", 10) || 0;
 
 // `variance.costUsd` (actual ÷ expected), or null when the story has none.
-export function costRatio(raw: string | undefined): number | null {
+function costRatio(raw: string | undefined): number | null {
   try {
     const cost = (JSON.parse(raw ?? "null") as { costUsd?: unknown } | null)?.costUsd;
     return typeof cost === "number" ? cost : null;

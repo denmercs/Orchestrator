@@ -255,9 +255,10 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   // Model routing: a story in a trial bucket runs this step on the ladder's neighbouring profile, within Claude for a
   // Claude-only initiative. Not when an explicit phase profile, the second Review, a high-risk profile or the memory holdout decides.
   let routeFresh: RouteRecord | null = null;
-  const profiles = input.routeLadder?.length === 0 ? [] : profilesFromConfigGet(await api.config.get());
+  const routing = (step === "plan" || step === "implement" || step === "review" || step === "fix") && !explicitConfig && !secondProfile && !highRisk && input.routeLadder?.length !== 0;
+  const profiles = routing ? profilesFromConfigGet(await api.config.get()) : [];
   const routeLadder = input.routeLadder ?? defaultRouteLadder(profiles);
-  if (routeLadder.length && (step === "plan" || step === "implement" || step === "review" || step === "fix") && !explicitConfig && !secondProfile && !highRisk) {
+  if (routing && routeLadder.length) {
     const key = `${labels["loop-initiative"] ?? ""}/${ctx.id}`;
     const secondId = repoSecondReview(worktree)?.profile;
     const secondOne = secondId ? pickProfile(profiles, secondId) : null;

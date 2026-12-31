@@ -444,7 +444,7 @@ function learnedSection(report: LearningReport): string {
   const erSide = (label: string, side: { n: number; costUsd: number | null; reviewRounds: number | null }) => `${label} ${side.n} stories, cost ${num(side.costUsd)}x, rounds ${num(side.reviewRounds)}x`;
   const expectedLine = `Expected result: ${er.enough ? `${erSide("with it", er.shown)}; ${erSide("without it", er.holdout)}` : "not enough data"}`;
   const routeSide = (label: string, side: { n: number; costRatio: number | null; extraRounds: number | null; successShare: number | null }) =>
-    `${label} ${side.n} stories, cost ${num(side.costRatio)}x, ${num(side.extraRounds)} extra rounds, ${side.successShare === null ? "no" : Math.round(side.successShare * 100)}% success`;
+    `${label} ${side.n} stories, cost ${side.costRatio === null ? "none" : `${num(side.costRatio)}x`}, ${num(side.extraRounds)} extra rounds, ${side.successShare === null ? "none" : `${Math.round(side.successShare * 100)}%`} success`;
   const routingLines = (Object.keys(report.routing) as (keyof LearningReport["routing"])[]).map((step) => {
     const r = report.routing[step];
     return item(`${step}: ${r.enough ? `${routeSide("trial", r.trial)}; ${routeSide("usual", r.usual)}` : "not enough data"}`);

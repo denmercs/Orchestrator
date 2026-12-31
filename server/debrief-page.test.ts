@@ -666,3 +666,14 @@ test("Routing group lists each step's trial against usual, or not enough data un
   for (const step of ["plan", "review", "fix"]) assert.ok(html.includes(`<li>${step}: not enough data</li>`), step);
   assert.ok(html.indexOf("<h3>Promotions</h3>") < html.indexOf("<h3>Routing</h3>"), "after Promotions");
 });
+
+test("Routing line says none, not no%, for a side with no stories", () => {
+  // Arrange: enough trials, but no usual stories to compare against.
+  const empty = { n: 0, costRatio: null, extraRounds: null, successShare: null };
+  const noUsual = { ...learned, routing: { ...learned.routing, implement: { trial: learned.routing.implement.trial, usual: empty, enough: true } } };
+  // Act
+  const html = section(debriefPage({ ...data, learned: noUsual }));
+  // Assert
+  assert.ok(html.includes("usual 0 stories, cost none, none extra rounds, none success"), html);
+  assert.ok(!html.includes("no%"), "no no%");
+});

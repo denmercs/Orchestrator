@@ -733,6 +733,35 @@ test("launchStep trials within Claude for the Claude-only rule, and keeps the de
   for (const run of [holdout, explicit, second]) assert.equal(run.head.route_trial, undefined);
 });
 
+test("launchStep keeps Claude's pick when a Claude-only story's recorded trial names a non-Claude profile", async () => {
+  // Arrange: a Claude-only initiative, and a story that already trialled on a cursor profile (recorded before `models: claude` was set).
+  const repo = tunedRepo();
+  mkdirSync(join(initiativesDir(repo), "demo"), { recursive: true });
+  writeFileSync(join(initiativesDir(repo), "demo", "initiative.md"), "---\nmodels: claude\n---\n", "utf8");
+  const record = JSON.stringify({ step: "implement", dir: "cheaper", profile: "p_comp", from: "cursor/grok-4.7" });
+  // Act
+  const run = await launchRouted("implement", storyIdFor("implement", "cheaper"), {}, { repo, head: `route_trial: ${record}` });
+  // Assert: the cursor trial is dropped, the step stays on Claude.
+  assert.match((run.spec.config as { provider: string }).provider, /^claude\//);
+});
+
+test("launchStep reads host profiles only for a routing step", async () => {
+  // Arrange: an api that counts config reads, and an unset ladder.
+  let reads = 0;
+  const get = async () => {
+    reads++;
+    return claudeProfiles.config.get();
+  };
+  const api = { config: { get } };
+  const id = storyIdFor("implement", "cheaper");
+  // Act: a verify step (never routed), then an Implement step; the tuned repo's own reads count on both.
+  await launchRouted("verify" as "implement", id, { api, readAgentConfig: onClaude.readAgentConfig, routeLadder: undefined });
+  const afterVerify = reads;
+  await launchRouted("implement", id, { api, readAgentConfig: onClaude.readAgentConfig, routeLadder: undefined });
+  // Assert
+  assert.equal(reads - afterVerify - afterVerify, 1, "implement reads the profiles once more than verify, for routing");
+});
+
 test("launchStep doesn't trial Review on a neighbour of the second Review's model family", async () => {
   // Arrange: the repo's second Review runs on Composer, so a cheaper Review neighbour (Composer) clashes.
   const before = ({ worktree }: ReturnType<typeof bare>) => {
