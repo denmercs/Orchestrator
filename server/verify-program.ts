@@ -1,4 +1,5 @@
 import { SCOPE_PROGRAM } from "./verify-scope";
+import { REFACTOR_PROGRAM } from "./verify-refactor";
 import { HISTORY_PROGRAM } from "./verify-history";
 import { TESTORCH_PROGRAM } from "./verify-testorch";
 
@@ -10,6 +11,8 @@ import { TESTORCH_PROGRAM } from "./verify-testorch";
 //
 // One job proves one commit in a clean checkout, in order:
 //   1. fetch origin <branch> when given, then check the commit exists (a missing commit is a failed run);
+//      When the job names `checks` (a refactor story), its diff from the merge base is checked first, also before the checkout:
+//      net source growth and changed existing test assertions fail the run; a job without checks makes no git call for this;
 //   2. `git worktree add --detach <tmp>/ov/<jobId> <sha>`;
 //   3. dependencies: one install per lockfile hash in <home>/.orchestrator/verify-deps/<hash>/, linked in as node_modules;
 //   4. when the repo sets `lint`: the story's changed files (merge-base of the base and the sha, deletions dropped) are linted in
@@ -31,6 +34,7 @@ const crypto = require("node:crypto");
 const cp = require("node:child_process");
 
 ${SCOPE_PROGRAM}
+${REFACTOR_PROGRAM}
 ${TESTORCH_PROGRAM}
 ${HISTORY_PROGRAM}
 const TAIL_LINES = 40;
@@ -249,6 +253,19 @@ async function verifyCommit(job, ports) {
           return finish(false, parts.join("; "));
         }
       }
+    }
+    if (job.checks && job.checks.length > 0) {
+      let verdict;
+      try {
+        const base = await ports.git(["merge-base", job.base, job.sha], job.repo);
+        const numstat = await ports.git(["-c", "core.quotepath=off", "diff", "--numstat", "--no-renames", base, job.sha], job.repo);
+        const patch = await ports.git(["-c", "core.quotepath=off", "diff", "-U0", "--no-renames", base, job.sha], job.repo);
+        const lines = assertionLines(patch);
+        verdict = refactorCheck({ checks: job.checks, numstat, removed: lines.removed, added: lines.added });
+      } catch (error) {
+        return finish(false, "could not check the refactor: " + errorText(error));
+      }
+      if (!verdict.ok) return finish(false, verdict.reason);
     }
     ports.fs.mkdirSync(path.dirname(checkout), { recursive: true });
     try {

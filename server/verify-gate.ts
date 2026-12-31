@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { globMatch } from "../shared/runtime-evidence";
 import { baseBranch as conflictBase } from "../shared/story-method";
+import { shapeChecks, storyShape } from "../shared/story-shape";
 import { REPO_PIPELINE_FILE, parseRepoPipeline, verifyOf, type RepoSecondReview, type RepoVerify } from "../shared/repo-pipeline";
 import type { VerifyGate, VerifyJob, VerifyResult, VerifyRun, VerifyState } from "../shared/verify";
 import { recordTelemetry, type TelemetryRow } from "./context-telemetry";
@@ -77,6 +78,7 @@ export function couldNotRun(result: VerifyResult): string | null {
 export async function startStoryVerify(driver: VerifyDriver, init: Initiative, story: StoryFile, config: RepoVerify, sha: string, trigger = "new-head"): Promise<void> {
   const { meta } = story;
   const worktree = isCheckout(meta.worktree) ? meta.worktree : null;
+  const checks = shapeChecks(storyShape(meta));
   const job: VerifyJob = {
     repo: worktree ?? init.root,
     repoKey: init.root,
@@ -87,6 +89,7 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
     storyId: story.id,
     trigger,
     ...(worktree ? { plan: scopeInputOf(worktree) } : {}),
+    ...(checks.length > 0 ? { checks } : {}),
   };
   // A job still recorded here was started for an older head (or is lost): clean it up, as its result is no longer wanted.
   if (meta.verify_job) await driver.finish(meta.verify_job);

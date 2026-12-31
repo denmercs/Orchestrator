@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { SHAPES, SHAPE_SKILLS, planShape, shapeSkills, storyShape } from "./story-shape";
+import { SHAPES, SHAPE_CHECKS, SHAPE_SKILLS, planShape, shapeChecks, shapeSkills, storyShape } from "./story-shape";
 
 test("a story's shape defaults to feature, and diagnose stories default to bugfix", () => {
   assert.equal(storyShape({}), "feature");
@@ -21,6 +21,14 @@ test("the table has a row per shape and hands each step its skills", () => {
   assert.deepEqual(shapeSkills("feature", "fix"), [{ name: "tdd", source: "kit" }]);
   assert.deepEqual(shapeSkills("feature", "review"), []);
   assert.deepEqual(shapeSkills("subtract", "implement"), []);
+});
+
+test("a refactor story is held to the pinned-tests and no-growth checks, other shapes to none", () => {
+  assert.deepEqual(Object.keys(SHAPE_CHECKS).sort(), [...SHAPES].sort());
+  assert.deepEqual(shapeChecks("refactor"), ["tests-pinned", "no-growth"]);
+  for (const shape of SHAPES.filter((s) => s !== "refactor")) assert.deepEqual(shapeChecks(shape), []);
+  // The refactor playbook reaches Implement through the same table.
+  assert.deepEqual(shapeSkills("refactor", "implement"), [{ name: "refactor", source: "kit" }]);
 });
 
 test("every skill the table names exists in the kit", () => {

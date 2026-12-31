@@ -32,6 +32,8 @@ export type VerifyJob = {
   config: RepoVerify;
   storyId: string;
   trigger: string;
+  /** Checks run over the story's diff before the checkout (from its shape, e.g. "no-growth"); absent or empty means none. */
+  checks?: string[];
   /** The story's planned files (null when its plan names none) and the changes it explained; absent means no plan. */
   plan?: { files: string[] | null; explained: { path: string; reason: string }[]; unreadable?: string[] };
 };

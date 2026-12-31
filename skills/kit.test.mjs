@@ -783,7 +783,7 @@ export const OWN_SKILLS = [
   ["implement", "tdd"],
   ["plan", "prototype"],
   ["plan", "router"],
-  ["implement", "investigate"],
+  ["implement", "investigate"], ["implement", "refactor"],
 ];
 
 const OWN_SKILL_BANNED = ["pocock", "mattpocock", "github.com/", ".harness/", "harness-reset", "tdd-audit", "re-break"];
