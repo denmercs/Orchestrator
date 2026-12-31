@@ -20,6 +20,26 @@ export const armStats = z.object({
 });
 export type ArmStats = z.infer<typeof armStats>;
 
+// One outcome criterion: the value per arm (null when it can't be worked out) and the verdict.
+export const scVerdict = z.enum(["met", "missed", "not enough data yet"]);
+export const scCriterion = z.object({ memory: z.number().nullable(), holdout: z.number().nullable(), verdict: scVerdict });
+export type ScCriterion = z.infer<typeof scCriterion>;
+
+// SC-1 to SC-4 over a repo's merged stories. `n` is merged stories per arm. SC-1 is median cost per story in USD,
+// SC-2 mean extra review rounds, SC-3 the success share, SC-4 the share with no human involvement; `outside` is
+// how many human stories per arm were not a HITL exception.
+export const scReport = z.object({
+  n: z.object({ memory: z.number(), holdout: z.number() }),
+  sc1: scCriterion,
+  sc2: scCriterion,
+  sc3: scCriterion,
+  sc4: scCriterion.extend({ outside: z.object({ memory: z.number(), holdout: z.number() }) }),
+});
+export type ScReport = z.infer<typeof scReport>;
+
+// Merged stories each arm needs before the pass bar and the SC report are judged.
+export const MIN_PER_ARM = 12;
+
 export const armPair = z.object({ memory: armStats, holdout: armStats });
 export type ArmPair = z.infer<typeof armPair>;
 

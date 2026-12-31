@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { learningReportRpc, repoLearningReport, sparkPath } from "./learning-report";
+import { learningReportRpc, repoLearningReport, scLines, sparkPath } from "./learning-report";
 
 const tally = { hit: 3, missed: 1, none: 0, worst: [{ id: "S-1", variance: 1.4 }] };
 const shift = { then: 2, now: 1 };
@@ -20,6 +20,13 @@ const report = {
   untracked: { count: 1, total: 2, all: false },
   expectedResult: { shown: { n: 5, costUsd: 1.2, reviewRounds: 1 }, holdout: { n: 5, costUsd: null, reviewRounds: null }, enough: true },
   routing: { plan: route, implement: route, review: route, fix: route },
+  sc: {
+    n: { memory: 12, holdout: 12 },
+    sc1: { memory: 0.5, holdout: 1, verdict: "met" },
+    sc2: { memory: 0, holdout: 0.5, verdict: "met" },
+    sc3: { memory: 0.9, holdout: 0.8, verdict: "met" },
+    sc4: { memory: 0.95, holdout: 0.9, verdict: "met", outside: { memory: 0, holdout: 1 } },
+  },
 };
 
 test("the report schema parses a full learning report and the rpc names its route", () => {
@@ -55,4 +62,35 @@ test("sparkPath does not change the values it is given", () => {
   const values = [3, 1, 2];
   sparkPath(values, 10, 10);
   assert.deepEqual(values, [3, 1, 2]);
+});
+
+const crit = (memory: number | null, holdout: number | null, verdict: "met" | "missed" | "not enough data yet") => ({ memory, holdout, verdict });
+
+test("scLines says how far off the data is while an arm is short", () => {
+  // Arrange: memory 3 stories, holdout 2.
+  const sc = { n: { memory: 3, holdout: 2 }, sc1: crit(null, null, "not enough data yet"), sc2: crit(null, null, "not enough data yet"), sc3: crit(null, null, "not enough data yet"), sc4: { ...crit(null, null, "not enough data yet"), outside: { memory: 0, holdout: 0 } } };
+
+  // Act
+  const lines = scLines(sc);
+
+  // Assert
+  assert.equal(lines[0], "SC-1 cost per story: not enough data yet (memory 3, holdout 2 of 12 each)");
+  assert.equal(lines.filter((line) => line.includes("not enough data yet (memory 3, holdout 2 of 12 each)")).length, 4);
+});
+
+test("scLines gives the met and missed lines and the human-detection note", () => {
+  // Arrange: SC-1 met, SC-2 missed, SC-3 met, SC-4 missed with 2 outside exceptions in memory.
+  const sc = { n: { memory: 12, holdout: 12 }, sc1: crit(0.5, 1, "met"), sc2: crit(0.5, 0.5, "missed"), sc3: crit(0.9, 0.8, "met"), sc4: { ...crit(0.8, 0.9, "missed"), outside: { memory: 2, holdout: 1 } } };
+
+  // Act
+  const lines = scLines(sc);
+
+  // Assert
+  assert.deepEqual(lines, [
+    "SC-1 cost per story: met (memory $0.50 vs holdout $1.00)",
+    "SC-2 extra review rounds: missed (memory 0.5 vs holdout 0.5)",
+    "SC-3 success share: met (memory 90% vs holdout 80%)",
+    "SC-4 no human involvement: missed (memory 80% vs holdout 90%, outside an exception: memory 2, holdout 1)",
+    "human = a `you` line in the story's decision log; exception = the story also has an alert",
+  ]);
 });

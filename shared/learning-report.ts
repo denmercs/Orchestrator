@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { MIN_PER_ARM, scReport, type ScCriterion, type ScReport } from "./holdout";
 import { vetoItem } from "./veto-list";
 
 // Mirrors `LearningReport` in server/learning-report.ts (the shared module cannot import from server).
@@ -76,6 +77,7 @@ export const learningReport = z.object({
   untracked: z.object({ count: z.number(), total: z.number(), all: z.boolean() }),
   expectedResult: z.object({ shown: expectedSide, holdout: expectedSide, enough: z.boolean() }),
   routing: z.object({ plan: routeComparison, implement: routeComparison, review: routeComparison, fix: routeComparison }),
+  sc: scReport,
 });
 
 export const repoLearningReport = learningReport.extend({ repo: z.string() });
@@ -103,3 +105,22 @@ export function sparkPath(values: number[], width: number, height: number): stri
 // "Known mistakes: recurred 1/6 shown vs 3/5 held", or how little data there is while either side has under 5 stories.
 export const mistakesLine = ({ shown, held, enough }: { shown: { n: number; recurred: number }; held: { n: number; recurred: number }; enough: boolean }) =>
   enough ? `Known mistakes: recurred ${shown.recurred}/${shown.n} shown vs ${held.recurred}/${held.n} held` : `Known mistakes: not enough data (${shown.n} shown, ${held.n} held)`;
+
+// One line per outcome criterion, then the note on how a human story is told: "SC-1 cost per story: met (memory $0.50 vs holdout $1.00)",
+// or how little data there is while the verdict is "not enough data yet".
+export function scLines(sc: ScReport): string[] {
+  const money = (v: number | null) => (v === null ? "n/a" : `$${v.toFixed(2)}`);
+  const count = (v: number | null) => (v === null ? "n/a" : `${round(v)}`);
+  const share = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
+  const line = (label: string, c: ScCriterion, show: (v: number | null) => string, extra = "") =>
+    c.verdict === "not enough data yet"
+      ? `${label}: not enough data yet (memory ${sc.n.memory}, holdout ${sc.n.holdout} of ${MIN_PER_ARM} each)`
+      : `${label}: ${c.verdict} (memory ${show(c.memory)} vs holdout ${show(c.holdout)}${extra})`;
+  return [
+    line("SC-1 cost per story", sc.sc1, money),
+    line("SC-2 extra review rounds", sc.sc2, count),
+    line("SC-3 success share", sc.sc3, share),
+    line("SC-4 no human involvement", sc.sc4, share, `, outside an exception: memory ${sc.sc4.outside.memory}, holdout ${sc.sc4.outside.holdout}`),
+    "human = a `you` line in the story's decision log; exception = the story also has an alert",
+  ];
+}
