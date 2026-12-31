@@ -11,6 +11,7 @@ import { recordTelemetry, type TelemetryRow } from "./context-telemetry";
 import { writeFrontmatter } from "./harness-layout";
 import { recordDecision } from "./decision-log";
 import { block, isCheckout, type Initiative, type StoryFile } from "./initiative-loop/common";
+import { kitDir } from "./kit-source";
 import { proofInputOf, scopeInputOf } from "./plan-files";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
 import { postVerifyStatus } from "./verify-status";
@@ -63,6 +64,14 @@ export const realVerifyDriver: VerifyDriver = {
 
 const shortSha = (sha: string) => sha.slice(0, 7);
 
+// The proof as Verify runs it: a `{kit}` token in the command is the quoted kit folder (a clean checkout has no skills),
+// and a perf story's Expect is forced to `verdict=faster`, so only a bench run that got faster can pass.
+function resolvedProof(proof: NonNullable<VerifyJob["proof"]> | null, perf: boolean): NonNullable<VerifyJob["proof"]> | null {
+  if (proof === null || proof === "exempt") return proof;
+  const cmd = proof.cmd.includes("{kit}") ? proof.cmd.replaceAll("{kit}", JSON.stringify(kitDir())) : proof.cmd;
+  return { cmd, expect: perf ? "verdict=faster" : proof.expect };
+}
+
 export const COULDNT_RUN = "Verify couldn't run: ";
 
 // Why a result is an infrastructure problem and not a verdict: no command ran and the scope check did not fail
@@ -88,7 +97,7 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
     config,
     storyId: story.id,
     trigger,
-    ...(worktree ? { plan: scopeInputOf(worktree), proof: proofInputOf(worktree, `origin/${conflictBase(meta.base)}`) } : {}),
+    ...(worktree ? { plan: scopeInputOf(worktree), proof: resolvedProof(proofInputOf(worktree, `origin/${conflictBase(meta.base)}`), storyShape(meta) === "perf") } : {}),
     ...(checks.length > 0 ? { checks } : {}),
   };
   // A job still recorded here was started for an older head (or is lost): clean it up, as its result is no longer wanted.

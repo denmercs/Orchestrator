@@ -494,7 +494,7 @@ export function checkScriptForm(root) {
           continue;
         }
         used.add(scriptFile);
-        if (!before.endsWith(`.claude/skills/${folder}/`)) {
+        if (!before.endsWith(`.claude/skills/${folder}/`) && !new RegExp(`\\{kit\\}/[\\w-]+/${folder}/$`).test(before)) {
           findings.push({ file, line: i + 1, message: `scripts/${scriptFile} must be written .claude/skills/${folder}/scripts/${scriptFile}` });
         }
       }
