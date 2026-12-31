@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Orchestrator &amp; Quick Builder — Plugin Architecture &amp; Setup Debrief</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --bg-elev: #11182c;
+      --bg-card: #151e35;
+      --bg-code: #0d1326;
+      --border: #253254;
+      --border-soft: #1d2846;
+      --text: #e6ecf8;
+      --muted: #9aa9c7;
+      --subtle: #6f80a3;
+      --accent: #60a5fa;
+      --accent-2: #a78bfa;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --cyan: #22d3ee;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      --radius: 14px;
+    }
+
+    [data-theme="light"] {
+      --bg: #f4f6fb;
+      --bg-elev: #ffffff;
+      --bg-card: #ffffff;
+      --bg-code: #eef2f9;
+      --border: #d5dceb;
+      --border-soft: #e6ebf5;
+      --text: #10182b;
+      --muted: #4b5a78;
+      --subtle: #6f7f9e;
+      --accent: #2563eb;
+      --accent-2: #7c3aed;
+      --green: #059669;
+      --amber: #d97706;
+      --rose: #e11d48;
+      --cyan: #0891b2;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell {
+      display: grid;
+      grid-template-columns: 260px 1fr;
+      min-height: 100vh;
+    }
+
+    /* Sidebar */
+    aside {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--bg-elev);
+      border-right: 1px solid var(--border);
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+    .brand-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      box-shadow: 0 0 12px rgba(96, 165, 250, 0.6);
+      flex: 0 0 auto;
+    }
+    .brand-sub {
+      display: block;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    nav a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 13px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      transition: background 0.15s, color 0.15s;
+    }
+    nav a:hover, nav a.active {
+      background: rgba(96, 165, 250, 0.12);
+      color: var(--text);
+    }
+    .nav-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--subtle);
+      padding: 10px 10px 4px;
+      font-weight: 700;
+    }
+    .sidebar-footer {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .theme-btn {
+      background: var(--bg-card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .theme-btn:hover { border-color: var(--accent); }
+
+    /* Main */
+    main {
+      padding: 36px 44px 80px;
+      max-width: 1180px;
+      width: 100%;
+    }
+    header.hero {
+      background: linear-gradient(135deg, rgba(96, 165, 250, 0.14), rgba(167, 139, 250, 0.10));
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 30px;
+      box-shadow: var(--shadow);
+      margin-bottom: 30px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+    .hero p {
+      margin: 0;
+      color: var(--muted);
+      max-width: 780px;
+      font-size: 15px;
+    }
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 12px;
+      margin-top: 22px;
+    }
+    .stat {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .stat-val {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .stat-lbl {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    section {
+      margin-bottom: 42px;
+      scroll-margin-top: 24px;
+    }
+    h2 {
+      font-size: 20px;
+      letter-spacing: -0.015em;
+      margin: 0 0 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    h2 .num {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      background: rgba(96, 165, 250, 0.14);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .lead {
+      color: var(--muted);
+      margin: 0 0 18px;
+      font-size: 14px;
+    }
+
+    /* Cards & Grids */
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+    }
+    .card h3 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .card p:last-child { margin-bottom: 0; }
+    .card ul {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .card li { margin-bottom: 4px; }
+
+    .badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+    .b-blue { background: rgba(96, 165, 250, 0.16); color: var(--accent); border: 1px solid rgba(96, 165, 250, 0.35); }
+    .b-purple { background: rgba(167, 139, 250, 0.16); color: var(--accent-2); border: 1px solid rgba(167, 139, 250, 0.35); }
+    .b-green { background: rgba(52, 211, 153, 0.16); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.35); }
+    .b-amber { background: rgba(251, 191, 36, 0.16); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.35); }
+    .b-rose { background: rgba(251, 113, 133, 0.16); color: var(--rose); border: 1px solid rgba(251, 113, 133, 0.35); }
+    .b-cyan { background: rgba(34, 211, 238, 0.16); color: var(--cyan); border: 1px solid rgba(34, 211, 238, 0.35); }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      background: var(--bg-code);
+      border: 1px solid var(--border-soft);
+      padding: 1px 5px;
+      border-radius: 5px;
+      color: var(--cyan);
+    }
+    pre {
+      margin: 10px 0 0;
+      padding: 14px 16px;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+
+    /* Callout */
+    .callout {
+      background: rgba(251, 191, 36, 0.08);
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      border-left: 4px solid var(--amber);
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-size: 13.5px;
+      color: var(--text);
+      margin-bottom: 18px;
+    }
+    .callout.info {
+      background: rgba(96, 165, 250, 0.08);
+      border-color: rgba(96, 165, 250, 0.35);
+      border-left-color: var(--accent);
+    }
+
+    /* SVG diagrams */
+    .diagram-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      overflow-x: auto;
+      box-shadow: var(--shadow);
+    }
+    .diagram-box svg {
+      display: block;
+      width: 100%;
+      min-width: 780px;
+      height: auto;
+    }
+    .diagram-caption {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Tables */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border-soft);
+      vertical-align: top;
+    }
+    th {
+      background: var(--bg-elev);
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-weight: 700;
+    }
+    tr:last-child td { border-bottom: none; }
+
+    /* Filter chips */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .chip {
+      background: var(--bg-card);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .chip.active, .chip:hover {
+      background: rgba(96, 165, 250, 0.16);
+      color: var(--text);
+      border-color: var(--accent);
+    }
+
+    /* Accordion */
+    details {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-bottom: 10px;
+      overflow: hidden;
+    }
+    summary {
+      padding: 13px 16px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      list-style: none;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::after {
+      content: "+";
+      font-size: 18px;
+      color: var(--muted);
+      font-weight: 400;
+    }
+    details[open] summary::after { content: "−"; }
+    details .body {
+      padding: 0 16px 16px;
+      border-top: 1px solid var(--border-soft);
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .tag-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .tag {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--bg-code);
+      border: 1px solid var(--border-soft);
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    @media (max-width: 960px) {
+      .shell { grid-template-columns: 1fr; }
+      aside { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      main { padding: 20px; }
+      .grid-3, .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside>
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          Orchestrator
+          <span class="brand-sub">Quick Builder Setup Debrief</span>
+        </div>
+      </div>
+
+      <nav>
+        <div class="nav-label">Overview</div>
+        <a href="#summary" class="active">1. Executive Summary</a>
+        <a href="#architecture">2. Architecture Diagram</a>
+        <a href="#lifecycle">3. Slice Lifecycle &amp; Escalation</a>
+
+        <div class="nav-label">Structure</div>
+        <a href="#plugin-structure">4. Plugin &amp; Code Map</a>
+        <a href="#harness-state">5. State &amp; Harness Layout</a>
+        <a href="#factory-modules">6. Factory Modules (29)</a>
+
+        <div class="nav-label">Features &amp; Policy</div>
+        <a href="#features">7. Feature Catalog</a>
+        <a href="#quick-builder">8. Quick Builder &amp; QuickPress</a>
+        <a href="#guards">9. Guards, Caps &amp; Nudger</a>
+        <a href="#kit">10. Kit: Skills &amp; Rules</a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="theme-btn" id="themeToggle" type="button">Toggle Light / Dark</button>
+        <div>Plugin ID: <code>orchestrator</code></div>
+        <div>Package: <code>@denmercs/orchestrator</code></div>
+        <div>Generated offline · No external assets</div>
+      </div>
+    </aside>
+
+    <main>
+      <header class="hero" id="summary">
+        <div class="eyebrow">System Debrief · Paseo Plugin + Quick Builder Factory</div>
+        <h1>Orchestrator &amp; Quick Builder Setup</h1>
+        <p>
+          <strong>Orchestrator</strong> is a Paseo plugin (<code>paseo-plugin.json</code>, v<code>0.1.0</code>) that turns plans into merged pull requests using event-driven plugin loops and file-based state. <strong>Quick Builder</strong> is the <strong>supervisor role</strong> (Grok bot app via webhook or Paseo session) paired with this plugin and the local <code>paseo-nudger</code> watcher to run, guard, escalate, and sign off on <strong>QuickPress REA / GRID / PAR</strong> factory stories.
+        </p>
+        <div class="stat-row">
+          <div class="stat"><div class="stat-val">158+</div><div class="stat-lbl">Server modules (<code>server/*.ts</code>)</div></div>
+          <div class="stat"><div class="stat-val">29</div><div class="stat-lbl">Factory engine modules</div></div>
+          <div class="stat"><div class="stat-val">50</div><div class="stat-lbl">Shared modules (<code>shared/*.ts</code>)</div></div>
+          <div class="stat"><div class="stat-val">42</div><div class="stat-lbl">Client UI modules</div></div>
+          <div class="stat"><div class="stat-val">29</div><div class="stat-lbl">Kit skills (<code>SKILL.md</code>)</div></div>
+          <div class="stat"><div class="stat-val">6</div><div class="stat-lbl">Kit rules (<code>.mdc</code>)</div></div>
+        </div>
+      </header>
+
+      <div class="callout info">
+        <strong>The Idea in Three Lines:</strong>
+        (1) <strong>Files are the state</strong> — initiatives, phases, stories, missions, and slices live as Markdown files in <code>.harness/</code> (outside git). Stop anytime; restart picks up from disk.
+        (2) <strong>The plugin is the loop, not an agent</strong> — plugin code reacts to Paseo events and timers, starts agents, commits, pushes, opens PRs, and watches CI.
+        (3) <strong>Small, fresh agents</strong> — each step spawns a fresh agent with only its spec, refocus lines, role notes, and step skills.
+      </div>
+
+      <!-- 2. Architecture Diagram -->
+      <section id="architecture">
+        <h2><span class="num">02</span> Overall Architecture Diagram</h2>
+        <p class="lead">
+          How the Human (Den), <strong>Sulti</strong>, <strong>Quick Builder (supervisor)</strong>, the <strong>Orchestrator Paseo Plugin</strong>, the <strong>local nudger</strong>, and repo <strong>factory seats</strong> connect together.
+        </p>
+        <div class="diagram-box">
+          <svg viewBox="0 0 980 510" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Orchestrator and Quick Builder Architecture">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+              </marker>
+              <marker id="arrowPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/>
+              </marker>
+              <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+              </marker>
+              <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+              </marker>
+            </defs>
+
+            <!-- Layer 1: Human & Operators -->
+            <rect x="20" y="18" width="940" height="84" rx="14" fill="rgba(96,165,250,0.06)" stroke="#253254" stroke-dasharray="5 5"/>
+            <text x="36" y="37" fill="#6f80a3" font-size="10" font-weight="700" letter-spacing="1">HUMAN &amp; SUPERVISOR LAYER</text>
+
+            <rect x="40" y="46" width="180" height="44" rx="10" fill="#151e35" stroke="#60a5fa" stroke-width="1.5"/>
+            <text x="130" y="65" fill="#e6ecf8" font-size="12" font-weight="700" text-anchor="middle">Human (Den)</text>
+            <text x="130" y="80" fill="#9aa9c7" font-size="10" text-anchor="middle">Voice · Dashboard · Approvals</text>
+
+            <rect x="290" y="46" width="230" height="44" rx="10" fill="#151e35" stroke="#a78bfa" stroke-width="1.5"/>
+            <text x="405" y="65" fill="#e6ecf8" font-size="12" font-weight="700" text-anchor="middle">Sulti (Voice Router + Session)</text>
+            <text x="405" y="80" fill="#9aa9c7" font-size="10" text-anchor="middle">~/.orchestrator/sulti · Reads digest.md</text>
+
+            <rect x="595" y="46" width="250" height="44" rx="10" fill="#151e35" stroke="#fbbf24" stroke-width="1.5"/>
+            <text x="720" y="65" fill="#e6ecf8" font-size="12" font-weight="700" text-anchor="middle">Quick Builder (Supervisor)</text>
+            <text x="720" y="80" fill="#9aa9c7" font-size="10" text-anchor="middle">Grok bot webhook · 1 retry · Parity sign-off</text>
+
+            <!-- Layer 2: Orchestrator Plugin -->
+            <rect x="20" y="128" width="640" height="215" rx="14" fill="rgba(167,139,250,0.05)" stroke="#253254"/>
+            <text x="36" y="148" fill="#6f80a3" font-size="10" font-weight="700" letter-spacing="1">PASEO PLUGIN: @denmercs/orchestrator</text>
+
+            <!-- Client -->
+            <rect x="38" y="162" width="185" height="90" rx="10" fill="#151e35" stroke="#60a5fa"/>
+            <text x="130" y="182" fill="#60a5fa" font-size="11.5" font-weight="700" text-anchor="middle">index.client.tsx</text>
+            <text x="130" y="198" fill="#9aa9c7" font-size="10" text-anchor="middle">Orchestration Dashboard</text>
+            <text x="130" y="212" fill="#9aa9c7" font-size="10" text-anchor="middle">Sulti Panel &amp; Voice Runner</text>
+            <text x="130" y="226" fill="#9aa9c7" font-size="10" text-anchor="middle">Promote Screen · Role Pills</text>
+            <text x="130" y="240" fill="#9aa9c7" font-size="10" text-anchor="middle">Skills Attachment · Themes</text>
+
+            <!-- Server -->
+            <rect x="260" y="162" width="382" height="162" rx="10" fill="#151e35" stroke="#a78bfa"/>
+            <text x="451" y="182" fill="#a78bfa" font-size="11.5" font-weight="700" text-anchor="middle">index.server.ts  (PluginServerContext)</text>
+
+            <rect x="276" y="194" width="166" height="54" rx="8" fill="#0d1326" stroke="#253254"/>
+            <text x="359" y="212" fill="#e6ecf8" font-size="10.5" font-weight="700" text-anchor="middle">RPC Areas (server/rpc/)</text>
+            <text x="359" y="227" fill="#9aa9c7" font-size="9.5" text-anchor="middle">loop · skills · jira · context</text>
+            <text x="359" y="240" fill="#9aa9c7" font-size="9.5" text-anchor="middle">control-room · slack · today · voice</text>
+
+            <rect x="458" y="194" width="168" height="54" rx="8" fill="#0d1326" stroke="#253254"/>
+            <text x="542" y="212" fill="#e6ecf8" font-size="10.5" font-weight="700" text-anchor="middle">Events &amp; Timers</text>
+            <text x="542" y="227" fill="#9aa9c7" font-size="9.5" text-anchor="middle">agent.create · turn_ended</text>
+            <text x="542" y="240" fill="#9aa9c7" font-size="9.5" text-anchor="middle">PR poll · orbit · replay · factoryTick</text>
+
+            <rect x="276" y="258" width="166" height="54" rx="8" fill="#0d1326" stroke="#34d399"/>
+            <text x="359" y="276" fill="#34d399" font-size="10.5" font-weight="700" text-anchor="middle">Factory Tick (29 files)</text>
+            <text x="359" y="291" fill="#9aa9c7" font-size="9.5" text-anchor="middle">phases · stuck-cap · pack-check</text>
+            <text x="359" y="304" fill="#9aa9c7" font-size="9.5" text-anchor="middle">preflight · build-gate · e2e-local</text>
+
+            <rect x="458" y="258" width="168" height="54" rx="8" fill="#0d1326" stroke="#22d3ee"/>
+            <text x="542" y="276" fill="#22d3ee" font-size="10.5" font-weight="700" text-anchor="middle">Initiative Loop &amp; Watch</text>
+            <text x="542" y="291" fill="#9aa9c7" font-size="9.5" text-anchor="middle">steps · PR · CI watch · conflict-fixer</text>
+            <text x="542" y="304" fill="#9aa9c7" font-size="9.5" text-anchor="middle">context-watch · telemetry · alerts</text>
+
+            <!-- Control Room web -->
+            <rect x="38" y="268" width="185" height="56" rx="10" fill="#151e35" stroke="#22d3ee"/>
+            <text x="130" y="289" fill="#22d3ee" font-size="11" font-weight="700" text-anchor="middle">Control Room (web/)</text>
+            <text x="130" y="305" fill="#9aa9c7" font-size="10" text-anchor="middle">127.0.0.1:&lt;port&gt;/&lt;token&gt;</text>
+            <text x="130" y="317" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Story · Coverage · Landed · Activity</text>
+
+            <!-- Layer 2 Right: Companion Watchers & Tools -->
+            <rect x="682" y="128" width="278" height="215" rx="14" fill="rgba(251,191,36,0.05)" stroke="#253254"/>
+            <text x="698" y="148" fill="#6f80a3" font-size="10" font-weight="700" letter-spacing="1">WATCHERS &amp; EXTERNAL</text>
+
+            <rect x="698" y="162" width="246" height="62" rx="10" fill="#151e35" stroke="#fbbf24"/>
+            <text x="821" y="182" fill="#fbbf24" font-size="11.5" font-weight="700" text-anchor="middle">paseo-nudger (local watchdog)</text>
+            <text x="821" y="198" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Keeps managers alive · heartbeat.json</text>
+            <text x="821" y="212" fill="#9aa9c7" font-size="9.5" text-anchor="middle">stall / skip-debt / setup-blocked / webhook</text>
+
+            <rect x="698" y="236" width="246" height="42" rx="10" fill="#151e35" stroke="#253254"/>
+            <text x="821" y="255" fill="#e6ecf8" font-size="10.5" font-weight="700" text-anchor="middle">GitHub PRs &amp; CI · Jira · Slack</text>
+            <text x="821" y="269" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Sentry Prod Pulse · ntfy phone alerts</text>
+
+            <rect x="698" y="288" width="246" height="36" rx="10" fill="#151e35" stroke="#253254"/>
+            <text x="821" y="305" fill="#e6ecf8" font-size="10.5" font-weight="700" text-anchor="middle">test-orchestrator (CLI &amp; MCP)</text>
+            <text x="821" y="318" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Vitest · Jest · Playwright · Maestro · TV</text>
+
+            <!-- Layer 3: Disk State & Worktrees -->
+            <rect x="20" y="368" width="940" height="124" rx="14" fill="rgba(52,211,153,0.05)" stroke="#253254"/>
+            <text x="36" y="388" fill="#6f80a3" font-size="10" font-weight="700" letter-spacing="1">FILE-BASED STATE &amp; EXECUTION WORKTREES (NO DATABASE)</text>
+
+            <rect x="40" y="400" width="245" height="74" rx="10" fill="#151e35" stroke="#34d399"/>
+            <text x="162" y="420" fill="#34d399" font-size="11" font-weight="700" text-anchor="middle">.harness/ (outside git)</text>
+            <text x="162" y="436" fill="#9aa9c7" font-size="9.8" text-anchor="middle">factory/ (missions, slices, seats, digest)</text>
+            <text x="162" y="450" fill="#9aa9c7" font-size="9.8" text-anchor="middle">initiatives/ · memory/ · replay/</text>
+            <text x="162" y="464" fill="#6f80a3" font-size="9.5" text-anchor="middle">Synced via harness-sync.mjs</text>
+
+            <rect x="315" y="400" width="195" height="74" rx="10" fill="#151e35" stroke="#a78bfa"/>
+            <text x="412" y="420" fill="#e6ecf8" font-size="11" font-weight="700" text-anchor="middle">Repo Manager Session</text>
+            <text x="412" y="436" fill="#9aa9c7" font-size="9.8" text-anchor="middle">Lives in home worktree</text>
+            <text x="412" y="450" fill="#9aa9c7" font-size="9.8" text-anchor="middle">Writes spec/state · Never edits code</text>
+            <text x="412" y="464" fill="#6f80a3" font-size="9.5" text-anchor="middle">ID in manager.md</text>
+
+            <rect x="540" y="400" width="215" height="74" rx="10" fill="#151e35" stroke="#60a5fa"/>
+            <text x="647" y="420" fill="#e6ecf8" font-size="11" font-weight="700" text-anchor="middle">Slice Worktrees (Isolated)</text>
+            <text x="647" y="436" fill="#9aa9c7" font-size="9.8" text-anchor="middle">QuickPress / mission repo checkouts</text>
+            <text x="647" y="450" fill="#9aa9c7" font-size="9.8" text-anchor="middle">Design · Builder · QA · Reviewer seats</text>
+            <text x="647" y="464" fill="#6f80a3" font-size="9.5" text-anchor="middle">Seats never message each other</text>
+
+            <rect x="784" y="400" width="158" height="74" rx="10" fill="#151e35" stroke="#253254"/>
+            <text x="863" y="420" fill="#e6ecf8" font-size="11" font-weight="700" text-anchor="middle">The Kit</text>
+            <text x="863" y="436" fill="#9aa9c7" font-size="9.8" text-anchor="middle">skills/ (29) · rules/ (6)</text>
+            <text x="863" y="450" fill="#9aa9c7" font-size="9.8" text-anchor="middle">Copied per step into</text>
+            <text x="863" y="464" fill="#9aa9c7" font-size="9.8" text-anchor="middle">story worktrees</text>
+
+            <!-- Connectors -->
+            <line x1="220" y1="68" x2="288" y2="68" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#arrow)"/>
+            <line x1="405" y1="90" x2="405" y2="160" stroke="#a78bfa" stroke-width="1.6" marker-end="url(#arrowPurple)"/>
+            <line x1="720" y1="162" x2="720" y2="92" stroke="#fbbf24" stroke-width="1.6" marker-end="url(#arrowAmber)"/>
+            <line x1="223" y1="206" x2="258" y2="206" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#arrow)"/>
+            <line x1="223" y1="295" x2="258" y2="295" stroke="#22d3ee" stroke-width="1.4" marker-end="url(#arrow)"/>
+            <line x1="642" y1="255" x2="696" y2="255" stroke="#60a5fa" stroke-width="1.4" marker-end="url(#arrow)"/>
+            <line x1="359" y1="324" x2="180" y2="398" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowGreen)"/>
+            <line x1="380" y1="324" x2="412" y2="398" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrowPurple)"/>
+            <line x1="420" y1="324" x2="620" y2="398" stroke="#60a5fa" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="784" y1="437" x2="757" y2="437" stroke="#9aa9c7" stroke-width="1.3" stroke-dasharray="4 3"/>
+            <line x1="642" y1="195" x2="696" y2="195" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4 3"/>
+            <path d="M 845 68 L 930 68 L 930 160" fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arrowAmber)"/>
+          </svg>
+          <div class="diagram-caption">
+            Arrows show control flow: the plugin tick drives seats and reads/writes <code>.harness/</code>; seats never message each other. Sulti steers repo managers on behalf of the human; <code>paseo-nudger</code> alerts Quick Builder via webhook on stuck/stall/setup holds.
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Slice Lifecycle & Escalation Diagram -->
+      <section id="lifecycle">
+        <h2><span class="num">03</span> Factory Slice Lifecycle &amp; Escalation Chain</h2>
+        <p class="lead">
+          Every runnable slice (<code>run: on</code>) advances through discrete phases based strictly on file evidence, protected by deterministic guards before spending review or PR rounds.
+        </p>
+        <div class="diagram-box">
+          <svg viewBox="0 0 980 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Slice lifecycle and escalation chain">
+            <defs>
+              <marker id="ar2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+              </marker>
+              <marker id="arRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb7185"/>
+              </marker>
+            </defs>
+
+            <!-- Phase boxes -->
+            <text x="20" y="22" fill="#6f80a3" font-size="10" font-weight="700" letter-spacing="1">SLICE PHASE MACHINE (state.md)</text>
+
+            <rect x="20" y="38" width="118" height="68" rx="10" fill="#151e35" stroke="#a78bfa"/>
+            <text x="79" y="61" fill="#a78bfa" font-size="12" font-weight="700" text-anchor="middle">spec</text>
+            <text x="79" y="77" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Manager writes</text>
+            <text x="79" y="90" fill="#9aa9c7" font-size="9.5" text-anchor="middle">spec.md</text>
+
+            <rect x="160" y="38" width="112" height="68" rx="10" fill="#151e35" stroke="#253254" stroke-dasharray="4 3"/>
+            <text x="216" y="61" fill="#e6ecf8" font-size="12" font-weight="700" text-anchor="middle">design</text>
+            <text x="216" y="77" fill="#9aa9c7" font-size="9.5" text-anchor="middle">If design: on</text>
+            <text x="216" y="90" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Writes design.md</text>
+
+            <rect x="294" y="38" width="142" height="68" rx="10" fill="#151e35" stroke="#60a5fa"/>
+            <text x="365" y="61" fill="#60a5fa" font-size="12" font-weight="700" text-anchor="middle">build</text>
+            <text x="365" y="77" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Builder seat (fast)</text>
+            <text x="365" y="90" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Preflight + Build gate</text>
+
+            <rect x="458" y="38" width="142" height="68" rx="10" fill="#151e35" stroke="#22d3ee"/>
+            <text x="529" y="61" fill="#22d3ee" font-size="12" font-weight="700" text-anchor="middle">test (QA)</text>
+            <text x="529" y="77" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Area specs + proof.md</text>
+            <text x="529" y="90" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Pack check &amp; guard</text>
+
+            <rect x="622" y="38" width="142" height="68" rx="10" fill="#151e35" stroke="#34d399"/>
+            <text x="693" y="61" fill="#34d399" font-size="12" font-weight="700" text-anchor="middle">review</text>
+            <text x="693" y="77" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Reviewer (deep)</text>
+            <text x="693" y="90" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Delta re-review</text>
+
+            <rect x="786" y="38" width="174" height="68" rx="10" fill="#151e35" stroke="#fbbf24"/>
+            <text x="873" y="61" fill="#fbbf24" font-size="12" font-weight="700" text-anchor="middle">ship (kind: ship)</text>
+            <text x="873" y="77" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Draft PR + e2e-local</text>
+            <text x="873" y="90" fill="#9aa9c7" font-size="9.5" text-anchor="middle">CI watch → Human merge</text>
+
+            <line x1="138" y1="72" x2="158" y2="72" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#ar2)"/>
+            <line x1="272" y1="72" x2="292" y2="72" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#ar2)"/>
+            <line x1="436" y1="72" x2="456" y2="72" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#ar2)"/>
+            <line x1="600" y1="72" x2="620" y2="72" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#ar2)"/>
+            <line x1="764" y1="72" x2="784" y2="72" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#ar2)"/>
+
+            <!-- Feedback loop -->
+            <path d="M 693 106 L 693 134 L 365 134 L 365 108" fill="none" stroke="#fb7185" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arRed)"/>
+            <text x="529" y="129" fill="#fb7185" font-size="10" text-anchor="middle">Fail / open findings → fix-list.md (cap: 3 rounds, 2 respawns, no-progress stops early)</text>
+
+            <!-- Escalation Chain -->
+            <text x="20" y="180" fill="#6f80a3" font-size="10" font-weight="700" letter-spacing="1">STUCK ESCALATION CHAIN (worker &gt; manager &gt; supervisor &gt; human)</text>
+
+            <rect x="20" y="198" width="210" height="78" rx="10" fill="#151e35" stroke="#253254"/>
+            <text x="125" y="219" fill="#e6ecf8" font-size="11.5" font-weight="700" text-anchor="middle">1. Worker (Plugin)</text>
+            <text x="125" y="236" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Sets run: off, hold: stuck</text>
+            <text x="125" y="250" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Writes stuck.md + reason</text>
+            <text x="125" y="264" fill="#6f80a3" font-size="9" text-anchor="middle">Moves on to next runnable slice</text>
+
+            <rect x="265" y="198" width="210" height="78" rx="10" fill="#151e35" stroke="#a78bfa"/>
+            <text x="370" y="219" fill="#a78bfa" font-size="11.5" font-weight="700" text-anchor="middle">2. Repo Manager</text>
+            <text x="370" y="236" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Hears once · May stage follow-up</text>
+            <text x="370" y="250" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Never clears hold: stuck alone</text>
+            <text x="370" y="264" fill="#6f80a3" font-size="9" text-anchor="middle">Writes resolve only when told</text>
+
+            <rect x="510" y="198" width="225" height="78" rx="10" fill="#151e35" stroke="#fbbf24"/>
+            <text x="622" y="219" fill="#fbbf24" font-size="11.5" font-weight="700" text-anchor="middle">3. Quick Builder (Supervisor)</text>
+            <text x="622" y="236" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Gets stuck.md via webhook</text>
+            <text x="622" y="250" fill="#9aa9c7" font-size="9.5" text-anchor="middle">Reads logs read-only · Max 1 retry</text>
+            <text x="622" y="264" fill="#6f80a3" font-size="9" text-anchor="middle">Auto-splits if still stuck w/ progress</text>
+
+            <rect x="770" y="198" width="190" height="78" rx="10" fill="#151e35" stroke="#fb7185"/>
+            <text x="865" y="219" fill="#fb7185" font-size="11.5" font-weight="700" text-anchor="middle">4. Human (Den)</text>
+            <text x="865" y="236" fill="#9aa9c7" font-size="9.5" text-anchor="middle">0 new passing work at cap,</text>
+            <text x="865" y="250" fill="#9aa9c7" font-size="9.5" text-anchor="middle">product decision, human-capture,</text>
+            <text x="865" y="264" fill="#6f80a3" font-size="9" text-anchor="middle">or chain broken (30m timeout)</text>
+
+            <line x1="230" y1="237" x2="263" y2="237" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#ar2)"/>
+            <line x1="475" y1="237" x2="508" y2="237" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#ar2)"/>
+            <line x1="735" y1="237" x2="768" y2="237" stroke="#fb7185" stroke-width="1.6" marker-end="url(#arRed)"/>
+          </svg>
+          <div class="diagram-caption">
+            Scout slices (<code>kind: scout</code>) finish at <code>review</code> and never open PRs. Ship slices (<code>kind: ship</code>) open a draft PR, run the full browser suite locally (<code>e2e-local</code>), watch GitHub CI, and wait for human merge.
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Plugin & Code Map -->
+      <section id="plugin-structure">
+        <h2><span class="num">04</span> Plugin &amp; Repository Code Map</h2>
+        <p class="lead">
+          Top-level layout of the repository. Note that <code>paseo-plugin.json</code> requires Paseo <code>&gt;=0.10.3</code> (Kiro usage source activates on <code>0.11.0+</code>; host notifications on <code>0.19+</code>).
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 210px;">Path</th>
+              <th>Role</th>
+              <th>Key Contents</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>index.server.ts</code></td>
+              <td>Server entrypoint</td>
+              <td>Registers settings (standup, dashboard, sulti sidebar, voice, budget, runner, jira board, prod pulse, harness, mcp, git, pipeline, loop, context), Kiro usage source, initiative loop, context watch, Control Room, RPC areas, event hooks, and timers.</td>
+            </tr>
+            <tr>
+              <td><code>index.client.tsx</code></td>
+              <td>Client entrypoint</td>
+              <td>Starts Voice runner, registers <code>voice-line</code> timeline renderer, Orchestration dashboard surface &amp; sidebar item, Replay command, Sulti Explorer panel, Skills composer attachment source, Role pills, Sulti sidebar, Control Room badge, Cursor themes, and Promote screen.</td>
+            </tr>
+            <tr>
+              <td><code>server/rpc/</code></td>
+              <td>Typed RPC handlers</td>
+              <td><code>loop.ts</code>, <code>skills.ts</code>, <code>jira.ts</code>, <code>context.ts</code>, <code>control-room.ts</code>, <code>slack-memory.ts</code>, <code>deps.ts</code> (plus <code>server/today/rpc.ts</code>, <code>server/voice/rpc.ts</code>).</td>
+            </tr>
+            <tr>
+              <td><code>server/plugin/</code></td>
+              <td>Lifecycle wiring</td>
+              <td><code>events.ts</code> (<code>agent.create</code> MCP &amp; voice/factory config, <code>workspace.created</code>, <code>agent.turn_ended</code>, permissions), <code>timers.ts</code> (PR poll, factory tick, replay/loop/orbit/factory-tick start files), <code>never-sulti.ts</code>.</td>
+            </tr>
+            <tr>
+              <td><code>server/initiative-loop/</code></td>
+              <td>Story loop engine</td>
+              <td><code>steps.ts</code>, <code>turn-end.ts</code>, <code>supervision.ts</code>, <code>pr.ts</code>, <code>conflict-fixer.ts</code>, <code>verify-node.ts</code>, <code>controls.ts</code>, <code>registry.ts</code>, <code>context.ts</code>.</td>
+            </tr>
+            <tr>
+              <td><code>server/today/</code></td>
+              <td>Standup &amp; Pulse</td>
+              <td><code>morning-brief.ts</code>, <code>standup.ts</code>, <code>standup-note.ts</code>, <code>prod-pulse.ts</code>, <code>prod-pulse-schedule.ts</code>, <code>bible-verse.ts</code>.</td>
+            </tr>
+            <tr>
+              <td><code>server/voice/</code></td>
+              <td>Voice &amp; Sulti backend</td>
+              <td><code>sulti-session.ts</code>, <code>sulti-router.ts</code>, <code>sulti-provider.ts</code>, <code>sulti-rephrase.ts</code>, <code>voice-speaker.ts</code>, <code>voice-transcribe.ts</code>, <code>voice-helper.ts</code>, <code>voice-turns.ts</code>, <code>voice-resume.ts</code>, <code>mic-off-gate.ts</code>.</td>
+            </tr>
+            <tr>
+              <td><code>client/</code></td>
+              <td>Paseo UI components</td>
+              <td><code>orchestration-dashboard/</code> (dashboard, jira-board, jira-card, pickers, preview-list), <code>epic-board/</code>, <code>skills-drawer/</code>, <code>alerts-bell.tsx</code>, <code>needs-you.tsx</code>, <code>promote-panel.tsx</code>, <code>session-map.tsx</code>, <code>session-log.tsx</code>, <code>control-room-badge.tsx</code>, <code>cursor-themes.ts</code>.</td>
+            </tr>
+            <tr>
+              <td><code>shared/</code></td>
+              <td>Shared logic &amp; schemas</td>
+              <td>50 modules shared by client &amp; server: <code>story-method.ts</code>, <code>context-meter.ts</code>, <code>gates.ts</code>, <code>story-steps.ts</code>, <code>pipeline.ts</code>, <code>settings.ts</code>, <code>testing-skill.ts</code>, <code>agent-profiles.ts</code>, <code>stuck.ts</code>, voice loop state machine.</td>
+            </tr>
+            <tr>
+              <td><code>web/</code></td>
+              <td>Control Room web UI</td>
+              <td>Local standalone UI (<code>app.js</code>, <code>index.html</code>, <code>style.css</code>) with sections: <code>activity</code>, <code>coverage</code>, <code>landed</code>, <code>repos</code>, <code>story</code>, <code>verify</code>. Secured by per-install token.</td>
+            </tr>
+            <tr>
+              <td><code>test-orchestrator/</code></td>
+              <td>Deterministic tester</td>
+              <td>CLI &amp; MCP server for running targeted tests, coverage snapshots, flake detection, scrubbing, root-cause correlation across Vitest, Jest, Playwright, Maestro, and TV targets.</td>
+            </tr>
+            <tr>
+              <td><code>scripts/</code></td>
+              <td>Ops &amp; automation</td>
+              <td><code>paseo-nudger/</code> (watchdog + Quick Builder webhook), <code>harness-sync.mjs</code>, <code>link-kit.mjs</code>, <code>factory-seat-model.mjs</code>, <code>spawn-factory-seat.mjs</code>, <code>spawn-factory-mission-manager.mjs</code>, <code>run-factory-tick-once.mjs</code>, <code>motion-brief.mjs</code>, <code>wake-model/</code>.</td>
+            </tr>
+            <tr>
+              <td><code>skills/</code> &amp; <code>rules/</code></td>
+              <td>The Kit</td>
+              <td>29 skills grouped by phase (<code>plan/</code>, <code>implement/</code>, <code>review/</code>, <code>done/</code>) and 6 engineering rules. Also packaged via <code>.claude-plugin/</code> and <code>.cursor-plugin/</code>. Guarded by <code>skills/kit.test.mjs</code>.</td>
+            </tr>
+            <tr>
+              <td><code>docs/</code></td>
+              <td>Vocabulary &amp; policy</td>
+              <td><code>CONTEXT.md</code> index → <code>docs/context/*.md</code>; <code>docs/factory/</code> (plan, staged rounds, pc-multi-mission, e2e-ship-gate, quickpress-rea sign-offs); <code>docs/agent-loop-gaps.md</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 5. Harness State Layout -->
+      <section id="harness-state">
+        <h2><span class="num">05</span> State &amp; Harness Layout (<code>.harness/</code>)</h2>
+        <p class="lead">
+          Never committed to the product repo. Backed up and synced between devices via <code>npm run harness:sync</code> to the private state repo.
+        </p>
+        <div class="grid-2">
+          <div class="card">
+            <h3>Factory Tree <span class="badge b-green">.harness/factory/</span></h3>
+            <pre>.harness/factory/
+  project.md               # Goal (few sentences)
+  manager.md               # Repo manager Paseo agent id
+  digest.md                # Tick-written status for Sulti
+  culture.md               # Standing law (human-accepted)
+  seats/&lt;role&gt;.md          # builder, design, qa, reviewer
+  missions/&lt;id&gt;/
+    mission.md             # Outcome, repo, caps, e2e, preflight
+    slices/&lt;id&gt;/
+      spec.md              # What done means (manager writes)
+      design.md            # Visuals (only when design: on)
+      proof.md             # Evidence &amp; Diagnosis lines
+      state.md             # Frontmatter = machine state
+      stuck.md             # Written on hold: stuck</pre>
+          </div>
+          <div class="card">
+            <h3>Initiatives &amp; Global Home <span class="badge b-blue">~/.orchestrator/</span></h3>
+            <pre>.harness/initiatives/&lt;slug&gt;/
+  initiative.md            # goal, tracker, loop on/off
+  phases/&lt;n&gt;-&lt;name&gt;/
+    phase.md               # goal + ## Summary on pass
+    architecture.md        # plan (+ architecture.html)
+    stories/&lt;id&gt;.md        # frontmatter = loop state
+
+~/.orchestrator/
+  sulti/                   # Sulti session folder
+  stories/                 # Story records (90-day prune)
+  context-telemetry.jsonl  # Turns, tokens, compactions, spend
+  factory-agents.json      # Manager mission/role map
+  guardrails.json          # Org policy file
+  ask.json                 # Optional OpenAI-compat endpoint</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Factory Modules -->
+      <section id="factory-modules">
+        <h2><span class="num">06</span> Factory Engine Modules (29 files)</h2>
+        <p class="lead">
+          The factory tick (<code>server/factory-tick.ts</code>) is the single supervisor for slices. All modules below live in <code>server/</code>.
+        </p>
+        <div class="grid-3">
+          <div class="card">
+            <h3>Core Tick &amp; Layout</h3>
+            <div class="tag-list">
+              <span class="tag">factory-tick.ts</span>
+              <span class="tag">factory-tick-trigger.ts</span>
+              <span class="tag">factory-layout.ts</span>
+              <span class="tag">factory-phases.ts</span>
+              <span class="tag">factory-file.ts</span>
+              <span class="tag">factory-repo.ts</span>
+              <span class="tag">factory-digest.ts</span>
+              <span class="tag">factory-report.ts</span>
+              <span class="tag">factory-status.ts</span>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Agents, Seats &amp; Workspaces</h3>
+            <div class="tag-list">
+              <span class="tag">factory-agents.ts</span>
+              <span class="tag">factory-manager.ts</span>
+              <span class="tag">factory-prompts.ts</span>
+              <span class="tag">factory-seat-launch.ts</span>
+              <span class="tag">factory-seat-state.ts</span>
+              <span class="tag">factory-slice-harness.ts</span>
+              <span class="tag">factory-slice-story.ts</span>
+              <span class="tag">factory-slice-workspace.ts</span>
+              <span class="tag">factory-workspace.ts</span>
+              <span class="tag">factory-wp-env.ts</span>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Guards, Caps &amp; E2E</h3>
+            <div class="tag-list">
+              <span class="tag">factory-stuck-cap.ts</span>
+              <span class="tag">factory-slice-stuck.ts</span>
+              <span class="tag">factory-build-gate.ts</span>
+              <span class="tag">factory-preflight.ts</span>
+              <span class="tag">factory-pack-guard.ts</span>
+              <span class="tag">factory-evidence.ts</span>
+              <span class="tag">factory-followup-check.ts</span>
+              <span class="tag">factory-infra.ts</span>
+              <span class="tag">factory-e2e.ts</span>
+              <span class="tag">factory-e2e-full-schedule.ts</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Feature Catalog -->
+      <section id="features">
+        <h2><span class="num">07</span> All Features Involved</h2>
+        <p class="lead">Filter by subsystem to explore every capability built into the plugin.</p>
+
+        <div class="filter-bar" id="featureFilters">
+          <button class="chip active" data-filter="all" type="button">All</button>
+          <button class="chip" data-filter="execution" type="button">Execution &amp; Loops</button>
+          <button class="chip" data-filter="ui" type="button">UI &amp; Voice</button>
+          <button class="chip" data-filter="quality" type="button">Quality &amp; Guards</button>
+          <button class="chip" data-filter="ops" type="button">Ops &amp; Sync</button>
+        </div>
+
+        <div class="grid-2" id="featureGrid">
+          <div class="card" data-cat="execution">
+            <h3>Factory Tick &amp; Slice Supervision <span class="badge b-green">Execution</span></h3>
+            <p>Drives isolated worktree slices through <code>spec</code>, optional <code>design</code>, <code>build</code>, <code>test</code>, <code>review</code>, and <code>ship</code>. Honors <code>depends</code> for parallel fan-out, archives closed workspaces, and supports one-off <code>sweep: on</code> cleanup. One owner per story at a time.</p>
+          </div>
+          <div class="card" data-cat="execution">
+            <h3>Initiative Loop &amp; <code>/orbit</code> <span class="badge b-blue">Execution</span></h3>
+            <p>Plans phases via architect sessions (<code>architecture.md</code> → <code>architecture.html</code>), runs one fresh agent per checklist item test-first, handles review findings &amp; fix rounds, opens PRs, and watches CI. CLI-driven via <code>/orbit</code> writing <code>~/.orchestrator/orbit.json</code>.</p>
+          </div>
+          <div class="card" data-cat="execution">
+            <h3>Model Split &amp; One-Provider Rule <span class="badge b-purple">Execution</span></h3>
+            <p><strong>Plan &amp; Review</strong> use a <em>deep</em> profile; <strong>Implement &amp; Fix CI</strong> use a <em>fast</em> profile. Factories enforce a single Paseo provider (all Cursor or all Claude, never mixed). One-shot calls support OpenAI-compatible endpoints via <code>~/.orchestrator/ask.json</code>.</p>
+          </div>
+          <div class="card" data-cat="ui">
+            <h3>Orchestration Dashboard <span class="badge b-cyan">UI</span></h3>
+            <p>Four tabs inside Paseo: <strong>Initiatives</strong> (phase boards, step bars, needs-you queue, stats strip), <strong>Today</strong> (standup &amp; todos), <strong>Board</strong> (Jira board with Start), and <strong>Pulse</strong> (Sentry prod health from scheduled job). Header Alerts Bell (<code>🔔</code>) tracks gates.</p>
+          </div>
+          <div class="card" data-cat="ui">
+            <h3>Sulti &amp; Hands-Free Voice Loop <span class="badge b-purple">UI &amp; Voice</span></h3>
+            <p>Persistent global front door in <code>~/.orchestrator/sulti</code> with Explorer panel &amp; sidebar status line. Deterministic Voice loop handles wake word, fast paths, and confirm gate (merge/delete/interrupt) before the model ever sees a command. Includes Speaker, Ears, Helper, Resume, and Phone timeline items.</p>
+          </div>
+          <div class="card" data-cat="ui">
+            <h3>Control Room Web App (<code>web/</code>) <span class="badge b-cyan">UI</span></h3>
+            <p>Localhost token-protected web view showing repo picker, story page, coverage view, landed PRs, verify logs, activity log, parallel override controls, and agent-compatibility score.</p>
+          </div>
+          <div class="card" data-cat="quality">
+            <h3>QuickPress REA Pack Check &amp; Guard <span class="badge b-amber">Quality</span></h3>
+            <p><code>server/quickpress-rea-pack-check.ts</code> verifies every sign-off row cites an <code>ev_*</code> id, matches <code>unknowns.json</code>, validates PNG dimensions, rejects placeholder IDs or failed-tool stamps, and supports optional SHA-256 capture stamps. <code>pack_guard</code> runs twice (with &amp; without <code>PACK_EVIDENCE_DIR</code>).</p>
+          </div>
+          <div class="card" data-cat="quality">
+            <h3>PR, CI Watch &amp; Local Full E2E <span class="badge b-green">Quality</span></h3>
+            <p>Opens draft PRs, polls checks every 30s, spawns a conflict fixer or Fix CI agent (configurable <code>maxFixes</code>). For heavy suites (QuickPress ~99 Playwright tests), runs <code>e2e_full</code> detached on the PR head, posts <code>e2e-local</code> commit status, and runs nightly against <code>main</code>.</p>
+          </div>
+          <div class="card" data-cat="quality">
+            <h3>Advisor, Second Review &amp; Acceptance <span class="badge b-rose">Quality</span></h3>
+            <p>Read-only deep-profile <strong>Advisor</strong> triggers once per step/round on repeated test failures. <code>secondReview</code> double-reviews high-risk globs. <strong>Phase acceptance</strong> runs a Review-profile check before marking a phase done and writing <code>## Summary</code>.</p>
+          </div>
+          <div class="card" data-cat="quality">
+            <h3>Test Orchestrator (CLI &amp; MCP) <span class="badge b-blue">Quality</span></h3>
+            <p>Deterministic runner across Vitest, Jest, Playwright, Maestro, and TV targets. Handles diff-based test selection, coverage snapshots, flake detection, scrubbing, root-cause correlation, and token-budgeted summaries.</p>
+          </div>
+          <div class="card" data-cat="ops">
+            <h3>Context Meter, Telemetry &amp; Caps <span class="badge b-amber">Ops</span></h3>
+            <p>Every session gets a context pill (warns at 100k / 150k; Compact or Start fresh). Logs turns, tokens, compactions, and spend to <code>~/.orchestrator/context-telemetry.jsonl</code>. Enforces per-story USD caps, round-3 nudges, and tracks 16 named block causes with bounded auto-recovery.</p>
+          </div>
+          <div class="card" data-cat="ops">
+            <h3>Skills Drawer, Guardrails &amp; Memory <span class="badge b-purple">Ops</span></h3>
+            <p>Read-only pinned/folder/installed skill sources (never installs into <code>~/.claude/skills</code>), per-repo <code>.orchestrator/pipeline.json</code>, org <code>guardrails.json</code> policy, <code>harness-sync.mjs</code> multi-device sync, Slack drawer (read-only), Debrief/Motion renderers, and Memory Replay experiments.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. Quick Builder & QuickPress Specifics -->
+      <section id="quick-builder">
+        <h2><span class="num">08</span> Quick Builder &amp; QuickPress Setup Specifics</h2>
+        <p class="lead">
+          Standing policy sourced from <code>docs/factory/staged-rounds-and-attempt-cap.md</code> and <code>server/quickpress-rea-factory.ts</code>.
+        </p>
+
+        <div class="callout">
+          <strong>Key Delegation (Den 2026-12-11):</strong>
+          Parity sign-offs for QuickPress (including Section spec gates and Phase 2 milestones: Layout, Typography, Background, Border, Gradient, Shape dividers, Transform, CSS, Attributes, left icon rail, full-white canvas) are delegated to <strong>Quick Builder (supervisor)</strong> so factory lanes don't block on Den unless a product decision or <code>hold: no-pr</code> applies.
+        </div>
+
+        <details open>
+          <summary>Supervisor Role: Quick Builder (Grok Bot App)</summary>
+          <div class="body">
+            <ul>
+              <li><strong>How it's reached:</strong> Configured in the <code>paseo-nudger</code> local machine overlay via <code>supervisor.webhook</code> (JSON POST with <code>source</code>, <code>kind</code>, <code>message</code>, <code>rules</code>, <code>botId</code>) or <code>supervisor.paseoAgent</code>.</li>
+              <li><strong>What it does on <code>hold: stuck</code>:</strong> Reads <code>stuck.md</code>, <code>proof.md</code>, and <code>logs/</code> read-only first. For <code>stalls</code>, <code>rounds</code>, or <code>no-progress</code> holds, it may send <strong>one targeted fix round</strong> (<code>resolve: retry</code>, <code>resolved_by: supervisor</code>, <code>run: on</code>). A second supervisor retry is refused (<code>escalated: refused</code>).</li>
+              <li><strong>Auto-split policy:</strong> If still stuck after the one supervisor retry <em>and</em> there is new passing work, auto-split without asking Den: ship the proven part (skipping added failing tests as <code>TODO(&lt;follow-up&gt;)</code>), merge under the local-CI gate, and open a fresh 3-round follow-up.</li>
+              <li><strong>Escalates to Den only when:</strong> Cap hits with <strong>zero</strong> new passing work, a product decision is needed, <code>human-capture</code> / <code>needs-human</code>, or the chain breaks (webhook failure, 30-min unanswered timeout, manager missing/flapping, nudger stopped).</li>
+            </ul>
+          </div>
+        </details>
+
+        <details>
+          <summary>GRID &amp; PAR Slice Rules &amp; HTML Sign-off Handoff</summary>
+          <div class="body">
+            <ul>
+              <li><strong>Mission Repo Rule:</strong> Every <code>grid-*</code> slice's <code>state.md</code> must set <code>repo:</code> to the QuickPress checkout (never default to the Orchestrator repo). Evidence may live under Orchestrator <code>.harness/factory/</code>, but build/test/review seats run in the QuickPress worktree.</li>
+              <li><strong>Milestone Sign-off Flow:</strong> Pack recorded walkthrough video + control-by-control checklist → run <code>/ss-review-handoff</code> (<code>review-handoff-evidence.cjs</code>) in the QuickPress worktree to generate <code>.harness/code-handoff.html</code> + <code>.harness/review-handoff-evidence.md</code> → send the <code>.html</code> path to Quick Builder to review, deliver to Den, and unlock the next phase.</li>
+              <li><strong>Browser Test Tiers:</strong> Build runs only the story's own spec. QA runs the story's specs + touched area prefix (e.g., <code>quick-builder.inspector*</code>). Ship runs the full suite once via detached <code>e2e_full</code>.</li>
+            </ul>
+          </div>
+        </details>
+
+        <details>
+          <summary>Scout Routing &amp; Plugin-Owned State Fields</summary>
+          <div class="body">
+            <ul>
+              <li><strong>REA Scouts (<code>kind: scout</code>):</strong> Never run Plan/Implement steps. Builder captures evidence and ends rounds with <code>build-done</code>. Failed tests, pack checks, or reviews send only open items back via <code>fix-list.md</code>.</li>
+              <li><strong>Plugin-owned fields (do not hand-edit):</strong> <code>e2e_sha</code>, <code>e2e_state</code>, <code>e2e_pid</code>, <code>e2e_log</code>, <code>e2e_summary</code>, and <code>head</code> in slice <code>state.md</code>.</li>
+              <li><strong>Formatting:</strong> QuickPress builders run <code>npx biome check --write</code> on changed files before <code>build-done</code>; the build gate verifies via <code>format_check</code> against merge base.</li>
+            </ul>
+          </div>
+        </details>
+      </section>
+
+      <!-- 9. Guards, Caps & Nudger -->
+      <section id="guards">
+        <h2><span class="num">09</span> Guards, Round Caps &amp; Nudger Alerts</h2>
+        <p class="lead">Concrete thresholds enforced by <code>server/factory-stuck-cap.ts</code> and <code>scripts/paseo-nudger/paseo-nudger.mjs</code>.</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Guard / Alert</th>
+              <th>Default / Trigger</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>round_cap</code></td>
+              <td><code>3</code> failed rounds</td>
+              <td>Counts <code>test-failed</code>, open review findings, or non-cost-cap blocks. Trips <code>hold: stuck</code> (<code>stuck_reason: rounds</code>).</td>
+            </tr>
+            <tr>
+              <td><code>respawn_cap</code></td>
+              <td><code>2</code> restarts / round</td>
+              <td>Counts crashed/stalled seat replacements in the same round. Trips <code>stuck_reason: stalls</code>.</td>
+            </tr>
+            <tr>
+              <td><code>scout_review_cap</code></td>
+              <td><code>2</code> failed reviews</td>
+              <td>Stops scout pack review loop and escalates for human capture.</td>
+            </tr>
+            <tr>
+              <td>No-progress detector</td>
+              <td><code>fail_sig</code> (&ge;60% overlap)</td>
+              <td>Stops early (usually round 2) when failure matches previous round. Requires a valid <code>Diagnosis: ... (&lt;logs/file&gt;)</code> line citing an existing file.</td>
+            </tr>
+            <tr>
+              <td><code>infra_retry</code> (opt-in)</td>
+              <td>Cap <code>5</code> (1/2/4/8m backoff)</td>
+              <td>Provider/network errors retry without counting toward <code>attempt</code> or <code>respawns</code>. Trips <code>hold: infra</code> for 30 min.</td>
+            </tr>
+            <tr>
+              <td><code>preflight</code> setup check</td>
+              <td>Mission URLs</td>
+              <td>Blocks before spawning seats if URL &ge; HTTP 500 or body contains broken markers (e.g., <code>Stylesheet is missing</code>). Sets <code>setup_hold</code>; auto-clears when healthy.</td>
+            </tr>
+            <tr>
+              <td><code>fails-on-base</code></td>
+              <td>QA base comparison</td>
+              <td>If every failing existing check also fails on clean <code>origin/main</code>, holds slice without burning a round.</td>
+            </tr>
+            <tr>
+              <td><code>paseo-nudger</code> alerts</td>
+              <td>10m stall / 6m heartbeat</td>
+              <td>Fires <code>stall</code>, <code>finished-idle</code>, <code>setup-blocked</code>, <code>ship-proven-merged</code>, <code>skip-debt</code> (daily), <code>followup-stale</code> (3d), <code>watcher-gap</code>, <code>watcher-stalled</code>, <code>manager-flapping</code>.</td>
+            </tr>
+            <tr>
+              <td><code>size-guard</code></td>
+              <td>1,000 lines / file</td>
+              <td>Prevents source files in this repo from growing past 1,000 lines (allowlist-guarded in tests).</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 10. Kit: Skills & Rules -->
+      <section id="kit">
+        <h2><span class="num">10</span> The Kit: Skills &amp; Rules</h2>
+        <p class="lead">
+          Reusable agent guidance shipped in this repo, copied into story worktrees per step (or linked globally via <code>node scripts/link-kit.mjs</code>). Guarded by <code>skills/kit.test.mjs</code> for public-safety and script integrity.
+        </p>
+        <div class="grid-2">
+          <div class="card">
+            <h3>Skills by Phase (29 total)</h3>
+            <p><strong>plan/ (15):</strong></p>
+            <div class="tag-list">
+              <span class="tag">agent-compatibility</span><span class="tag">anti-slop</span><span class="tag">arch-plan</span>
+              <span class="tag">grill-me</span><span class="tag">grill-tdd</span><span class="tag">jira-write-ticket</span>
+              <span class="tag">major-feature-roadmap</span><span class="tag">orbit</span><span class="tag">plan-html</span>
+              <span class="tag">prototype</span><span class="tag">router</span><span class="tag">setup-orchestrator</span>
+              <span class="tag">stacked-prs</span><span class="tag">story-plan</span><span class="tag">ui-ux-planner</span>
+            </div>
+            <p style="margin-top:10px;"><strong>implement/ (8):</strong></p>
+            <div class="tag-list">
+              <span class="tag">bugfix</span><span class="tag">feature-video-evidence</span><span class="tag">investigate</span>
+              <span class="tag">rea-capture</span><span class="tag">run-the-app</span><span class="tag">story-impl</span>
+              <span class="tag">tdd</span><span class="tag">visual-parity-check</span>
+            </div>
+            <p style="margin-top:10px;"><strong>review/ (4) &amp; done/ (2):</strong></p>
+            <div class="tag-list">
+              <span class="tag">code-handoff</span><span class="tag">peer-review</span><span class="tag">review-patterns</span>
+              <span class="tag">security-plan</span><span class="tag">jira-close-story</span><span class="tag">submit-github-pr</span>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Engineering Rules (6 total)</h3>
+            <p>Selected per repo via <code>"rules"</code> in <code>.orchestrator/pipeline.json</code>.</p>
+            <div class="tag-list">
+              <span class="tag">backend-engineering.mdc</span>
+              <span class="tag">frontend-engineering.mdc</span>
+              <span class="tag">frontend-testing.mdc</span>
+              <span class="tag">opus-review-before-ship.mdc</span>
+              <span class="tag">react-patterns.mdc</span>
+              <span class="tag">typescript-ai-rules.mdc</span>
+            </div>
+            <p style="margin-top:14px;"><strong>Quick Dev Commands:</strong></p>
+            <pre>npm test                    # Unit + kit guard tests
+npm run typecheck           # tsc --noEmit
+npm run harness:sync        # Sync .harness state
+paseo plugin reload orchestrator</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // Theme toggle
+    const toggle = document.getElementById("themeToggle");
+    toggle.addEventListener("click", () => {
+      const root = document.documentElement;
+      const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+      root.setAttribute("data-theme", next);
+    });
+
+    // Feature category filter
+    const chips = document.querySelectorAll("#featureFilters .chip");
+    const cards = document.querySelectorAll("#featureGrid .card");
+    chips.forEach((chip) => {
+      chip.addEventListener("click", () => {
+        chips.forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        const filter = chip.getAttribute("data-filter");
+        cards.forEach((card) => {
+          const match = filter === "all" || card.getAttribute("data-cat") === filter;
+          card.style.display = match ? "" : "none";
+        });
+      });
+    });
+
+    // Active sidebar link on scroll
+    const links = document.querySelectorAll("aside nav a");
+    const sections = Array.from(links).map((a) => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            links.forEach((l) => l.classList.toggle("active", l.getAttribute("href") === "#" + entry.target.id));
+          }
+        });
+      },
+      { rootMargin: "-20% 0px -70% 0px" }
+    );
+    sections.forEach((s) => observer.observe(s));
+  </script>
+</body>
+</html>
