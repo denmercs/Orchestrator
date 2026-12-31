@@ -208,6 +208,28 @@ test("startMemoryReplay writes to the run named in the run-name file", async () 
   assert.deepEqual([opts.run, opts.runDir], ["findings-only", join(root, ".harness", "replay", "findings-only")]);
 });
 
+test("startMemoryReplay runs an experiment's arms in its own run folder, over the arms and run-name files", async () => {
+  const { handlers, fake } = wired();
+  const handler = handlers.get(startMemoryReplay.name);
+  assert.ok(handler);
+  const root = repoWithCorpus([row("S1", "failed")]);
+  const experiment = {
+    name: "model-swap",
+    hypothesis: "opus catches more",
+    passBar: { metric: "caught", better: "higher", minDelta: 1 },
+    arms: [{ name: "A" }, { name: "B", model: "opus" }],
+  };
+  writeFileSync(join(root, ".harness", "replay", "experiment.json"), JSON.stringify(experiment));
+  writeFileSync(join(root, ".harness", "replay", "run-name"), "findings-only\n");
+  writeFileSync(join(root, ".harness", "replay", "arms"), "facts\n");
+  const result = (await handler({ root }, { paseo: {} })) as { run: string; runDir: string };
+  assert.equal(result.run, "model-swap");
+  const opts = (fake.replayed[0] as { opts: { run: string; runDir: string; arms: unknown; experiment: unknown } }).opts;
+  assert.equal(opts.runDir, join(root, ".harness", "replay", "model-swap"));
+  assert.deepEqual(opts.arms, experiment.arms);
+  assert.deepEqual(opts.experiment, experiment);
+});
+
 test("startMemoryReplay says clearly when the corpus is missing", async () => {
   const { handlers } = wired();
   const handler = handlers.get(startMemoryReplay.name);

@@ -3,6 +3,7 @@
 // (Cycle 8) slot in around `runRound` and `onTurnEnded`; `finishArm` is the one place a worktree is removed.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { must } from "../shared/must";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { usageLimitResumeAt } from "./usage-limit";
@@ -227,7 +228,9 @@ export function createMemoryReplay(ports: ReplayPorts) {
       const prompt = spec.prompt?.trim() ? `${base}\n\n${spec.prompt.trim()}` : base;
       const baseConfig = await ports.agentConfig();
       const changed = spec.config || spec.model;
-      const config: AgentCreateConfig = changed ? { ...baseConfig, ...spec.config, ...(spec.model ? { model: spec.model } : {}) } : baseConfig;
+      // The model rides in `provider` ("<provider>/<model>"); a bare model keeps the base config's provider.
+      const provider = spec.model ? (spec.model.includes("/") ? spec.model : `${baseConfig.provider.split("/")[0]}/${spec.model}`) : undefined;
+      const config: AgentCreateConfig = changed ? { ...baseConfig, ...spec.config, ...(provider ? { provider } : {}) } : baseConfig;
       const labels = {
         kind: REPLAY_KIND,
         "replay-run": ctx.run,
@@ -495,7 +498,12 @@ export function createMemoryReplay(ports: ReplayPorts) {
     const ctx: RunContext = { run: opts.run, root: opts.root, runDir: opts.runDir };
     if (opts.experiment) {
       mkdirSync(ctx.runDir, { recursive: true });
-      writeFileSync(join(ctx.runDir, "experiment.json"), `${JSON.stringify(opts.experiment, null, 2)}\n`, "utf8");
+      const frozen = join(ctx.runDir, "experiment.json");
+      // The first start freezes the file; a resume must find the same one.
+      if (existsSync(frozen) && !isDeepStrictEqual(JSON.parse(readFileSync(frozen, "utf8")), JSON.parse(JSON.stringify(opts.experiment)))) {
+        throw new Error(`replay: ${frozen} differs from the experiment file; a changed pass bar is a new experiment, so give it a new name`);
+      }
+      writeFileSync(frozen, `${JSON.stringify(opts.experiment, null, 2)}\n`, "utf8");
     }
     cap = costCap;
     timeoutMs = opts.timeoutMs ?? AGENT_TIMEOUT_MS;

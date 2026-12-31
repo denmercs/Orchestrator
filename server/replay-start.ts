@@ -132,6 +132,8 @@ export function readRunName(root: string): string {
 export const experimentFile = (root: string) => join(root, ".harness", "replay", "experiment.json");
 
 const ARM_NAME = /^[^\s|:]+$/;
+const METRIC_NAMES = ["caught", "wrongNew", "costMedian", "tokensMedian"];
+const BRIEF_KINDS: string[] = ["facts", "facts+corrections"];
 
 // The experiment in `.harness/replay/experiment.json`; undefined when absent. A file without a hypothesis or pass bar,
 // without exactly two uniquely named arms, or with an arm name holding whitespace, `|` or `:` (they go into labels,
@@ -154,6 +156,11 @@ export function readExperiment(root: string): Experiment | undefined {
   if (typeof name !== "string" || !/^[A-Za-z0-9][\w.-]*$/.test(name)) throw new Error(`${file}: name must be a plain folder name`);
   if (typeof data.hypothesis !== "string" || !data.hypothesis.trim()) throw new Error(`${file}: hypothesis is required`);
   if (!data.passBar || typeof data.passBar !== "object") throw new Error(`${file}: passBar is required`);
+  const bar = data.passBar as Record<string, unknown>;
+  if (!METRIC_NAMES.includes(bar.metric as string)) throw new Error(`${file}: passBar.metric must be one of ${METRIC_NAMES.join(", ")}`);
+  if (bar.better !== "higher" && bar.better !== "lower") throw new Error(`${file}: passBar.better must be "higher" or "lower"`);
+  if (typeof bar.minDelta !== "number" || !Number.isFinite(bar.minDelta)) throw new Error(`${file}: passBar.minDelta must be a finite number`);
+  if (bar.minRounds !== undefined && !(typeof bar.minRounds === "number" && Number.isInteger(bar.minRounds) && bar.minRounds > 0)) throw new Error(`${file}: passBar.minRounds must be a positive integer`);
   if (!Array.isArray(data.arms) || data.arms.length !== 2) throw new Error(`${file}: an experiment has exactly two arms`);
   const arms = data.arms as ArmSpec[];
   const seen = new Set<string>();
@@ -161,6 +168,7 @@ export function readExperiment(root: string): Experiment | undefined {
     if (typeof arm?.name !== "string" || !ARM_NAME.test(arm.name)) throw new Error(`${file}: bad arm name ${JSON.stringify(arm?.name)} (no whitespace, "|" or ":")`);
     if (seen.has(arm.name)) throw new Error(`${file}: duplicate arm name ${arm.name}`);
     seen.add(arm.name);
+    if (arm.brief !== undefined && !BRIEF_KINDS.includes(arm.brief)) throw new Error(`${file}: arm ${arm.name} brief must be one of ${BRIEF_KINDS.join(", ")}`);
   }
   return { name, hypothesis: data.hypothesis, passBar: data.passBar as Experiment["passBar"], arms };
 }

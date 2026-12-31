@@ -24,10 +24,10 @@ An experiment story answers a question with numbers. Its deliverable is a verdic
    ```
 
    - `metric` is one of `caught`, `wrongNew`, `costMedian`, `tokensMedian`. `better` is `higher` or `lower`. `minDelta` is the smallest gap that counts. `minRounds` defaults to 20 complete rounds per arm.
-   - Exactly two arms, A the baseline, B the change. Arm names have no whitespace, `|` or `:`. An arm may set `brief`, `prompt`, `skill`, `model` or `config` (any agent config field); a field left out stays as today.
+   - Exactly two arms, A the baseline, B the change. Arm names have no whitespace, `|` or `:`. An arm may set `brief`, `prompt`, `skill`, `model` or `config` (any agent config field); a field left out stays as today. `model` is a model id (`opus`, which keeps today's provider) or a qualified `provider/model` (`cursor/grok-4.7`); it sets the agent's `provider`. Use `config` for the rest, for example `thinkingOptionId`.
    - Do not change the pass bar after you have seen any result. A different bar is a new experiment with a new name.
 2. **Start both arms** by writing the start file `~/.orchestrator/replay-start.json` with `{"root": "<abs repo root>"}` (optional `costCap`, `controls`). The plugin picks it up within about 5 seconds and writes the outcome to `~/.orchestrator/replay-start.result.json`; a bad `experiment.json` is an error there and no run starts.
-3. **Wait for the `finished` line** in `<root>/.harness/replay/<name>/run.log`. Poll the file; do not read the verdict from a half-finished run. If the run stops at its cost cap or a usage limit, there is no `finished` line: see `not enough sample` below.
+3. **Wait for the `finished` line** in `<root>/.harness/replay/<name>/run.log`. Poll the file; do not read the verdict from a half-finished run. The `finished` line always comes. A ", stopped by the cost cap" or ", stopped by the usage limit" suffix on it means expect `not enough sample` below.
 4. **Run the verdict:** `node docs/telemetry/agent-memory/verdict.mjs --run <name>`. It writes `<runDir>/verdict.md` and never touches the committed memory verdict.
 5. **Copy the verdict** to `docs/experiments/<name>.md` and open the PR with it. Add a line of your own below it saying what you recommend.
 6. **Ship no code** unless the verdict says to (`B passes`) and the story asks for it; then it is a separate story.

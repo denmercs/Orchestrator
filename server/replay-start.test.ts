@@ -106,6 +106,11 @@ test("readExperiment: a missing hypothesis or pass bar, not exactly two arms, or
     ["pipe in name", { ...goodExperiment, arms: [{ name: "A" }, { name: "B|b" }] }, /arm name/],
     ["colon in name", { ...goodExperiment, arms: [{ name: "A" }, { name: "B:b" }] }, /arm name/],
     ["not json", "{nope", /experiment\.json/],
+    ["metric typo", { ...goodExperiment, passBar: { ...passBar, metric: "caugth" } }, /passBar\.metric/],
+    ["bad direction", { ...goodExperiment, passBar: { ...passBar, better: "up" } }, /passBar\.better/],
+    ["non-numeric minDelta", { ...goodExperiment, passBar: { ...passBar, minDelta: "1" } }, /minDelta/],
+    ["zero minRounds", { ...goodExperiment, passBar: { ...passBar, minRounds: 0 } }, /minRounds/],
+    ["unknown brief", { ...goodExperiment, arms: [{ name: "A" }, { name: "B", brief: "fact" }] }, /brief/],
   ];
   for (const [label, body, message] of cases) {
     withExperiment(body, (root) => assert.throws(() => readExperiment(root), message, label));

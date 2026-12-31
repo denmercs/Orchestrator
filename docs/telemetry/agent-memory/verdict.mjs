@@ -473,8 +473,7 @@ export function main(argv = [], { out = join(dirname(fileURLToPath(import.meta.u
     const experimentFile = join(dir, "experiment.json");
     if (run && existsSync(experimentFile)) {
       const experiment = JSON.parse(readText(experimentFile));
-      const arms = experiment.arms.map(armName);
-      const text = experimentVerdict({ rows: readRows(join(dir, "results.jsonl")), labels: parseLabels(readText(join(dir, "new-findings.md")), arms), experiment });
+      const text = experimentVerdict({ rows: readRows(join(dir, "results.jsonl")), labels: parseLabels(readText(join(dir, "new-findings.md"))), experiment });
       write(join(dir, "verdict.md"), text, log);
       continue;
     }

@@ -26,7 +26,7 @@ const row: CorpusRow = {
   cycles: "- [x] Cycle 1 — corpus: do it",
 };
 
-const config = { provider: "claude", model: "sonnet" } as unknown as AgentCreateConfig;
+const config: AgentCreateConfig = { provider: "claude/sonnet" };
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "memory-replay-"));
@@ -723,7 +723,7 @@ test("lost-rounds mode stops at the next round when a round hits the usage limit
 
 const experimentArms: ArmSpec[] = [
   { name: "A" },
-  { name: "B", prompt: "Check every new function has a test.", skill: "experiment", model: "opus", config: { thinking: "high" } as Partial<AgentCreateConfig> },
+  { name: "B", prompt: "Check every new function has a test.", skill: "experiment", model: "opus", config: { thinkingOptionId: "high" } },
 ];
 
 test("a two-arm spec corpus gives B its prompt text, skill line and config, and A today's prompt and config", async () => {
@@ -753,7 +753,7 @@ test("a two-arm spec corpus gives B its prompt text, skill line and config, and 
   assert.equal(b.input.prompt.startsWith(stepPrompt("review", story, { ...extra, skills: [{ name: "experiment", path: ".skills/experiment" }] })), true);
   assert.ok(b.input.prompt.includes("Also use these skills: experiment (.skills/experiment)."));
   assert.ok(b.input.prompt.includes("Check every new function has a test."));
-  assert.deepEqual(b.input.config, { ...config, thinking: "high", model: "opus" });
+  assert.deepEqual(b.input.config, { ...config, provider: "claude/opus", thinkingOptionId: "high" });
   assert.equal(installed.length, 1);
   assert.equal(installed[0].skill, "experiment");
   assert.ok(installed[0].dir.endsWith("-B"));
@@ -817,5 +817,52 @@ test("replay without an experiment writes no experiment.json", async () => {
   const replay = createMemoryReplay(ports);
   await replay.replay([], { run: "run1", root, runDir });
   assert.equal(existsSync(join(runDir, "experiment.json")), false);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a qualified model replaces the provider whole", async () => {
+  const { root, runDir, calls, ports } = setup();
+  const replay = createMemoryReplay(ports);
+  const ids = await replay.runRound({ run: "run1", root, runDir }, row, [{ name: "A" }, { name: "B", model: "cursor/grok-4.7" }]);
+  const b = must(calls.agents.find((x) => x.input.labels["replay-arm"] === "B"), "B");
+  assert.equal((b.input.config as AgentCreateConfig).provider, "cursor/grok-4.7");
+  for (const id of ids) await replay.onAgentFailed({ agentId: id });
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a resume with a changed pass bar is refused and leaves the frozen experiment.json alone", async () => {
+  const { root, runDir, calls, ports } = setup();
+  const experiment: Experiment = { name: "run1", hypothesis: "B is better", passBar: { metric: "caught", better: "higher", minDelta: 1 }, arms: [{ name: "A" }, { name: "B", model: "opus" }] };
+  const frozen = `${JSON.stringify(experiment, null, 2)}\n`;
+  writeFileSync(join(runDir, "experiment.json"), frozen);
+  const edited = { ...experiment, passBar: { ...experiment.passBar, minDelta: 0 } };
+  const replay = createMemoryReplay(ports);
+  await assert.rejects(replay.replay([row], { run: "run1", root, runDir, arms: edited.arms, experiment: edited }), /new experiment/);
+  assert.equal(readFileSync(join(runDir, "experiment.json"), "utf8"), frozen);
+  assert.equal(calls.agents.length, 0);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("the cost cap stops both arms of an experiment", async () => {
+  const { root, runDir, calls, ports } = setup();
+  const cancelled = withCaps(ports);
+  const timers = fakeTimers();
+  ports.timers = timers;
+  ports.installSkill = async (_dir, skill) => ({ name: skill, path: `.skills/${skill}` });
+  const replay = createMemoryReplay(ports);
+  const done = replay.replay([row], { run: "run1", root, runDir, costCap: 2, reserve: 1, pollMs: 10, arms: experimentArms });
+  await tick();
+  await tick();
+  const ids = replay.pendingAgents();
+  assert.equal(ids.length, 2);
+  ports.telemetry.lastTurn = async (agentId) => ({ at: "x", agentId, provider: "claude", step: null, used: 1, max: 2, event: "turn", costUsd: 2, explore: null }) as TelemetryRow;
+  timers.fire(10);
+  const result = await done;
+  assert.equal(result.stoppedByCap, true);
+  assert.deepEqual([...cancelled].sort(), [...ids].sort());
+  const rows = rowsOf(runDir);
+  assert.deepEqual(rows.map((r) => r.arm).sort(), ["A", "B"]);
+  assert.ok(rows.every((r) => r.stopped === "cap"));
+  assert.equal(calls.archived.length, 2);
   rmSync(root, { recursive: true, force: true });
 });
