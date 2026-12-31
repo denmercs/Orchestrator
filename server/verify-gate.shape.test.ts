@@ -89,7 +89,7 @@ test("a feature story keeps its own Expect and gets {kit} expanded", async () =>
   });
 });
 
-test("a perf story with no proof section has no proof", async () => {
+test("a perf story whose proof section does not parse has no proof", async () => {
   const job = await startedJob("shape: perf\n", "none written");
   assert.equal(job.proof, null);
 });

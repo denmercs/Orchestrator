@@ -23,7 +23,7 @@ Fallback when the skill is installed globally: `~/.claude/skills/perf/scripts/be
 Write the story's `## Proof` as:
 
 **Run:** `node {kit}/implement/perf/scripts/bench.mjs --compare .harness/perf/baseline.json`
-**Expect:** perf verdict=faster
+**Expect:** verdict=faster
 
 ## Verdicts
 

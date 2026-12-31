@@ -16,7 +16,7 @@ test("perf records a baseline over several runs, compares medians with the same 
 
 test("perf names the kit proof line and the verdict it expects, and never loosens the bar", () => {
   assert.ok(text.includes("node {kit}/implement/perf/scripts/bench.mjs --compare .harness/perf/baseline.json"));
-  assert.match(text, /verdict=faster/);
+  assert.match(text, /^\*\*Expect:\*\* verdict=faster$/m);
   assert.match(text, /no-gain/);
   assert.match(text, /never loosen/i);
 });
