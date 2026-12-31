@@ -6,7 +6,9 @@ import { askUnavailable } from "../ask";
 import { claudeCli, CLI_ENV, runClaudeWith } from "../claude-cli";
 import { MODEL } from "../corrections";
 import { createMemoryReplay, DEFAULT_COST_CAP_USD } from "../memory-replay";
-import { readArms, readCorpus, readCostCap, readRunName, realReplayPorts, replayAgentConfig } from "../replay-start";
+import { MEMORY_ARMS } from "../replay";
+import { must } from "../../shared/must";
+import { readArms, readCorpus, readCostCap, readExperiment, readRunName, realReplayPorts, replayAgentConfig } from "../replay-start";
 import { createRephrase, REPHRASE_TIMEOUT_MS } from "../rephrase";
 import { type Notify, SlackDrawerPoller } from "../slack-drawer-poller";
 import { readHoldout } from "../holdout";
@@ -46,13 +48,15 @@ export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDep
     const unavailable = await (testHooks.askUnavailable ?? (() => askUnavailable()))();
     if (unavailable) throw new Error(`The replay judge can't run: ${unavailable} Then start the replay again.`);
     const costCap = input.costCap ?? readCostCap(input.root) ?? DEFAULT_COST_CAP_USD;
-    const arms = readArms(input.root);
-    const run = readRunName(input.root);
+    // An experiment's arms and run name win over the arms file and the run-name file.
+    const experiment = readExperiment(input.root);
+    const arms = experiment?.arms ?? readArms(input.root)?.map((name) => must(MEMORY_ARMS.find((a) => a.name === name), `arm ${name}`));
+    const run = experiment?.name ?? readRunName(input.root);
     const runDir = join(input.root, ".harness", "replay", run);
     replaying = true;
     replayRoot = input.root;
     void memoryReplay
-      .replay(corpus, { run, root: input.root, runDir, costCap, arms, ...(input.lostRounds ? { lostRounds: true } : {}) })
+      .replay(corpus, { run, root: input.root, runDir, costCap, arms, ...(experiment ? { experiment } : {}), ...(input.lostRounds ? { lostRounds: true } : {}) })
       .catch((error) => console.warn("orchestrator: memory replay failed", error))
       .finally(() => {
         replaying = false;

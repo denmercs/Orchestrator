@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, completeRounds, parseLabels, render, successByArm, taskSuccess, labelKey, tokensByArm, dedupeSample, correctionRepeats, decisions, parseDedupeLabels, dedupeTally, labeledBy } from "./verdict.mjs";
+import { main, completeRounds, parseLabels, render, successByArm, taskSuccess, labelKey, tokensByArm, dedupeSample, correctionRepeats, decisions, parseDedupeLabels, dedupeTally, labeledBy, experimentVerdict } from "./verdict.mjs";
 
 const SECTIONS = ["## Task success", "## Tokens and exploration", "## Dedupe accuracy", "## Repeat rate per area and category", "## Decisions"];
 const row = (story, round, kind, arm, outcome, extra = {}) => ({
@@ -550,4 +550,117 @@ test("completeRounds: a retried row replaces its earlier failed row for the same
   const { complete, leftOut } = completeRounds([...first, ...retry, ...stillBad]);
   assert.equal(complete.length, 3);
   assert.deepEqual(leftOut.map((l) => l.story), ["R2"]);
+});
+
+test("render: the memory verdict matches the golden file (three arms, control, left-out round, labels, corrections)", () => {
+  // Arrange: the shared fixture covers every section; the golden file pins the whole rendered verdict.
+  const text = render({ rows, labels, memory, baseline, dedupe: { sampled: 4, duplicates: 3 } });
+  const golden = join(import.meta.dirname, "fixtures", "memory-verdict.md");
+  // Act and assert: set UPDATE_GOLDEN=1 to regenerate the file after an intended change.
+  if (process.env.UPDATE_GOLDEN) {
+    mkdirSync(join(import.meta.dirname, "fixtures"), { recursive: true });
+    writeFileSync(golden, text);
+  }
+  assert.equal(text, readFileSync(golden, "utf8"));
+  assert.match(text, /Left out of the comparison/);
+});
+
+test("verdict functions take custom arms: rounds, success, tokens and labels use the given arm names", () => {
+  // Arrange: two custom arms, baseline "a"; "b" catches less and tokens differ.
+  const arms = ["a", "b"];
+  const custom = [
+    row("C1", 1, "failed", "a", out(["x"], [], []), { tokens: { used: 10, costUsd: 0 } }),
+    row("C1", 1, "failed", "b", out([], ["x"], ["n"]), { tokens: { used: 15, costUsd: 0 } }),
+    row("C2", 1, "failed", "a", out(["y"], [])),
+  ];
+  const lab = parseLabels("- [x] no — i/C1 r1 b: n", arms);
+  // Act
+  const { complete, leftOut } = completeRounds(custom, arms);
+  const by = Object.fromEntries(successByArm(custom, lab, arms).map((r) => [r.arm, r]));
+  const tok = Object.fromEntries(tokensByArm(custom, arms).map((r) => [r.arm, r]));
+  // Assert
+  assert.equal(complete.length, 2);
+  assert.equal(leftOut.length, 0);
+  assert.deepEqual(Object.keys(lab), [labelKey({ initiative: "i", story: "C1", round: 1, arm: "b" }, "n")]);
+  assert.deepEqual(Object.keys(by), ["a", "b"]);
+  assert.equal(by.a.doesNotShip, false);
+  assert.equal(by.b.doesNotShip, true);
+  assert.equal(by.b.wrongNew, 1);
+  assert.equal(tok.b.delta.tokens.median, 5);
+  assert.equal(tok.a.delta, null);
+});
+
+// Two-arm experiment fixture: `rounds` failed rounds; A catches `a` findings per round, B catches `b`.
+const experiment = (passBar) => ({ name: "exp1", hypothesis: "B catches more than A", passBar, arms: [{ name: "a" }, { name: "b" }] });
+const expRows = (rounds, a, b, extra = {}) =>
+  Array.from({ length: rounds }, (_, i) => ["a", "b"].map((arm) => row("E", i + 1, "failed", arm, out(Array.from({ length: arm === "a" ? a : b }, (_, k) => `f${k}`), []), extra[arm] ?? {}))).flat();
+const verdictLine = (text) => text.split("\n").find((l) => /^Verdict: /.test(l));
+
+test("experimentVerdict: hypothesis and pass bar come first, then both tables, then one verdict line", () => {
+  const bar = { metric: "caught", better: "higher", minDelta: 1, minRounds: 2 };
+  const text = experimentVerdict({ rows: expRows(2, 1, 3), labels: {}, experiment: experiment(bar) });
+  const at = (s) => text.indexOf(s);
+  assert.ok(at("exp1") >= 0 && at("Hypothesis: B catches more than A") > at("exp1"));
+  assert.ok(at("Pass bar: caught, higher is better, minimum delta 1, minimum 2 rounds per arm") > at("Hypothesis:"));
+  assert.ok(at("## Task success") > at("Pass bar:"));
+  assert.ok(at("## Tokens") > at("## Task success"));
+  assert.ok(at("Verdict: ") > at("## Tokens"));
+  assert.equal(text.split("\n").filter((l) => /^Verdict: /.test(l)).length, 1);
+  assert.match(text, /\| a \| 2 failed, 0 control \| 2 \|/);
+  assert.match(text, /\| b \| 2 failed, 0 control \| 6 \|/);
+});
+
+test("experimentVerdict: B passes when it beats A by the minimum delta in the better direction", () => {
+  const bar = { metric: "caught", better: "higher", minDelta: 1, minRounds: 2 };
+  assert.equal(verdictLine(experimentVerdict({ rows: expRows(2, 1, 3), labels: {}, experiment: experiment(bar) })), "Verdict: B passes");
+  // lower is better: the same data flips to a failure, and fewer tokens passes.
+  assert.equal(verdictLine(experimentVerdict({ rows: expRows(2, 1, 3), labels: {}, experiment: experiment({ ...bar, better: "lower" }) })), "Verdict: B fails");
+  const tok = expRows(2, 1, 1, { a: { tokens: { used: 100, costUsd: 1 } }, b: { tokens: { used: 60, costUsd: 0.5 } } });
+  assert.equal(verdictLine(experimentVerdict({ rows: tok, labels: {}, experiment: experiment({ metric: "tokensMedian", better: "lower", minDelta: 10, minRounds: 2 }) })), "Verdict: B passes");
+  assert.equal(verdictLine(experimentVerdict({ rows: tok, labels: {}, experiment: experiment({ metric: "costMedian", better: "lower", minDelta: 0.1, minRounds: 2 }) })), "Verdict: B passes");
+});
+
+test("experimentVerdict: B fails when it is worse by the minimum delta", () => {
+  const bar = { metric: "caught", better: "higher", minDelta: 1, minRounds: 2 };
+  assert.equal(verdictLine(experimentVerdict({ rows: expRows(2, 3, 1), labels: {}, experiment: experiment(bar) })), "Verdict: B fails");
+});
+
+test("experimentVerdict: wrongNew counts the labelled wrong findings of each arm", () => {
+  const rs = [row("E", 1, "failed", "a", out([], [], ["n"])), row("E", 1, "failed", "b", out([], [], ["n"]))];
+  const lab = { [labelKey({ initiative: "i", story: "E", round: 1, arm: "a" }, "n")]: "no" };
+  const bar = { metric: "wrongNew", better: "lower", minDelta: 1, minRounds: 1 };
+  // A has one wrong finding, B none: lower is better, so B passes.
+  assert.equal(verdictLine(experimentVerdict({ rows: rs, labels: lab, experiment: experiment(bar) })), "Verdict: B passes");
+});
+
+test("experimentVerdict: no difference when the gap is under the minimum delta", () => {
+  const bar = { metric: "caught", better: "higher", minDelta: 3, minRounds: 2 };
+  // B beats A by 2 findings in total, under the delta of 3 (and the same either way round).
+  assert.equal(verdictLine(experimentVerdict({ rows: expRows(2, 1, 2), labels: {}, experiment: experiment(bar) })), "Verdict: no difference");
+  assert.equal(verdictLine(experimentVerdict({ rows: expRows(2, 2, 1), labels: {}, experiment: experiment(bar) })), "Verdict: no difference");
+});
+
+test("experimentVerdict: not enough sample under minRounds, which defaults to 20, even when the gap is large", () => {
+  const bar = { metric: "caught", better: "higher", minDelta: 1 };
+  assert.equal(verdictLine(experimentVerdict({ rows: expRows(19, 0, 5), labels: {}, experiment: experiment(bar) })), "Verdict: not enough sample");
+  assert.equal(verdictLine(experimentVerdict({ rows: expRows(20, 0, 5), labels: {}, experiment: experiment(bar) })), "Verdict: B passes");
+  // A round only B finished does not count for either arm.
+  const half = [...expRows(1, 1, 3), row("E", 9, "failed", "b", out(["x"], []))];
+  assert.equal(verdictLine(experimentVerdict({ rows: half, labels: {}, experiment: experiment({ ...bar, minRounds: 2 }) })), "Verdict: not enough sample");
+});
+
+test("main --run: an experiment run folder writes <runDir>/verdict.md and never the committed file", () => {
+  const repo = mk(), outFile = join(mk(), "verdict.md");
+  const dir = join(repo, ".harness", "replay", "exp1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "results.jsonl"), `${expRows(2, 1, 3).map((r) => JSON.stringify(r)).join("\n")}\n`);
+  writeFileSync(join(dir, "experiment.json"), JSON.stringify(experiment({ metric: "caught", better: "higher", minDelta: 1, minRounds: 2 })));
+  writeFileSync(join(dir, "new-findings.md"), "");
+  const q = quiet();
+  main(["--root", repo, "--run", "exp1"], { out: outFile, repoRoot: repo, log: q.log });
+  assert.ok(!existsSync(outFile), "the committed verdict is untouched, even for the home root");
+  assert.deepEqual(q.lines, [`wrote ${join(dir, "verdict.md")}`]);
+  const text = readFileSync(join(dir, "verdict.md"), "utf8");
+  assert.match(text, /Hypothesis: B catches more than A/);
+  assert.match(text, /^Verdict: B passes$/m);
 });

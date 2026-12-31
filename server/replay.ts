@@ -1,14 +1,36 @@
 // Pure helpers for the memory replay: which brief each arm gets. Also the judge outcome, the queue and cap planning. The RPC contract is in ./replay-rpc, which the client bundle imports and must stay free of node: modules.
 import { briefFor, type Memory } from "./memory";
 
-export type Arm = "none" | "facts" | "facts+corrections";
+import type { AgentCreateConfig } from "../shared/agent-runner";
 
-export const ARMS: Arm[] = ["none", "facts", "facts+corrections"];
+// An arm's name: it is in the pair key, the row, the labels and the worktree dir name.
+export type Arm = string;
 
-// The brief a replayed Review gets in one arm: none, facts and decisions only, or everything `briefFor` offers.
-export function armBrief(memory: Memory, arm: Arm, paths: string[]): string[] {
-  if (arm === "none") return [];
-  const source = arm === "facts" ? { ...memory, notes: memory.notes.filter((n) => n.type !== "correction") } : memory;
+// The memory brief an arm's Review gets: none, facts and decisions only, or everything `briefFor` offers.
+export type BriefKind = "facts" | "facts+corrections";
+
+// One arm of a replay. `brief` is the memory brief kind (absent means no brief); the rest change what the arm's agent runs: prompt text, a skill, a model, or any agent config field.
+export type ArmSpec = {
+  name: Arm;
+  brief?: BriefKind;
+  prompt?: string;
+  skill?: string;
+  model?: string;
+  config?: Partial<AgentCreateConfig>;
+};
+
+// An experiment from `.harness/replay/experiment.json`: the run's name, the claim and its frozen pass bar, and exactly two arms (A is the baseline).
+export type PassBar = { metric: "caught" | "wrongNew" | "costMedian" | "tokensMedian"; better: "higher" | "lower"; minDelta: number; minRounds?: number };
+export type Experiment = { name: string; hypothesis: string; passBar: PassBar; arms: ArmSpec[] };
+
+export const MEMORY_ARMS: ArmSpec[] = [{ name: "none" }, { name: "facts", brief: "facts" }, { name: "facts+corrections", brief: "facts+corrections" }];
+
+export const ARMS: Arm[] = MEMORY_ARMS.map((a) => a.name);
+
+// The brief a replayed Review gets in one arm, by `spec.brief`.
+export function armBrief(memory: Memory, spec: ArmSpec, paths: string[]): string[] {
+  if (!spec.brief) return [];
+  const source = spec.brief === "facts" ? { ...memory, notes: memory.notes.filter((n) => n.type !== "correction") } : memory;
   return briefFor(source, { step: "review", paths }, 15);
 }
 

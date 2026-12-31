@@ -208,6 +208,28 @@ test("startMemoryReplay writes to the run named in the run-name file", async () 
   assert.deepEqual([opts.run, opts.runDir], ["findings-only", join(root, ".harness", "replay", "findings-only")]);
 });
 
+test("startMemoryReplay runs an experiment's arms in its own run folder, over the arms and run-name files", async () => {
+  const { handlers, fake } = wired();
+  const handler = handlers.get(startMemoryReplay.name);
+  assert.ok(handler);
+  const root = repoWithCorpus([row("S1", "failed")]);
+  const experiment = {
+    name: "model-swap",
+    hypothesis: "opus catches more",
+    passBar: { metric: "caught", better: "higher", minDelta: 1 },
+    arms: [{ name: "A" }, { name: "B", model: "opus" }],
+  };
+  writeFileSync(join(root, ".harness", "replay", "experiment.json"), JSON.stringify(experiment));
+  writeFileSync(join(root, ".harness", "replay", "run-name"), "findings-only\n");
+  writeFileSync(join(root, ".harness", "replay", "arms"), "facts\n");
+  const result = (await handler({ root }, { paseo: {} })) as { run: string; runDir: string };
+  assert.equal(result.run, "model-swap");
+  const opts = (fake.replayed[0] as { opts: { run: string; runDir: string; arms: unknown; experiment: unknown } }).opts;
+  assert.equal(opts.runDir, join(root, ".harness", "replay", "model-swap"));
+  assert.deepEqual(opts.arms, experiment.arms);
+  assert.deepEqual(opts.experiment, experiment);
+});
+
 test("startMemoryReplay says clearly when the corpus is missing", async () => {
   const { handlers } = wired();
   const handler = handlers.get(startMemoryReplay.name);
@@ -275,7 +297,7 @@ test("a start file starts the replay with the same opts the RPC gives, once Pase
     const call = fake.replayed[0] as { corpus: { story: string }[]; opts: object };
     assert.deepEqual(call.corpus.map((r) => r.story), ["S1"]);
     const runDir = join(root, ".harness", "replay", "findings-only");
-    assert.deepEqual(call.opts, { run: "findings-only", root, runDir, costCap: 50, arms: ["facts"] });
+    assert.deepEqual(call.opts, { run: "findings-only", root, runDir, costCap: 50, arms: [{ name: "facts", brief: "facts" }] });
     const result = JSON.parse(readFileSync(file.replace(/\.json$/, ".result.json"), "utf8"));
     assert.deepEqual({ ...result, at: undefined }, { at: undefined, ok: true, run: "findings-only", rounds: 1, costCap: 50, runDir });
   } finally {

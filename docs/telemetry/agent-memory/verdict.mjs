@@ -15,7 +15,7 @@ const roundKey = (r) => `${r.initiative}|${r.story}|${r.round}`;
 // A round is compared only when all three arms have a row with an outcome and none errored or stopped.
 // Error, stopped and no-outcome rows (the judge gave no matches) come back in leftOut with a reason; their whole round is excluded for every arm.
 // A resumed replay appends a retry after an earlier failed row, so only the last row per round and arm counts.
-export function completeRounds(allRows) {
+export function completeRounds(allRows, arms = ARMS) {
   const latest = new Map();
   for (const r of allRows) latest.set(`${roundKey(r)}|${r.arm}`, r);
   const rows = [...latest.values()];
@@ -28,7 +28,7 @@ export function completeRounds(allRows) {
   }
   const complete = rows.filter((r) => {
     const mine = byRound.get(roundKey(r));
-    return mine && r.outcome && !r.error && !r.stopped && ARMS.every((a) => mine.some((m) => m.arm === a));
+    return mine && r.outcome && !r.error && !r.stopped && arms.every((a) => mine.some((m) => m.arm === a));
   });
   const leftOut = bad.map((r) => ({ story: r.story, round: r.round, arm: r.arm, reason: r.error ? `error: ${r.error}` : r.stopped ? `stopped: ${r.stopped}` : "no outcome" }));
   return { complete, leftOut };
@@ -41,7 +41,7 @@ export const labelKey = (r, finding) => `${r.initiative ?? ""}|${r.story}|${r.ro
 export function parseLabels(text) {
   const labels = {};
   for (const line of text.split("\n")) {
-    const m = line.match(/^- \[[ xX]\] (yes|no) — (?:(\S*)\/)?(\S+) r(\d+) (none|facts\+corrections|facts): (.*)$/);
+    const m = line.match(/^- \[[ xX]\] (yes|no) — (?:(\S*)\/)?(\S+) r(\d+) (\S+): (.*)$/);
     if (m) labels[labelKey({ initiative: m[2], story: m[3], round: Number(m[4]), arm: m[5] }, m[6])] = m[1];
   }
   return labels;
@@ -51,8 +51,9 @@ export function parseLabels(text) {
 // Per arm: n failed / control rounds, caught, missed, new findings by label, and whether the arm does not ship.
 export const meetsMinimum = (arms) => arms.every((a) => a.nFailed >= MIN_ROUNDS && a.nControl >= MIN_ROUNDS);
 
-export function successByArm(rows, labels = {}) {
-  const ok = completeRounds(rows).complete;
+export function successByArm(rows, labels = {}, arms = ARMS) {
+  const base = arms[0];
+  const ok = completeRounds(rows, arms).complete;
   const tally = (arm, keep = () => true) => {
     const mine = ok.filter((r) => r.arm === arm && keep(r));
     const news = mine.flatMap((r) => r.outcome.new.map((f) => labels[labelKey(r, f)] ?? labels[labelKey({ ...r, initiative: "" }, f)]));
@@ -65,14 +66,14 @@ export function successByArm(rows, labels = {}) {
       unlabelled: news.filter((l) => l !== "yes" && l !== "no").length,
     };
   };
-  return ARMS.map((arm) => {
+  return arms.map((arm) => {
     const t = tally(arm);
     const failed = t.mine.filter((r) => r.kind === "failed");
     const failedRounds = new Set(failed.map(roundKey));
     const allRounds = new Set(t.mine.map(roundKey));
-    const catchBase = tally("none", (r) => r.kind === "failed" && failedRounds.has(roundKey(r)));
-    const wrongBase = tally("none", (r) => allRounds.has(roundKey(r)));
-    const doesNotShip = arm !== "none" && (t.caught < catchBase.caught || t.wrongNew > wrongBase.wrongNew);
+    const catchBase = tally(base, (r) => r.kind === "failed" && failedRounds.has(roundKey(r)));
+    const wrongBase = tally(base, (r) => allRounds.has(roundKey(r)));
+    const doesNotShip = arm !== base && (t.caught < catchBase.caught || t.wrongNew > wrongBase.wrongNew);
     return {
       arm,
       nFailed: failed.length,
@@ -107,10 +108,11 @@ const FIELDS = {
 
 // Per arm, over complete rounds only: median and total of tokens, cost and explore (null values skipped, n counts the rest),
 // and the median of per-round differences against `none` (rounds where either side is null are skipped).
-export function tokensByArm(rows) {
-  const ok = completeRounds(rows).complete;
-  const none = new Map(ok.filter((r) => r.arm === "none").map((r) => [roundKey(r), r]));
-  return ARMS.map((arm) => {
+export function tokensByArm(rows, arms = ARMS) {
+  const base = arms[0];
+  const ok = completeRounds(rows, arms).complete;
+  const none = new Map(ok.filter((r) => r.arm === base).map((r) => [roundKey(r), r]));
+  return arms.map((arm) => {
     const mine = ok.filter((r) => r.arm === arm);
     const diff = (f) => {
       const d = mine.flatMap((r) => {
@@ -124,7 +126,7 @@ export function tokensByArm(rows) {
       tokens: stat(mine.map(FIELDS.tokens)),
       cost: stat(mine.map(FIELDS.cost)),
       explore: { reads: stat(mine.map(FIELDS.reads)), files: stat(mine.map(FIELDS.files)), chars: stat(mine.map(FIELDS.chars)) },
-      delta: arm === "none" ? null : { tokens: diff(FIELDS.tokens), cost: diff(FIELDS.cost), chars: diff(FIELDS.chars) },
+      delta: arm === base ? null : { tokens: diff(FIELDS.tokens), cost: diff(FIELDS.cost), chars: diff(FIELDS.chars) },
     };
   });
 }
@@ -190,6 +192,55 @@ export function tokensAndExploration(data) {
     );
   }
   return [...out, ""];
+}
+
+const armName = (a) => (typeof a === "string" ? a : a.name);
+const METRICS = {
+  caught: (succ) => succ.caught,
+  wrongNew: (succ) => succ.wrongNew,
+  costMedian: (_, tok) => tok.cost.median,
+  tokensMedian: (_, tok) => tok.tokens.median,
+};
+
+// Experiment verdict over two arms (experiment.arms = [A, B], A the baseline), worked out from the frozen pass bar:
+// not enough sample (either arm under minRounds complete rounds, default MIN_ROUNDS, or the metric has no value),
+// else no difference (|B - A| < minDelta), else B passes / B fails by the better direction.
+// experiment: { name, hypothesis, passBar: { metric, better, minDelta, minRounds? }, arms }
+export function experimentVerdict({ rows, labels = {}, experiment }) {
+  const { name, hypothesis, passBar: bar } = experiment;
+  const arms = experiment.arms.map(armName);
+  const succ = successByArm(rows ?? [], labels, arms);
+  const tok = tokensByArm(rows ?? [], arms);
+  const minRounds = bar.minRounds ?? MIN_ROUNDS;
+  const rounds = succ.map((a) => a.nFailed + a.nControl);
+  const [a, b] = arms.map((_, i) => METRICS[bar.metric](succ[i], tok[i]));
+  let verdict;
+  if (rounds.some((n) => n < minRounds) || a == null || b == null) verdict = "not enough sample";
+  else if (Math.abs(b - a) < bar.minDelta) verdict = "no difference";
+  else verdict = (bar.better === "higher" ? b > a : b < a) ? "B passes" : "B fails";
+  const out = [
+    `# Experiment: ${name}`,
+    "",
+    `Hypothesis: ${hypothesis}`,
+    `Pass bar: ${bar.metric}, ${bar.better} is better, minimum delta ${bar.minDelta}, minimum ${minRounds} rounds per arm`,
+    "",
+    "## Task success",
+    "",
+    "| Arm | Rounds | Caught | Missed | Valid new | Wrong new | Unlabelled |",
+    "|---|---|---:|---:|---:|---:|---:|",
+    ...succ.map((s) => `| ${cell(s.arm)} | ${s.nFailed} failed, ${s.nControl} control | ${s.caught} | ${s.missed} | ${s.validNew} | ${s.wrongNew} | ${s.unlabelled} |`),
+    "",
+    "## Tokens",
+    "",
+    "| Arm | Tokens median | Tokens total | Cost median | Cost total |",
+    "|---|---:|---:|---:|---:|",
+    ...tok.map((t) => `| ${cell(t.arm)} | ${num(t.tokens.median)} | ${num(t.tokens.total)} | ${num(t.cost.median)} | ${num(t.cost.total)} |`),
+    "",
+    `${bar.metric}: ${arms[0]} ${num(a)}, ${arms[1]} ${num(b)}`,
+    `Verdict: ${verdict}`,
+    "",
+  ];
+  return out.join("\n");
 }
 
 // mulberry32: small seeded PRNG, so the same seed always draws the same sample.
@@ -339,7 +390,7 @@ const BASELINE = [
 const MARKER = "<!-- hand-written -->";
 const PLACEHOLDER = `${MARKER}\n## Recommendation\n\nTo be written.\n`;
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const runDirOf = (root) => join(root, ".harness", "replay", "run");
+const runDirOf = (root, run = "run") => join(root, ".harness", "replay", run);
 const readText = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
 export function labeledBy(text) {
@@ -403,20 +454,29 @@ function write(file, text, log) {
   log(`wrote ${file}`);
 }
 
-// argv: `--root <dir>` (repeatable; default: this repo) and `--dedupe-sample`.
+// argv: `--root <dir>` (repeatable; default: this repo), `--run <name>` (run folder `.harness/replay/<name>`; with an `experiment.json` it writes only `<runDir>/verdict.md`) and `--dedupe-sample`.
 // Only the repo root's verdict goes to `out` (the committed file); any other root writes solely under its own
 // `.harness/replay/run/`, and stdout says nothing but `wrote <path>`.
 export function main(argv = [], { out = join(dirname(fileURLToPath(import.meta.url)), "verdict.md"), repoRoot = REPO_ROOT, commonDir = defaultCommonDir, log = console.log } = {}) {
   const roots = [];
   let sample = false;
+  let run;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--root" && argv[i + 1]) roots.push(resolve(argv[++i]));
+    else if (argv[i] === "--run" && argv[i + 1]) run = argv[++i];
     else if (argv[i] === "--dedupe-sample") sample = true;
   }
   if (roots.length === 0) roots.push(resolve(repoRoot));
   const homeCommon = commonDir(resolve(repoRoot));
   for (const root of roots) {
-    const dir = runDirOf(root);
+    const dir = runDirOf(root, run);
+    const experimentFile = join(dir, "experiment.json");
+    if (run && existsSync(experimentFile)) {
+      const experiment = JSON.parse(readText(experimentFile));
+      const text = experimentVerdict({ rows: readRows(join(dir, "results.jsonl")), labels: parseLabels(readText(join(dir, "new-findings.md"))), experiment });
+      write(join(dir, "verdict.md"), text, log);
+      continue;
+    }
     const memory = readRunMemory(dir);
     if (sample) {
       const file = join(dir, "dedupe-sample.md");

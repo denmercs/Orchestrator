@@ -6,6 +6,7 @@
     "./skills/done/jira-close-story",
     "./skills/done/submit-github-pr",
     "./skills/implement/bugfix",
+    "./skills/implement/experiment",
     "./skills/implement/feature-video-evidence",
     "./skills/implement/investigate",
     "./skills/implement/rea-capture",
