@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "../shared/pipeline";
 import { SC7_PHASE_LINE } from "../shared/repo-pipeline";
-import { repoAutoMerge, repoExpectedResult,repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
+import { repoAutoMerge, repoExpectedResult, repoKnownMistakes, repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
 
 const host: PipelineConfig = { enabled: true, phases: DEFAULT_PHASES, reviewRounds: 3, maxFixes: 3, closeOnMerge: true, sources: [] };
 
@@ -58,6 +58,19 @@ test("repoReviewMode reads the repo's review mode, else full", () => {
   assert.equal(repoReviewMode(cwd), "full");
   writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
   assert.equal(repoReviewMode(cwd), "full");
+});
+
+test("repoKnownMistakes is on unless the repo sets it false", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "repo-pipeline-"));
+  assert.equal(repoKnownMistakes(null), true);
+  assert.equal(repoKnownMistakes(cwd), true);
+  mkdirSync(join(cwd, ".orchestrator"));
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ knownMistakes: false }));
+  assert.equal(repoKnownMistakes(cwd), false);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ reviewRounds: 3 }));
+  assert.equal(repoKnownMistakes(cwd), true);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
+  assert.equal(repoKnownMistakes(cwd), true);
 });
 
 test("repoAutoMerge is on only when the repo sets it", () => {

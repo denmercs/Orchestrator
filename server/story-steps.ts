@@ -160,6 +160,8 @@ export type LaunchInput = {
   reviewMode?: ReviewMode;
   // The memory brief lines for this step (plan, implement, review, fix) and the warnings the memory pass raised.
   brief?: string[];
+  // The Known mistakes lines for the Plan prompt (`## Known mistakes`, after the brief).
+  mistakes?: string[];
   memoryWarnings?: string[];
   // Implement, review and fix: the story's expected numbers and actuals so far, shown as `## Expected result`.
   expected?: ExpectedResult;
@@ -327,6 +329,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     ...(input.advised ? { advised: true } : {}),
     plan: readSection(state, "Plan"),
     ...(input.brief?.length ? { brief: input.brief } : {}),
+    ...(input.mistakes?.length ? { mistakes: input.mistakes } : {}),
     ...(input.expected ? { expected: input.expected } : {}),
     missing: planMissing(step, state, worktree),
     skills,

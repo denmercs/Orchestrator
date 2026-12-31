@@ -8,6 +8,7 @@ import { appendOutcome } from "../shared/story-outcome";
 import { captureCorrections } from "./correction-capture";
 import type { Classify, Observation } from "./corrections";
 import type { Match } from "./correction-dedupe";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { parseNote, writeNote } from "./memory";
 import { emptyNote } from "./repo-facts";
 
@@ -228,4 +229,34 @@ test("a matcher is skipped and logged when filing left too little of the cost ca
   assert.equal(calls.length, 0);
   assert.ok(logs.some((l) => l.includes("match skipped")));
   assert.equal(notesIn("testing").length, 2);
+});
+
+const REPEATED = "corrections/error-handling/rethrow-caught-errors";
+const seedRepeat = () => seed("rethrow-caught-errors", "rethrow caught errors", { category: "error-handling", status: "active", count: 3 });
+const storyField = (field: string) => frontmatter(readFileSync(storyPath, "utf8"))[field];
+
+test("Known mistakes: a Review finding repeating a loaded note records it as recurred on the story", async () => {
+  seedRepeat();
+  writeFrontmatter(storyPath, { loaded_corrections: `${REPEATED}, corrections/x/other`, recurred_corrections: "corrections/x/earlier" });
+  await run();
+  assert.equal(notesIn("error-handling")[0].count, 4);
+  assert.equal(storyField("recurred_corrections"), `corrections/x/earlier, ${REPEATED}`);
+});
+
+test("Known mistakes: a held note that a Review finding repeats is recorded as recurred too", async () => {
+  seedRepeat();
+  writeFrontmatter(storyPath, { held_corrections: REPEATED });
+  await run();
+  assert.equal(storyField("recurred_corrections"), REPEATED);
+});
+
+test("Known mistakes: a repeat from CI only, or of a note the story did not list, records nothing", async () => {
+  seedRepeat();
+  seed("add-a-regression-test", "add a regression test");
+  // The testing note is repeated by a non-Review source (a Review failure outcome) and is listed; the Review-repeated note is not listed.
+  writeFrontmatter(storyPath, { loaded_corrections: "corrections/testing/add-a-regression-test" });
+  await run();
+  assert.equal(notesIn("testing").find((n) => n.slug === "add-a-regression-test")?.count, 2);
+  assert.equal(notesIn("error-handling")[0].count, 4);
+  assert.equal(storyField("recurred_corrections"), undefined);
 });

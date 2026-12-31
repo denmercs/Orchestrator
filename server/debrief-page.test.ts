@@ -564,6 +564,7 @@ const learned: LearningReport = {
     },
   ],
   memory: { off: { at: "2026-12-05", missed: ["Missed the cost bar"] }, memoryStories: 7, holdoutStories: 3, bar: null, progress: "3 of 12 each" },
+  mistakes: { shown: { n: 3, recurred: 1 }, held: { n: 2, recurred: 0 }, enough: false },
   corrections: [{ repo: "orch", id: "a/b", kind: "activated", category: "style", area: null, phrase: "Prefer early returns", count: 2, at: "2026-12-20" }],
   trend: {
     points: [
@@ -598,6 +599,7 @@ test("the learned section and its nav link show what the loop learned, in plain 
     "Memory turned off 2026-12-05: Missed the cost bar",
     "7 memory stories, 3 holdout stories",
     "3 of 12 each",
+    "Known mistakes: not enough data (3 shown, 2 held)",
     "Prefer early returns",
     "Cost: 2 → 1",
     "2 of 8 stories came through paths that don't record targets",
@@ -606,6 +608,11 @@ test("the learned section and its nav link show what the loop learned, in plain 
   }
   assert.match(learnedHtml, /<svg[^>]*><path d="M0,[\d.]+ L[\d.]+,[\d.]+"/, "the trend sparkline");
   assert.ok(!/<button/.test(learnedHtml), "read-only");
+});
+
+test("Known mistakes line shows recurrence when there is enough data", () => {
+  const html = debriefPage({ ...data, learned: { ...learned, mistakes: { shown: { n: 6, recurred: 1 }, held: { n: 5, recurred: 3 }, enough: true } } });
+  assert.ok(section(html).includes("Known mistakes: recurred 1/6 shown vs 3/5 held"));
 });
 
 test("a rolled-back promotion shows its rollback date and reason, and the rollback is listed", () => {

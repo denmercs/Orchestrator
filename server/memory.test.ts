@@ -383,7 +383,7 @@ test("a value ending in --- does not close the frontmatter", () => {
   assert.equal(n.body, "b\n");
 });
 
-import { liveBrief, STEP_CAPS } from "./memory";
+import { knownMistakes, liveBrief, STEP_CAPS } from "./memory";
 
 const readAny = () => "";
 
@@ -595,4 +595,47 @@ test("a candidate correction parses and round-trips, but reaches neither briefFo
   const query = { step: "implement", paths: ["server/a.ts"] };
   assert.deepEqual(briefFor(memory, query), ["area server-harness: server/**, shared/*.ts", "Live fact."]);
   assert.deepEqual(liveBrief(memory, query, { read: readAny }).lines, ["area server-harness: server/**, shared/*.ts", "Live fact."]);
+});
+
+test("Known mistakes picks at most 5 active, not-vetoed corrections for a matching area or named file, by count then id", () => {
+  const fix = (over: Partial<Note>) => note({ type: "correction", category: "testing", status: "active", area: "server-harness", count: 1, ...over });
+  const memory = memoryOf(
+    [
+      fix({ slug: "b-two", count: 2, body: "\nSecond.\n" }),
+      fix({ slug: "a-two", count: 2, body: "\nFirst of the twos.\n" }),
+      fix({ slug: "top", count: 9, body: `\n${"x".repeat(250)}\n` }),
+      fix({ slug: "by-file", area: "ui", count: 3, files: ["lib/x.ts"], body: "\nNamed by file.\n" }),
+      fix({ slug: "candidate", status: "candidate", count: 99, body: "\nCandidate.\n" }),
+      fix({ slug: "vetoed", count: 99, extra: { vetoed: "wrong" }, body: "\nVetoed.\n" }),
+      fix({ slug: "other-area", area: "ui", count: 99, body: "\nOther area.\n" }),
+      fix({ slug: "one-1", count: 1, body: "\nOne.\n" }),
+      fix({ slug: "one-2", count: 1, body: "\nCut by the cap.\n" }),
+      inArea({ slug: "a-fact", body: "\nNot a correction.\n" }),
+    ],
+    [harnessArea, otherArea],
+  );
+  const picked = knownMistakes(memory, "Change server-harness and edit lib/x.ts");
+  assert.deepEqual(
+    picked.map((m) => m.noteId),
+    ["corrections/testing/top", "corrections/testing/by-file", "corrections/testing/a-two", "corrections/testing/b-two", "corrections/testing/one-1"],
+  );
+  assert.equal(picked[0].line, `${"x".repeat(199)}…`);
+  assert.equal(picked[2].line, "First of the twos. (×2)");
+  assert.deepEqual(knownMistakes(memory, "nothing relevant here"), []);
+});
+
+test("Known mistakes names a file only on a path boundary, not as the tail of a longer path", () => {
+  // Arrange: a note on x.ts; a story naming lib/x.ts must not match it, one naming x.ts must.
+  const memory = memoryOf(
+    [note({ type: "correction", category: "testing", status: "active", area: "ui", slug: "on-x", count: 1, files: ["x.ts"], body: "\nOn x.\n" })],
+    [harnessArea],
+  );
+
+  // Act / Assert
+  assert.deepEqual(knownMistakes(memory, "Edit lib/x.ts and lib/index.ts"), []);
+  assert.deepEqual(knownMistakes(memory, "Edit x.tsx only"), []);
+  assert.deepEqual(
+    knownMistakes(memory, "Edit `x.ts`, then run").map((m) => m.noteId),
+    ["corrections/testing/on-x"],
+  );
 });
