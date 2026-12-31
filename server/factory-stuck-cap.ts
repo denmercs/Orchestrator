@@ -5,7 +5,7 @@ import type { FactorySlice } from "../shared/factory";
 import { readMarker, statusSection } from "../shared/story-method";
 import { factoryDir, sliceDir, writeSliceState } from "./factory-layout";
 import type { TickPaseo, TickResult } from "./factory-tick";
-import { sliceHarnessStateFile } from "./factory-slice-harness";
+import { sliceHarness } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
 // The round cap and stuck hold. On by default with sensible caps (round_cap: 3, respawn_cap: 2, scout_review_cap: 2);
@@ -367,8 +367,8 @@ function proofHighlights(proof: string): string[] {
   return lines.slice(-PROVEN_LINES).map((line) => (line.length > 240 ? `${line.slice(0, 237)}...` : line));
 }
 
-function openItems(slice: FactorySlice, fields: Record<string, string>): string[] {
-  const worktreeState = slice.state.worktree ? readText(sliceHarnessStateFile(slice.state.worktree, slice.id, fields)) : "";
+function openItems(root: string, slice: FactorySlice): string[] {
+  const worktreeState = slice.state.worktree ? readText(sliceHarness(root, slice).state) : "";
   const findings = /## Review findings\n([\s\S]*?)(\n## |$)/.exec(worktreeState)?.[1] ?? "";
   const open = findings.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("- [ ]"));
   const status = statusSection(worktreeState).split("\n").map((line) => line.trim()).filter(Boolean);
@@ -376,9 +376,9 @@ function openItems(slice: FactorySlice, fields: Record<string, string>): string[
   return [...open, ...qa];
 }
 
-export function stuckReport(slice: FactorySlice, fields: Record<string, string>, reason: StuckReason, detail: string, now: Date): string {
+export function stuckReport(root: string, slice: FactorySlice, fields: Record<string, string>, reason: StuckReason, detail: string, now: Date): string {
   const proven = proofHighlights(slice.proof);
-  const open = openItems(slice, fields);
+  const open = openItems(root, slice);
   return [
     `# Stuck: ${slice.id}`,
     "",
@@ -425,7 +425,7 @@ export async function applyStuck(
   writeSliceState(root, slice.mission, slice.id, { run: false, agent: null, seat: null, idle_since: null });
   writeFrontmatter(stateFile(root, slice), { hold: STUCK_HOLD, stuck_reason: reason, stuck_at: now.toISOString(), resolve: null, resolved_by: null, escalated: null, ...extra });
   const fields = fieldsOf(root, slice);
-  writeFileSync(join(sliceDir(root, slice.mission, slice.id), "stuck.md"), stuckReport(slice, fields, reason, detail, now), "utf8");
+  writeFileSync(join(sliceDir(root, slice.mission, slice.id), "stuck.md"), stuckReport(root, slice, fields, reason, detail, now), "utf8");
   const shipDefault = slice.state.kind === "ship" && (reason === "rounds" || reason === "no-progress") && !fieldsOf(root, slice).follow_up_of && fieldsOf(root, slice).ship_proven_used !== "on";
   const next = shipDefault
     ? "Default: ship the proven part. Create a small follow-up slice for the open list, then write `resolve: ship-proven`, `follow_up: <its id>` and `run: on` here (see stuck.md)."

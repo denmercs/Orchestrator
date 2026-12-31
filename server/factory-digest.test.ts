@@ -55,6 +55,22 @@ test("a clean review, a ship slice with an unmerged PR and a steered plan each n
   assert.doesNotMatch(text.split("## Needs you")[0], /m1\/a|m1\/b|m1\/c/);
 });
 
+test("a plan already approved (plan_approved on, or approve plan) is not waiting on you, whatever steered still says", () => {
+  // Arrange + Act: two slices whose steered marker is left over from before the human approved, and one still awaiting approval
+  const text = digestOf(
+    setup({
+      done1: "phase: build\nrun: on\nsteered: plan@old-agent\nplan_approved: on",
+      done2: "phase: build\nrun: on\nsteered: plan@old-agent\napprove: plan",
+      open: "phase: spec\nrun: on\nsteered: plan@old-agent",
+    }),
+  );
+  // Assert: only the unapproved plan waits on the human; the approved two run
+  const needs = text.split("## Needs you\n")[1];
+  assert.match(needs, /m1\/open: phase spec, plan awaits your approval/);
+  assert.doesNotMatch(needs, /m1\/done1|m1\/done2/);
+  assert.match(text.split("## Blocked")[0], /m1\/done1: phase build\n- m1\/done2: phase build/);
+});
+
 test("a closed or archived slice appears in no section, even at ready review or blocked", () => {
   // Arrange: a scout slice the manager closed, an archived blocked one, and a live slice for contrast
   const text = digestOf(

@@ -16,6 +16,7 @@ import { blockSliceOnGuardrail } from "./factory-phases";
 import { setupGate } from "./factory-preflight";
 import { e2eBusyFor, missionE2e } from "./factory-e2e";
 import { noteRespawn, shipProvenLines } from "./factory-stuck-cap";
+import { sliceHarness } from "./factory-slice-harness";
 import { type ListedAgent, deltaReviewLines, listedSeatAgent, noteSeatStart, readText, retireAgent } from "./factory-seat-state";
 
 // The question that points a fresh agent back at what the slice is for.
@@ -181,6 +182,7 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
     // The head this step starts on, so a verdict written after the branch moved on is not taken for the current head.
     await noteSeatStart(root, slice, seat);
     // The policy refusing this seat's provider blocks the slice, with no retry and no restart counted.
+    const { stateRel } = sliceHarness(root, slice);
     let agent: string;
     try {
       agent = await launchStep({
@@ -218,8 +220,8 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
               ...(step === "implement"
                 ? [
                     extra.cycle
-                      ? "When this cycle is done, commit your work on the slice branch (or let the plugin commit on `implement-done`) and set `## Status` to `implement-done` in `.harness/state.md`. Do not write `build-done` in `proof.md` while other cycles remain."
-                      : "When done, commit your work on the slice branch (or let the plugin commit on `implement-done`), set `## Status` to `implement-done` in `.harness/state.md`, and write `build-done` in this slice's `proof.md`.",
+                      ? `When this cycle is done, commit your work on the slice branch (or let the plugin commit on \`implement-done\`) and set \`## Status\` to \`implement-done\` in \`${stateRel}\`. Do not write \`build-done\` in \`proof.md\` while other cycles remain.`
+                      : `When done, commit your work on the slice branch (or let the plugin commit on \`implement-done\`), set \`## Status\` to \`implement-done\` in \`${stateRel}\`, and write \`build-done\` in this slice's \`proof.md\`.`,
                     UNDO_GUARD,
                   ]
                 : []),

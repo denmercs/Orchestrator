@@ -1,4 +1,4 @@
-// size-ceiling: 3505
+// size-ceiling: 3565
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -54,6 +54,11 @@ function setup(state: string, run = "on", phase = "build") {
   put(join(dir, "spec.md"), "Add the widget.\n");
   put(join(dir, "state.md"), `---\nphase: ${phase}\nrun: ${run}\nworktree: ${worktree}\n${state}\n---\n`);
   return { root, worktree, stateFile: join(dir, "state.md") };
+}
+
+// Gives the slice a parent in the same mission that runs in the slice's own worktree, so it is a follow-up sharing that worktree.
+function shareParentWorktree(ctx: { root: string; worktree: string }, parent = "s0") {
+  put(join(sliceDir(ctx.root, "m1", parent), "state.md"), `---\nphase: done\nrun: off\nworktree: ${ctx.worktree}\n---\n`);
 }
 
 type Known = Record<
@@ -987,6 +992,7 @@ test("after plan approval without plan-done the gate holds plan-marker instead o
 
 test("follow-up build reads plan-done from shared harness and launches implement without plan steer", async () => {
   const ctx = setup("agent: p-1\nfollow_up_of: parent");
+  shareParentWorktree(ctx, "parent");
   const isolated = join(ctx.worktree, ".harness", "factory-slices", "s1", "state.md");
   mkdirSync(join(ctx.worktree, ".harness", "factory-slices", "s1"), { recursive: true });
   writeFileSync(isolated, "---\n---\n\n## Status\n\n");
@@ -1388,6 +1394,7 @@ test("a review waits while the reviewer is mid-turn or has written no marker", a
 function followUpReview(kind: string, findings: string) {
   const { ctx, story } = reviewSlice("review-done", { kind, findings });
   writeFrontmatter(ctx.stateFile, { follow_up_of: "s0" });
+  shareParentWorktree(ctx);
   put(join(ctx.worktree, ".harness", "factory-slices", "s1", "state.md"), "# S\n\n## Status\ntest-done\n");
   writeProof(ctx.root, "All checks pass.\n");
   return { ctx, story };
@@ -1418,6 +1425,7 @@ test("a follow-up's shared verdict file written before its seat started is not t
   const { ctx } = testSlice("test-done");
   writeProof(ctx.root, "All checks pass.\n");
   writeFrontmatter(ctx.stateFile, { follow_up_of: "s0", seat_started: new Date(Date.now() + 60 * 60_000).toISOString() });
+  shareParentWorktree(ctx);
   put(join(ctx.worktree, ".harness", "factory-slices", "s1", "state.md"), "# S\n\n## Status\nimplement-done\n");
   const sent: string[] = [];
   const { paseo, created } = fakePaseo({ "q-1": { status: "idle" } });
@@ -2428,7 +2436,7 @@ test("a slice that depends on a reviewed slice with an empty proof.md gets no wo
   assert.equal(field(dependentState, "agent"), undefined);
 });
 
-test("when the first slice's agent can't be started, the second still gets its agent and the pass rejects", async () => {
+test("when the first slice's agent can't be started, the second still gets its agent and the error is recorded on the first", async () => {
   // Arrange: two build slices with worktrees; starting an agent in s1's folder always throws.
   const { root, worktree, stateFile } = setup("", "on", "build");
   const otherTree = join(root, "wt2");
@@ -2441,32 +2449,84 @@ test("when the first slice's agent can't be started, the second still gets its a
     return started(request);
   };
 
-  // Act and assert: the pass rejects with the first slice's error.
-  await assert.rejects(runFactoryTick(root, paseo), /no capacity for s1/);
+  // Act: the pass resolves; the error is s1's own.
+  await runFactoryTick(root, paseo);
 
-  // Assert: s2 was still worked, and s1 recorded nothing.
+  // Assert: s2 was still worked, and s1 recorded the error but no agent.
+  assert.equal(field(stateFile, "tick_error"), "no capacity for s1");
   assert.deepEqual(created.map((agent) => agent.cwd), [otherTree]);
   assert.equal(field(otherState, "agent"), "new-1");
   assert.equal(field(stateFile, "agent"), undefined);
 });
 
-test("when several slices can't start an agent, the pass rejects with every failure", async () => {
+test("when several slices can't start an agent, each records its own error and the pass resolves", async () => {
   // Arrange: two build slices with worktrees; starting an agent always throws, with a message naming the folder.
-  const { root, worktree } = setup("", "on", "build");
+  const { root, worktree, stateFile } = setup("", "on", "build");
   const otherTree = join(root, "wt2");
   mkdirSync(otherTree);
-  addSlice(root, "s2", `worktree: ${otherTree}`, "build");
+  const otherState = addSlice(root, "s2", `worktree: ${otherTree}`, "build");
   const { paseo } = perSlicePaseo();
   paseo.agents.create = async (request) => {
     throw new Error(`no capacity for ${request.cwd}`);
   };
 
-  // Act and assert: one AggregateError carrying both errors.
-  await assert.rejects(runFactoryTick(root, paseo), (error: unknown) => {
-    assert.ok(error instanceof AggregateError);
-    assert.deepEqual(error.errors.map((item) => (item as Error).message).sort(), [`no capacity for ${otherTree}`, `no capacity for ${worktree}`].sort());
-    return true;
-  });
+  // Act and assert: no rejection, one recorded error per slice.
+  await runFactoryTick(root, paseo);
+  assert.equal(field(stateFile, "tick_error"), `no capacity for ${worktree}`);
+  assert.equal(field(otherState, "tick_error"), `no capacity for ${otherTree}`);
+});
+
+test("a slice that throws on two ticks gets tick_error and one steer, then ready: blocked; neither tick rejects and a sibling slice advances", async () => {
+  // Arrange: s1 can't start an agent, with a multi-line message; s2 is an independent spec slice with no worktree yet.
+  const { root, worktree, stateFile } = setup("", "on", "build");
+  const otherState = addSlice(root, "s2", "");
+  const { paseo, steers, started } = steeringPaseo();
+  const create = paseo.agents.create;
+  paseo.agents.create = async (request) => {
+    if (request.cwd === worktree) throw new Error(`no capacity for s1\nstack line that is dropped`);
+    return create(request);
+  };
+
+  // Act: tick 1.
+  await runFactoryTick(root, paseo);
+
+  // Assert: the error is recorded on the slice (first line only), the manager heard once, and the sibling slice moved on.
+  assert.equal(field(stateFile, "tick_error"), "no capacity for s1");
+  assert.equal(field(stateFile, "ready"), undefined);
+  assert.equal(steers.length, 1);
+  assert.match(steers[0], /s1/);
+  assert.match(steers[0], /no capacity for s1/);
+  assert.ok(field(otherState, "worktree"));
+
+  // Act: tick 2, the same error again.
+  await runFactoryTick(root, paseo);
+
+  // Assert: the slice is blocked with the error, the manager heard once more, and the sibling slice got its seat.
+  assert.equal(field(stateFile, "ready"), "blocked");
+  assert.equal(steers.length, 2);
+  assert.match(steers[1], /blocked/);
+  assert.match(steers[1], /no capacity for s1/);
+  assert.deepEqual(started.map((agent) => agent.workspace), [field(otherState, "workspace")]);
+});
+
+test("a slice that threw once and then runs clean has tick_error cleared", async () => {
+  // Arrange: the first start throws, the second works.
+  const { root, stateFile } = setup("", "on", "build");
+  const { paseo, steers } = steeringPaseo();
+  const create = paseo.agents.create;
+  let calls = 0;
+  paseo.agents.create = async (request) => {
+    if (calls++ === 0) throw new Error("flaky start");
+    return create(request);
+  };
+
+  // Act and assert: tick 1 records, tick 2 clears.
+  await runFactoryTick(root, paseo);
+  assert.equal(field(stateFile, "tick_error"), "flaky start");
+  await runFactoryTick(root, paseo);
+  assert.equal(field(stateFile, "tick_error"), undefined);
+  assert.equal(field(stateFile, "ready"), undefined);
+  assert.equal(steers.length, 1);
 });
 
 // A steer-collecting perSlicePaseo.
@@ -2900,7 +2960,7 @@ test("after a pass the digest reflects the phase the pass left, even when a slic
   };
 
   // Act
-  await assert.rejects(runFactoryTick(root, paseo), /no capacity for s2/);
+  await runFactoryTick(root, paseo);
 
   // Assert: the digest exists and shows s1 at build.
   const digest = readFileSync(join(root, ".harness", "factory", "digest.md"), "utf8");
@@ -3050,7 +3110,7 @@ test("another repo's seat on a Cursor profile never falls back to a Claude model
   const { paseo } = fakePaseo({ "dead-1": { status: "error" } });
   const attempted: string[] = [];
   paseo.agents.create = async (request) => { attempted.push(request.config.provider); return Promise.reject(new Error("down")); };
-  await assert.rejects(runFactoryTick(root, withProfiles(paseo, [composer, deep, fast, runner])), /down/);
+  await runFactoryTick(root, withProfiles(paseo, [composer, deep, fast, runner]));
   assert.ok(attempted.length > 0 && attempted.every((provider) => provider.startsWith("cursor/")));
 });
 
