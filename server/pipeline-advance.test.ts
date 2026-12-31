@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { nodeStub } from "../test-support/platform.mjs";
@@ -153,6 +153,24 @@ test("a Fix CI agent's fix-done commits and pushes its change and puts the PR ba
 
   assert.equal(git(origin, "log", "-1", "--format=%s", "feature/abc-1"), "Fix the meter rounding");
   assert.equal(status(cwd), "pr-done\nhttps://pr/45");
+});
+
+test("a fix-done with conflict markers in the worktree is marked fix-failed and pushes nothing", async () => {
+  const { cwd, origin, labels } = fixture({ pr: 45, url: "https://pr/45", fixedSha: "abc", attempts: 1 });
+  const { api } = fakePaseo([{ id: "f1", cwd, workspaceId: "ws1", labels: { ...labels, phase: "fix", round: "1" } }]);
+  const before = git(origin, "rev-parse", "feature/abc-1");
+  writeFileSync(join(cwd, "meter.ts"), `${"<".repeat(7)} HEAD\nexport const meter = 2;\n`, "utf8");
+  writeFileSync(join(cwd, ".harness", "state.md"), "# ABC-1 — Demo\n\n## Status\nfix-done\nFix the meter rounding\n", "utf8");
+  const warn = mock.method(console, "warn", () => {});
+
+  try {
+    await advancePipeline(api, { agent: { id: "f1", cwd, workspaceId: "ws1" }, outcome: { kind: "completed" } } as never, readConfig, readAgentConfig);
+  } finally {
+    warn.mock.restore();
+  }
+
+  assert.match(status(cwd), /^fix-failed\nUnresolved merge: conflict markers in meter\.ts/);
+  assert.equal(git(origin, "rev-parse", "feature/abc-1"), before);
 });
 
 test("a new failing head after maxFixes attempts stops the watch with ci-failed and starts no agent", async () => {

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { prHeadline, prTitle } from "../shared/naming";
 import { gh, prForBranch } from "./pr-checks";
@@ -46,6 +46,45 @@ export async function commitStory(cwd: string, message: string) {
   return true;
 }
 
+// The working tree is mid-merge, mid-rebase or carries conflict markers: committing it would ship a
+// half-resolved merge. The message names the problem and the files.
+export class UnresolvedMerge extends Error {
+  constructor(why: string) {
+    super(`Unresolved merge: ${why}`);
+  }
+}
+
+const IN_PROGRESS = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
+// A conflict marker line: seven < or > at the start of a line, then a space or the end. A lone ======= is
+// left alone (a Markdown heading underline); a real conflict always has one of these two beside it.
+const MARKER = "^(<{7}|>{7})( |$)";
+
+// Why `cwd` must not be committed or pushed yet, as text; null when it is clean. Looks for an operation in
+// progress, unmerged paths, and conflict markers in the files `add -A` would stage (never .harness/).
+export async function unresolvedMerge(cwd: string) {
+  const problems: string[] = [];
+  const paths = (await git(cwd, ["rev-parse", ...IN_PROGRESS.flatMap((name) => ["--git-path", name])])).split("\n");
+  IN_PROGRESS.forEach((name, i) => {
+    if (existsSync(resolve(cwd, paths[i] ?? ""))) problems.push(`${name === "MERGE_HEAD" ? "a merge" : name} is still in progress`);
+  });
+  const unmerged = await git(cwd, ["diff", "--name-only", "--diff-filter=U"]);
+  if (unmerged) problems.push(`unmerged files: ${unmerged.split("\n").join(", ")}`);
+  // git grep exits 1 when nothing matches.
+  const marked = await git(cwd, ["grep", "-lIE", "--untracked", "--exclude-standard", "-e", MARKER, "--", ".", ":(exclude).harness"]).catch(
+    (error: { code?: number }) => {
+      if (error.code === 1) return "";
+      throw error;
+    },
+  );
+  if (marked) problems.push(`conflict markers in ${marked.split("\n").join(", ")}`);
+  return problems.length ? problems.join("; ") : null;
+}
+
+async function assertResolved(cwd: string) {
+  const problem = await unresolvedMerge(cwd);
+  if (problem) throw new UnresolvedMerge(problem);
+}
+
 // A caller's check refused the push (the guardrail policy); it has already recorded why.
 export class PushRefused extends Error {
   constructor() {
@@ -56,6 +95,7 @@ export class PushRefused extends Error {
 // Commits a Fix CI agent's work and pushes it to the open PR's branch. Never force-pushes.
 // `beforePush` runs after the commit; false throws PushRefused and nothing is pushed.
 export async function pushStoryFix(cwd: string, message: string, beforePush?: () => Promise<boolean>) {
+  await assertResolved(cwd);
   const committed = await commitStory(cwd, message);
   if (committed) {
     if (beforePush && !(await beforePush())) throw new PushRefused();
@@ -111,6 +151,7 @@ export async function openStoryPr(
   if (!input.branch || input.branch === "HEAD" || input.branch === base) {
     throw new Error(`Refusing to open a PR from "${input.branch || "no branch"}".`);
   }
+  await assertResolved(cwd);
   await commitStory(cwd, input.subject ?? "Commit remaining changes");
   const ahead = await commitsAhead(cwd, input.base);
   if (ahead === 0) {

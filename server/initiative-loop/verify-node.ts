@@ -5,7 +5,7 @@ import type { RepoVerify } from "../../shared/repo-pipeline";
 import { proofInputOf } from "../plan-files";
 import { guardCommands, guardHome } from "../guardrail-calls";
 import { readHead } from "../head";
-import { commitStory } from "../story-git";
+import { commitStory, unresolvedMerge } from "../story-git";
 import { readStoryFiles, writeFrontmatter } from "../harness-layout";
 import { ingestVerify, repoVerify, startStoryVerify, verifyFailureReport } from "../verify-gate";
 import { readVerifyRuns } from "../verify-store";
@@ -82,6 +82,8 @@ export async function runVerifyNode(ctx: LoopContext, init: Initiative, phaseDir
     return STAY;
   }
   // Just entered, a Retry, or a result for an older commit: commit leftovers and verify what HEAD is now.
+  const unresolved = await unresolvedMerge(worktree);
+  if (unresolved) return { kind: "block", reason: `Unresolved merge: ${unresolved}`, cause: "verify" };
   await commitStory(worktree, commitSubject(readText(stateFile(worktree)), "Commit remaining changes"));
   const now = await readHead(worktree);
   if (!now) return { kind: "block", reason: "Could not read the story's HEAD to verify it.", cause: "verify" };
