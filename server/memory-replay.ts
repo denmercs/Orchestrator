@@ -50,6 +50,8 @@ export type ReplayPorts = {
     ): Promise<{ id: string }>;
     archiveWorkspace(id: string): Promise<void>;
     cancelAgent(id: string): Promise<void>;
+    // Drops the Paseo project a worktree's directory workspace registered, so finished runs leave no sidebar rows.
+    forgetProject?(directory: string): Promise<void>;
   };
   git: {
     addWorktree(root: string, dir: string, commit: string): Promise<void>;
@@ -177,9 +179,10 @@ export function createMemoryReplay(ports: ReplayPorts) {
     return built;
   }
 
-  // The one place a replay workspace goes away: archive it, then remove its worktree. Neither may throw.
+  // The one place a replay workspace goes away: archive it, forget its project, then remove its worktree. None may throw.
   async function release(ctx: RunContext, workspaceId: string | null, dir: string) {
     if (workspaceId) await ports.paseo.archiveWorkspace(workspaceId).catch(() => undefined);
+    await ports.paseo.forgetProject?.(dir).catch(() => undefined);
     await ports.git.removeWorktree(ctx.root, dir).catch(() => undefined);
   }
 
@@ -519,6 +522,7 @@ export function createMemoryReplay(ports: ReplayPorts) {
       for (const name of readdirSync(worktrees)) {
         const dir = join(worktrees, name);
         if (live.has(dir)) continue;
+        await ports.paseo.forgetProject?.(dir).catch(() => undefined);
         await ports.git.removeWorktree(ctx.root, dir).catch(() => undefined);
         log(ctx, `removed orphan worktree ${name}`);
       }
