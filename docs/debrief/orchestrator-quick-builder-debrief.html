@@ -1181,7 +1181,9 @@ paseo plugin reload orchestrator</pre>
     const cards = document.querySelectorAll("#featureGrid .card");
     chips.forEach((chip) => {
       chip.addEventListener("click", () => {
-        chips.forEach((c) => c.classList.remove("active"));
+        chips.forEach((c) => {
+          c.classList.remove("active");
+        });
         chip.classList.add("active");
         const filter = chip.getAttribute("data-filter");
         cards.forEach((card) => {
@@ -1198,13 +1200,17 @@ paseo plugin reload orchestrator</pre>
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
-            links.forEach((l) => l.classList.toggle("active", l.getAttribute("href") === "#" + entry.target.id));
+            links.forEach((l) => {
+              l.classList.toggle("active", l.getAttribute("href") === `#${entry.target.id}`);
+            });
           }
         });
       },
       { rootMargin: "-20% 0px -70% 0px" }
     );
-    sections.forEach((s) => observer.observe(s));
+    sections.forEach((s) => {
+      observer.observe(s);
+    });
   </script>
 </body>
 </html>
