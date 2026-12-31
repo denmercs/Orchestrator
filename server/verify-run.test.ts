@@ -121,6 +121,80 @@ test("verifyCommit: commands run in order in the checkout and the run stops at t
   assert.match(result.reason ?? "", /3/);
 });
 
+const PROOF = { cmd: "node bin/cli.mjs --help", expect: "Usage: cli" };
+
+test("proof: a proof that exits 0 and prints the Expect text is a kind proof row after the commands, and the run passes", async () => {
+  // Arrange: the proof's full output has the Expect text on its first line, far above the 40-line tail
+  const output = ["Usage: cli", ...Array.from({ length: 60 }, (_, i) => `noise ${i}`)].join("\n");
+  const h = harness({ specs: { [PROOF.cmd]: { output } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { proof: PROOF }), h.ports);
+  // Assert: the proof ran last, in the checkout, and is marked as the proof
+  assert.deepEqual(result.commands.map((c) => [c.cmd, c.kind]), [["npm test", undefined], [PROOF.cmd, "proof"]]);
+  assert.equal(h.calls.runs[1].cwd, join(h.tmp, "ov", `${SHA.slice(0, 12)}-1`));
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, null);
+});
+
+test("proof: a non-zero exit fails the run, even when the output has the Expect text", async () => {
+  // Arrange
+  const h = harness({ specs: { [PROOF.cmd]: { code: 2, output: "Usage: cli" } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { proof: PROOF }), h.ports);
+  // Assert
+  assert.equal(result.commands[1].kind, "proof");
+  assert.equal(result.commands[1].exit, 2);
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /proof/);
+});
+
+test("proof: output without the Expect text fails the run and the reason names the missing text", async () => {
+  // Arrange: exit 0 but something else printed
+  const h = harness({ specs: { [PROOF.cmd]: { output: "something else" } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { proof: PROOF }), h.ports);
+  // Assert
+  assert.equal(result.commands[1].exit, 0);
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /Usage: cli/);
+});
+
+test("proof: a missing proof (null) is a failing proof row saying there is no ## Proof in the plan, and nothing is run for it", async () => {
+  // Arrange
+  const h = harness();
+  // Act
+  const result = await verifyCommit(jobOf(h, { proof: null }), h.ports);
+  // Assert: only the real command ran; the proof row is synthetic
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+  const row = result.commands[1];
+  assert.equal(row.kind, "proof");
+  assert.notEqual(row.exit, 0);
+  assert.match(row.tail, /no ## Proof in the plan/);
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /no ## Proof in the plan/);
+});
+
+test("proof: an exempt story gets no proof row and passes on its commands alone", async () => {
+  // Arrange
+  const h = harness();
+  // Act
+  const result = await verifyCommit(jobOf(h, { proof: "exempt" }), h.ports);
+  // Assert
+  assert.deepEqual(result.commands.map((c) => c.cmd), ["npm test"]);
+  assert.equal(result.ok, true);
+});
+
+test("proof: a failed command skips the proof, so neither a row nor a run is made for it", async () => {
+  // Arrange: the test command fails
+  const h = harness({ specs: { "npm test": { code: 1 } } });
+  // Act
+  const result = await verifyCommit(jobOf(h, { proof: PROOF }), h.ports);
+  // Assert
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+  assert.deepEqual(result.commands.map((c) => c.kind), [undefined]);
+  assert.equal(result.ok, false);
+});
+
 test("verifyCommit: result.json holds sha, tree, ok, rows with timing and a 40-line tail of non-empty lines", async () => {
   // Arrange: 60 numbered lines with blank lines between
   const output = Array.from({ length: 60 }, (_, i) => `line ${i + 1}\n`).join("\n");

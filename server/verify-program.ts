@@ -20,6 +20,8 @@ import { TESTORCH_PROGRAM } from "./verify-testorch";
 //   5. each command, stopping at the first failure, with a scrubbed env and a timeout that kills the whole process tree. When a
 //      command runs testorch, its history.jsonl is seeded from <home>/.orchestrator/verify-testorch/<repo hash>/ before the
 //      commands and the new lines are saved back after them (pass, fail or timeout), so testorch can see flaky tests across runs;
+//   5b. when the job has a proof: it runs after the commands pass, one row tagged kind "proof"; it passes on exit 0 and the Expect
+//      text anywhere in its output (a null proof is a failing row, "exempt" or none adds no row);
 //   6. <home>/.orchestrator/verify-jobs/<jobId>/result.json, written atomically:
 //        { sha, tree, ok, commands: [{ cmd, exit, ms, tail, kind?, lintFiles? }], reason, scope }
 // The checkout is left for the caller; `cleanupCheckout` removes it (`finishVerify`), and `sweep` removes what a dead runner left.
@@ -130,7 +132,7 @@ async function runCommand(ports, cmd, cwd, timeoutMs) {
   }
   if (outcome.timedOut) killTree(ports, child.pid);
   const row = { cmd, exit: outcome.timedOut ? null : outcome.code, ms: ports.now() - started, tail: tail(child.output()) };
-  return { row, timedOut: Boolean(outcome.timedOut) };
+  return { row, timedOut: Boolean(outcome.timedOut), output: String(child.output() || "") };
 }
 
 function writeResult(ports, jobId, result) {
@@ -310,7 +312,22 @@ async function verifyCommit(job, ports) {
         return finish(false, cmd + " exited with " + ran.row.exit);
       }
     }
+    let proofFailed = null;
+    // The "no ## Proof in the plan" text is matched in server/verify-gate.ts (NO_PROOF), which cannot be imported here: change both together.
+    // The run-it proof: after the commands pass; undefined and "exempt" add no row, null is a plan without one.
+    if (job.proof === null) {
+      commands.push({ cmd: "proof", exit: 1, ms: 0, tail: "no ## Proof in the plan", kind: "proof" });
+      proofFailed = "no ## Proof in the plan";
+    } else if (job.proof && job.proof !== "exempt") {
+      const ran = await runCommand(ports, job.proof.cmd, checkout, timeoutMs);
+      commands.push(Object.assign({}, ran.row, { kind: "proof" }));
+      if (ran.timedOut) return finish(false, "proof timed out after " + job.config.timeoutMinutes + " min");
+      // Matched on the whole output: the saved tail keeps only the last lines.
+      if (ran.row.exit !== 0) proofFailed = "proof " + job.proof.cmd + " exited with " + ran.row.exit;
+      else if (ran.output.indexOf(job.proof.expect) < 0) proofFailed = "proof " + job.proof.cmd + " did not print: " + job.proof.expect;
+    }
     if (lintFailed) return finish(false, lintFailed);
+    if (proofFailed) return finish(false, proofFailed);
     return finish(true, null);
   } catch (error) {
     return finish(false, "verify could not run: " + errorText(error));

@@ -183,7 +183,7 @@ test("finishFix does not push a Fix CI change that adds a secret: the story bloc
 });
 
 // A story in review in a repo whose verify block runs `command`, under a policy that denies commands matching `npm publish*`.
-function verifyFixture(command: string, lint?: string) {
+function verifyFixture(command: string, lint?: string, proof?: string) {
   const f = fixture([provider]);
   const root = f.init.root;
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -191,7 +191,7 @@ function verifyFixture(command: string, lint?: string) {
   git("config", "user.name", "Test");
   mkdirSync(join(root, ".orchestrator"), { recursive: true });
   writeFileSync(join(root, ".orchestrator", "pipeline.json"), JSON.stringify({ verify: { commands: [command] }, ...(lint ? { lint } : {}) }), "utf8");
-  writeFileSync(join(root, ".harness", "state.md"), "# S1\n\n## Status\nreview-done\n", "utf8");
+  writeFileSync(join(root, ".harness", "state.md"), `# S1\n\n## Status\nreview-done\n${proof ? `\n## Proof\n**Run:** \`${proof}\`\n**Expect:** ok\n` : ""}`, "utf8");
   git("add", "-A");
   git("commit", "-q", "-m", "init");
   writeFileSync(guardrailsFile(dirname(dirname(f.ctx.registryFile))), JSON.stringify({ repos: [{ match: [root.replaceAll("\\", "/")], deniedCommands: ["npm publish*"] }] }), "utf8");
@@ -228,6 +228,20 @@ test("a Verify command the policy denies starts no job: the story blocks as a gu
 test("a lint command the policy denies starts no job: the story blocks as a guardrail naming the lint command", async () => {
   // Arrange: the verify commands are fine, only the lint command matches a denied glob
   const f = verifyFixture("npm test", "npm publish --dry-run");
+
+  // Act
+  const outcome = await runVerifyNode(f.ctx, f.init, f.phaseDir, f.story(), { id: "verify" } as never);
+
+  // Assert
+  assert.equal(outcome.kind, "stay");
+  assert.equal(f.started.length, 0, "no Verify job started");
+  assert.equal(f.meta().block_cause, "guardrail");
+  assert.match(f.blocks()[0]!.why ?? "", /command npm publish --dry-run/);
+});
+
+test("a run-it proof command the policy denies starts no job: the story blocks as a guardrail naming the proof command", async () => {
+  // Arrange: the verify commands are fine, only the plan's proof command matches a denied glob
+  const f = verifyFixture("npm test", undefined, "npm publish --dry-run");
 
   // Act
   const outcome = await runVerifyNode(f.ctx, f.init, f.phaseDir, f.story(), { id: "verify" } as never);

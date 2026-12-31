@@ -1,6 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { proofOf } from "../shared/proof";
+import { uiGlobsOf } from "../shared/repo-pipeline";
+import { isUiStory } from "../shared/runtime-evidence";
 import { filesBlock as filesBlockOf } from "../shared/step-output";
+import type { VerifyJob } from "../shared/verify";
+import { repoOverride, storyPaths } from "./runtime-evidence";
 
 export type ScopeExplained = { path: string; reason: string };
 export type ScopeInput = { files: string[] | null; explained: ScopeExplained[]; unreadable: string[] };
@@ -78,4 +83,14 @@ export function planFiles(worktree: string): string[] {
 export function scopeInputOf(worktree: string): ScopeInput {
   const state = readState(worktree);
   return { files: filesBlock(state) === null ? null : planFilesIn(state), explained: scopeChanges(state), unreadable: unreadableScopeNotes(state) };
+}
+
+// The run-it proof for a Verify job. A UI story, or a docs-only one (every story path is Markdown), is exempt whatever
+// state.md says. A self-declared exemption that the paths don't back counts as missing (null), as does no section.
+export function proofInputOf(worktree: string, base: string): NonNullable<VerifyJob["proof"]> | null {
+  const paths = storyPaths(worktree, base);
+  if (isUiStory(paths, uiGlobsOf(repoOverride(worktree)))) return "exempt";
+  if (paths.length > 0 && paths.every((path) => path.endsWith(".md"))) return "exempt";
+  const proof = proofOf(readState(worktree));
+  return proof.kind === "run" ? { cmd: proof.cmd, expect: proof.expect } : null;
 }
