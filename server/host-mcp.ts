@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { asString } from "../shared/as-record";
 
 export type HostMcpServer =
   | {
@@ -359,12 +360,9 @@ function parseJsonc(text: string): unknown {
   return JSON.parse(stripped);
 }
 
+// Rejects arrays on purpose, unlike the shared asRecord in shared/as-record.ts.
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
-}
-
-function asString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
 }

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { listOrchestrationParents, listOrchestrationSchedules } from "../shared/orchestration";
+import { asRecord, asString } from "../shared/as-record";
 
 const execFileAsync = promisify(execFile);
 
@@ -14,14 +15,6 @@ const PASEO_BINARIES = [
 ].filter((value): value is string => Boolean(value));
 
 type ScheduleRow = RpcOutput<typeof listOrchestrationSchedules>["schedules"][number];
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
-}
-
-function asString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
 
 function cadenceLabel(cadence: unknown): string {
   const row = asRecord(cadence);
