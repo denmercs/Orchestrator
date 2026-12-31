@@ -340,6 +340,31 @@ test("scope: no plan, or a plan with no files, records no plan files and runs th
   }
 });
 
+// Refactor checks: the job's named checks run over the story's diff, before any checkout is made.
+test("checks: a refactor whose diff grows net source lines fails with the growth reason, before any checkout or command", async () => {
+  // Arrange: the diff adds 5 source lines and removes 1
+  const h = harness({ git: (args) => (args[0] === "merge-base" ? "mb123" : args.includes("--numstat") ? "5\t1\tserver/a.ts" : undefined) });
+  // Act
+  const result = await verifyCommit(jobOf(h, { checks: ["tests-pinned", "no-growth"] }), h.ports);
+  // Assert: the reason names the growth, nothing was checked out or run, and the numstat was asked from the merge base
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "refactor grew net source lines by 4");
+  assert.deepEqual(h.calls.runs, []);
+  assert.equal(h.calls.git.some((c) => c.args.includes("worktree")), false);
+  assert.deepEqual(h.calls.git.find((c) => c.args.includes("--numstat"))?.args, ["-c", "core.quotepath=off", "diff", "--numstat", "--no-renames", "mb123", SHA]);
+});
+
+test("checks: a job without checks makes no numstat or diff call", async () => {
+  // Arrange: a feature story, no checks
+  const h = harness();
+  // Act
+  const result = await verifyCommit(jobOf(h), h.ports);
+  // Assert: it ran its commands and git never diffed
+  assert.equal(result.ok, true);
+  assert.deepEqual(h.calls.runs.map((r) => r.cmd), ["npm test"]);
+  assert.equal(h.calls.git.some((c) => c.args.includes("diff") || c.args.includes("--numstat") || c.args.includes("-U0")), false);
+});
+
 const failingMergeBase = (args: string[]) => (args[0] === "merge-base" ? "throw" : undefined);
 
 test("scope: when git cannot list the changes, strict fails with that reason and runs nothing", async () => {

@@ -41,7 +41,7 @@ the user which skill or playbook you will follow. Then follow it yourself, one s
 - bug: `bugfix` → `tdd` → `run-the-app`
 - ui-feature: `grill-tdd` → `tdd` → `run-the-app`
 - logic: `grill-tdd` → `tdd` → the repo's gate
-- refactor: `tdd` → the repo's gate
+- refactor: `refactor` → the repo's gate
 - plan-story: `grill-me` → `grill-tdd` → `stacked-prs`
 - plan-epic: `major-feature-roadmap` → `jira-write-ticket`
 - review-pr: `peer-review`

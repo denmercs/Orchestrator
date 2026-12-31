@@ -1,4 +1,4 @@
-// size-ceiling: 1123
+// size-ceiling: 1124
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -784,6 +784,7 @@ export const OWN_SKILLS = [
   ["plan", "prototype"],
   ["plan", "router"],
   ["implement", "investigate"],
+  ["implement", "refactor"],
 ];
 
 const OWN_SKILL_BANNED = ["pocock", "mattpocock", "github.com/", ".harness/", "harness-reset", "tdd-audit", "re-break"];
