@@ -28,7 +28,7 @@ import { type PrStatus, failureReport, prStatus } from "./pr-checks";
 import { loopRepoRoot } from "./factory-manager";
 import { repoMaxFixes, repoPipelineConfig } from "./repo-pipeline";
 import { tunedReviewRounds } from "./tuning";
-import { commitStory, failureText, openStoryPr, PushRefused, pushStoryFix } from "./story-git";
+import { commitStory, failureText, openStoryPr, PushRefused, pushStoryFix, UnresolvedMerge } from "./story-git";
 import { pushViolation, slicePolicyPath } from "./guardrail-calls";
 import { type launchStep, nudgePrompt } from "./story-steps";
 import { budgetMoney } from "../shared/stats-strip";
@@ -819,6 +819,19 @@ async function cleanReview(root: string, slice: FactorySlice, ports: TickPaseo):
   return { kind: "advanced", slice: id, phase: "ship" };
 }
 
+// The id of an agent the daemon lists as working in `cwd`, whoever started it (a seat the manager messaged counts); undefined
+// when none is, or the daemon has no list. A failing lookup finds nothing, so it never stalls a slice.
+async function seatInWorktree(ports: TickPaseo, cwd: string) {
+  try {
+    const listed = await ports.agents.list?.({ filter: { includeArchived: false }, page: { limit: 200 } });
+    return listed?.entries.find(({ agent }) => agent.cwd === cwd && !agent.archivedAt && (agent.status === "running" || agent.status === "initializing"))?.agent.id;
+  } catch {
+    return undefined;
+  }
+}
+
+const FINISH_MERGE = "Finish or abort the merge in its worktree, then clear `ready`.";
+
 // `ship` is the plugin's, with no agent but the Fix step: it opens the PR once (recording `pr`), then watches CI with
 // `ciAction(..., false)`. The repo's `autoMerge` is never read and nothing here can merge; the human does. A failing head
 // launches the loop's Fix step as the builder (counted in the story's `fix_attempts`, the head kept in `fixed_sha`, as the
@@ -851,6 +864,10 @@ export async function leaveShip(
       }
     : undefined;
 
+  // A seat that is still working here may be mid-merge: ship once it stops, never over its half-done work.
+  const shipSeat = !state.pr || marker === MARKERS.fixDone ? await seatInWorktree(ports, state.worktree) : undefined;
+  if (shipSeat) return { kind: "waiting", slice: id, why: `a seat is still working in its worktree (${shipSeat})` };
+
   if (!state.pr) {
     const maxRounds = tunedReviewRounds(loopRepoRoot(state.worktree, null), repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds);
     const after = marker ? afterReview(worktreeState, marker, reviewRoundOf(meta), maxRounds) : null;
@@ -877,6 +894,7 @@ export async function leaveShip(
       return { kind: "waiting", slice: id, why: `PR #${pr.number} is open` };
     } catch (error) {
       if (error instanceof PushRefused && refused) return refused;
+      if (error instanceof UnresolvedMerge) return block(root, slice, ports, `${error.message}.`, FINISH_MERGE, false);
       return { kind: "waiting", slice: id, why: `could not open the PR: ${failureText(error)}` };
     }
   }
@@ -890,6 +908,7 @@ export async function leaveShip(
       await (ports.push ?? pushStoryFix)(cwd, commitSubject(worktreeState, "Fix failing CI checks"), beforePush);
     } catch (error) {
       if (error instanceof PushRefused && refused) return refused;
+      if (error instanceof UnresolvedMerge) return block(root, slice, ports, `${error.message}.`, FINISH_MERGE, false);
       return { kind: "waiting", slice: id, why: `could not push the CI fix: ${failureText(error)}` };
     }
     // The fix is out: the marker no longer says fix-done, so the next pass doesn't push it again.

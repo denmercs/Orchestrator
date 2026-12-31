@@ -169,7 +169,7 @@ export type TickPaseo = {
       respondToPermission?(answer: PromptAnswer): Promise<unknown>;
     };
     // The daemon's non-archived agents, as `paseo.agents.list`: a second opinion on a dead read. Absent: two reads decide.
-    list?(request: { filter: { includeArchived: boolean }; page: { limit: number } }): Promise<{ entries: { agent: { id: string; status?: string; archivedAt?: string | null; labels?: Record<string, string> } }[] }>;
+    list?(request: { filter: { includeArchived: boolean }; page: { limit: number } }): Promise<{ entries: { agent: { id: string; status?: string; cwd?: string; archivedAt?: string | null; labels?: Record<string, string> } }[] }>;
     create(request: Omit<Parameters<ManagerPaseo["agents"]["create"]>[0], "config"> & { prompt: string; config: AgentCreateConfig }): Promise<{ id: string }>;
   };
 };

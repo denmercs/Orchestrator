@@ -1,4 +1,4 @@
-// size-ceiling: 3565
+// size-ceiling: 3630
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -22,6 +22,7 @@ import { createInitiativeLoop } from "./initiative-loop";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import type { PrStatus } from "./pr-checks";
 import { RESTART_LINE } from "./story-steps";
+import { UnresolvedMerge } from "./story-git";
 import type { StoryWorkspaceCreate } from "../shared/loop-host";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { SKIP_NO_SYMLINKS, withHome } from "../test-support/platform.mjs";
@@ -76,7 +77,7 @@ type Known = Record<
 >;
 // `stale` is a per-id queue of reads served before the real one: a snapshot, `null` (an empty answer) or an Error (a read that throws).
 // `list` is the daemon's agent list; absent, the port has none.
-type Reads = { stale?: Record<string, ({ status: string; archivedAt?: string | null } | null | Error)[]>; list?: { id: string; status: string; archivedAt?: string | null; labels?: Record<string, string> }[] };
+type Reads = { stale?: Record<string, ({ status: string; archivedAt?: string | null } | null | Error)[]>; list?: { id: string; status: string; cwd?: string; archivedAt?: string | null; labels?: Record<string, string> }[] };
 
 function fakePaseo(known: Known = {}, { stale = {}, list }: Reads = {}) {
   const created: { cwd: string; prompt: string; title: string; labels: Record<string, string>; config: unknown }[] = [];
@@ -1614,6 +1615,69 @@ test("a PR that can't be opened waits and records no pr", async () => {
   assert.match((result as { why: string }).why, /push rejected/);
   assert.equal(field(ctx.stateFile, "pr"), undefined);
   assert.equal(ship.pushed.length, 0);
+});
+
+test("a half-resolved merge blocks the slice with one steer, and the round is not counted failed", async () => {
+  const { ctx } = shipSlice();
+  const { paseo } = fakePaseo();
+  const steers: string[] = [];
+  paseo.steer = async (line) => void steers.push(line);
+  const ship = shipPorts(paseo, null);
+  paseo.openPr = async () => {
+    throw new UnresolvedMerge("a merge is still in progress; unmerged files: a.txt");
+  };
+  for (let pass = 0; pass < 2; pass++) await runFactoryTick(ctx.root, paseo);
+  assert.equal(field(ctx.stateFile, "ready"), "blocked");
+  assert.equal(field(ctx.stateFile, "pr"), undefined);
+  assert.equal(field(ctx.stateFile, "failed_rounds"), undefined);
+  assert.equal(steers.length, 1);
+  assert.match(steers[0], /a\.txt/);
+  assert.match(steers[0], /Finish or abort the merge/);
+  assert.equal(ship.pushed.length, 0);
+});
+
+test("a Fix push refused for a half-resolved merge blocks the slice with one steer", async () => {
+  const { ctx } = shipSlice({ pr: "7", marker: MARKERS.fixDone });
+  const { paseo } = fakePaseo();
+  const steers: string[] = [];
+  paseo.steer = async (line) => void steers.push(line);
+  shipPorts(paseo, prAt("failing", "abc", FAILED));
+  paseo.push = async () => {
+    throw new UnresolvedMerge("conflict markers in search.ts");
+  };
+  for (let pass = 0; pass < 2; pass++) await runFactoryTick(ctx.root, paseo);
+  assert.equal(field(ctx.stateFile, "ready"), "blocked");
+  assert.equal(field(ctx.stateFile, "failed_rounds"), undefined);
+  assert.equal(steers.length, 1);
+  assert.match(steers[0], /search\.ts/);
+});
+
+test("a seat still working in the slice's worktree holds the PR until it is idle", async () => {
+  const { ctx } = shipSlice();
+  const seat = { id: "seat-1", status: "running", cwd: ctx.worktree };
+  const { paseo } = fakePaseo({}, { list: [seat] });
+  const ship = shipPorts(paseo, prAt("pending"));
+  const result = await runFactoryTick(ctx.root, paseo);
+  assert.equal(result.kind, "waiting");
+  assert.match((result as { why: string }).why, /seat is still working in its worktree \(seat-1\)/);
+  assert.equal(ship.opened.length, 0);
+  // The seat finishes: the next tick ships.
+  seat.status = "idle";
+  await runFactoryTick(ctx.root, paseo);
+  assert.equal(ship.opened.length, 1);
+  assert.equal(field(ctx.stateFile, "pr"), "7");
+});
+
+test("a seat still working in the slice's worktree holds the CI fix push", async () => {
+  const { ctx } = shipSlice({ pr: "7", marker: MARKERS.fixDone });
+  const seat = { id: "seat-1", status: "initializing", cwd: ctx.worktree };
+  const { paseo } = fakePaseo({}, { list: [seat, { id: "elsewhere", status: "running", cwd: "/elsewhere" }] });
+  const ship = shipPorts(paseo, prAt("failing", "abc", FAILED));
+  await runFactoryTick(ctx.root, paseo);
+  assert.equal(ship.pushed.length, 0);
+  seat.status = "idle";
+  await runFactoryTick(ctx.root, paseo);
+  assert.equal(ship.pushed.length, 1);
 });
 
 test("failing CI launches the Fix step once per failing head, with the failure report, as the builder", async () => {

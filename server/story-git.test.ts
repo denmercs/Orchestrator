@@ -24,7 +24,7 @@ if (cmd === "pr" && sub === "view") {
 } else process.exit(1);
 `,
 );
-const { commitStory, failureText, forbiddenPaths, openStoryPr, uniqueBranch } = await import("./story-git");
+const { UnresolvedMerge, commitStory, failureText, forbiddenPaths, openStoryPr, pushStoryFix, uniqueBranch } = await import("./story-git");
 
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), "story-git-"));
@@ -302,6 +302,106 @@ test("the refusal names five paths and counts the rest", async () => {
       openStoryPr(dir, prInput),
       (error: Error) => /f1\.md, .*f5\.md and 2 more touch \.harness\/ or a debrief file$/.test(error.message) && !error.message.includes("f6.md"),
     );
+  } finally {
+    done();
+  }
+});
+
+// Marker lines are built here so this file carries none itself.
+const markerOpen = `${"<".repeat(7)} HEAD`;
+
+// Leaves `dir` mid-merge: feature/s1 and a side branch both added a.txt, and `git merge` stopped on the conflict.
+function conflictingMerge(dir: string, git: (...args: string[]) => string) {
+  writeFileSync(join(dir, "a.txt"), "feature\n");
+  git("add", "a.txt");
+  git("commit", "-q", "-m", "feature adds a");
+  git("checkout", "-q", "-b", "side", "HEAD~1");
+  writeFileSync(join(dir, "a.txt"), "side\n");
+  git("add", "a.txt");
+  git("commit", "-q", "-m", "side adds a");
+  git("checkout", "-q", "feature/s1");
+  assert.throws(() => git("merge", "side"));
+}
+
+test("a merge still in progress is refused: no commit, no push, no PR", async () => {
+  const { dir, git, created, done } = prRepo();
+  try {
+    conflictingMerge(dir, git);
+    const head = git("rev-parse", "HEAD");
+    await assert.rejects(openStoryPr(dir, prInput), (error: Error) => error instanceof UnresolvedMerge && /a\.txt/.test(error.message));
+    assert.equal(git("rev-parse", "HEAD"), head);
+    assert.equal(git("ls-remote", "--heads", "origin", "feature/s1"), "");
+    assert.deepEqual(created(), []);
+  } finally {
+    done();
+  }
+});
+
+test("a merge commit with no markers left opens the PR as before", async () => {
+  const { dir, git, created, done } = prRepo();
+  try {
+    conflictingMerge(dir, git);
+    writeFileSync(join(dir, "a.txt"), "resolved\n");
+    git("add", "a.txt");
+    git("commit", "-q", "-m", "merge side");
+    assert.deepEqual(await openStoryPr(dir, prInput), { number: 7, url: "https://pr/7" });
+    assert.match(git("ls-remote", "--heads", "origin", "feature/s1"), /refs\/heads\/feature\/s1/);
+    assert.equal(created().length, 1);
+  } finally {
+    done();
+  }
+});
+
+test("a marker already committed on the branch is refused before any push", async () => {
+  const { dir, git, created, done } = prRepo();
+  try {
+    writeFileSync(join(dir, "b.txt"), `${markerOpen}\nours\n`);
+    git("add", "b.txt");
+    git("commit", "-q", "-m", "oops");
+    await assert.rejects(openStoryPr(dir, prInput), (error: Error) => error instanceof UnresolvedMerge && /conflict markers in b\.txt/.test(error.message));
+    assert.equal(git("ls-remote", "--heads", "origin", "feature/s1"), "");
+    assert.deepEqual(created(), []);
+  } finally {
+    done();
+  }
+});
+
+// A feature branch already pushed to origin, the state a Fix CI agent starts from.
+function pushedBranch() {
+  const r = prRepo();
+  writeFileSync(join(r.dir, "search.ts"), "export const x = 1;\n");
+  r.git("add", "search.ts");
+  r.git("commit", "-q", "-m", "add search");
+  r.git("push", "-q", "-u", "origin", "feature/s1");
+  return { ...r, remoteHead: () => r.git("ls-remote", "origin", "refs/heads/feature/s1") };
+}
+
+test("a Fix CI push with a marker in the working tree is refused and pushes nothing", async () => {
+  const { dir, git, remoteHead, done } = pushedBranch();
+  try {
+    const before = remoteHead();
+    writeFileSync(join(dir, "search.ts"), `${markerOpen}\nexport const x = 2;\n`);
+    await assert.rejects(pushStoryFix(dir, "Fix CI"), (error: Error) => error instanceof UnresolvedMerge && /search\.ts/.test(error.message));
+    assert.equal(git("log", "-1", "--format=%s"), "add search");
+    assert.equal(remoteHead(), before);
+  } finally {
+    done();
+  }
+});
+
+test("a Fix CI push in the middle of a rebase is refused and pushes nothing", async () => {
+  const { dir, git, remoteHead, done } = pushedBranch();
+  try {
+    const before = remoteHead();
+    writeFileSync(join(dir, "search.ts"), "export const x = 2;\n");
+    git("commit", "-q", "-am", "feature edit");
+    git("checkout", "-q", "-b", "side", "HEAD~2");
+    writeFileSync(join(dir, "search.ts"), "export const x = 3;\n");
+    git("add", "search.ts");
+    git("commit", "-q", "-m", "side edit");
+    assert.throws(() => git("rebase", "feature/s1"));
+    await assert.rejects(pushStoryFix(dir, "Fix CI"), (error: Error) => error instanceof UnresolvedMerge && /rebase-(merge|apply) is still in progress/.test(error.message));
+    assert.equal(remoteHead(), before);
   } finally {
     done();
   }
