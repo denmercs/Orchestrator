@@ -258,7 +258,7 @@ function refactorRepo() {
   const run = (sha: string, jobId: string, checks?: string[]) => {
     const ports = realVerifyPorts({ home: f.home, tmp: f.tmp });
     const config: RepoVerify = { ...f.config, commands: [`node -e "process.exit(0)"`] };
-    return verifyCommit({ repo: f.repo, sha, base: "main", config, storyId: "T5", trigger: "test", jobId, home: f.home, tmp: f.tmp, plan: { files: ["src/a.js", "src/b.js", "src/a.test.js", "src/b.test.js", "src/café.test.js", "src/déjà.test.js"], explained: [] }, checks }, ports);
+    return verifyCommit({ repo: f.repo, sha, base: "main", config, storyId: "T5", trigger: "test", jobId, home: f.home, tmp: f.tmp, plan: { files: ["src/a.js", "src/b.js", "src/a.test.js", "src/b.test.js", "src/café.test.js", "src/déjà.test.js", "src/a b.test.js", "src/moved.test.js", "src/c.test.js"], explained: [] }, checks }, ports);
   };
   return { ...f, branch, run };
 }
@@ -330,6 +330,53 @@ test("verifyCommit with real git: an edited assertion in a test file with a non-
     const result = await f.run(sha, "q-1", ["tests-pinned", "no-growth"]);
     // Assert: the edit is named by its real path, and the new test file's lines do not trip no-growth
     assert.equal(result.reason, "refactor changed existing test assertions: src/café.test.js");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("verifyCommit with real git: an edited assertion in a test file with a space in its name is still caught", async () => {
+  const f = refactorRepo();
+  try {
+    // Arrange: git ends the diff header of a spaced path with a tab
+    f.write("src/a b.test.js", "expect(1).toBe(1);\n");
+    f.commit("main: spaced test");
+    const sha = f.branch("edits-spaced", () => f.write("src/a b.test.js", "expect(1).toBe(2);\n"));
+    // Act
+    const result = await f.run(sha, "s-1", ["tests-pinned", "no-growth"]);
+    // Assert
+    assert.equal(result.reason, "refactor changed existing test assertions: src/a b.test.js");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("verifyCommit with real git: moving an existing test file unchanged passes tests-pinned", async () => {
+  const f = refactorRepo();
+  try {
+    // Arrange: a.test.js is deleted and the same lines appear in moved.test.js (a delete plus an add with --no-renames)
+    const sha = f.branch("moves-test", () => {
+      git(f.repo, "mv", "src/a.test.js", "src/moved.test.js");
+    });
+    // Act
+    const result = await f.run(sha, "t-1", ["tests-pinned", "no-growth"]);
+    // Assert
+    assert.equal(result.reason, null);
+    assert.equal(result.ok, true, JSON.stringify(result));
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("verifyCommit with real git: deleting an existing test file fails tests-pinned", async () => {
+  const f = refactorRepo();
+  try {
+    // Arrange
+    const sha = f.branch("deletes-test", () => git(f.repo, "rm", "-q", "src/a.test.js"));
+    // Act
+    const result = await f.run(sha, "d-1", ["tests-pinned", "no-growth"]);
+    // Assert
+    assert.equal(result.reason, "refactor changed existing test assertions: src/a.test.js");
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

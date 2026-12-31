@@ -1,4 +1,4 @@
-import { NOT_SOURCE } from "./net-lines";
+import { NOT_SOURCE, TEST_FILE_RULES } from "./net-lines";
 
 export type RefactorCheckInput = {
   checks?: string[];
@@ -12,12 +12,13 @@ export type RefactorCheckInput = {
 export type RefactorResult = { ok: boolean; reason: string | null };
 
 // Self-contained CommonJS source text (no backticks, no dollar-brace): it is embedded in VERIFY_PROGRAM and loaded below.
-// The not-source rules are built in from NOT_SOURCE so there is one source of truth.
+// The not-source and test-file rules are built in from net-lines so there is one source of truth.
 export const REFACTOR_PROGRAM =
   "var NOT_SOURCE = " + JSON.stringify(NOT_SOURCE.map((pattern) => pattern.source)) + ".map(function (s) { return new RegExp(s); });\n" +
+  "var TEST_FILE_RULES = " + JSON.stringify(TEST_FILE_RULES.map((pattern) => pattern.source)) + ".map(function (s) { return new RegExp(s); });\n" +
   String.raw`
 var ASSERTION = /\b(?:expect|assert[A-Za-z0-9_]*)\(|\bassert\.[A-Za-z0-9_]+\(/;
-var TEST_FILE = /(^|\/)[^\/]+\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(test-support|__tests__|tests?)\//;
+function isTestFile(path) { return TEST_FILE_RULES.some(function (re) { return re.test(path); }); }
 // Assertion-bearing lines per test file from git diff -U0 text. A removed line counts only in a file that existed before
 // (its --- header is not /dev/null); a deleted file is named by its old path.
 function assertionLines(diffText) {
@@ -29,13 +30,13 @@ function assertionLines(diffText) {
   String(diffText || "").split("\n").forEach(function (row) {
     if (row.indexOf("diff --git ") === 0) { inHeader = true; oldFile = null; newFile = null; return; }
     if (inHeader) {
-      if (row.indexOf("--- ") === 0) oldFile = row === "--- /dev/null" ? null : row.slice(6);
-      else if (row.indexOf("+++ ") === 0) newFile = row === "+++ /dev/null" ? null : row.slice(6);
+      if (row.indexOf("--- ") === 0) oldFile = row === "--- /dev/null" ? null : row.slice(6).replace(/\t$/, "");
+      else if (row.indexOf("+++ ") === 0) newFile = row === "+++ /dev/null" ? null : row.slice(6).replace(/\t$/, "");
       else if (row.indexOf("@@") === 0) inHeader = false;
       if (inHeader) return;
     }
     var file = newFile || oldFile;
-    if (!file || !TEST_FILE.test(file) || (row[0] !== "+" && row[0] !== "-")) return;
+    if (!file || !isTestFile(file) || (row[0] !== "+" && row[0] !== "-")) return;
     var text = row.slice(1);
     if (!ASSERTION.test(text)) return;
     if (row[0] === "+") (added[file] = added[file] || []).push(text);

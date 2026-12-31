@@ -6,9 +6,10 @@ import { mergedDiff } from "./memory-upkeep";
 export const SC7_BASELINE = 66_000;
 
 // What does not count as source: tests (fixtures and snapshots too), docs, lockfiles, generated output.
+export const TEST_FILE_RULES = [/(^|\/)[^/]+\.(test|spec)\.[cm]?[jt]sx?$/, /(^|\/)(test-support|__tests__|tests?)\//];
 export const NOT_SOURCE = [
-  /(^|\/)[^/]+\.(test|spec)\.[cm]?[jt]sx?$/,
-  /(^|\/)(test-support|__tests__|tests?|fixtures|dist)\//,
+  ...TEST_FILE_RULES,
+  /(^|\/)(fixtures|dist)\//,
   /\.(md|mdx|txt|snap|map)$/,
   /\.min\.js$/,
   /(^|\/)(docs|\.harness)\//,
