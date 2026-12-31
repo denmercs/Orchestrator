@@ -15,6 +15,7 @@ import { claudeOnlyStepConfig } from "./factory-manager";
 import { KIT_SOURCE } from "../shared/pipeline";
 import type { StepSkill } from "../shared/story-method";
 import { installSkills, skillPaths } from "./skill-sources";
+import { runPaseo } from "./orchestration";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -59,6 +60,13 @@ export function realReplayPorts(getPaseo: () => PaseoApi | null, agentConfig: (p
       archiveWorkspace: async (id) => void (await paseo().workspaces.archive(id)),
       // The plugin API has no cancel; archiving the agent ends its session, and its workspace is archived right after.
       cancelAgent: async (id) => void (await paseo().agents.ref(id).archive()),
+      // The plugin API cannot remove projects, so this goes through the CLI.
+      async forgetProject(directory) {
+        const projects = JSON.parse(await runPaseo(["project", "ls", "--json"])) as { projectId: string; path: string }[];
+        for (const project of projects.filter((p) => p.path === directory)) {
+          await runPaseo(["project", "delete", project.projectId]);
+        }
+      },
     },
     async strays(run) {
       const listed = await paseo().agents.list({ filter: { includeArchived: false }, page: { limit: 200 } });

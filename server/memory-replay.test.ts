@@ -37,6 +37,7 @@ function setup() {
     workspaces: [] as { id: string; title: string; directory: string }[],
     agents: [] as { workspace: string; input: { title: string; config: unknown; prompt: string; labels: Record<string, string> }; scope: string }[],
     archived: [] as string[],
+    forgotten: [] as string[],
     removed: [] as string[],
     added: [] as { dir: string; commit: string }[],
     judged: [] as { recorded: string[]; replay: string[] }[],
@@ -55,6 +56,7 @@ function setup() {
       },
       archiveWorkspace: async (id) => void calls.archived.push(id),
       cancelAgent: async () => undefined,
+      forgetProject: async (dir) => void calls.forgotten.push(dir),
     },
     git: {
       addWorktree: async (_root, dir, commit) => {
@@ -174,6 +176,7 @@ test("replays one corpus row in three arms and records each on its turn end", as
   // Every workspace is archived and its worktree removed.
   assert.deepEqual([...calls.archived].sort(), ["ws1", "ws2", "ws3"]);
   assert.equal(calls.removed.length, 3);
+  assert.deepEqual([...calls.forgotten].sort(), [...calls.removed].sort());
   assert.ok(calls.added.every((a) => !existsSync(a.dir)));
   rmSync(root, { recursive: true, force: true });
 });
@@ -356,6 +359,7 @@ test("a rerun skips done rows, retries cap-stopped ones and removes orphan workt
   await tick();
   await tick();
   assert.ok(calls.removed.includes(orphan));
+  assert.ok(calls.forgotten.includes(orphan));
   assert.equal(calls.agents.length, 1);
   assert.equal(calls.agents[0].input.labels["replay-arm"], "facts+corrections");
   // Earlier spend ($0.75) shows in the title.
