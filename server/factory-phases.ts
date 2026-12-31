@@ -76,6 +76,7 @@ import {
   TEST_FAILED,
 } from "./factory-seat-state";
 import { confirmDead, launcher, sliceSpendKey } from "./factory-seat-launch";
+import { factoryMemoryRoot, recordFactoryExpected, recordFactoryReviewFailed } from "./factory-memory";
 
 export {
   TEST_DONE,
@@ -465,6 +466,7 @@ export async function leaveBuild(
   const marker = buildMarker.marker;
   // The factory has no `subagentCycles` setting, so it acts as if it were on: round 1 is one parent for the open cycles.
   if (step !== "implement" && (marker === MARKERS.planDone || marker === MARKERS.diagnoseDone)) {
+    await recordFactoryExpected(root, slice, worktreeState, ports);
     return launch("implement", 1, implementStart(worktreeState, 1, missionSubagentCycles(root, mission)));
   }
   if (step === "implement" && marker === MARKERS.implementDone) {
@@ -743,7 +745,8 @@ export async function leaveReview(
       ? relaunched
       : { kind: "waiting", slice: id, why: `the review covers ${short(moved.seen)}, but the branch head is ${short(moved.now)}` };
   }
-  const maxRounds = tunedReviewRounds(loopRepoRoot(state.worktree, null), repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds);
+  const tuningRoot = factoryMemoryRoot(root, slice) ?? loopRepoRoot(state.worktree, null);
+  const maxRounds = tunedReviewRounds(tuningRoot, repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds, meta.memory_arm);
   const reviewRound = reviewRoundOf(meta);
   const after = afterReview(worktreeState, marker, reviewRound, maxRounds);
   if (after.kind === "blocked") return block(root, slice, ports, after.reason);
@@ -751,6 +754,7 @@ export async function leaveReview(
     // Review round 2 has ended and round 3 is about to start: tell the manager before it spends anything.
     if (reviewRound + 1 === ROUND_NUDGE_AT) await sliceNudge(slice, ports, reviewRound + 1);
     writeFrontmatter(state.story, { review_round: reviewRound + 1 });
+    recordFactoryReviewFailed(root, slice, reviewRound, worktreeState);
     noteFailedRound(root, slice, "review", openFindings(worktreeState));
     await noteReviewed(root, slice, openFindings(worktreeState));
     if (isReaScout(root, slice)) return scoutBackToBuild(root, slice, ports, openFindings(worktreeState));
@@ -869,7 +873,8 @@ export async function leaveShip(
   if (shipSeat) return { kind: "waiting", slice: id, why: `a seat is still working in its worktree (${shipSeat})` };
 
   if (!state.pr) {
-    const maxRounds = tunedReviewRounds(loopRepoRoot(state.worktree, null), repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds);
+    const tuningRoot = factoryMemoryRoot(root, slice) ?? loopRepoRoot(state.worktree, null);
+    const maxRounds = tunedReviewRounds(tuningRoot, repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds, meta.memory_arm);
     const after = marker ? afterReview(worktreeState, marker, reviewRoundOf(meta), maxRounds) : null;
     const ticket = sliceTicket(slice);
     try {

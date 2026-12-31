@@ -22,6 +22,7 @@ import { resolveSliceRepo, sliceRepoFolder } from "./factory-repo";
 import { ensureSliceWorkspace } from "./factory-slice-workspace";
 import { answerSeatPrompts, type PromptAnswer, type SeatPrompt } from "./factory-prompts";
 import { factoryDir, factoryTick, readFactory, readSlice, sliceDir, writeSliceState } from "./factory-layout";
+import { onFactorySliceMerged, type FactoryMemoryPorts } from "./factory-memory";
 import { sliceHarness } from "./factory-slice-harness";
 import { missionModelsApply, missionSeatModel } from "./mission-models";
 import {
@@ -151,6 +152,8 @@ export type TickPaseo = {
   // The org policy: `home` holds `.orchestrator/guardrails.json`, `alert` sends one alert (`alerts.send` in the real wiring).
   // Absent: nothing is guarded.
   guardrails?: GuardrailPorts;
+  // Agent Memory merge hooks (refresh, distill, captureCorrections). Absent: refresh/distill/capture are skipped while merge upkeep still runs when memory exists.
+  memory?: FactoryMemoryPorts;
   agents: {
     ref(id: string): {
       refresh(): Promise<{
@@ -650,7 +653,15 @@ async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPas
   }
   const mergedAt = pr.mergedAt ?? new Date().toISOString();
   writeSliceState(root, mission, id, { merged: mergedAt });
-  if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { status: "merged", merged_at: mergedAt });
+  if (state.story && existsSync(state.story)) {
+    writeFrontmatter(state.story, {
+      status: "merged",
+      merged_at: mergedAt,
+      ...(pr.mergeCommit ? { merge_commit: pr.mergeCommit } : {}),
+    });
+  }
+  // Memory upkeep, variance, auto-tuner and correction capture run before `closeSlices` archives the worktree.
+  await onFactorySliceMerged(root, slice, ports, pr, mergedAt);
   // The merge is already recorded: a steer that throws must not undo it or stop the pass.
   await Promise.resolve()
     .then(() => ports.steer?.(`Slice ${id} merged: PR ${pr.url} is on the base branch.${closed ? ` ${key} closed.` : ""}`, mission))
