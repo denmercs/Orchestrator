@@ -11,6 +11,7 @@ const empty: RepoLearningReport = {
   settings: [],
   promotions: [],
   memory: { off: null, memoryStories: 0, holdoutStories: 0, bar: null, progress: null },
+  mistakes: { shown: { n: 0, recurred: 0 }, held: { n: 0, recurred: 0 }, enough: false },
   corrections: [],
   trend: { points: [], costUsd: { then: null, now: null }, reviewRounds: { then: null, now: null }, exploration: { then: null, now: null } },
   untracked: { count: 0, total: 0, all: false },
@@ -30,6 +31,15 @@ const full: RepoLearningReport = {
     exploration: { then: null, now: null },
   },
 };
+
+test("Known mistakes line shows recurrence when enough data, else how little there is", () => {
+  const enough = { ...empty, memory: full.memory, mistakes: { shown: { n: 6, recurred: 1 }, held: { n: 5, recurred: 3 }, enough: true } };
+  const few = { ...empty, memory: full.memory, mistakes: { shown: { n: 3, recurred: 1 }, held: { n: 2, recurred: 0 }, enough: false } };
+  const [a] = learningRows([enough]);
+  const [b] = learningRows([few]);
+  assert.equal(a.mistakes, "Known mistakes: recurred 1/6 shown vs 3/5 held");
+  assert.equal(b.mistakes, "Known mistakes: not enough data (3 shown, 2 held)");
+});
 
 test("learningRows gives a repo its promotion with date and numbers since, memory status and trend then to now", () => {
   const [row] = learningRows([full]);

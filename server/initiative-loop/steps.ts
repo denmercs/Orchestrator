@@ -10,7 +10,7 @@ import { DEFAULT_PHASES, STEP_PHASES, stepSkills } from "../../shared/pipeline";
 import { withShapeSkills } from "../../shared/story-shape";
 import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "../agent-runner";
 import { claudeOnlyStepConfig, isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "../factory-manager";
-import { repoReviewMode, repoSecondReview } from "../repo-pipeline";
+import { repoKnownMistakes, repoReviewMode, repoSecondReview } from "../repo-pipeline";
 import { secondReviewPaths } from "../second-review";
 import { excludeHarness, initiativeLoopState, readStoryFiles, writeFrontmatter, slugOf } from "../harness-layout";
 import { STEP_LABELS, parseSkills, readSection, seedState, type Cycle, type LoopStep } from "../../shared/story-method";
@@ -212,7 +212,7 @@ export async function startStep(
     // Every step start forgets the last step's loaded notes: a step that gets no brief (the second Review, an early return in stepMemory) must not be tracked against them.
     if (!extra.recheck) writeFrontmatter(story.path, { memory_step_loaded: null });
     // The memory brief: Plan, Implement, Review and Fix only, and not for the second Review or a recheck.
-    const memory =
+    const memory: Awaited<ReturnType<typeof stepMemory>> =
       ["plan", "implement", "review", "fix"].includes(step) && !extra.second && !extra.recheck
         ? await stepMemory({
             root: init.root,
@@ -228,6 +228,7 @@ export async function startStep(
             // No injected seed means no seed: the app and the CLI loops wire the analyzer in; tests that build the loop directly do not.
             seed: ctx.seedMemory ?? (async () => {}),
             inflight: ctx.memorySeeds,
+            knownMistakes: repoKnownMistakes(worktree),
           })
         : { brief: [], warnings: [] };
     // The expected result: Implement, Review and Fix only, and not for the second Review or a recheck. After the memory pass, which sets the holdout arm.
@@ -257,6 +258,7 @@ export async function startStep(
       routeLadder: config.routeLadder,
       recheck: extra.recheck,
       brief: memory.brief,
+      mistakes: memory.mistakes,
       memoryWarnings: memory.warnings,
       ...(expected ? { expected } : {}),
     });

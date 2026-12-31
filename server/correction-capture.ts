@@ -17,7 +17,9 @@ import {
   storyObservations,
 } from "./corrections";
 import { type Match, type MatchBucket, activate, asList, matchKey, pickMatch, pruneCandidates } from "./correction-dedupe";
-import { type Note, readMemory, writeNote } from "./memory";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { type Note, noteId, readMemory, writeNote } from "./memory";
+import { idList } from "./step-memory";
 import { emptyNote } from "./repo-facts";
 
 // The cost cap for filing one story's observations, USD.
@@ -146,6 +148,10 @@ export async function captureCorrections(options: CaptureOptions): Promise<numbe
   }
 
   const touched = new Set<string | null>();
+  // Notes the story loaded or held in Plan: a Review finding that counts one up means the mistake recurred.
+  const storyMeta = frontmatter(readIfPresent(story.path));
+  const listed = new Set([...idList(storyMeta.loaded_corrections), ...idList(storyMeta.held_corrections)]);
+  const recurred: string[] = [];
   const counted = new Set<Note>();
   let written = 0;
   for (const { filing, observations: obs } of groups.values()) {
@@ -162,6 +168,7 @@ export async function captureCorrections(options: CaptureOptions): Promise<numbe
       existing.files = union(existing.files, files);
       activate(existing, today);
       counted.add(existing);
+      if (obs.some((o) => o.source === "review-finding") && listed.has(noteId(existing))) recurred.push(noteId(existing));
     } else {
       const stem = slugOf(filing.phrase);
       const taken = new Set(memory.notes.filter((n) => n.category === filing.category).map((n) => n.slug));
@@ -193,5 +200,6 @@ export async function captureCorrections(options: CaptureOptions): Promise<numbe
     }
   }
   for (const note of counted) writeNote(root, note);
+  if (recurred.length > 0) writeFrontmatter(story.path, { recurred_corrections: union(idList(storyMeta.recurred_corrections), recurred).join(", ") });
   return written;
 }

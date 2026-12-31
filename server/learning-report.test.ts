@@ -311,6 +311,40 @@ test("a failing source empties the stories and rows without throwing", async () 
   assert.equal(report.settings.length, 1);
 });
 
+// A merged story with the correction fields the Plan step and capture write.
+function withCorrections(id: string, meta: { loaded?: string; held?: string; recurred?: string }): StoryInput {
+  const lines = [
+    meta.loaded ? `loaded_corrections: ${meta.loaded}\n` : "",
+    meta.held ? `held_corrections: ${meta.held}\n` : "",
+    meta.recurred ? `recurred_corrections: ${meta.recurred}\n` : "",
+  ].join("");
+  return { initiative: "init", id, mergedAt: "2026-12-01T00:00:00.000Z", text: `---\ntitle: ${id}\nstatus: merged\n${lines}---\n\n## Outcome\n` };
+}
+
+test("Known mistakes tallies shown and held stories with how many recurred, and is enough at 5 each", () => {
+  // Arrange: 5 shown stories (2 recurred), 5 held (1 recurred), and a story with neither.
+  const shown = Array.from({ length: 5 }, (_, i) => withCorrections(`s${i}`, { loaded: "corrections/a/b", recurred: i < 2 ? "corrections/a/b" : undefined }));
+  const held = Array.from({ length: 5 }, (_, i) => withCorrections(`h${i}`, { held: "corrections/a/b", recurred: i < 1 ? "corrections/a/b" : undefined }));
+
+  // Act
+  const { mistakes } = learningReport({ stories: [...shown, ...held, story("plain", ok)], initiative: null });
+
+  // Assert
+  assert.deepEqual(mistakes, { shown: { n: 5, recurred: 2 }, held: { n: 5, recurred: 1 }, enough: true });
+});
+
+test("Known mistakes is not enough when either side has under 5 stories", () => {
+  // Arrange: 5 shown but only 4 held.
+  const shown = Array.from({ length: 5 }, (_, i) => withCorrections(`s${i}`, { loaded: "corrections/a/b" }));
+  const held = Array.from({ length: 4 }, (_, i) => withCorrections(`h${i}`, { held: "corrections/a/b" }));
+
+  // Act
+  const { mistakes } = learningReport({ stories: [...shown, ...held], initiative: null });
+
+  // Assert
+  assert.deepEqual(mistakes, { shown: { n: 5, recurred: 0 }, held: { n: 4, recurred: 0 }, enough: false });
+});
+
 // A merged story with the arm and expected-section stamps the loop writes, and a variance of its own.
 function stamped(id: string, stamp: "expected_shown: true" | "memory_arm: holdout", variance: object | null): StoryInput {
   return { initiative: "init", id, mergedAt: "2026-12-01T00:00:00.000Z", text: `---\ntitle: ${id}\n${stamp}\nvariance: ${JSON.stringify(variance)}\n---\n\n## Outcome\n` };

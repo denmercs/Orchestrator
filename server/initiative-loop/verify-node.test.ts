@@ -137,6 +137,53 @@ test("a verify block starts a node job at the committed head, and a passing tick
   assert.equal(started.length, 1);
 });
 
+// Leaves the worktree mid-merge: feature/s1 and a side branch both added a.txt, and `git merge` stopped on the conflict.
+function leaveMidMerge(fx: ReturnType<typeof reviewPassed>) {
+  fx.git("add", "meter.ts");
+  fx.git("commit", "-q", "-m", "meter");
+  writeFileSync(join(fx.worktree, "a.txt"), "feature\n");
+  fx.git("add", "a.txt");
+  fx.git("commit", "-q", "-m", "feature adds a");
+  fx.git("checkout", "-q", "-b", "side", "main");
+  writeFileSync(join(fx.worktree, "a.txt"), "side\n");
+  fx.git("add", "a.txt");
+  fx.git("commit", "-q", "-m", "side adds a");
+  fx.git("checkout", "-q", "feature/s1");
+  assert.throws(() => fx.git("merge", "side"));
+  writeFileSync(join(fx.worktree, "later.ts"), "export const later = 1;\n", "utf8");
+}
+
+test("a worktree left mid-merge blocks Verify: nothing is committed and no job starts", async () => {
+  // Arrange: Review passed, but the seat left a merge half-resolved in the worktree
+  const fx = reviewPassed(true);
+  leaveMidMerge(fx);
+  const head = fx.git("rev-parse", "HEAD");
+  const { driver, started } = fakeDriver();
+  // Act
+  await loopWith(driver).onTurnEnded(fx.api, completed);
+  // Assert: blocked at Verify naming the file, HEAD unchanged, the leftover file not committed, no job
+  const meta = metaOf(fx.story);
+  assert.deepEqual([meta.status, meta.block_kind], ["blocked", "step"]);
+  assert.match(meta.blocked_reason ?? "", /^Unresolved merge: .*a\.txt/);
+  assert.equal(fx.git("rev-parse", "HEAD"), head);
+  assert.match(fx.git("status", "--porcelain", "--", "later.ts"), /\?\? later\.ts/);
+  assert.equal(started.length, 0);
+});
+
+test("a worktree left mid-merge blocks the PR step of a repo with no verify block, and pushes nothing", async () => {
+  // Arrange: no verify block, so Review passing goes straight to opening the PR
+  const fx = reviewPassed(false);
+  leaveMidMerge(fx);
+  const { driver } = fakeDriver();
+  // Act
+  await loopWith(driver).onTurnEnded(fx.api, completed);
+  // Assert: blocked at the PR step with the reason, nothing on origin
+  const meta = metaOf(fx.story);
+  assert.deepEqual([meta.status, meta.block_kind], ["blocked", "pr"]);
+  assert.match(meta.blocked_reason ?? "", /^Could not open the PR: Unresolved merge: .*a\.txt/);
+  assert.equal(fx.git("ls-remote", "--heads", "origin", "feature/s1"), "");
+});
+
 const failing = (sha: string, tail: string, scope: VerifyScope = "off"): VerifyState => ({
   state: "done",
   result: { sha, tree: "t", ok: false, commands: [{ cmd: "npm test", exit: 1, ms: 5, tail }], reason: null, scope },

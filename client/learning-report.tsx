@@ -53,6 +53,7 @@ export function LearningCard({ theme, compact }: { theme: Theme; compact: boolea
             <Text key={line} style={styles.line}>{line}</Text>
           ))}
           <Text style={styles.line}>{row.memory}</Text>
+          <Text style={styles.line}>{row.mistakes}</Text>
           {row.corrections.map((line) => (
             <Text key={line} style={styles.line}>{line}</Text>
           ))}
