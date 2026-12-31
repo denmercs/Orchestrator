@@ -380,3 +380,20 @@ test("a block with a recorded cause names it in plain words, and the key stays t
   assert.deepEqual(linesTo(bag.sent), [`[system] demo H10 (Cost meter) blocked (${PLAIN_CAUSE["cost-ceiling"]}): cost cap ($5.89 of $5) — raise the cap or leave it stopped.`]);
   assert.equal(storyEvents("demo", { id: "H10", path: "", meta: { ...capped, block_cause: "cost-ceiling" } as Record<string, string> }, undefined, NOW)[0].key, "blocked:cost-cap:2026-12-10T11:00:00Z");
 });
+
+test("a filed subtraction story is told to the manager once; other todo stories are not news", async () => {
+  // Arrange: one todo story the subtraction gate filed, one ordinary todo story
+  const { targets } = repo([
+    { id: "H20", title: "Subtract: Meter", status: "todo", shape: "subtract", discovered_from: "subtraction-gate" },
+    { id: "H21", title: "Ordinary", status: "todo", discovered_from: "H10" },
+  ]);
+  const bag = fakeLoopHost([MANAGER]);
+  const push = createManagerPush(stateFile(), () => NOW);
+
+  // Act
+  await push.schedule(bag.host, targets());
+  await push.schedule(bag.host, targets());
+
+  // Assert: one line, for the filed story only, and no resend on the second pass
+  assert.deepEqual(linesTo(bag.sent), ["[system] demo H20 (Subtract: Meter) was filed by the subtraction gate: the phase is over its line, and this story must merge net-negative."]);
+});

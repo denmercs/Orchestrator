@@ -151,7 +151,7 @@ function prOf(init: Initiative, id: string, meta: Record<string, string>, home?:
   return meta.pr && Number.isFinite(number) ? { number } : undefined;
 }
 
-const recordedNet = (s: StoryFile) => (/^-?\d+$/.test(String(s.meta.net_lines ?? "")) ? Number(s.meta.net_lines) : null);
+export const recordedNet = (s: StoryFile) => (/^-?\d+$/.test(String(s.meta.net_lines ?? "")) ? Number(s.meta.net_lines) : null);
 
 /** The merged stories' recorded net lines, and the running net over every merged story of this phase and the ones before it. */
 function netOf(init: Initiative, phaseDir: string, merged: StoryFile[]): NetSummary {

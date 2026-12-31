@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "../shared/pipeline";
-import { repoAutoMerge, repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode } from "./repo-pipeline";
+import { SC7_PHASE_LINE } from "../shared/repo-pipeline";
+import { repoAutoMerge, repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
 
 const host: PipelineConfig = { enabled: true, phases: DEFAULT_PHASES, reviewRounds: 3, maxFixes: 3, closeOnMerge: true, sources: [] };
 
@@ -127,4 +128,17 @@ test("repoLint reads the lint command from the repo's checkout", () => {
   assert.equal(repoLint(cwd), "npx biome check");
   writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
   assert.equal(repoLint(cwd), null);
+});
+
+test("repoSubtractLine is the SC-7 line unless the repo sets its own, 0 included", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "repo-pipeline-"));
+  assert.equal(repoSubtractLine(null), SC7_PHASE_LINE);
+  assert.equal(repoSubtractLine(cwd), SC7_PHASE_LINE);
+  mkdirSync(join(cwd, ".orchestrator"));
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ subtractLine: 8000 }));
+  assert.equal(repoSubtractLine(cwd), 8000);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ subtractLine: 0 }));
+  assert.equal(repoSubtractLine(cwd), 0);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
+  assert.equal(repoSubtractLine(cwd), SC7_PHASE_LINE);
 });
