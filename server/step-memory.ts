@@ -68,10 +68,13 @@ export function recordBrief({
   appendFileSync(file, flagged.map((flag) => `${JSON.stringify({ ...flag, story, at })}\n`).join(""));
 }
 
+// A comma-separated frontmatter value as a list; absent or blank is empty.
+export const idList = (value: string | undefined) => (value ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+
 // Writes the matched correction ids on the story: a union with what an earlier run wrote, like `memory_loaded`.
 export function recordCorrections(storyFile: string, field: "loaded_corrections" | "held_corrections", ids: string[]) {
   if (!ids.length) return;
-  const had = (frontmatter(readFileSync(storyFile, "utf8"))[field] ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+  const had = idList(frontmatter(readFileSync(storyFile, "utf8"))[field]);
   writeFrontmatter(storyFile, { [field]: [...new Set([...had, ...ids])].join(", ") });
 }
 

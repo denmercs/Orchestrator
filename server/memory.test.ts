@@ -623,3 +623,19 @@ test("Known mistakes picks at most 5 active, not-vetoed corrections for a matchi
   assert.equal(picked[2].line, "First of the twos. (×2)");
   assert.deepEqual(knownMistakes(memory, "nothing relevant here"), []);
 });
+
+test("Known mistakes names a file only on a path boundary, not as the tail of a longer path", () => {
+  // Arrange: a note on x.ts; a story naming lib/x.ts must not match it, one naming x.ts must.
+  const memory = memoryOf(
+    [note({ type: "correction", category: "testing", status: "active", area: "ui", slug: "on-x", count: 1, files: ["x.ts"], body: "\nOn x.\n" })],
+    [harnessArea],
+  );
+
+  // Act / Assert
+  assert.deepEqual(knownMistakes(memory, "Edit lib/x.ts and lib/index.ts"), []);
+  assert.deepEqual(knownMistakes(memory, "Edit x.tsx only"), []);
+  assert.deepEqual(
+    knownMistakes(memory, "Edit `x.ts`, then run").map((m) => m.noteId),
+    ["corrections/testing/on-x"],
+  );
+});

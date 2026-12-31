@@ -50,6 +50,7 @@ export const repoPipelineFile = z.object({
   // story's own tests in round 1 (local verification before merge covers lint, type-check, suite and build) and gives
   // rounds 2 and later a short fix check without the peer-review and review-patterns skills.
   reviewMode: z.enum(REVIEW_MODES).optional(),
+  // Plan's `## Known mistakes` section and the `held_corrections` record. False turns both off; absent is on.
   knownMistakes: z.boolean().optional(),
   // Merge a story PR once Review has passed and every check on its head is green. Absent or false leaves the
   // merge to you. The initiative loop reads it from the repo's own checkout, so turning it on takes no new story.

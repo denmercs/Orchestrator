@@ -92,3 +92,7 @@ export function sparkPath(values: number[], width: number, height: number): stri
   const points = values.length === 1 ? [{ x: 0, v: values[0] }, { x: width, v: values[0] }] : values.map((v, i) => ({ x: (i / (values.length - 1)) * width, v }));
   return points.map(({ x, v }, i) => `${i === 0 ? "M" : "L"}${round(x)},${round(span === 0 ? height / 2 : height - ((v - min) / span) * height)}`).join(" ");
 }
+
+// "Known mistakes: recurred 1/6 shown vs 3/5 held", or how little data there is while either side has under 5 stories.
+export const mistakesLine = ({ shown, held, enough }: { shown: { n: number; recurred: number }; held: { n: number; recurred: number }; enough: boolean }) =>
+  enough ? `Known mistakes: recurred ${shown.recurred}/${shown.n} shown vs ${held.recurred}/${held.n} held` : `Known mistakes: not enough data (${shown.n} shown, ${held.n} held)`;

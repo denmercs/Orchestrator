@@ -1,4 +1,4 @@
-import { type RepoLearningReport, sparkPath } from "../shared/learning-report";
+import { mistakesLine, type RepoLearningReport, sparkPath } from "../shared/learning-report";
 
 const share = (value: number) => `${Math.round(value * 100)}%`;
 const num = (value: number) => String(Number(value.toFixed(2)));
@@ -11,10 +11,6 @@ const shift = (then: number | null, now: number | null, format: (value: number) 
 const OUTSIDE = "Every merged story came through factory or pipeline merges, which don't record targets, tune settings or route models.";
 const TARGET_LABEL = { costUsd: "cost", reviewRounds: "review rounds", fixAttempts: "fix attempts", minutes: "minutes" } as const;
 const shown = (value: unknown) => (typeof value === "string" ? value : (JSON.stringify(value) ?? "none"));
-
-// "Known mistakes: recurred 1/6 shown vs 3/5 held", or how little data there is while either side has under 5 stories.
-const mistakesLine = ({ shown, held, enough }: RepoLearningReport["mistakes"]) =>
-  enough ? `Known mistakes: recurred ${shown.recurred}/${shown.n} shown vs ${held.recurred}/${held.n} held` : `Known mistakes: not enough data (${shown.n} shown, ${held.n} held)`;
 
 // What one repo's block shows: the targets, settings with their state, each promotion with its date and the numbers
 // since, the memory status line, the top corrections, and the trend then → now with the cost values behind a sparkline.

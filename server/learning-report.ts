@@ -144,18 +144,7 @@ function promotionsOf(history: TuningHistoryEntry[], stories: StoryInput[], rows
 }
 
 const CORRECTIONS = 5;
-const MIN_MISTAKES = 5;
 
-function mistakesOf(stories: StoryInput[]): MistakesStatus {
-  const metas = stories.map((story) => parseFrontmatter(story.text).meta);
-  const side = (field: string): MistakesSide => {
-    const have = metas.filter((meta) => (meta[field] ?? "").trim() !== "");
-    return { n: have.length, recurred: have.filter((meta) => (meta.recurred_corrections ?? "").trim() !== "").length };
-  };
-  const shown = side("loaded_corrections");
-  const held = side("held_corrections");
-  return { shown, held, enough: shown.n >= MIN_MISTAKES && held.n >= MIN_MISTAKES };
-}
 const TREND = 50;
 
 function memoryOf(stories: StoryInput[], rows: TelemetryRow[], off: MemoryOff | null): MemoryStatus {
@@ -168,6 +157,19 @@ function memoryOf(stories: StoryInput[], rows: TelemetryRow[], off: MemoryOff | 
     bar: ready ? passBar(pair) : null,
     progress: ready ? null : `${Math.min(pair.memory.n, pair.holdout.n)} of ${MIN_PER_ARM} each`,
   };
+}
+
+const MIN_MISTAKES = 5;
+
+function mistakesOf(stories: StoryInput[]): MistakesStatus {
+  const metas = stories.map((story) => parseFrontmatter(story.text).meta);
+  const side = (field: string): MistakesSide => {
+    const have = metas.filter((meta) => (meta[field] ?? "").trim() !== "");
+    return { n: have.length, recurred: have.filter((meta) => (meta.recurred_corrections ?? "").trim() !== "").length };
+  };
+  const shown = side("loaded_corrections");
+  const held = side("held_corrections");
+  return { shown, held, enough: shown.n >= MIN_MISTAKES && held.n >= MIN_MISTAKES };
 }
 
 // Only corrections the loop acted on (activated, promoted); a model rewrite is not one. Newest first.

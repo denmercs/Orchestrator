@@ -438,23 +438,37 @@ test("Known mistakes: a holdout story gets no mistakes and records held_correcti
 });
 
 test("Known mistakes: a repo that switched them off gets none and records neither field, in either arm", async () => {
+  // Arrange: a matching correction on disk, so only the switch can explain the absence.
   const { root, storyFile } = repo(false);
   writeCorrection(root);
+
+  // Act: memory arm, then the same story in the holdout arm.
   const memoryArmResult = await stepMemory({ ...planInput(root, storyFile), knownMistakes: false });
-  assert.equal(memoryArmResult.mistakes, undefined);
+  const armAfterFirst = frontmatter(readFileSync(storyFile, "utf8")).memory_arm;
   writeFrontmatter(storyFile, { memory_arm: "holdout" });
   await stepMemory({ ...planInput(root, storyFile), knownMistakes: false });
+
+  // Assert: the story still gets its arm; only the mistakes pass is off.
+  assert.equal(memoryArmResult.mistakes, undefined);
+  assert.equal(armAfterFirst, "memory");
   const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.memory_arm, "holdout");
   assert.equal(meta.loaded_corrections, undefined);
   assert.equal(meta.held_corrections, undefined);
 });
 
 test("Known mistakes: a Plan story that matches no correction gets none and records neither field", async () => {
+  // Arrange: a correction on disk that the story text does not name.
   const { root, storyFile } = repo(false);
   writeCorrection(root);
+
+  // Act
   const result = await stepMemory({ ...planInput(root, storyFile), storyText: "Nothing relevant here" });
+
+  // Assert: the story is still assigned its arm.
   assert.equal(result.mistakes, undefined);
   const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.memory_arm, "memory");
   assert.equal(meta.loaded_corrections, undefined);
   assert.equal(meta.held_corrections, undefined);
 });

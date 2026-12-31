@@ -421,6 +421,14 @@ export function liveBrief(
 
 const MAX_MISTAKES = 5;
 
+// A file the story names as a whole path: not the tail of a longer one (`lib/x.ts` is not `x.ts`) or the head of `x.tsx`.
+const namesFile = (text: string, file: string) => {
+  for (let at = text.indexOf(file); at !== -1; at = text.indexOf(file, at + 1)) {
+    if (!/[\w./-]/.test(text[at - 1] ?? "") && !/[\w-]/.test(text[at + file.length] ?? "")) return true;
+  }
+  return false;
+};
+
 // Corrections a Plan step should know: active, not vetoed, in an area the story names or on a file it
 // names. Highest count first, then id; at most 5. `line` is `<first line> (×<count>)`, cut like the brief.
 export function knownMistakes(memory: Memory, storyText: string): { noteId: string; line: string }[] {
@@ -431,7 +439,7 @@ export function knownMistakes(memory: Memory, storyText: string): { noteId: stri
         n.type === "correction" &&
         n.status === "active" &&
         !n.extra.vetoed &&
-        ((n.area !== null && areas.includes(n.area)) || n.files.some((f) => storyText.includes(f))),
+        ((n.area !== null && areas.includes(n.area)) || n.files.some((f) => namesFile(storyText, f))),
     )
     .map((n) => {
       const line = `${firstLine(n)} (×${n.count})`;
@@ -439,5 +447,5 @@ export function knownMistakes(memory: Memory, storyText: string): { noteId: stri
     })
     .sort((a, b) => b.count - a.count || a.noteId.localeCompare(b.noteId))
     .slice(0, MAX_MISTAKES)
-    .map(({ noteId, line }) => ({ noteId, line }));
+    .map(({ noteId: id, line }) => ({ noteId: id, line }));
 }
