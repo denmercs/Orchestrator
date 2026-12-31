@@ -1,8 +1,8 @@
 // Verify: one commit proven in a clean checkout. The runner (server/verify-run.ts) makes these; the loop and the pages read them.
 import type { RepoVerify } from "./repo-pipeline";
 
-/** One command's row: `exit` is null when it timed out; `tail` is its last 40 non-empty lines. `kind: "lint"` marks the lint step's row, whose `lintFiles` is how many changed files it checked. */
-export type VerifyCommand = { cmd: string; exit: number | null; ms: number; tail: string; kind?: "lint"; lintFiles?: number };
+/** One command's row: `exit` is null when it timed out; `tail` is its last 40 non-empty lines. `kind: "lint"` marks the lint step's row, whose `lintFiles` is how many changed files it checked; `kind: "proof"` marks the run-it proof's row. */
+export type VerifyCommand = { cmd: string; exit: number | null; ms: number; tail: string; kind?: "lint" | "proof"; lintFiles?: number };
 
 /** How the story's changed files compared with its plan: the files outside it, and those listed under Scope changes; or why no check ran. */
 export type VerifyScope = { outOfScope: string[]; explained: string[]; unreadable?: string[] } | "no plan files" | "off" | "not run";
@@ -34,6 +34,8 @@ export type VerifyJob = {
   trigger: string;
   /** The story's planned files (null when its plan names none) and the changes it explained; absent means no plan. */
   plan?: { files: string[] | null; explained: { path: string; reason: string }[]; unreadable?: string[] };
+  /** The run-it proof: run after the commands pass and its output must contain `expect`. "exempt" (or absent) adds no row; null means the plan has none, which is a failing proof row. */
+  proof?: { cmd: string; expect: string } | "exempt" | null;
 };
 
 /** One recorded run, as `verify-store` keeps it. */

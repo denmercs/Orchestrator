@@ -180,6 +180,51 @@ test("a failing Verify writes ## Verify failures, restarts Implement at round + 
   assert.notEqual(first, second);
 });
 
+test("a passing run with a proof row passes Verify and opens the PR", async () => {
+  // Arrange: Review passed and the runner will report the commands and the run-it proof both green
+  const fx = reviewPassed(true);
+  const { driver } = fakeDriver();
+  const initiative = loopWith(driver);
+  await initiative.onTurnEnded(fx.api, completed);
+  const head = fx.git("rev-parse", "HEAD");
+  const rows = [
+    { cmd: "npm test", exit: 0, ms: 5, tail: "" },
+    { cmd: "node bin/x.mjs --help", exit: 0, ms: 5, tail: "Usage: x", kind: "proof" as const },
+  ];
+  driver.state = { state: "done", result: { sha: head, tree: "t", ok: true, commands: rows, reason: null, scope: "off" } };
+
+  // Act
+  await initiative.tick();
+
+  // Assert: verified at the head and on to the PR
+  const meta = metaOf(fx.story);
+  assert.deepEqual([meta.verify, meta.verified_sha, meta.status, meta.pr], ["passed", head, "pr-open", "45"]);
+});
+
+test("a run that failed on a missing proof sends Implement back with ## Verify failures naming the proof", async () => {
+  // Arrange: the plan had no proof, so the runner's proof row failed while the commands passed
+  const fx = reviewPassed(true);
+  const { driver } = fakeDriver();
+  const initiative = loopWith(driver);
+  await initiative.onTurnEnded(fx.api, completed);
+  const rows = [
+    { cmd: "npm test", exit: 0, ms: 5, tail: "" },
+    { cmd: "proof", exit: 1, ms: 0, tail: "no ## Proof in the plan", kind: "proof" as const },
+  ];
+  driver.state = { state: "done", result: { sha: fx.git("rev-parse", "HEAD"), tree: "t", ok: false, commands: rows, reason: null, scope: "off" } };
+
+  // Act
+  await initiative.tick();
+
+  // Assert: back to Implement at round 2, and the failure section says how to add the proof
+  const meta = metaOf(fx.story);
+  assert.deepEqual([meta.verify, meta.round, meta.step], ["failed", "2", "implement"]);
+  const state = readFileSync(join(fx.worktree, ".harness", "state.md"), "utf8");
+  assert.match(state, /## Verify failures\n[\s\S]*no ## Proof in the plan[\s\S]*\*\*Run:\*\*/);
+  assert.doesNotMatch(state, /`npm test` failed/);
+  assert.equal(fx.created.find((agent) => agent.labels["loop-step"] === "implement")?.labels["loop-round"], "2");
+});
+
 test("the out-of-scope list is what Implement is told when no command failed", async () => {
   // Arrange
   const fx = reviewPassed(true);

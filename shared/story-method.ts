@@ -150,6 +150,8 @@ starting
 
 ## Cycles
 
+## Proof
+
 ## Evidence
 
 ## Review findings
@@ -449,10 +451,13 @@ const STEPS: Record<LoopStep, (extra: StepExtra, jira: boolean) => string> = {
    \`- [ ] Cycle N — <name>: <failing test to write> → <smallest change that passes it>\`.
    Include the command that runs each cycle's test. Each cycle runs in its own fresh agent, so keep each one
    small and self-contained.
-5. Do not write production code or tests.
-6. Summarise the plan and the open decisions for the human, then ask them to approve it. Answer questions and
+5. Write \`## Proof\`: one command that runs the changed path for real, and the text its output must contain:
+   \`**Run:**\` and the command in backticks, then \`**Expect:** <text>\`. It passes when the command exits 0 and its output contains the
+   Expect text. A UI story or a docs-only story writes \`**Exempt:** ui\` or \`**Exempt:** docs\` instead.
+6. Do not write production code or tests.
+7. Summarise the plan and the open decisions for the human, then ask them to approve it. Answer questions and
    rewrite the plan as they push back.
-7. Only when they explicitly approve, set \`## Status\` to \`${MARKERS.planDone}\`. Waiting for them is expected.`,
+8. Only when they explicitly approve, set \`## Status\` to \`${MARKERS.planDone}\`. Waiting for them is expected.`,
 
   diagnose: () => `## This step: diagnose the bug, then plan the fix
 The bug's Jira ticket is under \`## Bug\` below the story head.
@@ -463,8 +468,10 @@ The bug's Jira ticket is under \`## Bug\` below the story head.
 4. Write \`## Cycles\` as test-first checklist lines,
    \`- [ ] Cycle N — <name>: <failing test to write> → <smallest change that passes it>\`, each with its command.
    The first cycle is a failing regression test that reproduces the bug.
-5. Do not write production code or tests.
-6. When both are written, set \`## Status\` to \`${MARKERS.diagnoseDone}\` without waiting for approval; Implement starts from your plan.
+5. Write \`## Proof\`: a command that shows the bug is gone, and the text its output must contain:
+   \`**Run:**\` and the command in backticks, then \`**Expect:** <text>\`. A UI or docs-only fix writes \`**Exempt:** ui\` or \`**Exempt:** docs\`.
+6. Do not write production code or tests.
+7. When all are written, set \`## Status\` to \`${MARKERS.diagnoseDone}\` without waiting for approval; Implement starts from your plan.
 If you cannot reproduce the bug or find its cause, set it to \`${MARKERS.diagnoseBlocked}\` and put the reason on
 the next line.`,
 
