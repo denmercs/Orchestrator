@@ -303,6 +303,15 @@ rounds (18 failed, 2 control), capped at $50 of the 166-round corpus, so
 provisional. The null rows left in `results.jsonl` are provider failures
 (the Review never ran), not results. Labels came from the model.
 
+**Experiments.** The replay runner also runs any two-arm experiment: write
+`.harness/replay/experiment.json` with a hypothesis, a pass bar (metric, which
+direction is better, a minimum delta, a minimum number of rounds) and two arms
+(arm B may change the prompt, a skill, the model or any agent setting). Start
+it the same way, wait for the `finished` line in `run.log`, then run
+`node docs/telemetry/agent-memory/verdict.mjs --run <name>`. The verdict is
+`B passes`, `B fails`, `no difference` or `not enough sample`, and is copied to
+`docs/experiments/<name>.md`. The `experiment` kit skill walks through it.
+
 - Phase 2: build facts only. Facts caught the same as no memory (18 vs 18)
   with fewer wrong new findings; no lift, no harm.
 - Phase 3: do not inject `facts+corrections` into Reviews (caught 12 vs 18, 6

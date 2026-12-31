@@ -10,7 +10,7 @@ export const SHAPE_SKILLS: Record<Shape, Partial<Record<PhaseId, string[]>>> = {
   bugfix: { plan: ["investigate"], implement: ["bugfix"] },
   refactor: {},
   perf: {},
-  experiment: {},
+  experiment: { plan: ["experiment"], implement: ["experiment"] },
   subtract: {},
 };
 

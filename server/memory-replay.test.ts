@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { AgentCreateConfig } from "../shared/agent-runner";
-import type { CorpusRow } from "./replay";
+import { must } from "../shared/must";
+import type { ArmSpec, CorpusRow, Experiment } from "./replay";
 import { stepPrompt } from "../shared/story-method";
 import type { TelemetryRow } from "./context-telemetry";
 import { mcpScopeFor } from "./mcp-scope";
@@ -67,7 +68,7 @@ function setup() {
       changedPaths: async () => ["server/a.ts"],
     },
     analyze: async (r, opts) => void calls.analyze.push({ root: r, opts: opts as Record<string, unknown> }),
-    brief: async (_memoryDir, arm) => (arm === "none" ? [] : [`- brief for ${arm}`]),
+    brief: async (_memoryDir, spec) => (spec.brief ? [`- brief for ${spec.name}`] : []),
     judge: async (recorded, replay) => {
       calls.judged.push({ recorded, replay });
       return { matches: [[0, 0]], costUsd: 0.002 };
@@ -471,7 +472,7 @@ test("a Review still on starting with empty findings is an error row, not caught
   const { root, runDir, calls, ports } = setup();
   withCaps(ports);
   const replay = createMemoryReplay(ports);
-  const done = replay.replay([row], { run: "run1", root, runDir, arms: ["facts"] });
+  const done = replay.replay([row], { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }] });
   await tick();
   await tick();
   // The session died on the usage limit: its turn ended with the seeded state untouched.
@@ -487,7 +488,7 @@ test("a Review still on starting with empty findings is an error row, not caught
   assert.equal(existsSync(join(runDir, "new-findings.md")), false);
 
   const again = createMemoryReplay(ports);
-  const rerun = again.replay([row], { run: "run1", root, runDir, arms: ["facts"] });
+  const rerun = again.replay([row], { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }] });
   await tick();
   await tick();
   assert.equal(again.pendingAgents().length, 1, "the error row is picked up on the next run");
@@ -523,7 +524,7 @@ test("the arms option limits a run to those arms", async () => {
   const { root, runDir, calls, ports } = setup();
   withCaps(ports);
   const replay = createMemoryReplay(ports);
-  const done = replay.replay([row], { run: "run1", root, runDir, arms: ["none", "facts"] });
+  const done = replay.replay([row], { run: "run1", root, runDir, arms: [{ name: "none" }, { name: "facts", brief: "facts" }] });
   await tick();
   await tick();
   assert.deepEqual(calls.agents.map((a) => a.input.labels["replay-arm"]), ["none", "facts"]);
@@ -539,7 +540,7 @@ test("a Review that wrote a second ## Status below the seeded one records its ow
   const { root, runDir, calls, ports } = setup();
   withCaps(ports);
   const replay = createMemoryReplay(ports);
-  const done = replay.replay([row], { run: "run1", root, runDir, arms: ["facts"] });
+  const done = replay.replay([row], { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }] });
   await tick();
   await tick();
   const dir = calls.workspaces[0].directory;
@@ -559,7 +560,7 @@ test("a judge failure row carries the replay's findings", async () => {
   withCaps(ports);
   ports.judge = async () => ({ matches: null, costUsd: 0.003 });
   const replay = createMemoryReplay(ports);
-  const done = replay.replay([row], { run: "run1", root, runDir, arms: ["facts"] });
+  const done = replay.replay([row], { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }] });
   await tick();
   await tick();
   writeFileSync(join(calls.workspaces[0].directory, ".harness", "state.md"), reviewState("- parse has no test"), "utf8");
@@ -592,7 +593,7 @@ test("a rerun re-judges a judge failure row instead of rerunning its review", as
   withCaps(ports);
   writeFileSync(join(runDir, "results.jsonl"), `${JSON.stringify(judgeFailed("facts", { replayFindings: ["parse has no test"] }))}\n`, "utf8");
   const replay = createMemoryReplay(ports);
-  const result = await replay.replay([row], { run: "run1", root, runDir, arms: ["facts"] });
+  const result = await replay.replay([row], { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }] });
   assert.equal(calls.agents.length, 0);
   assert.equal(result.started, 0);
   assert.deepEqual(calls.judged, [{ recorded: row.findings, replay: ["parse has no test"] }]);
@@ -615,7 +616,7 @@ test("a re-judge that fails again writes another judge failure row for the next 
   withCaps(ports);
   ports.judge = async () => ({ matches: null, costUsd: 0.004 });
   writeFileSync(join(runDir, "results.jsonl"), `${JSON.stringify(judgeFailed("facts", { replayFindings: ["parse has no test"] }))}\n`, "utf8");
-  await createMemoryReplay(ports).replay([row], { run: "run1", root, runDir, arms: ["facts"] });
+  await createMemoryReplay(ports).replay([row], { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }] });
   assert.equal(calls.agents.length, 0);
   const last = rowsOf(runDir)[1];
   assert.equal(last.error, "judge gave no verdict");
@@ -630,7 +631,7 @@ test("a judge failure row without replay findings is rerun as a full review", as
   withCaps(ports);
   writeFileSync(join(runDir, "results.jsonl"), `${JSON.stringify(judgeFailed("facts"))}\n`, "utf8");
   const replay = createMemoryReplay(ports);
-  const done = replay.replay([row], { run: "run1", root, runDir, arms: ["facts"] });
+  const done = replay.replay([row], { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }] });
   await tick();
   await tick();
   assert.equal(calls.agents.length, 1);
@@ -670,7 +671,7 @@ test("lost-rounds mode reruns only the pair whose latest row is a usage-limit er
     judgeFailed("facts", { round: 5, replayFindings: ["parse has no test"] }),
   ]);
   const replay = createMemoryReplay(ports);
-  const done = replay.replay(lostCorpus, { run: "run1", root, runDir, arms: ["facts"], lostRounds: true });
+  const done = replay.replay(lostCorpus, { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }], lostRounds: true });
   await tick();
   await tick();
   // Only round 2 launched; the judge-failure row of round 5 was not judged again.
@@ -689,7 +690,7 @@ test("lost-rounds mode counts only its own spend against the cap and logs the ca
   // Earlier rows already cost $48 of a $50 cap.
   seed(runDir, [seededRow(2, { error: LIMIT_NOTICE, tokens: { used: 1, costUsd: 48 } })]);
   const replay = createMemoryReplay(ports);
-  const done = replay.replay(lostCorpus, { run: "run1", root, runDir, arms: ["facts"], lostRounds: true, costCap: 50 });
+  const done = replay.replay(lostCorpus, { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }], lostRounds: true, costCap: 50 });
   await tick();
   await tick();
   assert.equal(calls.agents.length, 1);
@@ -706,7 +707,7 @@ test("lost-rounds mode stops at the next round when a round hits the usage limit
   withCaps(ports);
   seed(runDir, [seededRow(1, { error: LIMIT_NOTICE }), seededRow(2, { error: LIMIT_NOTICE })]);
   const replay = createMemoryReplay(ports);
-  const done = replay.replay(lostCorpus, { run: "run1", root, runDir, arms: ["facts"], lostRounds: true });
+  const done = replay.replay(lostCorpus, { run: "run1", root, runDir, arms: [{ name: "facts", brief: "facts" }], lostRounds: true });
   await tick();
   await tick();
   await replay.onAgentFailed({ agentId: replay.pendingAgents()[0], error: LIMIT_NOTICE });
@@ -715,5 +716,106 @@ test("lost-rounds mode stops at the next round when a round hits the usage limit
   assert.deepEqual(calls.agents.map((a) => a.input.labels["replay-round"]), ["1"]);
   assert.equal(result.stoppedByLimit, true);
   assert.match(readFileSync(join(runDir, "run.log"), "utf8"), /S7 r1 hit the usage limit again/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+// ---- Cycle 5: the runner runs arm specs ----
+
+const experimentArms: ArmSpec[] = [
+  { name: "A" },
+  { name: "B", prompt: "Check every new function has a test.", skill: "experiment", model: "opus", config: { thinking: "high" } as Partial<AgentCreateConfig> },
+];
+
+test("a two-arm spec corpus gives B its prompt text, skill line and config, and A today's prompt and config", async () => {
+  const { root, runDir, calls, ports } = setup();
+  const installed: { dir: string; skill: string }[] = [];
+  ports.installSkill = async (dir, skill) => {
+    installed.push({ dir, skill });
+    return { name: skill, path: `.skills/${skill}` };
+  };
+  const replay = createMemoryReplay(ports);
+  const ids = await replay.runRound({ run: "run1", root, runDir }, row, experimentArms);
+
+  // Assert: no arm has a brief, so no memory is built.
+  assert.equal(ids.length, 2);
+  assert.equal(calls.analyze.length, 0);
+  const agentOf = (arm: string) => must(calls.agents.find((a) => a.input.labels["replay-arm"] === arm), arm);
+  const a = agentOf("A");
+  const b = agentOf("B");
+
+  // A matches today's bare prompt and config.
+  const story = { id: "S7", title: row.title, body: row.body, ticketKey: null, ticketUrl: null, storyFile: null, storiesDir: null, phaseLabel: null, phaseTitle: null, architectureFile: null, initiativeTitle: null, initiativeFile: null, branch: "", base: "base000" };
+  const extra = { round: 2, plan: row.plan, findingsOnly: true };
+  assert.equal(a.input.prompt, stepPrompt("review", story, extra));
+  assert.equal(a.input.config, config);
+
+  // B gets the skill line from the installed skill, then its prompt text; config is the base merged with spec.config and spec.model.
+  assert.equal(b.input.prompt.startsWith(stepPrompt("review", story, { ...extra, skills: [{ name: "experiment", path: ".skills/experiment" }] })), true);
+  assert.ok(b.input.prompt.includes("Also use these skills: experiment (.skills/experiment)."));
+  assert.ok(b.input.prompt.includes("Check every new function has a test."));
+  assert.deepEqual(b.input.config, { ...config, thinking: "high", model: "opus" });
+  assert.equal(installed.length, 1);
+  assert.equal(installed[0].skill, "experiment");
+  assert.ok(installed[0].dir.endsWith("-B"));
+  for (const id of ids) await replay.onAgentFailed({ agentId: id }); // clears the agents' timeout timers
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a skill arm without an installSkill port gets an error row and does not run without its skill", async () => {
+  const { root, runDir, calls, ports } = setup();
+  const replay = createMemoryReplay(ports);
+  await assert.rejects(replay.runRound({ run: "run1", root, runDir }, row, experimentArms), /installSkill/);
+
+  // A still runs; B has an error row and its worktree is cleaned up.
+  assert.deepEqual(calls.agents.map((x) => x.input.labels["replay-arm"]), ["A"]);
+  const rows = rowsOf(runDir);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].arm, "B");
+  assert.match(rows[0].error, /installSkill/);
+  assert.equal(calls.removed.length, 1);
+  for (const id of replay.pendingAgents()) await replay.onAgentFailed({ agentId: id });
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("memory is still built when one arm has a brief", async () => {
+  const { root, runDir, calls, ports } = setup();
+  const replay = createMemoryReplay(ports);
+  const ids = await replay.runRound({ run: "run1", root, runDir }, row, [{ name: "A" }, { name: "B", brief: "facts" }]);
+  assert.equal(calls.analyze.length, 1);
+  const b = must(calls.agents.find((x) => x.input.labels["replay-arm"] === "B"), "B");
+  assert.ok(b.input.prompt.includes("- brief for B"));
+  for (const id of ids) await replay.onAgentFailed({ agentId: id });
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("replay with an experiment copies experiment.json into the run folder before the first agent starts and logs finished at the end", async () => {
+  const { root, runDir, calls, ports } = setup();
+  const experiment: Experiment = { name: "run1", hypothesis: "B is better", passBar: { metric: "caught", better: "higher", minDelta: 1 }, arms: [{ name: "A" }, { name: "B", model: "opus" }] };
+  const copied: boolean[] = [];
+  const createAgent = ports.paseo.createAgent;
+  ports.paseo.createAgent = async (workspace, input) => {
+    copied.push(existsSync(join(runDir, "experiment.json")));
+    return createAgent(workspace, input);
+  };
+  const replay = createMemoryReplay(ports);
+  const done = replay.replay([row], { run: "run1", root, runDir, arms: experiment.arms, experiment, pollMs: 1_000_000 });
+  while (replay.pendingAgents().length < 2) await tick();
+  for (const id of replay.pendingAgents()) await replay.onAgentFailed({ agentId: id });
+  await done;
+
+  // The copy is there when the first agent starts, and the log ends with finished.
+  assert.deepEqual(copied, [true, true]);
+  assert.deepEqual(JSON.parse(readFileSync(join(runDir, "experiment.json"), "utf8")), experiment);
+  const lines = readFileSync(join(runDir, "run.log"), "utf8").trim().split("\n");
+  assert.match(lines[lines.length - 1], /finished/);
+  assert.equal(calls.agents.length, 2);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("replay without an experiment writes no experiment.json", async () => {
+  const { root, runDir, ports } = setup();
+  const replay = createMemoryReplay(ports);
+  await replay.replay([], { run: "run1", root, runDir });
+  assert.equal(existsSync(join(runDir, "experiment.json")), false);
   rmSync(root, { recursive: true, force: true });
 });

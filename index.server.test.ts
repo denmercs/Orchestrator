@@ -275,7 +275,7 @@ test("a start file starts the replay with the same opts the RPC gives, once Pase
     const call = fake.replayed[0] as { corpus: { story: string }[]; opts: object };
     assert.deepEqual(call.corpus.map((r) => r.story), ["S1"]);
     const runDir = join(root, ".harness", "replay", "findings-only");
-    assert.deepEqual(call.opts, { run: "findings-only", root, runDir, costCap: 50, arms: ["facts"] });
+    assert.deepEqual(call.opts, { run: "findings-only", root, runDir, costCap: 50, arms: [{ name: "facts", brief: "facts" }] });
     const result = JSON.parse(readFileSync(file.replace(/\.json$/, ".result.json"), "utf8"));
     assert.deepEqual({ ...result, at: undefined }, { at: undefined, ok: true, run: "findings-only", rounds: 1, costCap: 50, runDir });
   } finally {

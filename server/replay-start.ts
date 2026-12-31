@@ -5,13 +5,16 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { AgentCreateConfig } from "../shared/agent-runner";
-import { ARMS, type Arm, type CorpusRow } from "./replay";
+import { ARMS, type Arm, type ArmSpec, type CorpusRow, type Experiment } from "./replay";
 import { installBrief } from "./brief-install";
 import { readTelemetry, type TelemetryRow } from "./context-telemetry";
 import type { ReplayPorts } from "./memory-replay";
 import { haikuJudge } from "./replay-judge";
 import { analyze } from "./repo-analyzer";
 import { claudeOnlyStepConfig } from "./factory-manager";
+import { KIT_SOURCE } from "../shared/pipeline";
+import type { StepSkill } from "../shared/story-method";
+import { installSkills, skillPaths } from "./skill-sources";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -82,7 +85,18 @@ export function realReplayPorts(getPaseo: () => PaseoApi | null, agentConfig: (p
     telemetry: { lastTurn: (agentId) => lastTurn(agentId) },
     agentConfig: () => agentConfig(paseo()),
     installBrief,
+    installSkill: (worktree, skill) => installKitSkill(worktree, skill),
   };
+}
+
+// Copies a kit skill into a replay worktree and returns what the prompt needs to name it. A skill the kit
+// doesn't have throws, so the arm gets an error row instead of running without it.
+export async function installKitSkill(worktree: string, skill: string): Promise<StepSkill> {
+  const refs = [{ name: skill, source: KIT_SOURCE }];
+  const warnings = await installSkills(worktree, refs, []);
+  const [found] = await skillPaths(worktree, refs, []);
+  if (!found?.path) throw new Error(`skill ${skill} could not be installed from the kit${warnings.length ? `: ${warnings.join("; ")}` : ""}`);
+  return { name: skill, path: found.path };
 }
 
 export const corpusFile = (root: string) => join(root, ".harness", "replay", "corpus.jsonl");
@@ -113,6 +127,42 @@ export function readRunName(root: string): string {
   if (!name) return REPLAY_RUN;
   if (!/^[A-Za-z0-9][\w.-]*$/.test(name)) throw new Error(`${runNameFile(root)}: "${name}" is not a plain folder name`);
   return name;
+}
+
+export const experimentFile = (root: string) => join(root, ".harness", "replay", "experiment.json");
+
+const ARM_NAME = /^[^\s|:]+$/;
+
+// The experiment in `.harness/replay/experiment.json`; undefined when absent. A file without a hypothesis or pass bar,
+// without exactly two uniquely named arms, or with an arm name holding whitespace, `|` or `:` (they go into labels,
+// pair keys and folder names) throws, so no run starts on a half-defined experiment.
+export function readExperiment(root: string): Experiment | undefined {
+  const file = experimentFile(root);
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+  let data: Record<string, unknown>;
+  try {
+    data = JSON.parse(text) as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(`${file}: not valid JSON (${error instanceof Error ? error.message : String(error)})`);
+  }
+  const name = data.name;
+  if (typeof name !== "string" || !/^[A-Za-z0-9][\w.-]*$/.test(name)) throw new Error(`${file}: name must be a plain folder name`);
+  if (typeof data.hypothesis !== "string" || !data.hypothesis.trim()) throw new Error(`${file}: hypothesis is required`);
+  if (!data.passBar || typeof data.passBar !== "object") throw new Error(`${file}: passBar is required`);
+  if (!Array.isArray(data.arms) || data.arms.length !== 2) throw new Error(`${file}: an experiment has exactly two arms`);
+  const arms = data.arms as ArmSpec[];
+  const seen = new Set<string>();
+  for (const arm of arms) {
+    if (typeof arm?.name !== "string" || !ARM_NAME.test(arm.name)) throw new Error(`${file}: bad arm name ${JSON.stringify(arm?.name)} (no whitespace, "|" or ":")`);
+    if (seen.has(arm.name)) throw new Error(`${file}: duplicate arm name ${arm.name}`);
+    seen.add(arm.name);
+  }
+  return { name, hypothesis: data.hypothesis, passBar: data.passBar as Experiment["passBar"], arms };
 }
 
 export const armsFile = (root: string) => join(root, ".harness", "replay", "arms");

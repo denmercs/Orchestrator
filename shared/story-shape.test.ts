@@ -23,6 +23,11 @@ test("the table has a row per shape and hands each step its skills", () => {
   assert.deepEqual(shapeSkills("subtract", "implement"), []);
 });
 
+test("an experiment story gets the experiment playbook in Plan and Implement", () => {
+  assert.deepEqual(shapeSkills("experiment", "plan"), [{ name: "experiment", source: "kit" }]);
+  assert.deepEqual(shapeSkills("experiment", "implement"), [{ name: "experiment", source: "kit" }]);
+});
+
 test("every skill the table names exists in the kit", () => {
   const kit = join(import.meta.dirname, "..", "skills");
   const names = new Set(Object.values(SHAPE_SKILLS).flatMap((rows) => Object.values(rows).flat()));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { briefFor, type Memory, type Note } from "./memory";
-import { ARMS, armBrief, fits, newFindingsLines, outcomeOf, pairKey, parseJudge, replayQueue, type CorpusRow } from "./replay";
+import { ARMS, MEMORY_ARMS, armBrief, fits, newFindingsLines, outcomeOf, pairKey, parseJudge, replayQueue, type ArmSpec, type CorpusRow } from "./replay";
 
 function note(over: Partial<Note>): Note {
   return {
@@ -34,23 +34,46 @@ const correction = note({ slug: "a-fix", type: "correction", category: "testing"
 const memory: Memory = { areas: [area], notes: [fact, correction], backlinks: {}, summary: "", errors: [] };
 const paths = ["server/x.ts"];
 
+function spec(name: string): ArmSpec {
+  const found = MEMORY_ARMS.find((a) => a.name === name);
+  if (!found) throw new Error(`no memory arm ${name}`);
+  return found;
+}
+
+test("MEMORY_ARMS names equal today's ARMS, in order", () => {
+  assert.deepEqual(
+    MEMORY_ARMS.map((a) => a.name),
+    ["none", "facts", "facts+corrections"],
+  );
+  assert.deepEqual(
+    MEMORY_ARMS.map((a) => a.name),
+    ARMS,
+  );
+});
+
+test("armBrief follows spec.brief, and an arm without one gets no brief", () => {
+  assert.deepEqual(armBrief(memory, { name: "x" }, paths), []);
+  assert.deepEqual(armBrief(memory, { name: "x", brief: "facts" }, paths), armBrief(memory, spec("facts"), paths));
+  assert.deepEqual(armBrief(memory, { name: "renamed", brief: "facts+corrections" }, paths), armBrief(memory, spec("facts+corrections"), paths));
+});
+
 test("armBrief none is empty", () => {
-  assert.deepEqual(armBrief(memory, "none", paths), []);
+  assert.deepEqual(armBrief(memory, spec("none"), paths), []);
 });
 
 test("armBrief facts drops correction notes", () => {
-  assert.deepEqual(armBrief(memory, "facts", paths), ["area server: server/**", "A fact. — server/a.ts"]);
+  assert.deepEqual(armBrief(memory, spec("facts"), paths), ["area server: server/**", "A fact. — server/a.ts"]);
 });
 
 test("armBrief facts+corrections is the full review brief", () => {
-  const full = armBrief(memory, "facts+corrections", paths);
+  const full = armBrief(memory, spec("facts+corrections"), paths);
   assert.deepEqual(full, briefFor(memory, { step: "review", paths }));
   assert.equal(full.at(-1), "A correction. (×3)");
 });
 
 test("armBrief caps at 15 lines", () => {
   const many = Array.from({ length: 30 }, (_, i) => note({ slug: `f${i}`, body: `\nFact ${i}.\n` }));
-  assert.equal(armBrief({ ...memory, notes: many }, "facts+corrections", paths).length, 15);
+  assert.equal(armBrief({ ...memory, notes: many }, spec("facts+corrections"), paths).length, 15);
 });
 
 test("parseJudge reads matches and new findings", () => {
@@ -144,4 +167,11 @@ test("fits refuses a round that would overrun the cap", () => {
   assert.equal(fits(116.4, 1.2, 120, 3), true);
   assert.equal(fits(116.5, 1.2, 120, 3), false);
   assert.equal(fits(100, 1.2, 120, 0), true);
+});
+
+test("replayQueue and pairKey work with arbitrary arm names", () => {
+  const corpus = [row("a1", 1, "failed")];
+  const q = replayQueue(corpus, new Set([pairKey(corpus[0], "A")]), ["A", "B"]);
+  assert.deepEqual(q[0].arms, ["B"]);
+  assert.notEqual(pairKey(corpus[0], "A"), pairKey(corpus[0], "B"));
 });

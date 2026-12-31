@@ -33,6 +33,7 @@ the user which skill or playbook you will follow. Then follow it yourself, one s
 11. Built UI must match a design: **design-parity**.
 12. Show that a feature works: **evidence**.
 13. An initiative, phase or story loop: **loop**.
+14. "Does this prompt, skill or model do better?" and the answer is a number: **experiment**.
 
 ## Playbooks
 
@@ -51,6 +52,7 @@ the user which skill or playbook you will follow. Then follow it yourself, one s
 - prototype: `prototype`
 - design-parity: `visual-parity-check`
 - evidence: `feature-video-evidence` → `rea-capture`
+- experiment: `experiment`
 - loop: `orbit` (suggest only; the user starts it)
 
 ## Every skill
@@ -64,6 +66,7 @@ Each kit skill appears once, so every one is reachable from here.
 | `arch-plan` | Setting the architecture direction of a project or plugin. |
 | `bugfix` | Hunting a bug with probes and a debug log before changing code. |
 | `code-handoff` | Writing a walkthrough of a branch's changes for a human reader. |
+| `experiment` | Testing whether a prompt, skill, model or setting beats today's on the replay corpus; ships a verdict file, not code. |
 | `feature-video-evidence` | Recording a video of a feature working in the browser. |
 | `grill-me` | A plan has hard-to-reverse decisions to settle first. |
 | `grill-tdd` | An agreed scope needs test contracts and ordered cycles. |

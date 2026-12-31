@@ -8,7 +8,7 @@ import type { AgentCreateConfig } from "../shared/agent-runner";
 import { usageLimitResumeAt } from "./usage-limit";
 import { readMemory, type Memory } from "./memory";
 import {
-  ARMS,
+  MEMORY_ARMS,
   armBrief,
   fits,
   newFindingsLines,
@@ -16,14 +16,16 @@ import {
   pairKey,
   replayQueue,
   type Arm,
+  type ArmSpec,
   type CorpusRow,
+  type Experiment,
   type Outcome,
 } from "./replay";
 import { briefTag } from "./brief-install";
 import type { TelemetryRow } from "./context-telemetry";
 import type { Judge } from "./replay-judge";
 import { withMcpScope } from "./mcp-scope";
-import { readMarker, readSection, seedState, stepPrompt, type StoryContext } from "../shared/story-method";
+import { readMarker, readSection, seedState, stepPrompt, type StepSkill, type StoryContext } from "../shared/story-method";
 import type { analyze as analyzeRepo } from "./repo-analyzer";
 
 export const REPLAY_KIND = "memory-replay";
@@ -56,8 +58,11 @@ export type ReplayPorts = {
   analyze: (root: string, opts: Parameters<typeof analyzeRepo>[1]) => Promise<{ spentUsd?: number } | undefined>;
   // Replay agents of the run still alive in Paseo, left by a plugin that died mid-run. Optional: without it only worktrees are swept.
   strays?: (run: string) => Promise<{ agentId: string; workspaceId: string | null }[]>;
-  // The brief for one arm, from the memory built under `memoryRoot`. Defaults to `armBrief` over `readMemory`.
-  brief?: (memoryRoot: string, arm: Arm, paths: string[]) => Promise<string[]>;
+  // The brief for one arm spec (one with a `brief` kind), from the memory built under `memoryRoot`. Defaults to `armBrief` over `readMemory`.
+  brief?: (memoryRoot: string, spec: ArmSpec, paths: string[]) => Promise<string[]>;
+  // Installs the kit skill an arm names into the replay worktree and returns what the prompt needs to name it. Optional:
+  // without it, an arm with a `skill` gets an error row instead of running without its skill.
+  installSkill?: (worktree: string, skill: string) => Promise<StepSkill>;
   judge: Judge;
   telemetry: { lastTurn(agentId: string): Promise<TelemetryRow | null> };
   // The Review step's default model (`loadStepConfig(…, "review", …)`); the repo's Story pipeline profile does not apply.
@@ -72,8 +77,10 @@ export type RunContext = { run: string; root: string; runDir: string };
 
 export type ReplayOptions = RunContext & {
   costCap?: number;
-  // The arms to run, in ARMS order. Defaults to all of them.
-  arms?: Arm[];
+  // The arm specs to run, in order. Defaults to MEMORY_ARMS.
+  arms?: ArmSpec[];
+  // The experiment this run tests: its file is copied into the run folder, where the verdict reads it.
+  experiment?: Experiment;
   reserve?: number;
   timeoutMs?: number;
   pollMs?: number;
@@ -144,7 +151,7 @@ export function createMemoryReplay(ports: ReplayPorts) {
   let capping = false;
   let limited = false; // a row written since the last round started says the usage limit hit
   const briefOf =
-    ports.brief ?? (async (dir: string, arm: Arm, paths: string[]) => armBrief(readMemory(dir) as Memory, arm, paths));
+    ports.brief ?? (async (dir: string, spec: ArmSpec, paths: string[]) => armBrief(readMemory(dir) as Memory, spec, paths));
 
   // Memory for the story, built once and shared by its rounds and arms.
   function memoryFor(ctx: RunContext, row: CorpusRow): Promise<string> {
@@ -175,7 +182,8 @@ export function createMemoryReplay(ports: ReplayPorts) {
     await ports.git.removeWorktree(ctx.root, dir).catch(() => undefined);
   }
 
-  async function startArm(ctx: RunContext, row: CorpusRow, arm: Arm, memoryRoot: string, paths: string[]): Promise<string> {
+  async function startArm(ctx: RunContext, row: CorpusRow, spec: ArmSpec, memoryRoot: string, paths: string[]): Promise<string> {
+    const arm = spec.name;
     const dir = join(ctx.runDir, "worktrees", `${row.initiative}-${row.story}-r${row.round}-${arm.replace("+", "-")}`);
     let workspaceId: string | null = null;
     try {
@@ -203,9 +211,23 @@ export function createMemoryReplay(ports: ReplayPorts) {
       writeFileSync(join(dir, ".harness", "state.md"), state, "utf8");
       await ports.installBrief(dir, briefTag("review", row.round)).catch((error) => console.warn("replay: install brief", error));
 
-      const brief = await briefOf(memoryRoot, arm, paths);
-      const prompt = stepPrompt("review", story, { round: row.round, plan: row.plan, findingsOnly: true, ...(brief.length ? { brief } : {}) });
-      const config = await ports.agentConfig();
+      const brief = spec.brief ? await briefOf(memoryRoot, spec, paths) : [];
+      let skills: StepSkill[] = [];
+      if (spec.skill) {
+        if (!ports.installSkill) throw new Error(`arm ${arm} names skill ${spec.skill} but this runner has no installSkill port`);
+        skills = [await ports.installSkill(dir, spec.skill)];
+      }
+      const base = stepPrompt("review", story, {
+        round: row.round,
+        plan: row.plan,
+        findingsOnly: true,
+        ...(brief.length ? { brief } : {}),
+        ...(skills.length ? { skills } : {}),
+      });
+      const prompt = spec.prompt?.trim() ? `${base}\n\n${spec.prompt.trim()}` : base;
+      const baseConfig = await ports.agentConfig();
+      const changed = spec.config || spec.model;
+      const config: AgentCreateConfig = changed ? { ...baseConfig, ...spec.config, ...(spec.model ? { model: spec.model } : {}) } : baseConfig;
       const labels = {
         kind: REPLAY_KIND,
         "replay-run": ctx.run,
@@ -266,13 +288,14 @@ export function createMemoryReplay(ports: ReplayPorts) {
   }
 
   // Starts one Review agent per arm for the row. A failing arm is cleaned up and gets an error row; the others still start.
-  async function launch(ctx: RunContext, row: CorpusRow, arms: Arm[]): Promise<{ ids: string[]; error: unknown }> {
+  async function launch(ctx: RunContext, row: CorpusRow, arms: ArmSpec[]): Promise<{ ids: string[]; error: unknown }> {
     mkdirSync(ctx.runDir, { recursive: true });
-    let memoryRoot: string;
+    let memoryRoot = "";
     try {
-      memoryRoot = await memoryFor(ctx, row);
+      // Memory is built only when an arm uses a brief.
+      if (arms.some((a) => a.brief)) memoryRoot = await memoryFor(ctx, row);
     } catch (error) {
-      for (const arm of arms) writeRow(ctx, row, arm, { error: errorText(error) });
+      for (const arm of arms) writeRow(ctx, row, arm.name, { error: errorText(error) });
       return { ids: [], error };
     }
     const paths = await ports.git.changedPaths(ctx.root, row.base, row.commit).catch(() => [] as string[]);
@@ -283,13 +306,13 @@ export function createMemoryReplay(ports: ReplayPorts) {
       if (r.status === "fulfilled") ids.push(r.value);
       else {
         error ??= r.reason;
-        writeRow(ctx, row, arms[i], { error: errorText(r.reason) });
+        writeRow(ctx, row, arms[i].name, { error: errorText(r.reason) });
       }
     });
     return { ids, error };
   }
 
-  async function runRound(ctx: RunContext, row: CorpusRow, arms: Arm[] = ARMS): Promise<string[]> {
+  async function runRound(ctx: RunContext, row: CorpusRow, arms: ArmSpec[] = MEMORY_ARMS): Promise<string[]> {
     const { ids, error } = await launch(ctx, row, arms);
     if (error) throw error;
     return ids;
@@ -465,10 +488,15 @@ export function createMemoryReplay(ports: ReplayPorts) {
   // Drives the corpus: logs the cap, removes orphan worktrees, skips done pairs, runs one round at a time while it fits.
   async function replay(corpus: CorpusRow[], opts: ReplayOptions): Promise<{ rounds: number; started: number; stoppedByCap: boolean; stoppedByLimit: boolean }> {
     const costCap = opts.costCap ?? DEFAULT_COST_CAP_USD;
-    const arms = opts.arms ?? ARMS;
+    const specs = opts.arms ?? MEMORY_ARMS;
+    const arms = specs.map((a) => a.name);
     const reserve = opts.reserve ?? DEFAULT_RESERVE_USD;
     if (!Number.isFinite(costCap) || costCap <= 0) throw new Error(`replay: bad cost cap ${String(opts.costCap)}`);
     const ctx: RunContext = { run: opts.run, root: opts.root, runDir: opts.runDir };
+    if (opts.experiment) {
+      mkdirSync(ctx.runDir, { recursive: true });
+      writeFileSync(join(ctx.runDir, "experiment.json"), `${JSON.stringify(opts.experiment, null, 2)}\n`, "utf8");
+    }
     cap = costCap;
     timeoutMs = opts.timeoutMs ?? AGENT_TIMEOUT_MS;
     spentDone = opts.lostRounds ? 0 : spentBefore(ctx);
@@ -498,7 +526,8 @@ export function createMemoryReplay(ports: ReplayPorts) {
     let started = 0;
     let stoppedByCap = false;
     let stoppedByLimit = false;
-    for (const { row, arms } of queue) {
+    for (const { row, arms: names } of queue) {
+      const arms = names.map((name) => must(specs.find((s) => s.name === name), `arm ${name}`));
       const spent = await spentNow();
       if (!fits(spent, reserve, costCap, arms.length)) {
         log(ctx, `stopping: ${row.story} r${row.round} does not fit (${usd(spent)} spent + ${arms.length} × ${usd(reserve)} reserve > ${usd(costCap)} cap)`);
@@ -533,6 +562,7 @@ export function createMemoryReplay(ports: ReplayPorts) {
         break;
       }
     }
+    log(ctx, `finished: ${started} agents started${stoppedByCap ? ", stopped by the cost cap" : ""}${stoppedByLimit ? ", stopped by the usage limit" : ""}`);
     return { rounds: queue.length, started, stoppedByCap, stoppedByLimit };
   }
 
