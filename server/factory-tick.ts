@@ -442,8 +442,6 @@ async function leaveSpec(root: string, slice: FactorySlice, ports: TickPaseo): P
   if (ensured.mode !== "unchanged" || state.worktree !== worktree || state.workspace !== workspace) {
     writeSliceState(root, mission, id, { worktree, workspace });
   }
-  const sliceStatePath = join(sliceDir(root, mission, id), "state.md");
-  const specFields = frontmatter(existsSync(sliceStatePath) ? readFileSync(sliceStatePath, "utf8") : "");
   if (mission === QUICKPRESS_REA_MISSION) {
     try {
       const missionRepo = resolveSliceRepo(root, slice);
