@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type FactorySlice, TICKET_KEY } from "../shared/factory";
-import { pipelineSettings } from "../shared/pipeline";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import {
   MARKERS,
@@ -25,9 +24,7 @@ import { storyCost } from "./context-telemetry";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { storyCap, type ReadCost } from "./initiative-loop";
 import { type PrStatus, failureReport, prStatus } from "./pr-checks";
-import { loopRepoRoot } from "./factory-manager";
-import { repoMaxFixes, repoPipelineConfig } from "./repo-pipeline";
-import { tunedReviewRounds } from "./tuning";
+import { repoMaxFixes } from "./repo-pipeline";
 import { commitStory, failureText, openStoryPr, PushRefused, pushStoryFix, UnresolvedMerge } from "./story-git";
 import { pushViolation, slicePolicyPath } from "./guardrail-calls";
 import { type launchStep, nudgePrompt } from "./story-steps";
@@ -47,7 +44,7 @@ import {
 import { QUICKPRESS_REA_MISSION } from "./mission-models";
 import { canSkipQaOnNonUiR2, wpEnvOnlyBlock } from "./factory-qa-skip";
 import { defaultE2ePorts, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
-import { blockSliceOnGuardrail, block, runBuildGate } from "./factory-block";
+import { FIX_LIST, blockSliceOnGuardrail, block, buildGateHold, gateList, runBuildGate } from "./factory-block";
 import { buildEvidence, evidenceCheckOn, evidenceCommand, evidenceProofLine } from "./factory-evidence";
 import { infraRetry } from "./factory-infra";
 import { failsOnBaseGate, noteFailedRound, openFindings, roundCapGate } from "./factory-stuck-cap";
@@ -76,7 +73,7 @@ import {
   TEST_FAILED,
 } from "./factory-seat-state";
 import { confirmDead, launcher, sliceSpendKey } from "./factory-seat-launch";
-import { factoryMemoryRoot, recordFactoryExpected, recordFactoryReviewFailed } from "./factory-memory";
+import { factoryReviewRounds, recordFactoryExpected, recordFactoryReviewFailed } from "./factory-memory";
 
 export {
   TEST_DONE,
@@ -98,7 +95,7 @@ export {
   startSeat,
 } from "./factory-seat-launch";
 
-export { block, blockSliceOnGuardrail } from "./factory-block";
+export { FIX_LIST, block, blockSliceOnGuardrail, gateList } from "./factory-block";
 
 export const BUILD_DONE = "build-done";
 export const STALL_MINUTES = 10;
@@ -158,9 +155,6 @@ export function buildDoneSignal(slice: FactorySlice, session: SeatAgent | undefi
   return /\bbuild is done\b/i.test(said);
 }
 
-// What a scout sent back to build still has open, in its slice folder; the next builder seat's prompt lists it.
-export const FIX_LIST = "fix-list.md";
-
 export async function finishBuildSeat(
   root: string,
   slice: FactorySlice,
@@ -198,7 +192,7 @@ async function completeBuildSeat(
   if (head && frontmatter(readText(sliceState)).gate_head === head) return null;
   const gate = await runBuildGate(root, slice, ports);
   if (!Array.isArray(gate)) return gate;
-  if (gate.length) return buildGateHold(root, slice, ports, session, gate, head);
+  if (gate.length) return buildGateHold(root, slice, ports, Boolean(session), gate, head, buildDoneCount(slice.proof));
   if (existsSync(sliceState)) writeFrontmatter(sliceState, { gate_head: null, build_done_seen: null });
   rmSync(join(sliceDir(root, mission, id), FIX_LIST), { force: true });
   const scout = isReaScout(root, slice);
@@ -253,31 +247,6 @@ export async function finishFromEvidence(
   }
   return advanced;
 }
-
-// The build gate failed: the builder gets the list (in `fix-list.md`, and as a message when its session is still there) and
-// must write a new `build-done` after fixing it. No round is spent.
-async function buildGateHold(
-  root: string,
-  slice: FactorySlice,
-  ports: TickPaseo,
-  session: SeatAgent | undefined | null,
-  problems: string[],
-  head: string,
-): Promise<TickResult> {
-  const dir = sliceDir(root, slice.mission, slice.id);
-  const list = gateList(problems);
-  writeFileSync(join(dir, FIX_LIST), `${list}\n`, "utf8");
-  writeFrontmatter(join(dir, "state.md"), { build_done_seen: String(buildDoneCount(slice.proof)), gate_head: head || null });
-  if (slice.state.agent && ports.send && session) {
-    const ask = `${list}\nFix only these, commit, then write a new \`build-done\` line in this slice's \`proof.md\`.`;
-    await ports.send(slice.state.agent, nudgePrompt(ask)).catch(() => undefined);
-  }
-  return { kind: "waiting", slice: slice.id, why: `the build gate found ${problems.length} problem(s) before QA` };
-}
-
-
-export const gateList = (problems: string[]) =>
-  ["Build gate (checked by the plugin before QA):", ...problems.map((problem) => `- ${problem}`)].join("\n");
 
 export async function stallEmptyBuild(
   root: string,
@@ -745,8 +714,7 @@ export async function leaveReview(
       ? relaunched
       : { kind: "waiting", slice: id, why: `the review covers ${short(moved.seen)}, but the branch head is ${short(moved.now)}` };
   }
-  const tuningRoot = factoryMemoryRoot(root, slice) ?? loopRepoRoot(state.worktree, null);
-  const maxRounds = tunedReviewRounds(tuningRoot, repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds, meta.memory_arm);
+  const maxRounds = factoryReviewRounds(root, slice, meta.memory_arm);
   const reviewRound = reviewRoundOf(meta);
   const after = afterReview(worktreeState, marker, reviewRound, maxRounds);
   if (after.kind === "blocked") return block(root, slice, ports, after.reason);
@@ -873,8 +841,7 @@ export async function leaveShip(
   if (shipSeat) return { kind: "waiting", slice: id, why: `a seat is still working in its worktree (${shipSeat})` };
 
   if (!state.pr) {
-    const tuningRoot = factoryMemoryRoot(root, slice) ?? loopRepoRoot(state.worktree, null);
-    const maxRounds = tunedReviewRounds(tuningRoot, repoPipelineConfig(pipelineSettings.schema.parse({}), state.worktree).reviewRounds, meta.memory_arm);
+    const maxRounds = factoryReviewRounds(root, slice, meta.memory_arm);
     const after = marker ? afterReview(worktreeState, marker, reviewRoundOf(meta), maxRounds) : null;
     const ticket = sliceTicket(slice);
     try {

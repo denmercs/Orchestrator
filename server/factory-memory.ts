@@ -3,10 +3,12 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { FactorySlice } from "../shared/factory";
+import { pipelineSettings } from "../shared/pipeline";
 import { readSection, type ExpectedResult, type LoopStep } from "../shared/story-method";
 import { appendOutcome } from "../shared/story-outcome";
 import { retirePromotion } from "./correction-promotion";
 import { readFactory, sliceDir } from "./factory-layout";
+import { loopRepoRoot } from "./factory-manager";
 import { sliceRepoFolder } from "./factory-repo";
 import { sliceSpendKey } from "./factory-seat-launch";
 import type { TickPaseo } from "./factory-tick";
@@ -16,11 +18,11 @@ import { mergeUpkeep, type MergeUpkeepInput } from "./memory-upkeep";
 import { planFilesIn } from "./plan-files";
 import { parseFrontmatter } from "./plan-render";
 import type { PrStatus } from "./pr-checks";
-import { repoExpectedResult } from "./repo-pipeline";
+import { repoExpectedResult, repoPipelineConfig } from "./repo-pipeline";
 import { fileSource, type StoryInput } from "./repo-targets";
 import { actualVsExpected, expectedFor, jsonLine, sameSize, sizeBucket, storyActuals, varianceOf, type StoryNumbers } from "./story-targets";
 import { applyTune, planTune, readTuner } from "./tuner";
-import { readTuning } from "./tuning";
+import { readTuning, tunedReviewRounds } from "./tuning";
 
 export const MERGED_STORY_SNAPSHOT = "story-merged.md";
 
@@ -36,6 +38,14 @@ export type FactoryMemoryPorts = {
 export function factoryMemoryRoot(root: string, slice: FactorySlice): string | null {
   const memoryRoot = sliceRepoFolder(root, slice);
   return existsSync(join(memoryRoot, MEMORY_DIR)) ? memoryRoot : null;
+}
+
+// The review-round limit for a Factory slice: tuned `reviewRounds` from `<memoryRoot>/.harness/memory/tuning.json`
+// (falling back to the worktree repo root), keeping holdout stories on defaults.
+export function factoryReviewRounds(root: string, slice: FactorySlice, arm?: string): number {
+  const tuningRoot = factoryMemoryRoot(root, slice) ?? loopRepoRoot(slice.state.worktree, null);
+  const fallback = repoPipelineConfig(pipelineSettings.schema.parse({}), slice.state.worktree).reviewRounds;
+  return tunedReviewRounds(tuningRoot, fallback, arm);
 }
 
 const rowsOf = (ports: Pick<TickPaseo, "cost">) => (ports.cost ? ports.cost.rows() : fileSource().telemetry());
