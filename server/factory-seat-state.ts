@@ -7,7 +7,7 @@ import type { ReviewMode } from "../shared/pipeline";
 import { MARKERS, readMarker } from "../shared/story-method";
 import { evidenceCheckOn } from "./factory-evidence";
 import { factoryDir, sliceDir } from "./factory-layout";
-import { sliceHarnessStateFile } from "./factory-slice-harness";
+import { sliceHarness } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { missionModelsApply } from "./mission-models";
 import type { TickPaseo } from "./factory-tick";
@@ -52,8 +52,7 @@ export function deltaReviewLines(home: string): string[] {
 export const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
 export function sliceHarnessPath(root: string, slice: FactorySlice): string {
-  const fields = frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")));
-  return sliceHarnessStateFile(slice.state.worktree, slice.id, fields);
+  return sliceHarness(root, slice).state;
 }
 
 export const PLAN_MARKER_HOLD = "plan-marker";
@@ -70,15 +69,14 @@ export function planSteeredForAgent(steered: string, agentId: string): boolean {
 
 /** Build-step marker: follow-ups read isolated harness state, then fall back to shared `.harness/state.md` (planners often write there). */
 export function sliceBuildMarkerState(root: string, slice: FactorySlice): { file: string; text: string; marker: string | null } {
-  const fields = sliceFields(root, slice);
   const worktree = slice.state.worktree;
   if (!worktree) return { file: "", text: "", marker: null };
-  const own = sliceHarnessStateFile(worktree, slice.id, fields);
+  const { state: own, isolated } = sliceHarness(root, slice);
   const ownText = readText(own);
   const ownMarker = readMarker(ownText).marker;
   const stepMarkers: string[] = [MARKERS.planDone, MARKERS.diagnoseDone, MARKERS.implementDone];
   if (ownMarker && stepMarkers.includes(ownMarker)) return { file: own, text: ownText, marker: ownMarker };
-  if ((fields.follow_up_of ?? "").trim()) {
+  if (isolated) {
     const shared = join(worktree, ".harness", "state.md");
     if (shared !== own && existsSync(shared)) {
       const sharedText = readText(shared);
@@ -91,17 +89,17 @@ export function sliceBuildMarkerState(root: string, slice: FactorySlice): { file
 
 export const sliceFields = (root: string, slice: FactorySlice) => frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")));
 
-// The verdict file to act on and its text. A follow-up slice reads its own file (`.harness/factory-slices/<id>/state.md`), but
+// The verdict file to act on and its text. A follow-up sharing its parent's worktree reads its own file (`.harness/factory-slices/<id>/state.md`), but
 // the loop's steps (Review, Implement) still write `.harness/state.md`: when its own file holds none of `accepted` and the
 // shared one does, written since this seat started, the shared one is the seat's verdict. Without a start stamp (a seat from
 // before the stamp) only a review verdict is trusted there, since launching Review overwrites that file with `review-running`.
 export function sliceVerdictState(root: string, slice: FactorySlice, accepted: string[]): { file: string; text: string; marker: string } {
   const fields = sliceFields(root, slice);
-  const own = sliceHarnessStateFile(slice.state.worktree, slice.id, fields);
+  const { state: own, isolated } = sliceHarness(root, slice);
   const ownText = readText(own);
   const ownMarker = readMarker(ownText).marker;
   const result = { file: own, text: ownText, marker: ownMarker };
-  if (!(fields.follow_up_of ?? "").trim() || accepted.includes(ownMarker)) return result;
+  if (!isolated || accepted.includes(ownMarker)) return result;
   const shared = join(slice.state.worktree, ".harness", "state.md");
   if (shared === own || !existsSync(shared)) return result;
   const sharedText = readText(shared);

@@ -22,7 +22,7 @@ import { resolveSliceRepo, sliceRepoFolder } from "./factory-repo";
 import { ensureSliceWorkspace } from "./factory-slice-workspace";
 import { answerSeatPrompts, type PromptAnswer, type SeatPrompt } from "./factory-prompts";
 import { factoryDir, factoryTick, readFactory, readSlice, sliceDir, writeSliceState } from "./factory-layout";
-import { sliceHarnessStateRel, sliceHarnessStoryFile } from "./factory-slice-harness";
+import { sliceHarness } from "./factory-slice-harness";
 import { missionModelsApply, missionSeatModel } from "./mission-models";
 import {
   FIX_LIST,
@@ -226,13 +226,7 @@ function trimPromptSection(text: string, maxChars: number, refPath: string): str
 
 // The prompt a fresh seat agent gets: the shared instructions first (so the provider can cache them), the slice
 // projection last. Refocus is the slice spec, the mission outcome, the project intent and one question.
-export function seatPrompt(seat: string, slice: FactorySlice, mission: string, project: string, home: string): string {
-  const sliceStatePath = join(home, "state.md");
-  const sliceFields = existsSync(sliceStatePath) ? frontmatter(readFileSync(sliceStatePath, "utf8")) : {};
-  const statusRel =
-    slice.state.worktree && existsSync(slice.state.worktree)
-      ? sliceHarnessStateRel(slice.state.worktree, slice.id, sliceFields)
-      : ".harness/state.md";
+export function seatPrompt(seat: string, slice: FactorySlice, mission: string, project: string, home: string, statusRel = ".harness/state.md"): string {
   const missionText = trimPromptSection(mission, MAX_MISSION_PROMPT_CHARS, join(home, "..", "..", "mission.md"));
   const projectText = trimPromptSection(project, MAX_PROJECT_PROMPT_CHARS, join(home, "..", "..", "..", "..", "project.md"));
   const designText = slice.design ? trimPromptSection(slice.design, MAX_DESIGN_PROMPT_CHARS, join(home, "design.md")) : "";
@@ -453,7 +447,7 @@ async function leaveSpec(root: string, slice: FactorySlice, ports: TickPaseo): P
   if (mission === QUICKPRESS_REA_MISSION) {
     try {
       const missionRepo = resolveSliceRepo(root, slice);
-      ensureQuickpressWorktreeBootstrap(worktree, id, specFields.follow_up_of ?? "", missionRepo.ok ? missionRepo.path : undefined);
+      ensureQuickpressWorktreeBootstrap(worktree, id, sliceHarness(root, { ...slice, state: { ...slice.state, worktree } }).isolated, missionRepo.ok ? missionRepo.path : undefined);
       if (ensured.mode !== "unchanged") {
         ensureQuickpressWorktreeDeps(worktree, missionRepo.ok ? missionRepo.path : undefined);
         ensureQuickpressWorktreeMaxFixes(worktree, root);
@@ -463,7 +457,7 @@ async function leaveSpec(root: string, slice: FactorySlice, ports: TickPaseo): P
     }
   }
   if (!state.story || !existsSync(state.story)) {
-    const story = sliceHarnessStoryFile(worktree, id, specFields);
+    const story = sliceHarness(root, { ...slice, state: { ...slice.state, worktree } }).story;
     mkdirSync(dirname(story), { recursive: true });
     writeFileSync(story, `---\ntitle: ${id}\nstatus: todo\nworktree: ${worktree}\n${workspace ? `workspace: ${workspace}\n` : ""}---\n\n${slice.spec}\n`);
     writeSliceState(root, mission, id, { story });
@@ -562,8 +556,9 @@ async function pass(root: string, ports: TickPaseo): Promise<TickResult> {
   for (const slice of factoryTick(root).filter((item) => !item.state.close && !item.state.archived)) {
     try {
       results.push(await passSlice(root, slice, ports));
+      if (slice.state.tick_error) writeSliceState(root, slice.mission, slice.id, { tick_error: null });
     } catch (error) {
-      failures.push(error);
+      await noteSliceError(root, slice, ports, error, results);
     }
   }
   // The digest is the last thing a pass writes, in its own try so a failing slice still leaves it current.
@@ -576,6 +571,23 @@ async function pass(root: string, ports: TickPaseo): Promise<TickResult> {
   if (failures.length > 1) throw new AggregateError(failures, failures.map(String).join("; "));
   if (results.length === 0) return { kind: "idle" };
   return results.length === 1 ? results[0] : { kind: "fan-out", results };
+}
+
+// A slice's thrown error is the slice's own trouble, not the pass's: it is recorded (`tick_error`, first line trimmed) and the
+// manager hears once. The same error on the next pass blocks the slice, so it leaves the runnable set and the pass stops
+// failing on it. Clearing `ready` starts fresh. A steer that fails is dropped: the record is what decides the next pass.
+async function noteSliceError(root: string, slice: FactorySlice, ports: TickPaseo, error: unknown, results: TickResult[]) {
+  const text = error instanceof Error ? error.message : String(error);
+  const message = (text.split("\n")[0] ?? "").trim().slice(0, 200) || "unknown error";
+  if (slice.state.tick_error === message) {
+    writeSliceState(root, slice.mission, slice.id, { tick_error: null });
+    results.push(await block(root, slice, ports, `its tick failed twice with the same error: ${message}`, undefined, false).catch(() => ({ kind: "waiting" as const, slice: slice.id, why: message })));
+    return;
+  }
+  writeSliceState(root, slice.mission, slice.id, { tick_error: message });
+  await Promise.resolve()
+    .then(() => ports.steer?.(`Slice ${slice.id} hit an error on its tick: ${message}. It is tried again next pass; the same error twice blocks it.`, slice.mission))
+    .catch(() => undefined);
 }
 
 // A slice held by a blocked or unknown dependency would wait in silence: the manager hears once per cause, and `held` in
@@ -665,7 +677,7 @@ async function nudgeIdleQa(root: string, slice: FactorySlice, ports: TickPaseo, 
   const stateFile = join(sliceDir(root, slice.mission, slice.id), "state.md");
   const fields = frontmatter(readFileSync(stateFile, "utf8"));
   if (fields.qa_nudged !== agentId && ports.send) {
-    const statusRel = sliceHarnessStateRel(slice.state.worktree, slice.id, fields);
+    const statusRel = sliceHarness(root, slice).stateRel;
     const ask = `Your turn ended with no verdict. Set \`## Status\` in \`${statusRel}\` in the worktree to \`${TEST_DONE}\`, or \`${TEST_FAILED}\` with one failing check per line below it, then stop.`;
     await ports.send(agentId, ask).catch(() => undefined);
     writeFrontmatter(stateFile, { qa_nudged: agentId });
@@ -782,11 +794,10 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   if (quickpressReaGateApplies(root, slice) && slice.state.worktree) {
     try {
       const missionRepo = resolveSliceRepo(root, slice);
-      const qpFields = frontmatter(readFileSync(join(sliceDir(root, slice.mission, slice.id), "state.md"), "utf8"));
       ensureQuickpressWorktreeBootstrap(
         slice.state.worktree,
         slice.id,
-        qpFields.follow_up_of ?? "",
+        sliceHarness(root, slice).isolated,
         missionRepo.ok ? missionRepo.path : undefined,
       );
       if (slice.state.phase === "build" && seat === "builder") {
@@ -812,7 +823,8 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
 
   const factory = readFactory(root);
   const mission = factory.missions.find((item) => item.id === slice.mission);
-  const prompt = seatPrompt(seat, slice, mission?.outcome ?? "", factory.project, sliceDir(root, slice.mission, slice.id));
+  const statusRel = slice.state.worktree && existsSync(slice.state.worktree) ? sliceHarness(root, slice).stateRel : undefined;
+  const prompt = seatPrompt(seat, slice, mission?.outcome ?? "", factory.project, sliceDir(root, slice.mission, slice.id), statusRel);
   const spend = sliceSpendKey(slice);
   let failure: unknown;
   // A mission that pins its models (quickpress-rea) starts the seat on its pipeline.json model only, with no fallbacks.

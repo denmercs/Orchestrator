@@ -29,16 +29,17 @@ afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function harnessSlice(worktree: string, followUpOf = "parent"): FactorySlice {
-  const root = mkdtempSync(join(tmpdir(), "fp-"));
-  roots.push(root);
+/** A follow-up `s1` and its parent `parent` in one factory root; `shared` makes them run in the same worktree. */
+function harnessSlice(root: string, worktree: string, shared: boolean): FactorySlice {
   const mission = "m1";
   const id = "s1";
-  mkdirSync(sliceDir(root, mission, id), { recursive: true });
-  writeFileSync(
-    join(sliceDir(root, mission, id), "state.md"),
-    `---\nphase: build\nrun: on\nworktree: ${worktree}\nfollow_up_of: ${followUpOf}\n---\n`,
-  );
+  for (const [name, lines] of [
+    ["parent", `worktree: ${shared ? worktree : join(worktree, "other")}\n`],
+    [id, `phase: build\nrun: on\nworktree: ${worktree}\nfollow_up_of: parent\n`],
+  ] as const) {
+    mkdirSync(sliceDir(root, mission, name), { recursive: true });
+    writeFileSync(join(sliceDir(root, mission, name), "state.md"), `---\n${lines}---\n`);
+  }
   return {
     id,
     mission,
@@ -49,17 +50,20 @@ function harnessSlice(worktree: string, followUpOf = "parent"): FactorySlice {
   };
 }
 
-test("sliceBuildMarkerState falls back to shared .harness/state.md for follow-ups", () => {
+test("sliceBuildMarkerState falls back to shared .harness/state.md only for a follow-up sharing its parent's worktree", () => {
   const root = mkdtempSync(join(tmpdir(), "fp-"));
   roots.push(root);
   const worktree = join(root, "wt");
   mkdirSync(join(worktree, ".harness", "factory-slices", "s1"), { recursive: true });
   writeFileSync(join(worktree, ".harness", "factory-slices", "s1", "state.md"), "---\n---\n\n## Status\n\n");
   writeFileSync(join(worktree, ".harness", "state.md"), `## Status\n${MARKERS.planDone}\n`);
-  const slice = harnessSlice(worktree);
-  const built = sliceBuildMarkerState(root, slice);
-  assert.equal(built.marker, MARKERS.planDone);
-  assert.match(built.file, /state\.md$/);
+  const shared = sliceBuildMarkerState(root, harnessSlice(root, worktree, true));
+  assert.equal(shared.marker, MARKERS.planDone);
+  assert.equal(shared.file, join(worktree, ".harness", "state.md"));
+  // Own worktree: the plain file is the slice's file, never a fallback from the isolated folder.
+  const own = sliceBuildMarkerState(root, harnessSlice(root, worktree, false));
+  assert.equal(own.marker, MARKERS.planDone);
+  assert.equal(own.file, join(worktree, ".harness", "state.md"));
 });
 
 test("planSteerKey and planSteeredForAgent recognize legacy steered: plan", () => {
@@ -392,6 +396,40 @@ test("leaveReview uses light review after QA verified current head and honors re
   await leaveReview(root, reviewSlice, ports, ctxFor(reviewSlice));
   assert.doesNotMatch(prompts[2], /Do not run the full test suite, full lint or build/);
 });
+test("a follow-up with its own worktree completes build and passes review on .harness/state.md", async () => {
+  // Arrange: follow_up_of names a parent that has no worktree of its own here, so this slice's harness files are the plain ones.
+  const { root, worktree, dir, slice } = makeQuickpressBuildSlice("ship", MARKERS.implementDone, "implement");
+  writeQpPipeline(root);
+  const statePath = join(dir, "state.md");
+  writeFileSync(statePath, readFileSync(statePath, "utf8").replace("phase: build", "follow_up_of: parent\nphase: build"));
+  const asSlice = (): FactorySlice => ({ ...slice, state: parseSliceState(frontmatter(readFileSync(statePath, "utf8"))) });
+  const ports: TickPaseo = {
+    agents: {
+      ref: () => ({ refresh: async () => ({ agent: { status: "idle", lastMessage: null } }) }),
+      create: async () => ({ id: "x" }),
+    },
+    commit: async () => true,
+    buildGate: async () => [],
+    steps: {
+      api: { config: { get: async () => ({ config: { agentProfiles: [] } }) } } as unknown as NonNullable<TickPaseo["steps"]>["api"],
+      readPipeline: async () => ({ phases: [], sources: [] }),
+      readAgentConfig: async () => ({ provider: "antigravity/gemini-4-neon" }),
+    },
+  };
+
+  // Act + assert build: the builder's implement-done completes the seat and the slice moves to test.
+  const built = await leaveBuild(root, asSlice(), ports, ctxFor(slice));
+  assert.deepEqual(built, { kind: "advanced", slice: "s1", phase: "test" });
+
+  // Act + assert review: a review-done written to .harness/state.md after test-done moves the slice past review.
+  writeFileSync(join(worktree, ".harness", "state.md"), `# S\n\n## Status\n${MARKERS.reviewDone}\n\n## Review findings\n`);
+  writeFileSync(join(worktree, ".harness", "story.md"), `---\nstep: review\nround: 1\nstatus: reviewing\n---\n`);
+  writeFileSync(statePath, readFileSync(statePath, "utf8").replace("phase: test", "phase: review").replace("agent: b-1", "agent:"));
+  const reviewed = await leaveReview(root, asSlice(), ports, ctxFor(slice));
+  assert.deepEqual(reviewed, { kind: "advanced", slice: "s1", phase: "ship" });
+  assert.equal(frontmatter(readFileSync(statePath, "utf8")).phase, "ship");
+});
+
 test("leaveReview blocks a failed review after round 1 when the repo's tuning file sets reviewRounds: 1", async () => {
   // Arrange: a slice whose round-1 Review failed with a blocking finding; the worktree is the repo root, where the tuning file lives.
   const { root, worktree, dir, slice } = makeQuickpressBuildSlice("ship", MARKERS.reviewFailed, "review");

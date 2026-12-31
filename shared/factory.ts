@@ -26,6 +26,8 @@ export type SliceState = {
   pr: string;
   // The cause the manager was last told holds the slice (`blocked dependency X`, `unknown dependency Y`); empty when none.
   held: string;
+  // The last error `pass` caught for this slice (first line, trimmed); a second equal one blocks the slice, a clean pass clears it.
+  tick_error: string;
   // The Jira key this slice's work belongs to (`ABC-12`); empty when it has none. Only a well-formed key counts.
   jira: string;
   // When the slice's PR was seen merged (the PR's merged-at time); empty until then.
@@ -114,6 +116,7 @@ export function parseSliceState(fields: Record<string, string>): SliceState {
     plan_approved: fields.plan_approved === "on" ? "on" : "",
     pr: fields.pr ?? "",
     held: fields.held ?? "",
+    tick_error: fields.tick_error ?? "",
     jira: TICKET_KEY.test(fields.jira ?? "") ? fields.jira : "",
     merged: fields.merged ?? "",
     steered:

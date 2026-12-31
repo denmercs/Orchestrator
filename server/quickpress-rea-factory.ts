@@ -6,7 +6,7 @@ import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-la
 import { sliceRepoRoot } from "./factory-manager";
 import { type PackGuardOutcome, type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
 import { resolveSliceRepo } from "./factory-repo";
-import { sliceHarnessStateFile } from "./factory-slice-harness";
+import { sliceHarness } from "./factory-slice-harness";
 import { readMarker } from "../shared/story-method";
 import { missionModelsApply } from "./mission-models";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -124,7 +124,7 @@ export async function quickpressOnQaTurnEnded(root: string, slice: FactorySlice,
   const fields = sliceFields(root, slice);
   let verdict = (fields.verdict || "").trim();
   if (!verdict && slice.state.worktree) {
-    const harness = readText(sliceHarnessStateFile(slice.state.worktree, slice.id, fields));
+    const harness = readText(sliceHarness(root, slice).state);
     const marker = readMarker(harness).marker;
     if (marker === "test-done" || marker === "test-failed") verdict = marker;
   }
@@ -404,14 +404,14 @@ export function ensureQuickpressWorktreeEnvFiles(worktree: string, sourceRoot: s
 export function ensureQuickpressWorktreeBootstrap(
   worktree: string,
   sliceId: string,
-  followUpOf: string,
+  isolated: boolean,
   sourceRoot?: string,
 ): void {
   if (!worktree || !existsSync(worktree)) return;
   if (sourceRoot) ensureQuickpressWorktreeEnvFiles(worktree, sourceRoot);
   else syncQuickpressWorktreeWpCliContainer(worktree);
   mkdirSync(join(worktree, ".harness"), { recursive: true });
-  if (!(followUpOf ?? "").trim()) return;
+  if (!isolated) return;
   const isolatedDir = join(worktree, ".harness", "factory-slices", sliceId);
   mkdirSync(isolatedDir, { recursive: true });
   const isolatedFile = join(isolatedDir, "state.md");

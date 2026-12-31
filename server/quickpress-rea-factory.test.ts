@@ -48,6 +48,7 @@ function qpSlice(head = "deadbeef"): FactorySlice {
       plan_approved: "",
       pr: "",
       held: "",
+      tick_error: "",
       jira: "",
       merged: "",
       steered: "",
@@ -498,7 +499,7 @@ test("ensureQuickpressWorktreeBootstrap copies env files and isolates follow-up 
   writeFileSync(join(source, "quickpress-builder", ".env.e2e"), "E2E_BASE_URL=http://localhost:8888\n", "utf8");
   mkdirSync(join(wt, ".harness"), { recursive: true });
   writeFileSync(join(wt, ".harness", "state.md"), "---\n---\n\n## Status\nplan-done\n\n## Plan\nShip evidence.\n", "utf8");
-  ensureQuickpressWorktreeBootstrap(wt, "par-006-runtime-evidence", "par-006-per-breakpoint-overrides", source);
+  ensureQuickpressWorktreeBootstrap(wt, "par-006-runtime-evidence", true, source);
   assert.ok(existsSync(join(wt, "quickpress-builder", ".env.e2e")));
   const isolated = join(wt, ".harness", "factory-slices", "par-006-runtime-evidence", "state.md");
   assert.ok(existsSync(isolated));

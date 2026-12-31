@@ -1,25 +1,29 @@
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { FactorySlice } from "../shared/factory";
+import { readSlice, sliceDir } from "./factory-layout";
+import { frontmatter } from "./harness-layout";
 
-/** Marker file for factory QA/review verdicts in a slice worktree. Follow-ups that reuse a parent worktree get their own file so passes are not shared. */
-export function sliceHarnessStateFile(worktree: string, sliceId: string, fields: Record<string, string>): string {
-  if ((fields.follow_up_of ?? "").trim()) {
-    return join(worktree, ".harness", "factory-slices", sliceId, "state.md");
-  }
-  return join(worktree, ".harness", "state.md");
-}
+export type SliceHarness = { isolated: boolean; state: string; story: string; proof: string; stateRel: string };
 
-/** Story file for loop steps. Follow-ups reuse a parent worktree but get an isolated story so seats do not collide. */
-export function sliceHarnessStoryFile(worktree: string, sliceId: string, fields: Record<string, string>): string {
-  if ((fields.follow_up_of ?? "").trim()) {
-    return join(worktree, ".harness", "factory-slices", sliceId, "story.md");
-  }
-  return join(worktree, ".harness", "story.md");
-}
+const readFields = (root: string, mission: string, id: string) => {
+  const file = join(sliceDir(root, mission, id), "state.md");
+  return frontmatter(existsSync(file) ? readFileSync(file, "utf8") : "");
+};
 
-/** Path relative to the worktree root, for seat prompts. */
-export function sliceHarnessStateRel(worktree: string, sliceId: string, fields: Record<string, string>): string {
-  const abs = sliceHarnessStateFile(worktree, sliceId, fields);
-  const base = worktree.replace(/\\/g, "/");
-  const norm = abs.replace(/\\/g, "/");
-  return norm.startsWith(`${base}/`) ? norm.slice(base.length + 1) : norm;
+/** Where a slice's harness files live. A follow-up that shares its parent's worktree gets `.harness/factory-slices/<id>/` (created when the worktree exists); every other slice uses `.harness/state.md` and `story.md`. */
+export function sliceHarness(root: string, slice: FactorySlice): SliceHarness {
+  const worktree = slice.state.worktree;
+  const parent = (readFields(root, slice.mission, slice.id).follow_up_of ?? "").trim();
+  const parentWorktree = parent ? (readSlice(root, slice.mission, parent).state.worktree) : "";
+  const isolated = Boolean(worktree) && parentWorktree === worktree;
+  const dir = isolated ? join(worktree, ".harness", "factory-slices", slice.id) : join(worktree, ".harness");
+  if (isolated && existsSync(worktree)) mkdirSync(dir, { recursive: true });
+  return {
+    isolated,
+    state: join(dir, "state.md"),
+    story: join(dir, "story.md"),
+    proof: join(sliceDir(root, slice.mission, slice.id), "proof.md"),
+    stateRel: isolated ? `.harness/factory-slices/${slice.id}/state.md` : ".harness/state.md",
+  };
 }
