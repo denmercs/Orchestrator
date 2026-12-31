@@ -366,6 +366,33 @@ test("a marker already committed on the branch is refused before any push", asyn
   }
 });
 
+test("a Markdown underline and a marker under .harness/ do not block the PR", async () => {
+  const { dir, git, created, done } = prRepo();
+  try {
+    writeFileSync(join(dir, "doc.md"), "Title\n=======\nbody\n");
+    mkdirSync(join(dir, ".harness"), { recursive: true });
+    writeFileSync(join(dir, ".harness", "state.md"), `${markerOpen}\n`);
+    git("add", "doc.md");
+    git("commit", "-q", "-m", "add doc");
+    assert.deepEqual(await openStoryPr(dir, prInput), { number: 7, url: "https://pr/7" });
+    assert.equal(created().length, 1);
+  } finally {
+    done();
+  }
+});
+
+test("a marker in an untracked file is refused", async () => {
+  const { dir, git, created, done } = prRepo();
+  try {
+    writeFileSync(join(dir, "new.txt"), `${markerOpen}\n`);
+    await assert.rejects(openStoryPr(dir, prInput), (error: Error) => error instanceof UnresolvedMerge && /new\.txt/.test(error.message));
+    assert.equal(git("ls-remote", "--heads", "origin", "feature/s1"), "");
+    assert.deepEqual(created(), []);
+  } finally {
+    done();
+  }
+});
+
 // A feature branch already pushed to origin, the state a Fix CI agent starts from.
 function pushedBranch() {
   const r = prRepo();

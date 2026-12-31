@@ -63,15 +63,18 @@ const MARKER = "^(<{7}|>{7})( |$)";
 // progress, unmerged paths, and conflict markers in the files `add -A` would stage (never .harness/).
 export async function unresolvedMerge(cwd: string) {
   const problems: string[] = [];
-  for (const name of IN_PROGRESS) {
-    const path = await git(cwd, ["rev-parse", "--git-path", name]);
-    if (existsSync(resolve(cwd, path))) problems.push(`${name === "MERGE_HEAD" ? "a merge" : name} is still in progress`);
-  }
+  const paths = (await git(cwd, ["rev-parse", ...IN_PROGRESS.flatMap((name) => ["--git-path", name])])).split("\n");
+  IN_PROGRESS.forEach((name, i) => {
+    if (existsSync(resolve(cwd, paths[i] ?? ""))) problems.push(`${name === "MERGE_HEAD" ? "a merge" : name} is still in progress`);
+  });
   const unmerged = await git(cwd, ["diff", "--name-only", "--diff-filter=U"]);
   if (unmerged) problems.push(`unmerged files: ${unmerged.split("\n").join(", ")}`);
   // git grep exits 1 when nothing matches.
   const marked = await git(cwd, ["grep", "-lIE", "--untracked", "--exclude-standard", "-e", MARKER, "--", ".", ":(exclude).harness"]).catch(
-    () => "",
+    (error: { code?: number }) => {
+      if (error.code === 1) return "";
+      throw error;
+    },
   );
   if (marked) problems.push(`conflict markers in ${marked.split("\n").join(", ")}`);
   return problems.length ? problems.join("; ") : null;

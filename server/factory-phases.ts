@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { type FactorySlice, TICKET_KEY } from "../shared/factory";
 import { pipelineSettings } from "../shared/pipeline";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
@@ -824,7 +824,7 @@ async function cleanReview(root: string, slice: FactorySlice, ports: TickPaseo):
 async function seatInWorktree(ports: TickPaseo, cwd: string) {
   try {
     const listed = await ports.agents.list?.({ filter: { includeArchived: false }, page: { limit: 200 } });
-    return listed?.entries.find(({ agent }) => agent.cwd === cwd && !agent.archivedAt && (agent.status === "running" || agent.status === "initializing"))?.agent.id;
+    return listed?.entries.find(({ agent }) => agent.cwd && resolve(agent.cwd) === resolve(cwd) && !agent.archivedAt && (agent.status === "running" || agent.status === "initializing"))?.agent.id;
   } catch {
     return undefined;
   }

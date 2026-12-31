@@ -1,4 +1,4 @@
-// size-ceiling: 3630
+// size-ceiling: 3640
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -1666,6 +1666,16 @@ test("a seat still working in the slice's worktree holds the PR until it is idle
   await runFactoryTick(ctx.root, paseo);
   assert.equal(ship.opened.length, 1);
   assert.equal(field(ctx.stateFile, "pr"), "7");
+});
+
+test("a seat whose cwd has a trailing slash still holds the PR", async () => {
+  const { ctx } = shipSlice();
+  const seat = { id: "seat-1", status: "running", cwd: `${ctx.worktree}/` };
+  const { paseo } = fakePaseo({}, { list: [seat] });
+  const ship = shipPorts(paseo, prAt("pending"));
+  const result = await runFactoryTick(ctx.root, paseo);
+  assert.equal(result.kind, "waiting");
+  assert.equal(ship.opened.length, 0);
 });
 
 test("a seat still working in the slice's worktree holds the CI fix push", async () => {
