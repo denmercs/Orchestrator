@@ -294,6 +294,7 @@ test("a story with no arm gets one written when its first step starts", async ()
   assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, "memory");
 });
 
+<<<<<<< HEAD
 test("Known mistakes reach a Plan prompt after the brief, and a repo that switches them off gets no section", async () => {
   // Arrange: a memory with a matching correction.
   const { fake, start, storyFile, root } = fixture({ memory: true });
@@ -319,4 +320,41 @@ test("Known mistakes reach a Plan prompt after the brief, and a repo that switch
   assert.match(off.fake.created[0]!.prompt ?? "", /## Memory brief/);
   assert.doesNotMatch(off.fake.created[0]!.prompt ?? "", /## Known mistakes/);
   assert.equal(frontmatter(readFileSync(off.storyFile, "utf8")).loaded_corrections, undefined);
+=======
+// A story at Implement with an expected result set, in a repo with no memory.
+const EXPECTED = JSON.stringify({ costUsd: 1.5, reviewRounds: 1, fixAttempts: 0, minutes: 30 });
+const withExpected = (storyFile: string) => writeFrontmatter(storyFile, { memory_arm: "memory", planned_files: 2, expected: EXPECTED, expected_n: 6 });
+
+test("Expected result: an Implement start shows the block in the agent's prompt and stamps expected_shown", async () => {
+  // Arrange
+  const { fake, start, storyFile } = fixture({ memory: false });
+  withExpected(storyFile);
+
+  // Act
+  await start("implement");
+
+  // Assert: the prompt carries the block and the story records that it was shown.
+  assert.match(fake.created[0]!.prompt ?? "", /## Expected result\nExpected: \$1\.50, 1 review round, 2 files, from 6 comparable stories\./);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).expected_shown, "true");
+});
+
+test("Expected result: the second Review gets no block and no stamp", async () => {
+  // Arrange: a story with expected set and a commit past origin/main, as the second Review needs.
+  const { fake, start, storyFile, root } = fixture({ memory: false });
+  withExpected(storyFile);
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("add", "-A");
+  git("commit", "-q", "-m", "work");
+
+  // Act
+  await start("review", { second: { profile: "other", paths: ["server/a.ts"] } });
+
+  // Assert
+  assert.equal(fake.created.length, 1);
+  assert.doesNotMatch(fake.created[0]!.prompt ?? "", /## Expected result/);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).expected_shown, undefined);
+>>>>>>> origin/main
 });

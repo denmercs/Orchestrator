@@ -37,14 +37,18 @@ export function storyActuals(story: StoryInput, rows: TelemetryRow[]): StoryNumb
   };
 }
 
-// Per metric: the median of the last 20 merged stories of this bucket; null where under 5 have a value, and null overall under 5 stories.
-export function expectedFor(stories: StoryInput[], rows: TelemetryRow[], bucket: SizeBucket | null): StoryNumbers | null {
-  if (!bucket) return null;
-  const same = stories
+// The last 20 merged stories of this size bucket, oldest first: the stories an expected result comes from.
+export const sameSize = (stories: StoryInput[], bucket: SizeBucket): StoryInput[] =>
+  stories
     .filter((story) => Number.isFinite(Date.parse(story.mergedAt)))
     .filter((story) => sizeBucket(Number(parseFrontmatter(story.text).meta.planned_files)) === bucket)
     .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt))
     .slice(-WINDOW);
+
+// Per metric: the median of the last 20 merged stories of this bucket; null where under 5 have a value, and null overall under 5 stories.
+export function expectedFor(stories: StoryInput[], rows: TelemetryRow[], bucket: SizeBucket | null): StoryNumbers | null {
+  if (!bucket) return null;
+  const same = sameSize(stories, bucket);
   if (same.length < MIN_STORIES) return null;
   const actuals = same.map((story) => storyActuals(story, rows));
   const usual = (pick: (n: StoryNumbers) => number | null) => {

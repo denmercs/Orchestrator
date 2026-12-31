@@ -311,6 +311,7 @@ test("a failing source empties the stories and rows without throwing", async () 
   assert.equal(report.settings.length, 1);
 });
 
+<<<<<<< HEAD
 // A merged story with the correction fields the Plan step and capture write.
 function withCorrections(id: string, meta: { loaded?: string; held?: string; recurred?: string }): StoryInput {
   const lines = [
@@ -343,4 +344,40 @@ test("Known mistakes is not enough when either side has under 5 stories", () => 
 
   // Assert
   assert.deepEqual(mistakes, { shown: { n: 5, recurred: 0 }, held: { n: 4, recurred: 0 }, enough: false });
+=======
+// A merged story with the arm and expected-section stamps the loop writes, and a variance of its own.
+function stamped(id: string, stamp: "expected_shown: true" | "memory_arm: holdout", variance: object | null): StoryInput {
+  return { initiative: "init", id, mergedAt: "2026-12-01T00:00:00.000Z", text: `---\ntitle: ${id}\n${stamp}\nvariance: ${JSON.stringify(variance)}\n---\n\n## Outcome\n` };
+}
+
+test("Expected result gives per-side n and median cost and rounds variance once both sides have five", () => {
+  // Arrange: five stories that saw the section and five holdouts; one shown story has a null cost, which is ignored.
+  const shown = [0.5, 1, 1.5, 2, null].map((costUsd, i) => stamped(`s${i}`, "expected_shown: true", { ...ok, costUsd, reviewRounds: i + 1 }));
+  const holdout = [2, 3, 4, 5, 6].map((costUsd, i) => stamped(`h${i}`, "memory_arm: holdout", { ...ok, costUsd, reviewRounds: 2 }));
+
+  // Act
+  const { expectedResult } = learningReport({ stories: [...shown, ...holdout], initiative: null });
+
+  // Assert: n counts stories with a variance, medians skip nulls (cost of the shown side is the median of 4 values).
+  assert.deepEqual(expectedResult, {
+    enough: true,
+    shown: { n: 5, costUsd: 1.25, reviewRounds: 3 },
+    holdout: { n: 5, costUsd: 4, reviewRounds: 2 },
+  });
+});
+
+test("Expected result is not enough under five stories on either side", () => {
+  // Arrange: five shown stories but only four holdouts, plus a plain story that counts for neither side.
+  const shown = [1, 2, 3, 4, 5].map((costUsd, i) => stamped(`s${i}`, "expected_shown: true", { ...ok, costUsd }));
+  const holdout = [1, 2, 3, 4].map((costUsd, i) => stamped(`h${i}`, "memory_arm: holdout", { ...ok, costUsd }));
+
+  // Act
+  const { expectedResult } = learningReport({ stories: [...shown, ...holdout, story("plain", ok)], initiative: null });
+
+  // Assert: the numbers still show, but the flag says they are too few to compare.
+  assert.equal(expectedResult.enough, false);
+  assert.equal(expectedResult.shown.n, 5);
+  assert.equal(expectedResult.holdout.n, 4);
+  assert.equal(expectedResult.holdout.costUsd, 2.5);
+>>>>>>> origin/main
 });

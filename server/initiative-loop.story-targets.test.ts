@@ -85,6 +85,29 @@ test("with fewer than 5 comparable stories it writes planned_files and expected:
   assert.equal(run.meta().expected, "null");
 });
 
+test("Expected result: expected_n is the count of comparable merged stories the expected came from", async () => {
+  // Arrange: 6 comparable stories, one more than the minimum, so n is not just the threshold.
+  const run = planDone(6, state(FILES_2));
+
+  // Act
+  await run.end();
+
+  // Assert
+  assert.equal(run.meta().expected_n, "6");
+});
+
+test("Expected result: no expected_n when expected is null", async () => {
+  // Arrange: too few comparable stories for an expected result.
+  const run = planDone(4, state(FILES_2));
+
+  // Act
+  await run.end();
+
+  // Assert: expected is null and there is no n to record.
+  assert.equal(run.meta().expected, "null");
+  assert.equal(run.meta().expected_n, undefined);
+});
+
 test("a plan with no Files list writes no planned_files and expected: null", async () => {
   // Arrange: the loop nudges a plan-done with no Files list before the plan handler runs, so call the helper itself.
   const run = planDone(5, state(NO_FILES));
@@ -216,4 +239,92 @@ test("a merge whose worktree is gone records no net_lines and still merges", asy
   // Assert: merged, with no net_lines written
   assert.equal(meta.status, "merged");
   assert.equal(meta.net_lines, undefined);
+});
+
+// The expected result a step shows: built from the story's own frontmatter, gated like the memory brief.
+const { expectedResultFor } = await import("./initiative-loop/story-targets");
+
+// A story with the given frontmatter lines and a worktree whose `.orchestrator/pipeline.json` is `pipeline` (none when null).
+function shown(extra: string, pipeline: object | null = null) {
+  const dir = mkdtempSync(join(tmpdir(), "loop-shown-"));
+  const worktree = join(dir, "wt");
+  mkdirSync(join(worktree, ".orchestrator"), { recursive: true });
+  if (pipeline) writeFileSync(join(worktree, ".orchestrator", "pipeline.json"), JSON.stringify(pipeline), "utf8");
+  const path = join(dir, "01-story.md");
+  writeFileSync(path, `---\nid: S1\ntitle: Demo\nstatus: running\nplanned_files: 2\n${extra}---\n\n## Goal\n\nShip it.\n`, "utf8");
+  const ctx = { readCost: cost([turn]) } as never;
+  return (step: string) => expectedResultFor(ctx, { root: dir, slug: "demo", dir: "" }, { id: "S1", path } as never, worktree, step as never);
+}
+const SET = `expected: ${jsonLine(EXPECTED)}\nexpected_n: 6\n`;
+
+test("Expected result: implement, review and fix get the expected numbers, planned files, n and the actuals so far", async () => {
+  // Arrange: a story with expected set and one telemetry turn costing $2.
+  const resultFor = shown(SET);
+
+  // Act + Assert: the same block for each step that shows it; the actuals carry no merge time.
+  for (const step of ["implement", "review", "fix"]) {
+    assert.deepEqual(await resultFor(step), { costUsd: 1, reviewRounds: 1, files: 2, n: 6, actual: { costUsd: 2, reviewRounds: 1, fixAttempts: 0 } });
+  }
+});
+
+test("Expected result: no n when the story has no expected_n", async () => {
+  const result = await shown(`expected: ${jsonLine(EXPECTED)}\n`)("implement");
+
+  assert.equal(result?.costUsd, 1);
+  assert.equal(result?.n, undefined);
+});
+
+test("Expected result: null for expected null, missing or bad", async () => {
+  // Each of these is a story with nothing to show, next to the set one that does.
+  assert.notEqual(await shown(SET)("implement"), null);
+  for (const extra of ["expected: null\n", "", "expected: {not json\n"]) {
+    assert.equal(await shown(extra)("implement"), null);
+  }
+});
+
+test("Expected result: null for a holdout story", async () => {
+  assert.notEqual(await shown(SET)("review"), null);
+  assert.equal(await shown(`${SET}memory_arm: holdout\n`)("review"), null);
+});
+
+test("Expected result: null when the repo sets expectedResult to false", async () => {
+  assert.notEqual(await shown(SET, { expectedResult: true })("fix"), null);
+  assert.equal(await shown(SET, { expectedResult: false })("fix"), null);
+});
+
+test("Expected result: null for the plan and pr steps", async () => {
+  const resultFor = shown(SET);
+
+  assert.notEqual(await resultFor("implement"), null);
+  assert.equal(await resultFor("plan"), null);
+  assert.equal(await resultFor("pr"), null);
+});
+
+test("Expected result: null when the expected cost or review rounds is null", async () => {
+  const partial = (over: object) => `expected: ${jsonLine({ ...EXPECTED, ...over })}\nexpected_n: 6\n`;
+
+  assert.notEqual(await shown(SET)("implement"), null);
+  assert.equal(await shown(partial({ costUsd: null }))("implement"), null);
+  assert.equal(await shown(partial({ reviewRounds: null }))("implement"), null);
+});
+
+test("Expected result: a telemetry read failure warns and gives null, not a throw", async () => {
+  // Arrange: a story with expected set whose cost read throws.
+  const warn = mock.method(console, "warn", () => {});
+  const dir = mkdtempSync(join(tmpdir(), "loop-shown-"));
+  const path = join(dir, "01-story.md");
+  writeFileSync(path, `---\nid: S1\ntitle: Demo\nstatus: running\nplanned_files: 2\n${SET}---\n\n## Goal\n\nShip it.\n`, "utf8");
+  const ctx = {
+    readCost: () => {
+      throw new Error("no telemetry");
+    },
+  } as never;
+
+  // Act
+  const result = await expectedResultFor(ctx, { root: dir, slug: "demo", dir: "" }, { id: "S1", path } as never, null, "implement");
+
+  // Assert
+  assert.equal(result, null);
+  assert.equal(warn.mock.callCount(), 1);
+  warn.mock.restore();
 });

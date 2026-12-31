@@ -14,6 +14,7 @@ import {
   stepPrompt,
   writeMarker,
   type Cycle,
+  type ExpectedResult,
   type LoopStep,
   type StoryContext,
 } from "../shared/story-method";
@@ -162,6 +163,8 @@ export type LaunchInput = {
   // The Known mistakes lines for the Plan prompt (`## Known mistakes`, after the brief).
   mistakes?: string[];
   memoryWarnings?: string[];
+  // Implement, review and fix: the story's expected numbers and actuals so far, shown as `## Expected result`.
+  expected?: ExpectedResult;
   // The clock for `step_started_at`; tests inject one.
   now?: () => Date;
 };
@@ -326,7 +329,11 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     ...(input.advised ? { advised: true } : {}),
     plan: readSection(state, "Plan"),
     ...(input.brief?.length ? { brief: input.brief } : {}),
+<<<<<<< HEAD
     ...(input.mistakes?.length ? { mistakes: input.mistakes } : {}),
+=======
+    ...(input.expected ? { expected: input.expected } : {}),
+>>>>>>> origin/main
     missing: planMissing(step, state, worktree),
     skills,
     testingSkill: testing.path,

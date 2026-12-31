@@ -14,6 +14,7 @@ const empty: RepoLearningReport = {
   corrections: [],
   trend: { points: [], costUsd: { then: null, now: null }, reviewRounds: { then: null, now: null }, exploration: { then: null, now: null } },
   untracked: { count: 0, total: 0, all: false },
+  expectedResult: { enough: false, shown: { n: 0, costUsd: null, reviewRounds: null }, holdout: { n: 0, costUsd: null, reviewRounds: null } },
 };
 const numbers = { successShare: 0.9, medianCost: 2.5, meanRounds: 1.5, count: 4 };
 const full: RepoLearningReport = {

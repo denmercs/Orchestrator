@@ -5,7 +5,11 @@ import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
 import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
 import { DEFAULT_FEATURE_MAP } from "./feature-map";
 import { AGENT_CLI_IDS } from "../server/agent-clis";
+<<<<<<< HEAD
 import { applyRepoPipeline, featureMapOf, HOST_CLI_IDS, knownMistakesOf, lintOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
+=======
+import { applyRepoPipeline, expectedResultOf, featureMapOf, HOST_CLI_IDS, lintOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
+>>>>>>> origin/main
 
 const host: PipelineConfig = {
   enabled: true,
@@ -337,4 +341,18 @@ test("subtractLine takes 0 to 1,000,000, and subtractLineOf falls back to the SC
   // A negative or fractional line is refused rather than read
   assert.notEqual(parseRepoPipeline(JSON.stringify({ subtractLine: -1 })).error, null);
   assert.notEqual(parseRepoPipeline(JSON.stringify({ subtractLine: 1.5 })).error, null);
+});
+
+test("Expected result is on unless the repo sets expectedResult to false", () => {
+  // Arrange + Act
+  const off = parseRepoPipeline(JSON.stringify({ expectedResult: false }));
+  const on = parseRepoPipeline(JSON.stringify({ expectedResult: true }));
+  // Assert: false parses and turns the block off; absent, true, no file all leave it on
+  assert.equal(off.error, null);
+  assert.equal(expectedResultOf(off.override), false);
+  assert.equal(expectedResultOf(on.override), true);
+  assert.equal(expectedResultOf(parseRepoPipeline(JSON.stringify({ autoMerge: true })).override), true);
+  assert.equal(expectedResultOf(null), true);
+  // A non-boolean is refused rather than read
+  assert.notEqual(parseRepoPipeline(JSON.stringify({ expectedResult: "no" })).error, null);
 });

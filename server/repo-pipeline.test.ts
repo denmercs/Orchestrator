@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "../shared/pipeline";
 import { SC7_PHASE_LINE } from "../shared/repo-pipeline";
+<<<<<<< HEAD
 import { repoAutoMerge, repoKnownMistakes, repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
+=======
+import { repoAutoMerge, repoExpectedResult,repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
+>>>>>>> origin/main
 
 const host: PipelineConfig = { enabled: true, phases: DEFAULT_PHASES, reviewRounds: 3, maxFixes: 3, closeOnMerge: true, sources: [] };
 
@@ -86,6 +90,19 @@ test("repoAutoMerge is on only when the repo sets it", () => {
   assert.equal(repoAutoMerge(cwd), false);
   writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
   assert.equal(repoAutoMerge(cwd), false);
+});
+
+test("Expected result is off only when the repo sets expectedResult to false", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "repo-pipeline-"));
+  assert.equal(repoExpectedResult(null), true);
+  assert.equal(repoExpectedResult(cwd), true);
+  mkdirSync(join(cwd, ".orchestrator"));
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ reviewRounds: 3 }));
+  assert.equal(repoExpectedResult(cwd), true);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ expectedResult: false }));
+  assert.equal(repoExpectedResult(cwd), false);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
+  assert.equal(repoExpectedResult(cwd), true);
 });
 
 const makeRepo = (name: string, body: string | null): string => {

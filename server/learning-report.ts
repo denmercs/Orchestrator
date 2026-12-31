@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { armComparison, MIN_PER_ARM, passBar, readMemoryOff, storyTokens } from "./holdout";
 import { parseFrontmatter } from "./plan-render";
-import { median, type StoryInput, type TargetSource } from "./repo-targets";
+import { median, MIN_STORIES, type StoryInput, type TargetSource } from "./repo-targets";
 import { storyActuals, type StoryNumbers } from "./story-targets";
 import { baselineOf, readTuner, windowStories, type Baseline, type TunerState } from "./tuner";
 import { TUNING_FILE, tuningHistory, type TuningHistoryEntry } from "./tuning";
@@ -48,10 +48,17 @@ export type Shift = { then: number | null; now: number | null };
 export type TrendPoint = { id: string; costUsd: number | null; reviewRounds: number; exploration: number | null };
 export type Trend = { points: TrendPoint[]; costUsd: Shift; reviewRounds: Shift; exploration: Shift };
 
+<<<<<<< HEAD
 // Known mistakes: merged stories shown corrections (`loaded_corrections`) vs held them back (`held_corrections`), each with how
 // many recurred (`recurred_corrections`); `enough` once both sides have MIN_MISTAKES stories.
 export type MistakesSide = { n: number; recurred: number };
 export type MistakesStatus = { shown: MistakesSide; held: MistakesSide; enough: boolean };
+=======
+// One side of the expected-result comparison: merged stories with a variance, and the median variance of cost and review rounds (null when none has one).
+export type ExpectedSide = { n: number; costUsd: number | null; reviewRounds: number | null };
+// Stories that saw the `## Expected result` section against holdout stories; `enough` is false while either side has under MIN_STORIES.
+export type ExpectedComparison = { shown: ExpectedSide; holdout: ExpectedSide; enough: boolean };
+>>>>>>> origin/main
 
 export type LearningReport = {
   targets: Record<TargetMetric, MetricTally>;
@@ -62,6 +69,7 @@ export type LearningReport = {
   corrections: VetoItem[];
   trend: Trend;
   untracked: Untracked;
+  expectedResult: ExpectedComparison;
 };
 
 // What the builder reads. Later cycles add settings, promotions, memory, corrections and trend here.
@@ -108,6 +116,22 @@ function targetsOf(stories: StoryInput[]): Record<TargetMetric, MetricTally> {
     };
   };
   return { costUsd: tally("costUsd"), reviewRounds: tally("reviewRounds"), fixAttempts: tally("fixAttempts"), minutes: tally("minutes") };
+}
+
+function expectedComparisonOf(stories: StoryInput[]): ExpectedComparison {
+  const side = (list: StoryInput[]): ExpectedSide => {
+    // A null or missing `variance` has no keys, so it adds nothing to n.
+    const variances = list.map(varianceOf).filter((v) => Object.keys(v).length > 0);
+    const usual = (metric: TargetMetric) => {
+      const values = variances.flatMap((v) => (typeof v[metric] === "number" ? [v[metric]] : []));
+      return values.length ? median(values) : null;
+    };
+    return { n: variances.length, costUsd: usual("costUsd"), reviewRounds: usual("reviewRounds") };
+  };
+  const meta = (story: StoryInput) => parseFrontmatter(story.text).meta;
+  const shown = side(stories.filter((story) => meta(story).expected_shown === "true"));
+  const holdout = side(stories.filter((story) => meta(story).memory_arm === "holdout"));
+  return { shown, holdout, enough: shown.n >= MIN_STORIES && holdout.n >= MIN_STORIES };
 }
 
 const isPromotion = (key: string) => /^profile(HighRisk)?\./.test(key);
@@ -218,6 +242,7 @@ export function learningReport(input: LearningInput): LearningReport {
     mistakes: mistakesOf(input.stories),
     corrections: correctionsOf(input.veto ?? []),
     trend: trendOf(input.stories, input.rows ?? []),
+    expectedResult: expectedComparisonOf(mine),
     untracked: { count: untracked, total: mine.length, all: mine.length > 0 && untracked === mine.length },
   };
 }
