@@ -1,5 +1,6 @@
 import { defineRpc, type RpcOutput } from "@getpaseo/plugin";
 import { z } from "zod";
+import { SHAPES } from "./story-shape";
 
 export const orchestrationSchedule = z.object({
   id: z.string(),
@@ -419,6 +420,8 @@ export const epicStory = z.object({
   ready: z.boolean(),
   // From frontmatter `track:`; anything but "diagnose" is "plan". Names the step bar's first label.
   track: z.enum(["plan", "diagnose"]),
+  // From frontmatter `shape:` (shared/story-shape.ts): feature when missing or unknown, bugfix on a diagnose track.
+  shape: z.enum(SHAPES),
 });
 
 // A phase is stored by number (phases/<n>-<name>); people read it as "Phase <n>".

@@ -24,6 +24,7 @@ function story(id: string, fields: Partial<EpicStory> = {}): EpicStory {
     agent: "",
     ready: false,
     track: "plan",
+    shape: "feature",
     ...fields,
   };
 }

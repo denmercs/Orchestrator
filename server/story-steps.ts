@@ -4,6 +4,7 @@ import type { AgentCreateConfig } from "../shared/agent-runner";
 import { materializeProfile, modelFamily, pickProfile } from "../shared/agent-profiles";
 import type { TreePhase } from "../shared/loop-tree";
 import { DEFAULT_PHASES, STEP_PHASES, pipelineSettings, reviewRoundSkills, stepSkills, type Phase, type ReviewMode, type SkillSource } from "../shared/pipeline";
+import { withShapeSkills } from "../shared/story-shape";
 import {
   STEP_LABELS,
   formatSkills,
@@ -282,7 +283,8 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   // Without an explicit mode, the areas the change touches decide when the repo tuned them: any `full` wins, all `light` is light.
   const reviewMode = step === "review" ? (input.reviewMode ?? tunedReviewMode(loopRepoRoot(worktree, labels["loop-repo"]), worktree, ctx.base, tuning.overrides) ?? repoReviewMode(worktree)) : "full";
   const review = { mode: reviewMode, round };
-  const extras = phase ? (step === "review" ? reviewRoundSkills(phase.extras, review.mode, review.round) : phase.extras) : stepSkills(step, phases, review);
+  const drawerExtras = phase ? (step === "review" ? reviewRoundSkills(phase.extras, review.mode, review.round) : phase.extras) : stepSkills(step, phases, review);
+  const extras = withShapeSkills(drawerExtras, frontmatter(readText(storyFile)), step);
   warnings.push(...(await installSkills(worktree, extras, sources).catch((error) => [`skills: ${reason(error)}`])));
   for (const warning of warnings) console.warn("orchestrator: skills", ctx.id, warning);
   const skills = await skillPaths(worktree, extras, sources);

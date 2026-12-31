@@ -439,6 +439,7 @@ const STEPS: Record<LoopStep, (extra: StepExtra, jira: boolean) => string> = {
 1. Read the story${jira ? " (the Jira ticket and its acceptance criteria)" : ""}, its phase plan and the code it touches. Use real paths from this checkout. Keep exploration tight: start from named files, use targeted searches, and stop exploring once you can write the plan instead of running broad repo-wide grepping loops.
 2. Write \`## Plan\` in ${STATE}: the approach in a few lines, then these labelled lines, then how the story's
    acceptance will be checked. Later agents start from this section alone, so use real paths.
+   - \`**Shape:**\` \`<shape> — <why>\`: feature, bugfix, refactor, perf, experiment or subtract; the shape picks the playbook.
    - \`**Files:**\` the paths you expect to change, with \`(new)\` after each new one.
    - \`**Calls:**\` the functions or interfaces the change uses, each with its path.
    - \`**Commands:**\` the narrowest test command for this work, and the gate.

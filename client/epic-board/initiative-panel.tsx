@@ -280,7 +280,7 @@ export function InitiativePanel({
         key={item.id}
         accessibilityRole="button"
         accessibilityState={{ selected: isSelected }}
-        accessibilityLabel={`${item.id}, ${item.title}, ${bar.sub}${ctx ? `, context ${ctx.label}` : ""}`}
+        accessibilityLabel={`${item.id}, ${item.title}, ${item.shape}, ${bar.sub}${ctx ? `, context ${ctx.label}` : ""}`}
         onPress={() => onSelect(isSelected ? null : item.id)}
         style={[
           styles.node,
@@ -293,7 +293,7 @@ export function InitiativePanel({
         <View style={styles.nodeTop}>
           <Text style={[styles.nodeId, styles.cardId, kind === "needs-you" ? { color: tone } : null]}>{item.id}</Text>
           <Text style={[styles.nodeSub, styles.shrink, { color: kind === "needs-you" ? tone : theme.colors.foregroundMuted }]} numberOfLines={1}>
-            · {bar.sub}
+            · {item.shape} · {bar.sub}
           </Text>
         </View>
         <Text style={[styles.nodeTitle, styles.cardTitle, kind === "waiting" ? styles.mutedTitle : null]} numberOfLines={1}>

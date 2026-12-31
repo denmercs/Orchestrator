@@ -40,6 +40,7 @@ import { initiativeAt, labelledStory, adopted } from "./registry";
 import { resumeSkills, startStep, advance } from "./steps";
 import { openPr, finishFix } from "./pr";
 import { recordExpected } from "./story-targets";
+import { planShape } from "../../shared/story-shape";
 import { enterVerify, runVerifyNode } from "./verify-node";
 import type { LoopContext } from "./context";
 
@@ -124,6 +125,9 @@ export async function reconcile(ctx: LoopContext, loopHost: LoopHost, config: Lo
     plan: async () => {
       if (marker === MARKERS.planDone) {
         await recordExpected(ctx, init, story, state);
+        // Plan's shape line becomes the story's shape, unless a human or an earlier plan already set one.
+        const chosen = planShape(readSection(state, "Plan"));
+        if (chosen && !meta.shape) writeFrontmatter(story.path, { shape: chosen.shape, shape_why: chosen.why || null });
         return PASS;
       }
       // `approve: auto` approves a plan once per story, with the Approve button's message; a second ask waits for you.

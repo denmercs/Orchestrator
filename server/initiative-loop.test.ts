@@ -4014,9 +4014,10 @@ test("with the default pipeline the engine's Plan, Implement and Review prompts 
     assert.doesNotMatch(prompt, /story-plan|story-impl|story-review/);
   }
   assert.match(prompts.plan, /Also use these skills: stacked-prs\./);
-  assert.doesNotMatch(prompts.implement, /Also use these skills/);
+  // No shape reads as a feature, whose Implement loads tdd; the path needs an installed plugin, so only the name is asserted.
+  assert.match(prompts.implement, /Also use these skills: tdd\b/);
   assert.doesNotMatch(prompts.review, /Also use these skills/);
-  assert.equal(prompts.implementMeta.step_skills, undefined);
+  assert.match(String(prompts.implementMeta.step_skills), /^tdd\b/);
 });
 
 // A repo's light Review: the Review after an Implement step, with peer-review as the repo's Review extra.

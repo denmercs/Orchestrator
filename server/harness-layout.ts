@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { storyShape } from "../shared/story-shape";
 import {
   phaseLabel,
   type EpicStory,
@@ -166,6 +167,7 @@ export function readStories(epicDir: string): EpicStory[] {
       agent: story.agent ?? "",
       ready: status === "todo" && !blockedBy && dependsOn.every((id) => merged.has(id)),
       track: story.track === "diagnose" ? ("diagnose" as const) : ("plan" as const),
+      shape: storyShape(story),
     };
   });
 }
