@@ -206,6 +206,8 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
         },
         readPipeline: steps.readPipeline,
         readAgentConfig: () => steps.readAgentConfig(step, mission),
+        // Factory merges run no model routing.
+        routeLadder: [],
         create: (spec) => {
           // Honor the wiscodes-quickpress Review r2 step-down from Neon to Helium over pipeline.json's pinned reviewer model.
           const reviewR2Helium =

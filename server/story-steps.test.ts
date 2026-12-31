@@ -675,6 +675,34 @@ test("launchStep starts the default, writing no route_trial, with no ladder, for
   }
 });
 
+// Claude profiles on the host, so the built-in default ladder (haiku, sonnet, opus) has rungs to match.
+const claudeProfiles = {
+  config: {
+    get: async () => ({
+      daemon: {
+        agentProfiles: [
+          { id: "p_haiku", name: "Haiku", provider: "claude", model: "claude-haiku-5-5" },
+          { id: "p_sonnet", name: "Sonnet", provider: "claude", model: "claude-sonnet-5-5" },
+          { id: "p_opus", name: "Opus", provider: "claude", model: "claude-opus-5-5" },
+        ],
+      },
+    }),
+  },
+};
+const onClaude = { api: claudeProfiles, readAgentConfig: async () => ({ provider: "claude/claude-sonnet-5-5" }) };
+
+test("launchStep trials on the default ladder when routeLadder is unset, and makes no trial when it is an explicit []", async () => {
+  const id = storyIdFor("implement", "cheaper");
+  // Act: unset (the default config), then explicitly off.
+  const unset = await launchRouted("implement", id, { ...onClaude, routeLadder: undefined });
+  const off = await launchRouted("implement", id, { ...onClaude, routeLadder: [] });
+  // Assert: unset runs on the default ladder's cheaper neighbour and records it; [] keeps the default and writes nothing.
+  assert.deepEqual(unset.spec.config, { provider: "claude/claude-haiku-5-5" });
+  assert.deepEqual(JSON.parse(unset.head.route_trial), { step: "implement", dir: "cheaper", profile: "p_haiku", from: "claude/claude-sonnet-5-5" });
+  assert.deepEqual(off.spec.config, { provider: "claude/claude-sonnet-5-5" });
+  assert.equal(off.head.route_trial, undefined);
+});
+
 test("launchStep leaves memory_arm unwritten on a story that never loaded memory", async () => {
   // Arrange + Act: a routed launch of a story with no memory_arm, on a bucket that trials this step.
   const run = await launchRouted("implement", storyIdFor("implement", "cheaper"));
@@ -683,21 +711,26 @@ test("launchStep leaves memory_arm unwritten on a story that never loaded memory
   assert.equal(run.head.memory_arm, undefined);
 });
 
-test("launchStep keeps the default over a trial for the Claude-only rule, an explicit phase profile and the second Review", async () => {
-  // Arrange
+test("launchStep trials within Claude for the Claude-only rule, and keeps the default for a holdout, an explicit phase profile and the second Review", async () => {
+  // Arrange: a Claude-only initiative on a host with Claude profiles, and a cheaper Implement bucket.
   const repo = tunedRepo();
   mkdirSync(join(initiativesDir(repo), "demo"), { recursive: true });
   writeFileSync(join(initiativesDir(repo), "demo", "initiative.md"), "---\nmodels: claude\n---\n", "utf8");
   const phases = DEFAULT_PHASES.map((phase) => (phase.id === "implement" || phase.id === "review" ? { ...phase, profile: "p_grok" } : phase));
+  const id = storyIdFor("implement", "cheaper");
+  const claude = { ...onClaude, routeLadder: undefined };
   // Act
-  const claudeOnly = await launchRouted("implement", storyIdFor("implement", "cheaper"), {}, { repo });
-  const explicit = await launchRouted("implement", storyIdFor("implement", "cheaper"), { readPipeline: async () => ({ phases, sources: [] }) });
+  const trial = await launchRouted("implement", id, claude, { repo });
+  const holdout = await launchRouted("implement", id, claude, { repo, head: "memory_arm: holdout" });
+  const explicit = await launchRouted("implement", id, { readPipeline: async () => ({ phases, sources: [] }) });
   const second = await launchRouted("review", storyIdFor("review", "cheaper"), { second: { profile: "p_c_opus", paths: ["a.ts"] } });
-  // Assert
-  assert.deepEqual(claudeOnly.spec.config, { provider: "claude/claude-sonnet-5-5", modeId: "auto" });
+  // Assert: the trial steps down to Haiku and is recorded; the holdout stays on Claude's own pick; the others make no trial.
+  assert.deepEqual(trial.spec.config, { provider: "claude/claude-haiku-5-5" });
+  assert.deepEqual(JSON.parse(trial.head.route_trial), { step: "implement", dir: "cheaper", profile: "p_haiku", from: "claude/claude-sonnet-5-5" });
+  assert.deepEqual(holdout.spec.config, { provider: "claude/claude-sonnet-5-5", modeId: "auto" });
   assert.deepEqual(explicit.spec.config, { provider: "cursor/grok-4.7" });
   assert.deepEqual(second.spec.config, { provider: "cursor/claude-opus-5-5" });
-  for (const run of [claudeOnly, explicit, second]) assert.equal(run.head.route_trial, undefined);
+  for (const run of [holdout, explicit, second]) assert.equal(run.head.route_trial, undefined);
 });
 
 test("launchStep doesn't trial Review on a neighbour of the second Review's model family", async () => {

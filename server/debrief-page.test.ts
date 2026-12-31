@@ -576,6 +576,12 @@ const learned: LearningReport = {
   },
   untracked: { count: 2, total: 8, all: false },
   expectedResult: { enough: true, shown: { n: 6, costUsd: 0.8, reviewRounds: 1 }, holdout: { n: 5, costUsd: 1.4, reviewRounds: 2 } },
+  routing: {
+    plan: { trial: { n: 3, costRatio: null, extraRounds: null, successShare: null }, usual: { n: 9, costRatio: 1, extraRounds: 1, successShare: 1 }, enough: false },
+    implement: { trial: { n: 12, costRatio: 0.6, extraRounds: 1.5, successShare: 0.75 }, usual: { n: 20, costRatio: 1.25, extraRounds: 2, successShare: 0.9 }, enough: true },
+    review: { trial: { n: 0, costRatio: null, extraRounds: null, successShare: null }, usual: { n: 0, costRatio: null, extraRounds: null, successShare: null }, enough: false },
+    fix: { trial: { n: 0, costRatio: null, extraRounds: null, successShare: null }, usual: { n: 0, costRatio: null, extraRounds: null, successShare: null }, enough: false },
+  },
 };
 
 const section = (html: string) => /<section id="learned">[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
@@ -648,4 +654,15 @@ test("Expected result line shows the medians per side, or not enough data under 
   assert.ok(enough.includes("Expected result: with it 6 stories, cost 0.8x, rounds 1x; without it 5 stories, cost 1.4x, rounds 2x"), enough);
   assert.ok(few.includes("Expected result: not enough data"), few);
   assert.ok(!few.includes("without it"), "no numbers when not enough");
+});
+
+test("Routing group lists each step's trial against usual, or not enough data under 10 trials", () => {
+  // Arrange and act
+  const html = section(debriefPage({ ...data, learned }));
+
+  // Assert: Implement reads both sides; the other steps only say not enough data, with no numbers.
+  assert.ok(html.includes("<h3>Routing</h3>"), "group title");
+  assert.ok(html.includes("implement: trial 12 stories, cost 0.6x, 1.5 extra rounds, 75% success; usual 20 stories, cost 1.25x, 2 extra rounds, 90% success"), html);
+  for (const step of ["plan", "review", "fix"]) assert.ok(html.includes(`<li>${step}: not enough data</li>`), step);
+  assert.ok(html.indexOf("<h3>Promotions</h3>") < html.indexOf("<h3>Routing</h3>"), "after Promotions");
 });

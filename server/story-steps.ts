@@ -29,7 +29,7 @@ import {
 } from "./factory-manager";
 import { briefTag, installBrief } from "./brief-install";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { applyRouteTrial, parseRouteRecord, type RouteRecord } from "./model-routing";
+import { applyRouteTrial, defaultRouteLadder, parseRouteRecord, providerOf, type RouteRecord } from "./model-routing";
 import { engineeringPrinciples, prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { missingPaths, planPaths } from "./plan-paths";
@@ -150,7 +150,7 @@ export type LaunchInput = {
   attempt?: number;
   // The line a restarted prompt ends with; RESTART_LINE unless the caller says why it restarted.
   resumeLine?: string;
-  // The host's ordered profile ids or names, cheapest first, for model-routing trials; empty or missing turns them off.
+  // The host's ordered profile ids or names, cheapest first, for model-routing trials; unset means the default ladder, empty turns them off.
   routeLadder?: string[];
   // Review only: the second Review, by this profile (id or name), over these high-risk paths.
   second?: { profile: string; paths: string[] };
@@ -249,13 +249,16 @@ export async function launchStep(input: LaunchInput): Promise<string> {
       highRisk = true;
     } else warnings.push(`tuning profileHighRisk.${step} ignored: profile ${highId} isn't set up on this host`);
   }
-  // Model routing: a story in a trial bucket runs this step on the ladder's neighbouring profile. Not when the
-  // Claude-only rule, an explicit phase profile, the second Review, a high-risk profile or the memory holdout decides.
+  // An initiative with `models: claude` runs on Claude only, whatever the pipeline or the repo would pick.
   const claudeOnly = claudeOnlyStepConfig(step, labels["loop-repo"], labels["loop-initiative"]);
+  agentConfig = claudeOnly ?? agentConfig;
+  // Model routing: a story in a trial bucket runs this step on the ladder's neighbouring profile, within Claude for a
+  // Claude-only initiative. Not when an explicit phase profile, the second Review, a high-risk profile or the memory holdout decides.
   let routeFresh: RouteRecord | null = null;
-  if (input.routeLadder?.length && (step === "plan" || step === "implement" || step === "review" || step === "fix") && !explicitConfig && !secondProfile && !highRisk && !claudeOnly) {
+  const profiles = input.routeLadder?.length === 0 ? [] : profilesFromConfigGet(await api.config.get());
+  const routeLadder = input.routeLadder ?? defaultRouteLadder(profiles);
+  if (routeLadder.length && (step === "plan" || step === "implement" || step === "review" || step === "fix") && !explicitConfig && !secondProfile && !highRisk) {
     const key = `${labels["loop-initiative"] ?? ""}/${ctx.id}`;
-    const profiles = profilesFromConfigGet(await api.config.get());
     const secondId = repoSecondReview(worktree)?.profile;
     const secondOne = secondId ? pickProfile(profiles, secondId) : null;
     const trial = arm === "holdout"
@@ -264,18 +267,16 @@ export async function launchStep(input: LaunchInput): Promise<string> {
           key,
           step,
           current: agentConfig,
-          ladder: input.routeLadder,
+          ladder: routeLadder,
           profiles,
           existing: parseRouteRecord(frontmatter(readText(storyFile)).route_trial),
           excludeFamily: secondOne ? modelFamily(materializeProfile(secondOne)) : undefined,
         });
-    if (trial) {
+    if (trial && !(claudeOnly && providerOf(trial.config) !== "claude")) {
       agentConfig = trial.config;
       if (trial.fresh) routeFresh = trial.record;
     }
   }
-  // An initiative with `models: claude` runs on Claude only, whatever the pipeline or the repo would pick.
-  agentConfig = claudeOnly ?? agentConfig;
   // The second Review runs on its own profile, whatever the product, orchestrator or Claude-only rules picked.
   if (secondProfile) agentConfig = materializeProfile(secondProfile);
   // Lean Review r2 on wiscodes-quickpress: step down delta re-review from Neon to Helium (keeps Neon for Review r1).

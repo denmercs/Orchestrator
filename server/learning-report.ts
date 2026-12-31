@@ -5,6 +5,8 @@ import type { TelemetryRow } from "./context-telemetry";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { armComparison, MIN_PER_ARM, passBar, readMemoryOff, storyTokens } from "./holdout";
+import { PROFILE_STEPS, type ProfileStep } from "../shared/initiative-loop";
+import { MIN_TRIALS, outcomeOf, parseRouteRecord } from "./model-routing";
 import { parseFrontmatter } from "./plan-render";
 import { median, MIN_STORIES, type StoryInput, type TargetSource } from "./repo-targets";
 import { storyActuals, type StoryNumbers } from "./story-targets";
@@ -53,6 +55,11 @@ export type ExpectedSide = { n: number; costUsd: number | null; reviewRounds: nu
 // Stories that saw the `## Expected result` section against holdout stories; `enough` is false while either side has under MIN_STORIES.
 export type ExpectedComparison = { shown: ExpectedSide; holdout: ExpectedSide; enough: boolean };
 
+// One side of the routing comparison: merged stories, their median cost ratio (`variance.costUsd`), mean review rounds plus fix attempts, and the share that merged clean (null when none).
+export type RouteSide = { n: number; costRatio: number | null; extraRounds: number | null; successShare: number | null };
+// Per step, the stories that ran a route trial against the usual stories; `enough` is false while the step has under MIN_TRIALS trials.
+export type RouteComparison = { trial: RouteSide; usual: RouteSide; enough: boolean };
+
 export type LearningReport = {
   targets: Record<TargetMetric, MetricTally>;
   settings: SettingChange[];
@@ -62,6 +69,7 @@ export type LearningReport = {
   trend: Trend;
   untracked: Untracked;
   expectedResult: ExpectedComparison;
+  routing: Record<ProfileStep, RouteComparison>;
 };
 
 // What the builder reads. Later cycles add settings, promotions, memory, corrections and trend here.
@@ -124,6 +132,29 @@ function expectedComparisonOf(stories: StoryInput[]): ExpectedComparison {
   const shown = side(stories.filter((story) => meta(story).expected_shown === "true"));
   const holdout = side(stories.filter((story) => meta(story).memory_arm === "holdout"));
   return { shown, holdout, enough: shown.n >= MIN_STORIES && holdout.n >= MIN_STORIES };
+}
+
+// Trial stories per step against every merged non-trial, non-holdout story. Holdout stories never trial, so they leave both sides.
+function routingOf(stories: StoryInput[]): Record<ProfileStep, RouteComparison> {
+  const merged = stories.map((story) => ({ story, meta: parseFrontmatter(story.text).meta as Record<string, string> }));
+  const side = (list: typeof merged): RouteSide => {
+    const outcomes = list.map(({ story, meta }) => outcomeOf(story, meta));
+    const costs = outcomes.flatMap((o) => (o.costRatio === null ? [] : [o.costRatio]));
+    const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+    return {
+      n: list.length,
+      costRatio: costs.length ? median(costs) : null,
+      extraRounds: list.length ? mean(outcomes.map((o) => o.extraRounds)) : null,
+      successShare: list.length ? outcomes.filter((o) => o.success).length / list.length : null,
+    };
+  };
+  const usual = side(merged.filter(({ meta }) => !parseRouteRecord(meta.route_trial) && meta.memory_arm !== "holdout"));
+  return Object.fromEntries(
+    PROFILE_STEPS.map((step) => {
+      const trial = side(merged.filter(({ meta }) => parseRouteRecord(meta.route_trial)?.step === step));
+      return [step, { trial, usual, enough: trial.n >= MIN_TRIALS }];
+    }),
+  ) as Record<ProfileStep, RouteComparison>;
 }
 
 const isPromotion = (key: string) => /^profile(HighRisk)?\./.test(key);
@@ -220,6 +251,7 @@ export function learningReport(input: LearningInput): LearningReport {
     corrections: correctionsOf(input.veto ?? []),
     trend: trendOf(input.stories, input.rows ?? []),
     expectedResult: expectedComparisonOf(mine),
+    routing: routingOf(mine),
     untracked: { count: untracked, total: mine.length, all: mine.length > 0 && untracked === mine.length },
   };
 }

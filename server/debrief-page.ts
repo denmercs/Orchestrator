@@ -443,6 +443,12 @@ function learnedSection(report: LearningReport): string {
   const { expectedResult: er } = report;
   const erSide = (label: string, side: { n: number; costUsd: number | null; reviewRounds: number | null }) => `${label} ${side.n} stories, cost ${num(side.costUsd)}x, rounds ${num(side.reviewRounds)}x`;
   const expectedLine = `Expected result: ${er.enough ? `${erSide("with it", er.shown)}; ${erSide("without it", er.holdout)}` : "not enough data"}`;
+  const routeSide = (label: string, side: { n: number; costRatio: number | null; extraRounds: number | null; successShare: number | null }) =>
+    `${label} ${side.n} stories, cost ${num(side.costRatio)}x, ${num(side.extraRounds)} extra rounds, ${side.successShare === null ? "no" : Math.round(side.successShare * 100)}% success`;
+  const routingLines = (Object.keys(report.routing) as (keyof LearningReport["routing"])[]).map((step) => {
+    const r = report.routing[step];
+    return item(`${step}: ${r.enough ? `${routeSide("trial", r.trial)}; ${routeSide("usual", r.usual)}` : "not enough data"}`);
+  });
   const costs = trend.points.flatMap((p) => (p.costUsd === null ? [] : [p.costUsd]));
   const spark = costs.length ? `<svg viewBox="0 0 120 24" width="120" height="24" role="img" aria-label="Cost per story"><path d="${sparkPath(costs, 120, 24)}" fill="none" stroke="#38bdf8"/></svg>` : "";
   return `<section id="learned"><h2>What it learned</h2>
@@ -457,6 +463,7 @@ ${untracked.all
           : `${p.at} ${p.key}: ${shown(p.from)} → ${shown(p.to)}; ${window("since", p.after)}; ${window("before", p.before)}${p.rolledBack ? `; rolled back ${p.rolledBack.at.slice(0, 10)}: ${p.rolledBack.why}` : ""}`,
       ),
     ), "No promotions.")}
+${group("Routing", routingLines, "No routing.")}
 <h3>Memory</h3><ul>${memoryLines.map(item).join("\n")}</ul>
 ${group("Corrections", report.corrections.map((c) => item(`${c.at} ${c.kind} ${c.category}: ${c.phrase} (${c.count})`)), "No corrections.")}
 <h3>Trend</h3><ul>${item(`Cost: ${num(trend.costUsd.then)} → ${num(trend.costUsd.now)}`)}${item(`Review rounds: ${num(trend.reviewRounds.then)} → ${num(trend.reviewRounds.now)}`)}${item(`Exploration: ${num(trend.exploration.then)} → ${num(trend.exploration.now)}`)}</ul>${spark}
