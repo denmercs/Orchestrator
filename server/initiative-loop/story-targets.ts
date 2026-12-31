@@ -42,22 +42,28 @@ function parseExpected(raw: string | undefined): StoryNumbers | null {
 
 // The `## Expected result` data for a step: the story's `expected` and `planned_files` with its actuals so far, or null.
 // Only Implement, Review and Fix get it, and not a holdout story or a repo that sets `"expectedResult": false`.
+// Null too when its cost or review rounds is null, and on a read failure (a warning: the step still starts).
 // The caller skips the second Review and a recheck, as it does for the memory brief. Read after the memory pass, which writes the arm.
 export async function expectedResultFor(ctx: LoopContext, init: Initiative, story: StoryFile, worktree: string | null, step: LoopStep): Promise<ExpectedResult | null> {
   if (!["implement", "review", "fix"].includes(step) || !repoExpectedResult(worktree)) return null;
-  const text = readFileSync(story.path, "utf8");
-  const meta = parseFrontmatter(text).meta;
-  const expected = parseExpected(meta.expected);
-  if (meta.memory_arm === "holdout" || !expected || expected.costUsd === null || expected.reviewRounds === null) return null;
-  const actual = storyActuals({ initiative: init.slug, id: story.id, mergedAt: "", text }, await rowsOf(ctx));
-  const n = Number(meta.expected_n);
-  return {
-    costUsd: expected.costUsd,
-    reviewRounds: expected.reviewRounds,
-    files: Number(meta.planned_files),
-    ...(n > 0 ? { n } : {}),
-    actual: { costUsd: actual.costUsd, reviewRounds: actual.reviewRounds, fixAttempts: actual.fixAttempts },
-  };
+  try {
+    const text = readFileSync(story.path, "utf8");
+    const meta = parseFrontmatter(text).meta;
+    const expected = parseExpected(meta.expected);
+    if (meta.memory_arm === "holdout" || !expected || expected.costUsd === null || expected.reviewRounds === null) return null;
+    const actual = storyActuals({ initiative: init.slug, id: story.id, mergedAt: "", text }, await rowsOf(ctx));
+    const n = Number(meta.expected_n);
+    return {
+      costUsd: expected.costUsd,
+      reviewRounds: expected.reviewRounds,
+      files: Number(meta.planned_files),
+      ...(n > 0 ? { n } : {}),
+      actual: { costUsd: actual.costUsd, reviewRounds: actual.reviewRounds, fixAttempts: actual.fixAttempts },
+    };
+  } catch (error) {
+    console.warn("orchestrator: story targets (expected result) failed", story.id, error);
+    return null;
+  }
 }
 
 // At merge: adds the `### Actual vs expected` Outcome entry and writes `variance` (one-line JSON, or `null`).

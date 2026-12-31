@@ -299,3 +299,32 @@ test("Expected result: null for the plan and pr steps", async () => {
   assert.equal(await resultFor("plan"), null);
   assert.equal(await resultFor("pr"), null);
 });
+
+test("Expected result: null when the expected cost or review rounds is null", async () => {
+  const partial = (over: object) => `expected: ${jsonLine({ ...EXPECTED, ...over })}\nexpected_n: 6\n`;
+
+  assert.notEqual(await shown(SET)("implement"), null);
+  assert.equal(await shown(partial({ costUsd: null }))("implement"), null);
+  assert.equal(await shown(partial({ reviewRounds: null }))("implement"), null);
+});
+
+test("Expected result: a telemetry read failure warns and gives null, not a throw", async () => {
+  // Arrange: a story with expected set whose cost read throws.
+  const warn = mock.method(console, "warn", () => {});
+  const dir = mkdtempSync(join(tmpdir(), "loop-shown-"));
+  const path = join(dir, "01-story.md");
+  writeFileSync(path, `---\nid: S1\ntitle: Demo\nstatus: running\nplanned_files: 2\n${SET}---\n\n## Goal\n\nShip it.\n`, "utf8");
+  const ctx = {
+    readCost: () => {
+      throw new Error("no telemetry");
+    },
+  } as never;
+
+  // Act
+  const result = await expectedResultFor(ctx, { root: dir, slug: "demo", dir: "" }, { id: "S1", path } as never, null, "implement");
+
+  // Assert
+  assert.equal(result, null);
+  assert.equal(warn.mock.callCount(), 1);
+  warn.mock.restore();
+});

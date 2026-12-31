@@ -57,7 +57,7 @@ test("Expected result: implement, review and fix prompts carry the block with th
     assert.match(prompt, /2 review rounds/, name);
     assert.match(prompt, /4 files/, name);
     assert.match(prompt, /7 comparable stories/, name);
-    assert.match(prompt, /\$0\.4 so far/, name);
+    assert.match(prompt, /\$0\.40 so far/, name);
     assert.match(prompt, /1 review round/, name);
     assert.match(prompt, /3 fix attempts/, name);
     assert.ok(prompt.indexOf("## Expected result") > prompt.indexOf(` for story ${story.id}`), `${name}: after the head`);

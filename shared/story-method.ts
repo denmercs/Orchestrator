@@ -569,14 +569,14 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function expectedBlock(expected: ExpectedResult | undefined, { files }: { files: boolean }) {
   if (!expected) return "";
   const { actual } = expected;
-  const from = expected.n === undefined ? "" : `, from ${`${expected.n} comparable ${expected.n === 1 ? "story" : "stories"}`}`;
+  const from = expected.n === undefined ? "" : `, from ${expected.n} comparable ${expected.n === 1 ? "story" : "stories"}`;
   const so: string[] = [];
-  if (actual.costUsd !== null) so.push(`$${actual.costUsd} so far`);
+  if (actual.costUsd !== null) so.push(`$${actual.costUsd.toFixed(2)} so far`);
   if (actual.reviewRounds !== null) so.push(plural(actual.reviewRounds, "review round"));
   if (actual.fixAttempts !== null) so.push(plural(actual.fixAttempts, "fix attempt"));
   const lines = [
     "## Expected result",
-    `Expected: $${expected.costUsd}, ${plural(expected.reviewRounds, "review round")}, ${plural(expected.files, "file")}${from}.`,
+    `Expected: $${expected.costUsd.toFixed(2)}, ${plural(expected.reviewRounds, "review round")}, ${plural(expected.files, "file")}${from}.`,
     so.length ? `Actual: ${so.join(", ")}.` : "",
     files ? "If you change more files than expected, say why in `## Evidence`." : "",
   ];

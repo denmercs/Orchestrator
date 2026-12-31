@@ -51,7 +51,7 @@ export type Trend = { points: TrendPoint[]; costUsd: Shift; reviewRounds: Shift;
 // One side of the expected-result comparison: merged stories with a variance, and the median variance of cost and review rounds (null when none has one).
 export type ExpectedSide = { n: number; costUsd: number | null; reviewRounds: number | null };
 // Stories that saw the `## Expected result` section against holdout stories; `enough` is false while either side has under MIN_STORIES.
-export type ExpectedResult = { shown: ExpectedSide; holdout: ExpectedSide; enough: boolean };
+export type ExpectedComparison = { shown: ExpectedSide; holdout: ExpectedSide; enough: boolean };
 
 export type LearningReport = {
   targets: Record<TargetMetric, MetricTally>;
@@ -61,7 +61,7 @@ export type LearningReport = {
   corrections: VetoItem[];
   trend: Trend;
   untracked: Untracked;
-  expectedResult: ExpectedResult;
+  expectedResult: ExpectedComparison;
 };
 
 // What the builder reads. Later cycles add settings, promotions, memory, corrections and trend here.
@@ -110,7 +110,7 @@ function targetsOf(stories: StoryInput[]): Record<TargetMetric, MetricTally> {
   return { costUsd: tally("costUsd"), reviewRounds: tally("reviewRounds"), fixAttempts: tally("fixAttempts"), minutes: tally("minutes") };
 }
 
-function expectedResultOf(stories: StoryInput[]): ExpectedResult {
+function expectedComparisonOf(stories: StoryInput[]): ExpectedComparison {
   const side = (list: StoryInput[]): ExpectedSide => {
     // A null or missing `variance` has no keys, so it adds nothing to n.
     const variances = list.map(varianceOf).filter((v) => Object.keys(v).length > 0);
@@ -219,7 +219,7 @@ export function learningReport(input: LearningInput): LearningReport {
     memory: memoryOf(input.stories, input.rows ?? [], input.off ?? null),
     corrections: correctionsOf(input.veto ?? []),
     trend: trendOf(input.stories, input.rows ?? []),
-    expectedResult: expectedResultOf(mine),
+    expectedResult: expectedComparisonOf(mine),
     untracked: { count: untracked, total: mine.length, all: mine.length > 0 && untracked === mine.length },
   };
 }
