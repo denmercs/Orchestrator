@@ -32,6 +32,8 @@ export type VerifyJob = {
   config: RepoVerify;
   storyId: string;
   trigger: string;
+  /** Checks run over the story's diff before the checkout (from its shape, e.g. "no-growth"); absent or empty means none. */
+  checks?: string[];
   /** The story's planned files (null when its plan names none) and the changes it explained; absent means no plan. */
   plan?: { files: string[] | null; explained: { path: string; reason: string }[]; unreadable?: string[] };
   /** The run-it proof: run after the commands pass and its output must contain `expect`. "exempt" (or absent) adds no row; null means the plan has none, which is a failing proof row. */

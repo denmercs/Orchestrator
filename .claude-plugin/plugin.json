@@ -9,6 +9,7 @@
     "./skills/implement/feature-video-evidence",
     "./skills/implement/investigate",
     "./skills/implement/rea-capture",
+    "./skills/implement/refactor",
     "./skills/implement/run-the-app",
     "./skills/implement/story-impl",
     "./skills/implement/tdd",

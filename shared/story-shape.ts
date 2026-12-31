@@ -8,10 +8,20 @@ export type Shape = (typeof SHAPES)[number];
 export const SHAPE_SKILLS: Record<Shape, Partial<Record<PhaseId, string[]>>> = {
   feature: { implement: ["tdd"] },
   bugfix: { plan: ["investigate"], implement: ["bugfix"] },
-  refactor: {},
+  refactor: { implement: ["refactor"] },
   perf: {},
   experiment: {},
   subtract: {},
+};
+
+// Shape → Verify check names (run by the Verify gate); a shape with none gets only the phase gate.
+export const SHAPE_CHECKS: Record<Shape, string[]> = {
+  feature: [],
+  bugfix: [],
+  refactor: ["tests-pinned", "no-growth"],
+  perf: [],
+  experiment: [],
+  subtract: [],
 };
 
 const isShape = (value: unknown): value is Shape => SHAPES.some((shape) => shape === value);
@@ -24,6 +34,10 @@ export function storyShape(meta: { shape?: string; track?: string }): Shape {
 
 export function shapeSkills(shape: Shape, step: LoopStep): { name: string; source: string }[] {
   return (SHAPE_SKILLS[shape][STEP_PHASES[step]] ?? []).map((name) => ({ name, source: KIT_SOURCE }));
+}
+
+export function shapeChecks(shape: Shape): string[] {
+  return SHAPE_CHECKS[shape];
 }
 
 // The `**Shape:** <shape> — <why>` line Plan writes in `## Plan`; null when absent or not a known shape.
