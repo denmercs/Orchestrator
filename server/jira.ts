@@ -13,6 +13,7 @@ import type {
   StandupWorkItem,
 } from "../shared/orchestration";
 import { readAtlassianMcpEnv } from "./host-mcp";
+import { asRecord, asString } from "../shared/as-record";
 
 const DEFAULT_PROJECT = "QUICK";
 const DEFAULT_BOARD_NAME = "QuickPress";
@@ -797,12 +798,4 @@ function publicError(error: unknown) {
 
 function trimSlash(value: string) {
   return value.replace(/\/+$/, "");
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
-}
-
-function asString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
 }

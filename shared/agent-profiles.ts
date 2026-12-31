@@ -1,5 +1,6 @@
 import type { FactorySeat } from "./factory";
 import type { LoopConfig, LoopStep } from "./initiative-loop";
+import { asRecord } from "./as-record";
 
 export const FALLBACK_AGENT_CONFIG = {
   provider: "claude",
@@ -221,8 +222,4 @@ export function profilesFromConfigGet(got: unknown): AgentProfile[] {
 export function profileCaption(profile: AgentProfile) {
   const model = profile.model ? `/${profile.model}` : "";
   return `${profile.name} · ${profile.provider}${model}`;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
