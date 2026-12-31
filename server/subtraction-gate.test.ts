@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import { DEFAULT_PHASES } from "../shared/pipeline";
+import { storyShape } from "../shared/story-shape";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { activityFile, readActivity } from "./activity-log";
 import { readStoryFiles } from "./harness-layout";
@@ -105,7 +106,7 @@ test("a line of 0 turns the gate off", () => {
 test("a phase over the line files one subtract todo story and says so once", () => {
   const { init, phaseDir } = initiativeWith([{ status: "merged", net: "6000" }]);
   assert.equal(gateSubtraction(init, phaseDir, LINE), "filed");
-  const filed = readStoryFiles(phaseDir).filter((story) => story.meta.shape === "subtract");
+  const filed = readStoryFiles(phaseDir).filter((story) => storyShape(story.meta) === "subtract");
   assert.equal(filed.length, 1);
   assert.equal(filed[0]?.meta.status, "todo");
   assert.equal(filed[0]?.meta.title, "Subtract: Ship it");
@@ -184,7 +185,7 @@ async function mergeLastStory(earlier: Spec[], last: { net: string; shape?: stri
   ctx.host = host;
   const init: Initiative = { root, slug: "demo", dir };
   const merge = () => recordMerged(ctx, host, init, must(readStoryFiles(phaseDir).find((story) => story.id === "S9")), PR_MERGED);
-  return { phaseDir, merge, subtractStories: () => readStoryFiles(phaseDir).filter((story) => story.meta.shape === "subtract"), acceptance: () => phaseMeta(phaseDir).acceptance };
+  return { phaseDir, merge, subtractStories: () => readStoryFiles(phaseDir).filter((story) => storyShape(story.meta) === "subtract"), acceptance: () => phaseMeta(phaseDir).acceptance };
 }
 
 test("the merge that takes a phase over the line files the subtract story and does not mark acceptance pending", async () => {

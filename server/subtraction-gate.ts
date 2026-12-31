@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { phaseLabel } from "../shared/orchestration";
+import { storyShape } from "../shared/story-shape";
 import { recordDecisionIn } from "./decision-log";
 import { readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { type Initiative, isMerged, phaseMeta, type StoryFile } from "./initiative-loop/common";
@@ -11,7 +12,7 @@ import { recordedNet } from "./phase-summary";
 export const phaseNetLines = (stories: StoryFile[]) => stories.filter(isMerged).reduce((sum, story) => sum + (recordedNet(story) ?? 0), 0);
 
 /** True once a story with `shape: subtract` has merged with a negative `net_lines`, whoever filed it. */
-export const subtractionDone = (stories: StoryFile[]) => stories.some((story) => isMerged(story) && story.meta.shape === "subtract" && (recordedNet(story) ?? 0) < 0);
+export const subtractionDone = (stories: StoryFile[]) => stories.some((story) => isMerged(story) && storyShape(story.meta) === "subtract" && (recordedNet(story) ?? 0) < 0);
 
 const BODY = "Delete, merge or simplify code in this phase until the phase's net source lines are lower than before this story. The story must merge net-negative (its `net_lines` below 0).";
 
@@ -24,9 +25,9 @@ const BODY = "Delete, merge or simplify code in this phase until the phase's net
  */
 export function gateSubtraction(init: Initiative, phaseDir: string, line: number): "clear" | "filed" | "waiting" | "blocked" {
   const stories = readStoryFiles(phaseDir);
-  if (!stories.filter((story) => story.meta.shape !== "subtract").every(isMerged)) return "clear";
+  if (!stories.filter((story) => storyShape(story.meta) !== "subtract").every(isMerged)) return "clear";
   if (line <= 0 || phaseNetLines(stories) <= line || subtractionDone(stories)) return "clear";
-  const subtract = stories.filter((story) => story.meta.shape === "subtract");
+  const subtract = stories.filter((story) => storyShape(story.meta) === "subtract");
   const meta = phaseMeta(phaseDir);
   const label = phaseLabel(meta.phase ?? "");
   const note = (text: string, why: string) => recordDecisionIn(init.dir, null, { kind: "acceptance", text, by: "subtraction gate", why });
