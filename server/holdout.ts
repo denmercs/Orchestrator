@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ActivityEntry } from "../shared/control-room";
-import { memoryOff, type ArmPair, type ArmStats, type MemoryArm, type MemoryOff, type RepoComparison, type ScCriterion, type ScReport } from "../shared/holdout";
+import { MIN_PER_ARM, memoryOff, type ArmPair, type ArmStats, type MemoryArm, type MemoryOff, type RepoComparison, type ScCriterion, type ScReport } from "../shared/holdout";
 import { readOutcome } from "../shared/story-outcome";
 import type { TelemetryRow } from "./context-telemetry";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -96,8 +96,10 @@ export function armComparison(stories: StoryInput[], rows: TelemetryRow[]): ArmP
   return { memory: stats(arms.memory), holdout: stats(arms.holdout) };
 }
 
-// Merged stories each arm needs before the pass bar is judged.
-export const MIN_PER_ARM = 12;
+export { MIN_PER_ARM };
+
+// Extra review rounds (rounds above the first) are down at least 30%; with no extra rounds in the holdout, memory needs none.
+const roundsDown = (a: number, b: number) => (b <= 0 ? a <= 0 : a <= 0.7 * b);
 
 // The pass bar from the initiative, mapped onto ArmStats. Returns one plain line per missed criterion; a
 // criterion where either arm has no value is not judged.
@@ -115,8 +117,7 @@ export function passBar({ memory, holdout }: ArmPair): string[] {
   const rounds = both((s) => s.rounds);
   if (rounds) {
     const extra = { a: rounds.a - 1, b: rounds.b - 1 };
-    const ok = extra.b <= 0 ? extra.a <= 0 : extra.a <= 0.7 * extra.b;
-    if (!ok) missed.push("Extra review rounds are not at least 30% lower with memory");
+    if (!roundsDown(extra.a, extra.b)) missed.push("Extra review rounds are not at least 30% lower with memory");
   }
   const tokens = both((s) => s.tokens);
   if (tokens && tokens.a > 1.05 * tokens.b) missed.push("Tokens per story are higher with memory");
@@ -139,16 +140,17 @@ export function scReport(stories: StoryInput[], rows: TelemetryRow[], entries: A
   });
   const cost = (arm: MemoryArm) => median(present(arms[arm].map((story) => storyActuals(story, rows).costUsd)));
   const extra = (rounds: number | null) => (rounds === null ? null : rounds - 1);
-  const m = extra(memory.rounds);
-  const h = extra(holdout.rounds);
+  const memoryExtra = extra(memory.rounds);
+  const holdoutExtra = extra(holdout.rounds);
   const linesFor = (story: StoryInput) => entries.filter((entry) => entry.initiative === story.initiative && entry.story === story.id);
-  const human = (arm: MemoryArm) => arms[arm].filter((story) => linesFor(story).some((entry) => entry.who === "you" || entry.by === "you"));
-  const share = (arm: MemoryArm) => (arms[arm].length === 0 ? null : 1 - human(arm).length / arms[arm].length);
-  const outside = (arm: MemoryArm) => human(arm).filter((story) => !linesFor(story).some((entry) => entry.kind === "alert")).length;
+  const humanStories = (arm: MemoryArm) => arms[arm].filter((story) => linesFor(story).some((entry) => entry.who === "you" || entry.by === "you"));
+  const human = { memory: humanStories("memory"), holdout: humanStories("holdout") };
+  const share = (arm: MemoryArm) => (arms[arm].length === 0 ? null : 1 - human[arm].length / arms[arm].length);
+  const outside = (arm: MemoryArm) => human[arm].filter((story) => !linesFor(story).some((entry) => entry.kind === "alert")).length;
   return {
     n: { memory: memory.n, holdout: holdout.n },
     sc1: judge(cost("memory"), cost("holdout"), (a, b) => a <= 0.7 * b),
-    sc2: judge(m, h, (a, b) => (b <= 0 ? a <= 0 : a <= 0.7 * b)),
+    sc2: judge(memoryExtra, holdoutExtra, roundsDown),
     sc3: judge(memory.success, holdout.success, (a, b) => a >= b),
     sc4: { ...judge(share("memory"), share("holdout"), (a) => a >= 0.9), outside: { memory: outside("memory"), holdout: outside("holdout") } },
   };

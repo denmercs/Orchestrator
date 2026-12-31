@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { scReport, type ScCriterion, type ScReport } from "./holdout";
+import { MIN_PER_ARM, scReport, type ScCriterion, type ScReport } from "./holdout";
 import { vetoItem } from "./veto-list";
 
 // Mirrors `LearningReport` in server/learning-report.ts (the shared module cannot import from server).
@@ -105,8 +105,6 @@ export function sparkPath(values: number[], width: number, height: number): stri
 // "Known mistakes: recurred 1/6 shown vs 3/5 held", or how little data there is while either side has under 5 stories.
 export const mistakesLine = ({ shown, held, enough }: { shown: { n: number; recurred: number }; held: { n: number; recurred: number }; enough: boolean }) =>
   enough ? `Known mistakes: recurred ${shown.recurred}/${shown.n} shown vs ${held.recurred}/${held.n} held` : `Known mistakes: not enough data (${shown.n} shown, ${held.n} held)`;
-
-const MIN_PER_ARM = 12;
 
 // One line per outcome criterion, then the note on how a human story is told: "SC-1 cost per story: met (memory $0.50 vs holdout $1.00)",
 // or how little data there is while the verdict is "not enough data yet".

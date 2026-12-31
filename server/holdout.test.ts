@@ -393,3 +393,19 @@ test("scReport SC-4 misses below 90% and counts a human story with no alert as o
   assert.equal(report.sc4.verdict, "missed");
   assert.deepEqual(report.sc4.outside, { memory: 1, holdout: 0 });
 });
+
+test("scReport SC-1 boundary: memory at exactly 70% of the holdout cost is met, just above is missed", () => {
+  const at = armed(12, { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 });
+  const above = armed(12, { memoryCost: 0.71, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 });
+  assert.equal(scReport(at.stories, at.rows, []).sc1.verdict, "met");
+  assert.equal(scReport(above.stories, above.rows, []).sc1.verdict, "missed");
+});
+
+test("scReport SC-4 boundary: exactly 90% with no human is met, one human story fewer is missed", () => {
+  // Arrange: 20 per arm; 2 human memory stories is 90%, 3 is 85%.
+  const { stories, rows } = armed(20, { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 });
+  const two = [line("memory-0", { who: "you" }), line("memory-1", { who: "you" })];
+  const three = [...two, line("memory-2", { who: "you" })];
+  assert.equal(scReport(stories, rows, two).sc4.verdict, "met");
+  assert.equal(scReport(stories, rows, three).sc4.verdict, "missed");
+});

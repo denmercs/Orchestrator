@@ -24,11 +24,13 @@ The IDs are fixed: never renumber or reuse one.
 
 | ID | Criterion |
 |---|---|
-| SC-1 | Cost per story is down ≥30% vs the holdout. Measured per arm against the holdout, read on the debrief page (What it learned, Outcome criteria) and in the learning report's `sc`; verdict is `not enough data yet` until each arm has 12 merged stories (open-gaps OG-S2, PR pending) |
-| SC-2 | Review rounds per story are down ≥30% vs the holdout. Measured per arm against the holdout, read on the debrief page (What it learned, Outcome criteria) and in the learning report's `sc`; verdict is `not enough data yet` until each arm has 12 merged stories (open-gaps OG-S2, PR pending) |
-| SC-3 | No regression in task success (Review passes, CI green without fixes) vs the holdout. Verify measured, no holdout yet: [verify-sc3](measurements/verify-sc3.md). Measured per arm against the holdout, read on the debrief page (What it learned, Outcome criteria) and in the learning report's `sc`; verdict is `not enough data yet` until each arm has 12 merged stories (open-gaps OG-S2, PR pending) |
-| SC-4 | ≥90% of stories merge with no human involvement (only the four HITL exceptions may involve a human). Measured per arm against the holdout, read on the debrief page (What it learned, Outcome criteria) and in the learning report's `sc`; verdict is `not enough data yet` until each arm has 12 merged stories (open-gaps OG-S2, PR pending) |
+| SC-1 | Cost per story is down ≥30% vs the holdout. Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
+| SC-2 | Review rounds per story are down ≥30% vs the holdout. Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
+| SC-3 | No regression in task success (Review passes, CI green without fixes) vs the holdout. Verify measured, no holdout yet: [verify-sc3](measurements/verify-sc3.md). Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
+| SC-4 | ≥90% of stories merge with no human involvement (only the four HITL exceptions may involve a human). Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
 | SC-5 | At least one repo besides Orchestrator runs on the loop and meets SC-1 to SC-4 |
+
+<a id="sc-report"></a>**SC report.** SC-1 to SC-4 are measured per arm against the holdout by `scReport` ([server/holdout.ts](../server/holdout.ts)). It is read on the debrief page (What it learned, Outcome criteria; lines from `scLines` in [shared/learning-report.ts](../shared/learning-report.ts)) and in the learning report's `sc`. Each verdict is `not enough data yet` until each arm has 12 merged stories.
 
 **Complexity budget** (complexity is the main risk)
 

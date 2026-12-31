@@ -37,6 +37,9 @@ export const scReport = z.object({
 });
 export type ScReport = z.infer<typeof scReport>;
 
+// Merged stories each arm needs before the pass bar and the SC report are judged.
+export const MIN_PER_ARM = 12;
+
 export const armPair = z.object({ memory: armStats, holdout: armStats });
 export type ArmPair = z.infer<typeof armPair>;
 
