@@ -28,6 +28,11 @@ test("an experiment story gets the experiment playbook in Plan and Implement", (
   assert.deepEqual(shapeSkills("experiment", "implement"), [{ name: "experiment", source: "kit" }]);
 });
 
+test("a perf story gets the perf playbook in Plan and Implement", () => {
+  assert.deepEqual(shapeSkills("perf", "plan"), [{ name: "perf", source: "kit" }]);
+  assert.deepEqual(shapeSkills("perf", "implement"), [{ name: "perf", source: "kit" }]);
+});
+
 test("a refactor story is held to the pinned-tests and no-growth checks, other shapes to none", () => {
   assert.deepEqual(Object.keys(SHAPE_CHECKS).sort(), [...SHAPES].sort());
   assert.deepEqual(shapeChecks("refactor"), ["tests-pinned", "no-growth"]);

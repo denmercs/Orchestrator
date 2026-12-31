@@ -34,6 +34,7 @@ the user which skill or playbook you will follow. Then follow it yourself, one s
 12. Show that a feature works: **evidence**.
 13. An initiative, phase or story loop: **loop**.
 14. "Does this prompt, skill or model do better?" and the answer is a number: **experiment**.
+15. Make something faster and prove it with a number: **perf**.
 
 ## Playbooks
 
@@ -53,6 +54,7 @@ the user which skill or playbook you will follow. Then follow it yourself, one s
 - design-parity: `visual-parity-check`
 - evidence: `feature-video-evidence` → `rea-capture`
 - experiment: `experiment`
+- perf: `perf`
 - loop: `orbit` (suggest only; the user starts it)
 
 ## Every skill
@@ -77,6 +79,7 @@ Each kit skill appears once, so every one is reachable from here.
 | `orchestrator-loop` | Working the story loop through the loop MCP tools in an IDE agent (suggest only). |
 | `orbit` | Running an initiative through the story loop (suggest only). |
 | `peer-review` | Reviewing someone else's pull request, or your own branch (Own branch mode, also the loop's Review step). |
+| `perf` | Making a command faster, with a baseline committed first and a bench verdict as proof. |
 | `plan-html` | Rendering a plan as a living HTML page. |
 | `prototype` | Throwaway code is the fastest way to answer one design question. |
 | `rea-capture` | Writing the facts files of an evidence pack. |
