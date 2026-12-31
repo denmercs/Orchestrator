@@ -15,6 +15,7 @@ const report = {
   corrections: [{ repo: "demo", id: "a/b", kind: "activated", category: "c", area: null, phrase: "p", count: 1, at: "2026-12-04" }],
   trend: { points: [{ id: "S-1", costUsd: null, reviewRounds: 1, exploration: 5 }], costUsd: shift, reviewRounds: shift, exploration: { then: null, now: null } },
   untracked: { count: 1, total: 2, all: false },
+  expectedResult: { shown: { n: 5, costUsd: 1.2, reviewRounds: 1 }, holdout: { n: 5, costUsd: null, reviewRounds: null }, enough: true },
 };
 
 test("the report schema parses a full learning report and the rpc names its route", () => {

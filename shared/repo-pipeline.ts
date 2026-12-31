@@ -53,6 +53,9 @@ export const repoPipelineFile = z.object({
   // Merge a story PR once Review has passed and every check on its head is green. Absent or false leaves the
   // merge to you. The initiative loop reads it from the repo's own checkout, so turning it on takes no new story.
   autoMerge: z.boolean().optional(),
+  // The `## Expected result` block Implement, Review and Fix get when the story has an `expected`. Absent or true
+  // shows it, false leaves it out for this repo.
+  expectedResult: z.boolean().optional(),
   // The phase net-lines line (SC-7): a fully merged phase over it gets one subtract story before acceptance. 0 turns
   // the gate off for this repo. Absent uses SC7_PHASE_LINE.
   subtractLine: z.number().int().min(0).max(1_000_000).optional(),
@@ -116,6 +119,11 @@ export function rulesOf(override: RepoPipeline | null): string[] {
 // A repo-only setting: the host never merges for you, so a repo that sets none waits for your merge.
 export function autoMergeOf(override: RepoPipeline | null): boolean {
   return override?.autoMerge ?? false;
+}
+
+// A repo-only setting: the Expected result block is on unless the repo turned it off.
+export function expectedResultOf(override: RepoPipeline | null): boolean {
+  return override?.expectedResult ?? true;
 }
 
 // The default phase net-lines line (SC-7), shared by the gate and the repo setting.

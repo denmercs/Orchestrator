@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PipelineConfig, RepoPipelineErrorEntry, ReviewMode } from "../shared/pipeline";
-import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, type RepoSecondReview } from "../shared/repo-pipeline";
+import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, expectedResultOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, type RepoSecondReview } from "../shared/repo-pipeline";
 
 // The repo's own Fix CI limit from `.orchestrator/pipeline.json`, or null when it sets none (or the file is
 // missing or broken). The CI watch uses this first, then the host setting.
@@ -40,6 +40,15 @@ export function repoAutoMerge(cwd: string | null): boolean {
   const file = join(cwd, REPO_PIPELINE_FILE);
   if (!existsSync(file)) return false;
   return autoMergeOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
+}
+
+// The repo's `"expectedResult"` from `.orchestrator/pipeline.json`: true when it sets none, or the file is missing or
+// broken, so only a repo that opts out loses the Expected result block.
+export function repoExpectedResult(cwd: string | null): boolean {
+  if (!cwd) return true;
+  const file = join(cwd, REPO_PIPELINE_FILE);
+  if (!existsSync(file)) return true;
+  return expectedResultOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
 }
 
 // The repo's `"subtractLine"` from `.orchestrator/pipeline.json`: SC7_PHASE_LINE when it sets none, or the file is

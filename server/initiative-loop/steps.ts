@@ -19,6 +19,7 @@ import { skillPaths } from "../skill-sources";
 import { uniqueBranch } from "../story-git";
 import { clockTime, providerName } from "../../shared/plan-usage";
 import { stepMemory } from "../step-memory";
+import { expectedResultFor } from "./story-targets";
 import { guardHome, guardModel } from "../guardrail-calls";
 import type { LoopHost } from "../../shared/loop-host";
 import { inHoldWindow, planLimitUntil } from "../usage-limit";
@@ -229,6 +230,9 @@ export async function startStep(
             inflight: ctx.memorySeeds,
           })
         : { brief: [], warnings: [] };
+    // The expected result: Implement, Review and Fix only, and not for the second Review or a recheck. After the memory pass, which sets the holdout arm.
+    const expected = !extra.second && !extra.recheck ? await expectedResultFor(ctx, init, story, worktree, step) : null;
+    if (expected) writeFrontmatter(story.path, { expected_shown: "true" });
     const agentId = await launchStep({
       api: profilesOf(loopHost),
       storyFile: story.path,
@@ -254,6 +258,7 @@ export async function startStep(
       recheck: extra.recheck,
       brief: memory.brief,
       memoryWarnings: memory.warnings,
+      ...(expected ? { expected } : {}),
     });
     if (extra.second) {
       const named = readStoryFiles(phaseDir).find((item) => item.id === story.id)?.meta.second_review;
