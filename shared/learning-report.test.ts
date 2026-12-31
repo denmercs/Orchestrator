@@ -12,6 +12,7 @@ const report = {
   settings: [{ at: "2026-12-01", key: "profile.plan", from: 1, to: 2, why: "cheaper", state: "kept" }],
   promotions: [{ at: "2026-12-02", key: "profile.plan", from: 1, to: 2, why: "cheaper", after: numbers, before: null }],
   memory: { off: { at: "2026-12-03", missed: ["success"] }, memoryStories: 4, holdoutStories: 2, bar: null, progress: "2 of 12 each" },
+  mistakes: { shown: { n: 6, recurred: 2 }, held: { n: 5, recurred: 0 }, enough: true },
   corrections: [{ repo: "demo", id: "a/b", kind: "activated", category: "c", area: null, phrase: "p", count: 1, at: "2026-12-04" }],
   trend: { points: [{ id: "S-1", costUsd: null, reviewRounds: 1, exploration: 5 }], costUsd: shift, reviewRounds: shift, exploration: { then: null, now: null } },
   untracked: { count: 1, total: 2, all: false },

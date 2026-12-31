@@ -159,6 +159,8 @@ export type LaunchInput = {
   reviewMode?: ReviewMode;
   // The memory brief lines for this step (plan, implement, review, fix) and the warnings the memory pass raised.
   brief?: string[];
+  // The Known mistakes lines for the Plan prompt (`## Known mistakes`, after the brief).
+  mistakes?: string[];
   memoryWarnings?: string[];
   // The clock for `step_started_at`; tests inject one.
   now?: () => Date;
@@ -324,6 +326,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     ...(input.advised ? { advised: true } : {}),
     plan: readSection(state, "Plan"),
     ...(input.brief?.length ? { brief: input.brief } : {}),
+    ...(input.mistakes?.length ? { mistakes: input.mistakes } : {}),
     missing: planMissing(step, state, worktree),
     skills,
     testingSkill: testing.path,

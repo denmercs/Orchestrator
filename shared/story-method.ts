@@ -85,6 +85,8 @@ export type StepExtra = {
   missing?: string[];
   // Plan, implement, review and fix: memory brief lines, shown as `## Memory brief`. Absent or empty leaves the prompt unchanged.
   brief?: string[];
+  // Plan: past-mistake lines, shown as `## Known mistakes` right after the brief. Absent or empty leaves the prompt unchanged.
+  mistakes?: string[];
   // Review: list findings only, no fixing or full suite. The memory replay uses it; the live loop never does.
   findingsOnly?: boolean;
   // Review: this is the second review, by another model family, over these high-risk files.
@@ -550,11 +552,19 @@ function memoryBrief(brief: string[] | undefined, { report }: { report: boolean 
   return `## Memory brief\n${lines}${report ? `\n${MEMORY_REPORT_LINE}` : ""}`;
 }
 
+// The `## Known mistakes` block: the lines as bullets, then one closing line. Empty when there are none.
+function knownMistakesBlock(mistakes: string[] | undefined) {
+  if (!mistakes?.length) return "";
+  const lines = mistakes.map((l) => `- ${l}`).join("\n");
+  return `## Known mistakes\n${lines}\nPast stories here made these mistakes; plan so this one doesn't.`;
+}
+
 // Story-specific data a step needs, placed after the head so it does not break the shared prefix.
 const STEP_DATA: Partial<Record<LoopStep, (story: StoryContext, extra: StepExtra) => string>> = {
   diagnose: (story) => `## Bug
 ${[story.ticketKey, story.ticketUrl].filter(Boolean).join(" — ") || "(no ticket; the story body describes the bug)"}`,
-  plan: (_story, { brief }) => memoryBrief(brief, { report: true }),
+  plan: (_story, { brief, mistakes }) =>
+    [memoryBrief(brief, { report: true }), knownMistakesBlock(mistakes)].filter(Boolean).join("\n\n"),
   implement: (_story, { round, cycle, cycles, plan, failing, brief }) => {
     // The checks a QA seat saw fail, for the Implement round that follows it.
     const failed = failing ? `## Failing checks\n${failing}` : "";

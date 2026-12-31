@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PipelineConfig, RepoPipelineErrorEntry, ReviewMode } from "../shared/pipeline";
-import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, type RepoSecondReview } from "../shared/repo-pipeline";
+import { REPO_PIPELINE_FILE, applyRepoPipeline, autoMergeOf, knownMistakesOf, lintOf, parseRepoPipeline, reviewModeOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, type RepoSecondReview } from "../shared/repo-pipeline";
 
 // The repo's own Fix CI limit from `.orchestrator/pipeline.json`, or null when it sets none (or the file is
 // missing or broken). The CI watch uses this first, then the host setting.
@@ -31,6 +31,15 @@ export function repoReviewMode(cwd: string | null): ReviewMode {
   const file = join(cwd, REPO_PIPELINE_FILE);
   if (!existsSync(file)) return "full";
   return reviewModeOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
+}
+
+// The repo's `"knownMistakes"` from `.orchestrator/pipeline.json`: true when it sets none, or the file is missing or
+// broken, so only a repo that opts out loses the Known mistakes section.
+export function repoKnownMistakes(cwd: string | null): boolean {
+  if (!cwd) return true;
+  const file = join(cwd, REPO_PIPELINE_FILE);
+  if (!existsSync(file)) return true;
+  return knownMistakesOf(parseRepoPipeline(readFileSync(file, "utf8")).override);
 }
 
 // The repo's `"autoMerge"` from `.orchestrator/pipeline.json`: false when it sets none, or the file is missing or

@@ -395,3 +395,83 @@ test("stepMemory: an off-check that throws warns, and memory still runs", async 
   assert.deepEqual(result.warnings, ["memory auto-off check failed: bad json"]);
   assert.ok(frontmatter(readFileSync(storyFile, "utf8")).memory_arm);
 });
+
+// A correction note on server-harness, written into a repo whose story text names that area.
+function writeCorrection(root: string) {
+  writeNote(root, note({ type: "area", slug: "server-harness", globs: ["server/**"], body: "\nServer area.\n" }));
+  writeNote(root, note({ type: "correction", category: "testing", slug: "mock-clock", area: "server-harness", count: 3, body: "\nMock the clock in loop tests.\n" }));
+}
+const planInput = (root: string, storyFile: string) => ({ ...stepInput(root, storyFile), step: "plan", storyText: "Rework the server-harness loader" });
+const CORRECTION = "corrections/testing/mock-clock";
+
+test("Known mistakes: a Plan step with a matching correction returns its line and records loaded_corrections as a union", async () => {
+  // Arrange: a story that already loaded another correction on an earlier run.
+  const { root, storyFile } = repo(false);
+  writeCorrection(root);
+  writeFrontmatter(storyFile, { loaded_corrections: "corrections/testing/older" });
+
+  // Act
+  const result = await stepMemory(planInput(root, storyFile));
+
+  // Assert
+  assert.deepEqual(result.mistakes, ["Mock the clock in loop tests. (×3)"]);
+  const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.loaded_corrections, `corrections/testing/older, ${CORRECTION}`);
+  assert.equal(meta.held_corrections, undefined);
+});
+
+test("Known mistakes: a holdout story gets no mistakes and records held_corrections without seeding", async () => {
+  // Arrange: holdout arm, memory already on disk; seeding must never run.
+  const { root, storyFile } = repo(false);
+  writeCorrection(root);
+  writeFrontmatter(storyFile, { memory_arm: "holdout" });
+
+  // Act
+  const result = await stepMemory({ ...planInput(root, storyFile), seed: noSeed });
+
+  // Assert: nothing reaches the prompt; the match is only recorded.
+  assert.deepEqual(result, { brief: [], warnings: [] });
+  const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.held_corrections, CORRECTION);
+  assert.equal(meta.loaded_corrections, undefined);
+  assert.equal(meta.memory_loaded, undefined);
+});
+
+test("Known mistakes: a repo that switched them off gets none and records neither field, in either arm", async () => {
+  const { root, storyFile } = repo(false);
+  writeCorrection(root);
+  const memoryArmResult = await stepMemory({ ...planInput(root, storyFile), knownMistakes: false });
+  assert.equal(memoryArmResult.mistakes, undefined);
+  writeFrontmatter(storyFile, { memory_arm: "holdout" });
+  await stepMemory({ ...planInput(root, storyFile), knownMistakes: false });
+  const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.loaded_corrections, undefined);
+  assert.equal(meta.held_corrections, undefined);
+});
+
+test("Known mistakes: a Plan story that matches no correction gets none and records neither field", async () => {
+  const { root, storyFile } = repo(false);
+  writeCorrection(root);
+  const result = await stepMemory({ ...planInput(root, storyFile), storyText: "Nothing relevant here" });
+  assert.equal(result.mistakes, undefined);
+  const meta = frontmatter(readFileSync(storyFile, "utf8"));
+  assert.equal(meta.loaded_corrections, undefined);
+  assert.equal(meta.held_corrections, undefined);
+});
+
+test("Known mistakes: a non-plan step never gets them, even with a matching correction", async () => {
+  const { root, storyFile } = repo(false);
+  writeCorrection(root);
+  const result = await stepMemory({ ...planInput(root, storyFile), step: "implement", cycle: 1 });
+  assert.equal(result.mistakes, undefined);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).loaded_corrections, undefined);
+});
+
+test("Known mistakes: a failed memory read gives none and records nothing", async () => {
+  const { root, storyFile } = repo(false);
+  writeCorrection(root);
+  const result = await stepMemory({ ...planInput(root, storyFile), loadMemory: neverCalled("read") });
+  assert.equal(result.mistakes, undefined);
+  assert.deepEqual(result.warnings, ["memory read failed: read ran"]);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).loaded_corrections, undefined);
+});

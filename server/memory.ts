@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { planTerms } from "./step-paths";
 
 export type Citation = { path: string; from: number; to: number; hash: string };
 
@@ -416,4 +417,27 @@ export function liveBrief(
     loaded: [...usedAreas.map(noteId), ...shown.map(noteId)],
     flagged,
   };
+}
+
+const MAX_MISTAKES = 5;
+
+// Corrections a Plan step should know: active, not vetoed, in an area the story names or on a file it
+// names. Highest count first, then id; at most 5. `line` is `<first line> (×<count>)`, cut like the brief.
+export function knownMistakes(memory: Memory, storyText: string): { noteId: string; line: string }[] {
+  const areas = planTerms(storyText, memory.areas);
+  return memory.notes
+    .filter(
+      (n) =>
+        n.type === "correction" &&
+        n.status === "active" &&
+        !n.extra.vetoed &&
+        ((n.area !== null && areas.includes(n.area)) || n.files.some((f) => storyText.includes(f))),
+    )
+    .map((n) => {
+      const line = `${firstLine(n)} (×${n.count})`;
+      return { noteId: noteId(n), count: n.count, line: line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1)}…` : line };
+    })
+    .sort((a, b) => b.count - a.count || a.noteId.localeCompare(b.noteId))
+    .slice(0, MAX_MISTAKES)
+    .map(({ noteId, line }) => ({ noteId, line }));
 }

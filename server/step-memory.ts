@@ -4,7 +4,7 @@ import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { assignArm, checkAutoOff, memoryArm } from "./holdout";
 import type { MemoryOff } from "../shared/holdout";
 import { fileSource } from "./repo-targets";
-import { liveBrief, MEMORY_DIR, readMemory, type Flag, type Memory } from "./memory";
+import { knownMistakes as pickMistakes, liveBrief, MEMORY_DIR, readMemory, type Flag, type Memory } from "./memory";
 import { changedPaths } from "./second-review";
 import { planTerms, stepPaths } from "./step-paths";
 
@@ -68,6 +68,13 @@ export function recordBrief({
   appendFileSync(file, flagged.map((flag) => `${JSON.stringify({ ...flag, story, at })}\n`).join(""));
 }
 
+// Writes the matched correction ids on the story: a union with what an earlier run wrote, like `memory_loaded`.
+export function recordCorrections(storyFile: string, field: "loaded_corrections" | "held_corrections", ids: string[]) {
+  if (!ids.length) return;
+  const had = (frontmatter(readFileSync(storyFile, "utf8"))[field] ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+  writeFrontmatter(storyFile, { [field]: [...new Set([...had, ...ids])].join(", ") });
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 // Seeds a missing memory once per repo root: parallel callers share the in-flight promise. Never throws;
@@ -109,6 +116,8 @@ export type StepMemoryInput = {
   read?: (path: string) => string | null;
   loadMemory?: (root: string) => Memory;
   autoOff?: (root: string) => Promise<MemoryOff | null>;
+  // The repo's `"knownMistakes"` switch; false turns the Plan step's Known mistakes (and the holdout record) off.
+  knownMistakes?: boolean;
 };
 
 // The whole memory pass for one step: ensure -> read -> diff -> brief -> record. Never throws: any failure
@@ -136,7 +145,8 @@ export async function stepMemory({
   },
   loadMemory = readMemory,
   autoOff = (dir) => checkAutoOff(dir, fileSource()),
-}: StepMemoryInput): Promise<{ brief: string[]; warnings: string[] }> {
+  knownMistakes = true,
+}: StepMemoryInput): Promise<{ brief: string[]; mistakes?: string[]; warnings: string[] }> {
   // The holdout arm skips the whole pass: no seed, read, diff or record. An arm that can't be written only
   // warns; the computed arm is used for this step.
   const armWarnings: string[] = [];
@@ -153,7 +163,18 @@ export async function stepMemory({
     arm = memoryArm(story);
     armWarnings.push(`memory arm failed: ${message(error)}`);
   }
-  if (arm === "holdout") return { brief: [], warnings: armWarnings };
+  if (arm === "holdout") {
+    // Plan only reads memory (never seeds) to record the corrections this story was not shown.
+    if (step === "plan" && knownMistakes && existsSync(join(root, MEMORY_DIR))) {
+      try {
+        const held = pickMistakes(loadMemory(root), storyText).map((m) => m.noteId);
+        recordCorrections(storyFile, "held_corrections", held);
+      } catch (error) {
+        armWarnings.push(`memory held corrections failed: ${message(error)}`);
+      }
+    }
+    return { brief: [], warnings: armWarnings };
+  }
   const ensured = (await ensureMemory(root, seed, inflight)).warnings;
   const warnings = [...armWarnings, ...ensured];
   const failed = (stage: string, error: unknown) => ({ brief: [], warnings: [...warnings, `memory ${stage} failed: ${message(error)}`] });
@@ -186,5 +207,13 @@ export async function stepMemory({
   } catch (error) {
     return failed("record", error);
   }
-  return { brief: brief.lines, warnings };
+  if (step !== "plan" || !knownMistakes) return { brief: brief.lines, warnings };
+  try {
+    const picked = pickMistakes(memory, storyText);
+    if (!picked.length) return { brief: brief.lines, warnings };
+    recordCorrections(storyFile, "loaded_corrections", picked.map((m) => m.noteId));
+    return { brief: brief.lines, mistakes: picked.map((m) => m.line), warnings };
+  } catch (error) {
+    return { brief: brief.lines, warnings: [...warnings, `memory known mistakes failed: ${message(error)}`] };
+  }
 }

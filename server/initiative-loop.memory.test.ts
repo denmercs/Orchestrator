@@ -293,3 +293,30 @@ test("a story with no arm gets one written when its first step starts", async ()
   assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, memoryArm("demo/S3"));
   assert.equal(frontmatter(readFileSync(storyFile, "utf8")).memory_arm, "memory");
 });
+
+test("Known mistakes reach a Plan prompt after the brief, and a repo that switches them off gets no section", async () => {
+  // Arrange: a memory with a matching correction.
+  const { fake, start, storyFile, root } = fixture({ memory: true });
+  writeNote(root, note({ type: "correction", category: "testing", slug: "mock-clock", area: "server-harness", count: 2, body: "\nMock the clock in loop tests.\n" }));
+
+  // Act
+  await start();
+
+  // Assert: the section follows the brief, and the story names the correction.
+  const prompt = fake.created[0]!.prompt ?? "";
+  assert.ok(prompt.indexOf("## Known mistakes") > prompt.indexOf("## Memory brief"));
+  assert.match(prompt, /Mock the clock in loop tests\. \(×2\)/);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).loaded_corrections, "corrections/testing/mock-clock");
+
+  // Act again: the repo opts out.
+  const off = fixture({ memory: true });
+  writeNote(off.root, note({ type: "correction", category: "testing", slug: "mock-clock", area: "server-harness", count: 2, body: "\nMock the clock in loop tests.\n" }));
+  mkdirSync(join(off.root, ".orchestrator"), { recursive: true });
+  writeFileSync(join(off.root, ".orchestrator", "pipeline.json"), JSON.stringify({ knownMistakes: false }), "utf8");
+  await off.start();
+
+  // Assert: brief stays, section and record are gone.
+  assert.match(off.fake.created[0]!.prompt ?? "", /## Memory brief/);
+  assert.doesNotMatch(off.fake.created[0]!.prompt ?? "", /## Known mistakes/);
+  assert.equal(frontmatter(readFileSync(off.storyFile, "utf8")).loaded_corrections, undefined);
+});

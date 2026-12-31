@@ -424,7 +424,7 @@ function learnedSection(report: LearningReport): string {
   const item = (text: string) => `<li>${esc(text)}</li>`;
   const group = (title: string, lines: string[], empty: string) =>
     `<h3>${title}</h3>${lines.length ? `<ul>${lines.join("\n")}</ul>` : `<p class="soon">${empty}</p>`}`;
-  const { untracked, memory, trend } = report;
+  const { untracked, memory, mistakes, trend } = report;
   const targets = untracked.all
     ? `<p>${ONLY_OUTSIDE}</p>`
     : `${untracked.count > 0 ? `<p>${untracked.count} of ${untracked.total} stories came through paths that don't record targets.</p>` : ""}<ul>${(Object.keys(TARGET_LABEL) as TargetMetric[])
@@ -438,6 +438,9 @@ function learnedSection(report: LearningReport): string {
   const memoryLines = [
     ...(memory.off ? [`Memory turned off ${memory.off.at}: ${memory.off.missed.join("; ")}`] : []),
     `${memory.memoryStories} memory stories, ${memory.holdoutStories} holdout stories`,
+    mistakes.enough
+      ? `Known mistakes: recurred ${mistakes.shown.recurred}/${mistakes.shown.n} shown vs ${mistakes.held.recurred}/${mistakes.held.n} held`
+      : `Known mistakes: not enough data (${mistakes.shown.n} shown, ${mistakes.held.n} held)`,
     ...(memory.bar ? [`Pass bar: ${memory.bar.length ? memory.bar.join("; ") : "met"}`] : memory.progress ? [`Pass bar: ${memory.progress}`] : []),
   ];
   const costs = trend.points.flatMap((p) => (p.costUsd === null ? [] : [p.costUsd]));

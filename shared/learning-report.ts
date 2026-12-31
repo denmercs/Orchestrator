@@ -47,6 +47,10 @@ export const memoryStatus = z.object({
   progress: z.string().nullable(),
 });
 
+const mistakesSide = z.object({ n: z.number(), recurred: z.number() });
+
+export const mistakesStatus = z.object({ shown: mistakesSide, held: mistakesSide, enough: z.boolean() });
+
 export const shift = z.object({ then: z.number().nullable(), now: z.number().nullable() });
 
 export const trendPoint = z.object({
@@ -61,6 +65,7 @@ export const learningReport = z.object({
   settings: z.array(settingChange),
   promotions: z.array(promotion),
   memory: memoryStatus,
+  mistakes: mistakesStatus,
   corrections: z.array(vetoItem),
   trend: z.object({ points: z.array(trendPoint), costUsd: shift, reviewRounds: shift, exploration: shift }),
   untracked: z.object({ count: z.number(), total: z.number(), all: z.boolean() }),

@@ -48,11 +48,17 @@ export type Shift = { then: number | null; now: number | null };
 export type TrendPoint = { id: string; costUsd: number | null; reviewRounds: number; exploration: number | null };
 export type Trend = { points: TrendPoint[]; costUsd: Shift; reviewRounds: Shift; exploration: Shift };
 
+// Known mistakes: merged stories shown corrections (`loaded_corrections`) vs held them back (`held_corrections`), each with how
+// many recurred (`recurred_corrections`); `enough` once both sides have MIN_MISTAKES stories.
+export type MistakesSide = { n: number; recurred: number };
+export type MistakesStatus = { shown: MistakesSide; held: MistakesSide; enough: boolean };
+
 export type LearningReport = {
   targets: Record<TargetMetric, MetricTally>;
   settings: SettingChange[];
   promotions: Promotion[];
   memory: MemoryStatus;
+  mistakes: MistakesStatus;
   corrections: VetoItem[];
   trend: Trend;
   untracked: Untracked;
@@ -138,6 +144,18 @@ function promotionsOf(history: TuningHistoryEntry[], stories: StoryInput[], rows
 }
 
 const CORRECTIONS = 5;
+const MIN_MISTAKES = 5;
+
+function mistakesOf(stories: StoryInput[]): MistakesStatus {
+  const metas = stories.map((story) => parseFrontmatter(story.text).meta);
+  const side = (field: string): MistakesSide => {
+    const have = metas.filter((meta) => (meta[field] ?? "").trim() !== "");
+    return { n: have.length, recurred: have.filter((meta) => (meta.recurred_corrections ?? "").trim() !== "").length };
+  };
+  const shown = side("loaded_corrections");
+  const held = side("held_corrections");
+  return { shown, held, enough: shown.n >= MIN_MISTAKES && held.n >= MIN_MISTAKES };
+}
 const TREND = 50;
 
 function memoryOf(stories: StoryInput[], rows: TelemetryRow[], off: MemoryOff | null): MemoryStatus {
@@ -195,6 +213,7 @@ export function learningReport(input: LearningInput): LearningReport {
     settings: settingsOf(history, tuner),
     promotions: promotionsOf(history, input.stories, input.rows ?? []),
     memory: memoryOf(input.stories, input.rows ?? [], input.off ?? null),
+    mistakes: mistakesOf(input.stories),
     corrections: correctionsOf(input.veto ?? []),
     trend: trendOf(input.stories, input.rows ?? []),
     untracked: { count: untracked, total: mine.length, all: mine.length > 0 && untracked === mine.length },
