@@ -69,6 +69,15 @@ export type StoryContext = {
 
 export type Cycle = { number: number; name: string; line: string; done: boolean };
 
+// What the story was expected to cost, with the actuals so far. `n` is the comparable stories the numbers came from.
+export type ExpectedResult = {
+  costUsd: number;
+  reviewRounds: number;
+  files: number;
+  n?: number;
+  actual: { costUsd: number | null; reviewRounds: number | null; fixAttempts: number | null };
+};
+
 export type StepExtra = {
   round: number;
   failing?: string;
@@ -85,6 +94,9 @@ export type StepExtra = {
   missing?: string[];
   // Plan, implement, review and fix: memory brief lines, shown as `## Memory brief`. Absent or empty leaves the prompt unchanged.
   brief?: string[];
+  // Implement, review and fix: the story's expected numbers and actuals so far, shown as `## Expected result`.
+  // Absent leaves the prompt unchanged.
+  expected?: ExpectedResult;
   // Review: list findings only, no fixing or full suite. The memory replay uses it; the live loop never does.
   findingsOnly?: boolean;
   // Review: this is the second review, by another model family, over these high-risk files.
@@ -550,21 +562,46 @@ function memoryBrief(brief: string[] | undefined, { report }: { report: boolean 
   return `## Memory brief\n${lines}${report ? `\n${MEMORY_REPORT_LINE}` : ""}`;
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// The `## Expected result` block. Implement also gets the line that asks why it went past the expected files.
+// Empty when there is nothing expected, so the prompt is unchanged.
+function expectedBlock(expected: ExpectedResult | undefined, { files }: { files: boolean }) {
+  if (!expected) return "";
+  const { actual } = expected;
+  const from = expected.n === undefined ? "" : `, from ${expected.n} comparable ${expected.n === 1 ? "story" : "stories"}`;
+  const so: string[] = [];
+  if (actual.costUsd !== null) so.push(`$${actual.costUsd.toFixed(2)} so far`);
+  if (actual.reviewRounds !== null) so.push(plural(actual.reviewRounds, "review round"));
+  if (actual.fixAttempts !== null) so.push(plural(actual.fixAttempts, "fix attempt"));
+  const lines = [
+    "## Expected result",
+    `Expected: $${expected.costUsd.toFixed(2)}, ${plural(expected.reviewRounds, "review round")}, ${plural(expected.files, "file")}${from}.`,
+    so.length ? `Actual: ${so.join(", ")}.` : "",
+    files ? "If you change more files than expected, say why in `## Evidence`." : "",
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
 // Story-specific data a step needs, placed after the head so it does not break the shared prefix.
 const STEP_DATA: Partial<Record<LoopStep, (story: StoryContext, extra: StepExtra) => string>> = {
   diagnose: (story) => `## Bug
 ${[story.ticketKey, story.ticketUrl].filter(Boolean).join(" — ") || "(no ticket; the story body describes the bug)"}`,
   plan: (_story, { brief }) => memoryBrief(brief, { report: true }),
-  implement: (_story, { round, cycle, cycles, plan, failing, brief }) => {
+  implement: (_story, { round, cycle, cycles, plan, failing, brief, expected }) => {
     // The checks a QA seat saw fail, for the Implement round that follows it.
     const failed = failing ? `## Failing checks\n${failing}` : "";
     const memory = memoryBrief(brief, { report: true });
-    if (cycle) return [cycleData(cycle, plan), failed, memory].filter(Boolean).join("\n\n");
-    return [cycles?.length && round === 1 ? cyclesData(cycles, plan) : "", failed, memory].filter(Boolean).join("\n\n");
+    const result = expectedBlock(expected, { files: true });
+    if (cycle) return [cycleData(cycle, plan), failed, memory, result].filter(Boolean).join("\n\n");
+    return [cycles?.length && round === 1 ? cyclesData(cycles, plan) : "", failed, memory, result].filter(Boolean).join("\n\n");
   },
-  review: (_story, { brief, findingsOnly }) => memoryBrief(brief, { report: !findingsOnly }),
-  fix: (_story, { failing, brief }) =>
-    [`## Failing checks\n${failing ?? "(see the PR's checks)"}`, memoryBrief(brief, { report: true })].filter(Boolean).join("\n\n"),
+  review: (_story, { brief, findingsOnly, expected }) =>
+    [memoryBrief(brief, { report: !findingsOnly }), expectedBlock(expected, { files: false })].filter(Boolean).join("\n\n"),
+  fix: (_story, { failing, brief, expected }) =>
+    [`## Failing checks\n${failing ?? "(see the PR's checks)"}`, memoryBrief(brief, { report: true }), expectedBlock(expected, { files: false })]
+      .filter(Boolean)
+      .join("\n\n"),
   pr: (story) => `## PR commands
 - Push: \`git push -u origin ${story.branch}\`
 - Open: \`gh pr create --base ${story.base.replace(/^origin\//, "")} --head ${story.branch} --title "${prTitle({ ...story, jira: isJira(story) }).replace(/"/g, "'")}" --body-file .harness/pr-body.md\``,

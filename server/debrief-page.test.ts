@@ -575,6 +575,7 @@ const learned: LearningReport = {
     exploration: { then: 0.4, now: null },
   },
   untracked: { count: 2, total: 8, all: false },
+  expectedResult: { enough: true, shown: { n: 6, costUsd: 0.8, reviewRounds: 1 }, holdout: { n: 5, costUsd: 1.4, reviewRounds: 2 } },
 };
 
 const section = (html: string) => /<section id="learned">[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
@@ -636,4 +637,15 @@ test("without a report there is no learned section or nav link, and the output i
 test("text in the report is escaped", () => {
   const html = section(debriefPage({ ...data, learned: { ...learned, corrections: [{ ...learned.corrections[0]!, phrase: "<img src=x>" }] } }));
   assert.ok(html.includes("&lt;img src=x&gt;") && !html.includes("<img"));
+});
+
+test("Expected result line shows the medians per side, or not enough data under the minimum", () => {
+  // Arrange and act
+  const enough = section(debriefPage({ ...data, learned }));
+  const few = section(debriefPage({ ...data, learned: { ...learned, expectedResult: { ...learned.expectedResult, enough: false } } }));
+
+  // Assert: with enough stories each side reads n and its medians; otherwise only "not enough data".
+  assert.ok(enough.includes("Expected result: with it 6 stories, cost 0.8x, rounds 1x; without it 5 stories, cost 1.4x, rounds 2x"), enough);
+  assert.ok(few.includes("Expected result: not enough data"), few);
+  assert.ok(!few.includes("without it"), "no numbers when not enough");
 });

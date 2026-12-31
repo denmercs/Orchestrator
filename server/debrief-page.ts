@@ -440,6 +440,9 @@ function learnedSection(report: LearningReport): string {
     `${memory.memoryStories} memory stories, ${memory.holdoutStories} holdout stories`,
     ...(memory.bar ? [`Pass bar: ${memory.bar.length ? memory.bar.join("; ") : "met"}`] : memory.progress ? [`Pass bar: ${memory.progress}`] : []),
   ];
+  const { expectedResult: er } = report;
+  const erSide = (label: string, side: { n: number; costUsd: number | null; reviewRounds: number | null }) => `${label} ${side.n} stories, cost ${num(side.costUsd)}x, rounds ${num(side.reviewRounds)}x`;
+  const expectedLine = `Expected result: ${er.enough ? `${erSide("with it", er.shown)}; ${erSide("without it", er.holdout)}` : "not enough data"}`;
   const costs = trend.points.flatMap((p) => (p.costUsd === null ? [] : [p.costUsd]));
   const spark = costs.length ? `<svg viewBox="0 0 120 24" width="120" height="24" role="img" aria-label="Cost per story"><path d="${sparkPath(costs, 120, 24)}" fill="none" stroke="#38bdf8"/></svg>` : "";
   return `<section id="learned"><h2>What it learned</h2>
@@ -457,6 +460,7 @@ ${untracked.all
 <h3>Memory</h3><ul>${memoryLines.map(item).join("\n")}</ul>
 ${group("Corrections", report.corrections.map((c) => item(`${c.at} ${c.kind} ${c.category}: ${c.phrase} (${c.count})`)), "No corrections.")}
 <h3>Trend</h3><ul>${item(`Cost: ${num(trend.costUsd.then)} → ${num(trend.costUsd.now)}`)}${item(`Review rounds: ${num(trend.reviewRounds.then)} → ${num(trend.reviewRounds.now)}`)}${item(`Exploration: ${num(trend.exploration.then)} → ${num(trend.exploration.now)}`)}</ul>${spark}
+<h3>Expected result</h3><ul>${item(expectedLine)}</ul>
 </section>`;
 }
 
