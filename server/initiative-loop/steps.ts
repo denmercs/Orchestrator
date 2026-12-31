@@ -7,6 +7,7 @@ import { causeOf } from "../block-cause";
 import { branchName } from "../../shared/naming";
 import { phaseLabel } from "../../shared/orchestration";
 import { DEFAULT_PHASES, STEP_PHASES, stepSkills } from "../../shared/pipeline";
+import { withShapeSkills } from "../../shared/story-shape";
 import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "../agent-runner";
 import { claudeOnlyStepConfig, isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "../factory-manager";
 import { repoReviewMode, repoSecondReview } from "../repo-pipeline";
@@ -146,7 +147,7 @@ export async function resumeSkills(ctx: LoopContext, step: LoopStep, meta: Story
   const piped = await ctx.readPipeline().catch(() => ({ phases: DEFAULT_PHASES, sources: [] }));
   const { sources } = piped;
   const phases = repoPhases(piped.phases, meta.worktree || null);
-  const extras = stepSkills(step, phases, { mode: repoReviewMode(meta.worktree || null), round });
+  const extras = withShapeSkills(stepSkills(step, phases, { mode: repoReviewMode(meta.worktree || null), round }), meta, step);
   if (!meta.worktree) return extras.map((skill) => ({ name: skill.name }));
   return skillPaths(meta.worktree, extras, sources);
 }

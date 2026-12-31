@@ -245,3 +245,21 @@ test("createTicketInitiative reuses an existing initiative for the same key and 
     rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("readStories returns the story's shape, feature when unset and bugfix on a diagnose track", () => {
+  const dir = mkdtempSync(join(tmpdir(), "harness-layout-"));
+  try {
+    const stories = join(dir, "stories");
+    mkdirSync(stories);
+    writeFileSync(join(stories, "01-a.md"), "---\nid: S1\ntitle: A\nstatus: todo\nshape: perf\n---\n");
+    writeFileSync(join(stories, "02-b.md"), "---\nid: S2\ntitle: B\nstatus: todo\n---\n");
+    writeFileSync(join(stories, "03-c.md"), "---\nid: S3\ntitle: C\nstatus: todo\ntrack: diagnose\n---\n");
+    writeFileSync(join(stories, "04-d.md"), "---\nid: S4\ntitle: D\nstatus: todo\nshape: wizardry\n---\n");
+    assert.deepEqual(
+      readStories(dir).map((story) => story.shape),
+      ["perf", "feature", "bugfix", "feature"],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

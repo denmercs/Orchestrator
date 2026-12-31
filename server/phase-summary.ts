@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { storyShape, type Shape } from "../shared/story-shape";
 import { basename, join } from "node:path";
 import { recordDecisionIn } from "./decision-log";
 import { attentionFor, type AttentionItem } from "../shared/attention";
@@ -17,7 +18,7 @@ import { readVerifyRuns } from "./verify-store";
 
 // A phase's Summary: built from files already on disk, no agent. `renderPhaseSummary` is the pure part (inputs → markdown).
 
-export type SummaryStory = { id: string; title: string; pr?: { number: number; url?: string } };
+export type SummaryStory = { id: string; title: string; shape?: Shape; pr?: { number: number; url?: string } };
 export type GapRow = { id: string; name: string; status: string };
 /** Gap rows one PR changed, or why they could not be read. */
 export type StoryGapRows = { rows: GapRow[]; story: string; pr: number };
@@ -46,7 +47,7 @@ export function summaryShipped(stories: SummaryStory[]): string[] {
   if (stories.length === 0) return ["- No merged stories."];
   return stories.map((s) => {
     const pr = s.pr ? (s.pr.url ? `[PR #${s.pr.number}](${s.pr.url})` : `PR #${s.pr.number}`) : "no PR recorded";
-    return `- ${s.id} — ${s.title}: ${pr}`;
+    return `- ${s.id} — ${s.title}${s.shape ? ` (${s.shape})` : ""}: ${pr}`;
   });
 }
 
@@ -167,7 +168,7 @@ export async function gatherPhaseSummary(init: Initiative, phaseDir: string, dep
   const gh = deps.gh ?? defaultGh;
   const all = readStoryFiles(phaseDir);
   const merged = all.filter(isMerged);
-  const stories = merged.map((s) => ({ id: s.id, title: s.meta.title || s.id, pr: prOf(init, s.id, s.meta, deps.home) }));
+  const stories = merged.map((s) => ({ id: s.id, title: s.meta.title || s.id, shape: storyShape(s.meta), pr: prOf(init, s.id, s.meta, deps.home) }));
 
   let gapsUnavailable = false;
   const gapRows: StoryGapRows[] = [];

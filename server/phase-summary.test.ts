@@ -8,7 +8,7 @@ import { after } from "node:test";
 import { appendActivity } from "./activity-log";
 import { storyRecordDir } from "./story-record";
 import { readFileSync, readdirSync } from "node:fs";
-import { gapRowsChanged, gatherPhaseSummary, renderInitiativeSummary, renderPhaseSummary, summarizeAfterPass, writePhaseSummary, type PhaseSummaryInput } from "./phase-summary";
+import { gapRowsChanged, gatherPhaseSummary, renderInitiativeSummary, renderPhaseSummary, summarizeAfterPass, summaryShipped, writePhaseSummary, type PhaseSummaryInput } from "./phase-summary";
 import { readActivity, activityFile } from "./activity-log";
 
 const item = (id: string, reason: string): AttentionItem => ({
@@ -154,7 +154,7 @@ function fixture() {
   writeFileSync(join(phaseDir, "phase.md"), "---\ntitle: First\n---\n");
   const files: Record<string, string> = {
     "01-a.md": story("A1", { status: "merged", pr: "11", cost_cap_usd: "15" }),
-    "02-b.md": story("A2", { status: "merged", pr: "12" }),
+    "02-b.md": story("A2", { status: "merged", pr: "12", shape: "bugfix" }),
     "03-c.md": story("A3", { status: "blocked", block_cause: "stuck" }),
   };
   for (const [name, text] of Object.entries(files)) writeFileSync(join(phaseDir, "stories", name), text);
@@ -193,8 +193,8 @@ test("gatherPhaseSummary reads PRs, gap rows, spend and this phase's attention f
   // Assert
   assert.equal(input.written, "2026-12-14");
   assert.deepEqual(input.stories, [
-    { id: "A1", title: "Story A1", pr: { number: 111, url: "https://example.test/pull/111" } },
-    { id: "A2", title: "Story A2", pr: { number: 12 } },
+    { id: "A1", title: "Story A1", shape: "feature", pr: { number: 111, url: "https://example.test/pull/111" } },
+    { id: "A2", title: "Story A2", shape: "bugfix", pr: { number: 12 } },
   ]);
   assert.deepEqual(asked, ["111", "12"]);
   assert.deepEqual(input.gapRows, [{ story: "A1", pr: 111, rows: [{ id: "AGG-3", name: "Composed result", status: "✅" }] }]);
@@ -290,7 +290,7 @@ test("writePhaseSummary adds one Summary to phase.md, replaces it on a second ru
   assert.match(text, /Written 2026-12-15 from the story records/);
   assert.doesNotMatch(text, /2026-12-14/);
   assert.match(text, /^---\ntitle: First\nacceptance: pass\n---\n\n## Acceptance\n\nAll good\.\n\n## Summary\n/);
-  assert.match(text, /- A1 — Story A1: \[PR #111\]/);
+  assert.match(text, /- A1 — Story A1 \(feature\): \[PR #111\]/);
 });
 
 test("writePhaseSummary logs one acceptance line and does not throw when gathering fails", async () => {
@@ -381,4 +381,8 @@ test("summarizeAfterPass gathers the phase it just wrote only once when it write
   // Assert
   assert.match(readFileSync(join(init.dir, "initiative.md"), "utf8"), /^## Summary$/m);
   assert.equal(gathers, 1);
+});
+
+test("summaryShipped names a story's shape", () => {
+  assert.deepEqual(summaryShipped([{ id: "S1", title: "Fix it", shape: "bugfix", pr: { number: 7 } }]), ["- S1 — Fix it (bugfix): PR #7"]);
 });
