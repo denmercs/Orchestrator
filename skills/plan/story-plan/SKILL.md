@@ -27,6 +27,10 @@ Cycle 1 is where Implement starts, so make it concrete:
 - A code change: the first failing test, with its file, test name and one-sentence assertion.
 - Not code (docs, config, prose): the file to open and the exact edit, with how to check it.
 
+## Proof
+
+`## Proof` is the one command that shows the change works when run for real, not just in tests. Pick a command that exercises the changed path end to end and exits 0 only when it works, such as a CLI call with `--help` or a small script run. Make `**Expect:**` a short string the output only contains when the change is live, not one that any output would match. UI stories and docs-only stories write `**Exempt:** ui` or `**Exempt:** docs` instead.
+
 ## Too big
 
 The plan should fit in roughly twenty lines plus its cycles. If it will not, don't write a vague plan. Say so to the human in your summary, name what to split, and propose the smaller story. Splitting beats a plan the Implement phase will misread.

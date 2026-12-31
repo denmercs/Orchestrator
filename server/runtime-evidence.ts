@@ -12,7 +12,7 @@ import { planFiles } from "./plan-files";
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "ignore"] });
 const lines = (text: string) => text.split(/\r?\n/).filter(Boolean);
 
-function repoOverride(worktree: string): RepoPipeline | null {
+export function repoOverride(worktree: string): RepoPipeline | null {
   const file = join(worktree, REPO_PIPELINE_FILE);
   return existsSync(file) ? parseRepoPipeline(readFileSync(file, "utf8")).override : null;
 }

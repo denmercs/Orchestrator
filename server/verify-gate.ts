@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { globMatch } from "../shared/runtime-evidence";
 import { baseBranch as conflictBase } from "../shared/story-method";
 import { REPO_PIPELINE_FILE, parseRepoPipeline, verifyOf, type RepoSecondReview, type RepoVerify } from "../shared/repo-pipeline";
-import type { VerifyGate, VerifyJob, VerifyResult, VerifyRun, VerifyState } from "../shared/verify";
+import type { VerifyCommand, VerifyGate, VerifyJob, VerifyResult, VerifyRun, VerifyState } from "../shared/verify";
 import { recordTelemetry, type TelemetryRow } from "./context-telemetry";
 import { writeFrontmatter } from "./harness-layout";
 import { recordDecision } from "./decision-log";
 import { block, isCheckout, type Initiative, type StoryFile } from "./initiative-loop/common";
-import { scopeInputOf } from "./plan-files";
+import { proofInputOf, scopeInputOf } from "./plan-files";
 import { appendVerifyRun, readVerifyRuns } from "./verify-store";
 import { postVerifyStatus } from "./verify-status";
 import { finishVerify, readVerify, snapshotFromJob, startVerify } from "./verify-run";
@@ -86,7 +86,7 @@ export async function startStoryVerify(driver: VerifyDriver, init: Initiative, s
     config,
     storyId: story.id,
     trigger,
-    ...(worktree ? { plan: scopeInputOf(worktree) } : {}),
+    ...(worktree ? { plan: scopeInputOf(worktree), proof: proofInputOf(worktree, `origin/${conflictBase(meta.base)}`) } : {}),
   };
   // A job still recorded here was started for an older head (or is lost): clean it up, as its result is no longer wanted.
   if (meta.verify_job) await driver.finish(meta.verify_job);
@@ -218,6 +218,18 @@ export function requeueVerifyForScope(story: StoryFile, init: Initiative, config
   return true;
 }
 
+// The same text is written in the string program in server/verify-program.ts, which cannot import it: change both together.
+const NO_PROOF = "no ## Proof in the plan";
+
+// The Fix CI text for a failed proof row: a plan with no proof says how to add one, any other names the proof and its tail.
+function proofFailure(command: VerifyCommand): string {
+  if (command.tail === NO_PROOF) {
+    return `${NO_PROOF}. To fix: add a \`## Proof\` section to .harness/state.md with \`**Run:** \\\`<command>\\\`\` and \`**Expect:** <text the output must contain>\`, or \`**Exempt:** ui\` / \`**Exempt:** docs\` for a UI or docs-only story.`;
+  }
+  const how = command.exit === null ? "timed out" : `exit ${command.exit}`;
+  return `The run-it proof \`${command.cmd}\` failed (${how}):\n${command.tail}`;
+}
+
 // The Fix CI text for a failed run: every failing command with its exit and tail (the lint row says it ran on the changed
 // files), a scope failure with its files and the way out, or else the run's reason.
 export function verifyFailureReport(run: VerifyRun): string {
@@ -226,6 +238,7 @@ export function verifyFailureReport(run: VerifyRun): string {
     return failed
       .map((command) => {
         const how = command.exit === null ? "timed out" : `exit ${command.exit}`;
+        if (command.kind === "proof") return proofFailure(command);
         const where = command.kind === "lint" ? " on the changed files" : "";
         return `\`${command.cmd}\` failed${where} (${how}):\n${command.tail}`;
       })

@@ -22,6 +22,7 @@ import {
   readSection,
   reviewLimit,
   roundLimitBlock,
+  seedState,
   stepPrompt,
   writeMarker,
   type Cycle,
@@ -985,5 +986,14 @@ test("with no principles, or empty ones, every step prompt is unchanged", () => 
       assert.equal(stepPrompt(step, story, { ...extra, principles: "" }), stepPrompt(step, story, extra), step);
       assert.equal(stepPrompt(step, story, { ...extra, principles: undefined }), stepPrompt(step, story, extra), step);
     }
+  }
+});
+
+test("the seeded state has a ## Proof section, and the plan and diagnose steps ask for Run, Expect or Exempt", () => {
+  assert.match(seedState(story), /^## Proof$/m, "seed has a ## Proof heading");
+  for (const step of ["plan", "diagnose"] as const) {
+    const prompt = stepPrompt(step, story, { round: 1 });
+    assert.ok(prompt.includes("## Proof"), `${step} prompt names ## Proof`);
+    for (const label of ["**Run:**", "**Expect:**", "**Exempt:**"]) assert.ok(prompt.includes(label), `${step} prompt asks for ${label}`);
   }
 });

@@ -1,6 +1,8 @@
 import { writeFileSync } from "node:fs";
-import { commitSubject } from "../../shared/story-method";
+import { baseBranch, commitSubject } from "../../shared/story-method";
 import type { TreePhase } from "../../shared/loop-tree";
+import type { RepoVerify } from "../../shared/repo-pipeline";
+import { proofInputOf } from "../plan-files";
 import { guardCommands, guardHome } from "../guardrail-calls";
 import { readHead } from "../head";
 import { commitStory } from "../story-git";
@@ -33,6 +35,12 @@ const verifyConfig = (init: Initiative, worktree: string | undefined) => {
   const config = repoVerify(init.root) ?? (worktree ? repoVerify(worktree) : null);
   return config?.commands.length ? config : null;
 };
+
+// Every command Verify will run: the lint, the verify commands, and the plan's run-it proof (when it has one).
+function commandsToGuard(config: RepoVerify, worktree: string, story: StoryFile): string[] {
+  const proof = proofInputOf(worktree, `origin/${baseBranch(story.meta.base)}`);
+  return [...(config.lint ? [config.lint] : []), ...config.commands, ...(proof && proof !== "exempt" ? [proof.cmd] : [])];
+}
 
 // The story reaches the Verify node: no agent runs, so the node runs once in the same call. A repo with no verify block
 // passes straight through without the step moving (it stays where it was until the PR opens, as before); a repo with one
@@ -69,7 +77,7 @@ export async function runVerifyNode(ctx: LoopContext, init: Initiative, phaseDir
     }
     if (current.meta.verify === "failed") return failed(init, current, worktree, phase);
   } else if (current.meta.verify === "queued") {
-    if (!(await guardCommands(guardHome(ctx), current, [...(config.lint ? [config.lint] : []), ...config.commands]))) return STAY;
+    if (!(await guardCommands(guardHome(ctx), current, commandsToGuard(config, worktree, current)))) return STAY;
     await startStoryVerify(ctx.verify, init, current, config, current.meta.verify_sha ?? head.sha, "node");
     return STAY;
   }
@@ -77,7 +85,7 @@ export async function runVerifyNode(ctx: LoopContext, init: Initiative, phaseDir
   await commitStory(worktree, commitSubject(readText(stateFile(worktree)), "Commit remaining changes"));
   const now = await readHead(worktree);
   if (!now) return { kind: "block", reason: "Could not read the story's HEAD to verify it.", cause: "verify" };
-  if (!(await guardCommands(guardHome(ctx), current, [...(config.lint ? [config.lint] : []), ...config.commands]))) return STAY;
+  if (!(await guardCommands(guardHome(ctx), current, commandsToGuard(config, worktree, current)))) return STAY;
   await startStoryVerify(ctx.verify, init, current, config, now.sha, "node");
   return STAY;
 }
