@@ -1,4 +1,4 @@
-// size-ceiling: 3828
+// size-ceiling: 3868
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -611,6 +611,45 @@ test("a loop session whose first read is empty still supervises its story, in se
 test("namedStories lists the story files slices name, so the loop skips them", () => {
   const { root } = setup("story: /x/y/story.md");
   assert.deepEqual([...namedStories(root)], [resolve("/x/y/story.md")]);
+});
+
+test("a run: on pipeline: external spec slice with a written spec is left alone", async () => {
+  // Arrange: the same slice unmarked would advance to build (see the control below)
+  const { root, stateFile } = setup("pipeline: external", "on", "spec");
+  const { paseo, created } = fakePaseo();
+  // Act and assert: an outside pipeline's slice is never advanced or given a seat by the factory
+  assert.deepEqual(await runFactoryTick(root, paseo), { kind: "idle" });
+  assert.equal(field(stateFile, "phase"), "spec");
+  assert.equal(created.length, 0);
+  // Control: without the mark the factory moves it on
+  const control = setup("", "on", "spec");
+  assert.equal((await runFactoryTick(control.root, fakePaseo().paseo)).kind, "advanced");
+});
+
+test("a pipeline: external build slice whose agent is archived or gone is not restarted", async () => {
+  const cases: Known[] = [{ "b-1": { status: "idle", archivedAt: "2026-11-01" } }, { other: { status: "idle" } }];
+  for (const known of cases) {
+    // Arrange: the restart case from "an archived or missing agent is replaced", but marked external
+    const { root } = setup("agent: b-1\npipeline: external");
+    const { paseo, created } = fakePaseo(known);
+    // Act and assert
+    assert.deepEqual(await runFactoryTick(root, paseo), { kind: "idle" });
+    assert.equal(created.length, 0);
+    // Control: the same slice unmarked is restarted
+    const control = setup("agent: b-1");
+    const again = fakePaseo(known);
+    await runFactoryTick(control.root, again.paseo);
+    assert.equal(again.created.length, 1);
+  }
+});
+
+test("namedStories leaves out the story a pipeline: external slice names", () => {
+  // Arrange: one slice names a story and is external; the control names another and is not
+  const { root } = setup("story: /x/y/story.md\npipeline: external");
+  const other = sliceDir(root, "m1", "s2");
+  put(join(other, "state.md"), "---\nphase: build\nrun: on\nstory: /x/y/other.md\n---\n");
+  // Act and assert: the outside pipeline keeps its story, the factory's own slice still claims its one
+  assert.deepEqual([...namedStories(root)], [resolve("/x/y/other.md")]);
 });
 
 test("namedStories matches relative and symlinked story paths under any root", { skip: SKIP_NO_SYMLINKS }, () => {

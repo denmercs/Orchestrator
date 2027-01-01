@@ -189,3 +189,14 @@ test("no factory in any repo is null and the one-shot is never asked", async () 
   assert.equal(await factoryStatus([], reply(prompts)), null);
   assert.equal(prompts.length, 0);
 });
+
+test("an external slice projects as external, not with phase, run or ready", async () => {
+  // Arrange: a slice another pipeline owns, with fields the factory would otherwise report
+  const root = setup();
+  put(join(sliceDir(root, "m1", "s3"), "state.md"), "---\nphase: build\nrun: on\nready: review\npipeline: external\n---\n");
+  // Act
+  const projection = (await factoryProjection(root, alive)) ?? "";
+  // Assert: one bare line for s3, and the factory slices keep their detail
+  assert.match(projection, /^- s3: external$/m);
+  assert.match(projection, /s1.*phase build/);
+});

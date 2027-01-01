@@ -160,6 +160,17 @@ test("a mission with every slice closed raises no manager alert", () => {
   assert.deepEqual(managerAlerts(root), []);
 });
 
+test("a mission whose only open slice is pipeline: external raises no manager alert", () => {
+  // Arrange: no model anywhere; control is the same slice unmarked
+  const root = setup({ s1: "phase: build\nrun: on\npipeline: external" });
+  put(join(factoryDir(root), "manager.md"), "---\nagent: repo-mgr\n---\n");
+  // Act and assert: the factory never needs a manager for it
+  assert.deepEqual(managerAlerts(root), []);
+  const control = setup({ s1: "phase: build\nrun: on" });
+  put(join(factoryDir(control), "manager.md"), "---\nagent: repo-mgr\n---\n");
+  assert.equal(managerAlerts(control).length, 1);
+});
+
 test("a repo with no factory gets no file and no directory", () => {
   // Arrange: a repo with no factory
   const root = mkdtempSync(join(tmpdir(), "digest-"));
@@ -200,4 +211,21 @@ test("a slice waiting on its setup sits under Blocked with what did not answer",
   // Assert: Blocked names the URL; Running is empty
   assert.match(text, /## Blocked\n- m1\/s1: phase build, waiting on its setup: http:\/\/127\.0\.0\.1:9444\/json\/version: no answer in 5s\n/);
   assert.match(text, /## Running\n\(none\)/);
+});
+
+test("an external slice gets its own External section and sits in no other, run: on, blocked or stuck notwithstanding", () => {
+  // Arrange + Act: one external slice that looks runnable, one factory slice that runs
+  const text = digestOf(setup({ s1: "phase: build\nrun: on\npipeline: external\nhold: stuck\nstuck_reason: rounds", s2: "phase: build\nrun: on" }));
+  // Assert: s1 is listed under External only; s2 still runs
+  assert.match(text, /## External\n- m1\/s1: external\n/);
+  assert.match(text, /## Running\n- m1\/s2: phase build\n/);
+  assert.doesNotMatch(text, /## (Running|Blocked|Needs you)\n(?:- .*\n)*- m1\/s1/);
+});
+
+test("a factory with no external slice renders no External section", () => {
+  // Arrange + Act: only factory slices
+  const text = digestOf(setup({ s1: "phase: build\nrun: on" }));
+  // Assert: the digest is the three sections, as before
+  assert.doesNotMatch(text, /External/);
+  assert.match(text, /## Needs you\n\(none\)/);
 });
