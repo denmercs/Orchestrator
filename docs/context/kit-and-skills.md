@@ -55,7 +55,7 @@ _Avoid_: add-ons, plugins, secondary skills.
 
 ## Repo pipeline
 
-A repo's own Story pipeline: `.orchestrator/pipeline.json` at the repo root, committed with the code. Code: `RepoPipeline` in `shared/repo-pipeline.ts`; `repoPipelineConfig` (`server/repo-pipeline.ts`) applies it over the host's pipeline settings, reading it from the story's worktree. It only tunes the four existing phases (plan, implement, review, done); it does not add phases. `subtractLine` (read by `repoSubtractLine`, default `SC7_PHASE_LINE` = 5,000) is the net-lines line above which the subtraction gate files a story before Phase acceptance; 0 turns the gate off.
+A repo's own Story pipeline: `.orchestrator/pipeline.json` at the repo root, committed with the code. Code: `RepoPipeline` in `shared/repo-pipeline.ts`; `repoPipelineConfig` (`server/repo-pipeline.ts`) applies it over the host's pipeline settings, reading it from the story's worktree. It only tunes the four existing phases (plan, implement, review, done); it does not add phases. `subtractLine` (read by `repoSubtractLine`, default `SC7_PHASE_LINE` = 5,000) is the net-lines line above which the subtraction gate files a story before Phase acceptance; 0 turns the gate off. The factory reads it too (`factorySubtractLine`), but there unset means off.
 
 - `phases.<id>` may set `label`, `runs`, `extras`, `then` and `profile`. `profile` is a Paseo agent profile (id or name), which sets the phase's model. Fix CI runs on Implement's.
 - Top level may set `reviewRounds`, `maxFixes` and `closeOnMerge`. `maxFixes` is the Fix CI limit (0 to 20; 0 turns Fix CI off for the repo). Both CI watches use it before the host value (`repoMaxFixes` in `server/repo-pipeline.ts` for the initiative loop).

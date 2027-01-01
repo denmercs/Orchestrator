@@ -24,6 +24,7 @@ import { answerSeatPrompts, type PromptAnswer, type SeatPrompt } from "./factory
 import { factoryDir, factoryTick, readFactory, readSlice, sliceDir, writeSliceState } from "./factory-layout";
 import { onFactorySliceMerged, type FactoryMemoryPorts } from "./factory-memory";
 import { sliceHarness } from "./factory-slice-harness";
+import { factorySubtractLine, gateFactorySubtraction, recordSliceNetLines } from "./factory-subtraction-gate";
 import { missionModelsApply, missionSeatModel } from "./mission-models";
 import {
   FIX_LIST,
@@ -669,11 +670,32 @@ async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPas
   // Memory upkeep, variance, auto-tuner and correction capture, then routing rollback and promotion, run before `closeSlices` archives the worktree.
   await onFactorySliceMerged(root, slice, ports, pr, mergedAt);
   await routeAtMerge(root, slice, ports);
+  await subtractionAtMerge(root, slice, ports, pr.mergeCommit);
   // The merge is already recorded: a steer that throws must not undo it or stop the pass.
   await Promise.resolve()
     .then(() => ports.steer?.(`Slice ${id} merged: PR ${pr.url} is on the base branch.${closed ? ` ${key} closed.` : ""}`, mission))
     .catch(() => undefined);
   return true;
+}
+
+// At a merge: the slice's net source lines are recorded, then the mission's subtraction gate runs; over the repo's
+// `subtractLine` it files one subtraction slice and the manager hears once. Each step has its own try: the merge is
+// already recorded, so a failure only warns.
+async function subtractionAtMerge(root: string, slice: FactorySlice, ports: TickPaseo, mergeCommit?: string) {
+  try {
+    recordSliceNetLines(root, slice, mergeCommit);
+  } catch (error) {
+    console.warn(`Slice ${slice.id}: net lines failed at merge: ${String(error)}`);
+  }
+  try {
+    const line = factorySubtractLine(sliceRepoFolder(root, slice));
+    if (gateFactorySubtraction(root, slice.mission, line) !== "filed") return;
+    await Promise.resolve()
+      .then(() => ports.steer?.(`Subtraction gate filed a subtraction slice in mission ${slice.mission}: its net source lines passed ${line}. Its later slices wait until it merges.`, slice.mission))
+      .catch(() => undefined);
+  } catch (error) {
+    console.warn(`Slice ${slice.id}: subtraction gate failed at merge: ${String(error)}`);
+  }
 }
 
 // At the merge of an Orchestrator slice: a promotion that came out worse goes back, then a step whose trials won moves to the

@@ -1,4 +1,4 @@
-// size-ceiling: 3692
+// size-ceiling: 3731
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -2846,6 +2846,45 @@ test("a ready ship slice whose PR merged is recorded on the slice and its story,
   // A recorded merge leaves the watch: later passes read nothing and start nothing.
   assert.equal(reads, 1);
   assert.equal(created.length + ship.pushed.length + ship.opened.length, 0);
+});
+
+test("a merge that takes the mission over the repo's subtractLine records the slice's net lines and files one subtraction slice, with one more steer", async () => {
+  // Arrange: the slice's worktree is a git checkout whose merge adds 100 source lines; an earlier slice carries 10, so
+  // only the lines recorded at this merge cross the line of 50.
+  const { ctx, story } = waitingSlice({ story: "base: main" });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: ctx.worktree, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  mkdirSync(join(ctx.worktree, "server"));
+  put(join(ctx.worktree, "server", "a.ts"), "x\n");
+  git("add", "server");
+  git("commit", "-q", "-m", "base");
+  git("checkout", "-q", "-b", "slice");
+  put(join(ctx.worktree, "server", "a.ts"), "x\n".repeat(101));
+  git("commit", "-q", "-am", "slice");
+  git("checkout", "-q", "main");
+  git("merge", "-q", "--no-ff", "-m", "merge slice", "slice");
+  const mergeCommit = git("rev-parse", "HEAD");
+  git("checkout", "-q", "slice");
+  put(join(ctx.root, ".orchestrator", "pipeline.json"), JSON.stringify({ subtractLine: 50 }));
+  put(join(sliceDir(ctx.root, "m1", "s0"), "state.md"), `---\nphase: done\nrun: off\nmerged: 2026-11-01T10:00:00Z\nnet_lines: 10\n---\n`);
+  const { paseo } = fakePaseo();
+  const steers: string[] = [];
+  paseo.steer = async (line) => void steers.push(line);
+  shipPorts(paseo, { ...merged(), mergeCommit });
+
+  // Act
+  for (let pass = 0; pass < 2; pass++) await runFactoryTick(ctx.root, paseo);
+
+  // Assert: net_lines recorded on the slice and its story (fails if the record call is dropped), and the gate filed once
+  assert.equal(field(ctx.stateFile, "net_lines"), "100");
+  assert.equal(field(story, "net_lines"), "100");
+  const filed = join(sliceDir(ctx.root, "m1", "subtract"), "state.md");
+  assert.equal(field(filed, "shape"), "subtract");
+  assert.equal(field(filed, "kind"), "ship");
+  assert.equal(steers.filter((line) => /ubtraction/.test(line)).length, 1);
+  assert.equal(steers.filter((line) => /merged/.test(line)).length, 1);
 });
 
 test("a ready ship slice whose PR is still open changes nothing", async () => {

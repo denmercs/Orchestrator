@@ -5,6 +5,7 @@
     "review": { "profile": "agent_profile_mv62cxua_1myb8b54xot" }
   },
   "autoMerge": true,
+  "subtractLine": 5000,
   "reviewMode": "light",
   "lint": "npx biome check --error-on-warnings --no-errors-on-unmatched",
   "verify": { "commands": ["npm run typecheck", "npm test", "npm run deadcode"] },

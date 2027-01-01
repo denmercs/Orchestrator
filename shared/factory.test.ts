@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Factory, type FactorySlice, parseManager, parseSeat, heldBy, mergeWatch, parseSliceState, runnableSlices } from "./factory";
+import { type Factory, type FactoryMission, type FactorySlice, parseManager, parseSeat, heldBy, mergeWatch, parseSliceState, runnableSlices } from "./factory";
 
 test("parseSliceState reads an empty frontmatter as an idle scout at the spec phase", () => {
   assert.deepEqual(parseSliceState({}), {
@@ -11,6 +11,7 @@ test("parseSliceState reads an empty frontmatter as an idle scout at the spec ph
     worktree: "",
     story: "",
     kind: "scout",
+    subtract: false,
     depends: [],
     run: false,
     design: false,
@@ -53,6 +54,7 @@ test("parseSliceState reads every field", () => {
       worktree: "/w",
       story: "S1",
       kind: "ship",
+      shape: "subtract",
       depends: "a, b",
       run: "on",
       design: "on",
@@ -90,6 +92,7 @@ test("parseSliceState reads every field", () => {
       worktree: "/w",
       story: "S1",
       kind: "ship",
+      subtract: true,
       depends: ["a", "b"],
       run: true,
       design: true,
@@ -281,3 +284,62 @@ test("parseManager reads the manager file's settings, with ten minutes as the pr
   });
   for (const bad of ["0", "-3", "soon"]) assert.equal(parseManager({ prompt_minutes: bad }).promptMinutes, 10);
 });
+
+test("an open subtraction slice holds the mission's not-started slices, not started ones or itself, until it merges", () => {
+  // Arrange: one open subtraction slice, a not-started slice and a started one
+  const subtract = slice("subtract", "m1", { run: "on", shape: "subtract" });
+  const later = slice("later", "m1", { run: "on" });
+  const started = slice("started", "m1", { run: "on", attempt: "1", agent: "seat-1" });
+  const mission = (merged = "") => ({
+    id: "m1",
+    outcome: "",
+    manager: "",
+    repo: "",
+    slices: [{ ...subtract, state: { ...subtract.state, merged } }, later, started],
+  });
+  // Act and assert, open: the later slice waits and the manager is told why; the started slice and the subtract slice keep going.
+  assert.deepEqual(ids(factoryOf(["m1", mission().slices])), ["subtract", "started"]);
+  assert.equal(heldBy(later, mission()), "open subtraction slice subtract");
+  assert.equal(heldBy(started, mission()), null);
+  assert.equal(heldBy(mission().slices[0], mission()), null);
+  // Act and assert, merged: the hold is released.
+  const merged = mission("2026-01-01T00:00:00Z");
+  assert.deepEqual(ids(factoryOf(["m1", merged.slices])), ["subtract", "later", "started"]);
+  assert.equal(heldBy(later, merged), null);
+});
+
+// A mission with a subtraction slice (`fields` overrides its state) and one not-started slice, for the release paths.
+const subtractMission = (fields: Record<string, string>, mission: Partial<FactoryMission> = {}): FactoryMission => ({
+  id: "m1",
+  outcome: "",
+  manager: "",
+  repo: "",
+  ...mission,
+  slices: [slice("subtract", "m1", { run: "on", shape: "subtract", ...fields }), slice("later", "m1", { run: "on" })],
+});
+
+test("a subtraction slice that is open and able to run holds the mission's not-started slices", () => {
+  // Arrange and act
+  const mission = subtractMission({});
+
+  // Assert
+  assert.equal(heldBy(mission.slices[1], mission), "open subtraction slice subtract");
+  assert.deepEqual(ids({ ...factoryOf(), missions: [mission] }), ["subtract"]);
+});
+
+for (const [name, fields, mission] of [
+  ["merged", { merged: "2026-01-01T00:00:00Z" }, {}],
+  ["stuck (hold: stuck)", { hold: "stuck" }, {}],
+  ["blocked (ready: blocked)", { ready: "blocked" }, {}],
+  ["switched off (run: off)", { run: "off" }, {}],
+  ["the mission says subtraction_gate: off", {}, { subtractionOff: true }],
+] as [string, Record<string, string>, Partial<FactoryMission>][]) {
+  test(`the subtraction hold is released when the subtraction slice is ${name}`, () => {
+    // Arrange
+    const built = subtractMission(fields, mission);
+
+    // Act and assert: the later slice is no longer held by the subtraction slice
+    assert.notEqual(heldBy(built.slices[1], built), "open subtraction slice subtract");
+    assert.ok(ids({ ...factoryOf(), missions: [built] }).includes("later"));
+  });
+}

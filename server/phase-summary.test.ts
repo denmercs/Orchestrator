@@ -8,7 +8,7 @@ import { after } from "node:test";
 import { appendActivity } from "./activity-log";
 import { storyRecordDir } from "./story-record";
 import { readFileSync, readdirSync } from "node:fs";
-import { gapRowsChanged, gatherPhaseSummary, renderInitiativeSummary, renderPhaseSummary, summarizeAfterPass, summaryShipped, writePhaseSummary, type PhaseSummaryInput } from "./phase-summary";
+import { gapRowsChanged, gatherPhaseSummary, renderInitiativeSummary, renderPhaseSummary, summarizeAfterPass, summaryNetLines, summaryShipped, writePhaseSummary, type PhaseSummaryInput } from "./phase-summary";
 import { readActivity, activityFile } from "./activity-log";
 
 const item = (id: string, reason: string): AttentionItem => ({
@@ -245,6 +245,23 @@ test("gatherPhaseSummary reads net_lines per merged story and sums the running t
   // Assert: the blocked A3 is left out; "not recorded" is null; the running total stops at the phase asked for
   assert.deepEqual(first.net, { stories: [{ id: "A1", net: 120 }, { id: "A2", net: null }], running: 120 });
   assert.deepEqual(next.net, { stories: [{ id: "Z1", net: -40 }], running: 80 });
+});
+
+test("a story whose net lines the factory recorded is marked (factory) in the Net lines section", async () => {
+  // Arrange: A1 was recorded by the loop, F1 by the factory merge (`net_from: factory`)
+  const { init, phaseDir, home, telemetryFile } = fixture();
+  writeFileSync(join(phaseDir, "stories", "01-a.md"), story("A1", { status: "merged", pr: "11", net_lines: "5" }));
+  writeFileSync(join(phaseDir, "stories", "02-f.md"), story("F1", { status: "merged", pr: "12", net_lines: "120", net_from: "factory" }));
+  const deps = { home, telemetryFile, now: new Date("2026-12-14T10:00:00Z"), gh: async () => "" };
+
+  // Act
+  const { net } = await gatherPhaseSummary(init, phaseDir, deps);
+
+  // Assert
+  assert.deepEqual(net.stories.find((item) => item.id === "F1"), { id: "F1", net: 120, factory: true });
+  assert.equal(net.stories.find((item) => item.id === "A1")?.factory, undefined);
+  assert.ok(summaryNetLines(net).includes("- F1: +120 (factory)"));
+  assert.ok(summaryNetLines(net).includes("- A1: +5"));
 });
 
 test("gatherPhaseSummary treats a blank net_lines as not recorded, not as zero", async () => {
