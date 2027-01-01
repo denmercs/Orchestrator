@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { BlockCause } from "../shared/block-cause";
 import { TELEMETRY_FILE, recordTelemetry, type TelemetryRow } from "./context-telemetry";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { exportStep } from "./otel-export";
 
 // One `step.end` telemetry row per loop step start (see CONTEXT.md, "Telemetry row"). The frontmatter field
 // `step_ended: <step_started_at>` makes it once-only, and it survives a daemon restart.
@@ -47,7 +48,15 @@ export async function endStep(
   story: StepStory,
   outcome: StepOutcome,
   errors: string[] = [],
-  options: { now?: Date; file?: string; cause?: BlockCause } = {},
+  options: {
+    now?: Date;
+    file?: string;
+    cause?: BlockCause;
+    // The opt-in OpenTelemetry export (see CONTEXT.md, "OpenTelemetry export"): off unless an endpoint is given or
+    // `ORCHESTRATOR_OTEL_ENDPOINT` is set. The exporter is injected for tests.
+    endpoint?: string;
+    exporter?: (row: TelemetryRow) => Promise<unknown>;
+  } = {},
 ): Promise<void> {
   const row = stepEndRow(story, outcome, errors, options.now ?? new Date(), options.cause);
   if (!row) return;
@@ -57,7 +66,11 @@ export async function endStep(
     if (ended === row.startedAt) return;
     writeFrontmatter(story.path, { step_ended: row.startedAt ?? null });
     story.meta.step_ended = row.startedAt ?? "";
-    await recordTelemetry(row, options.file ?? TELEMETRY_FILE);
+    const file = options.file ?? TELEMETRY_FILE;
+    await recordTelemetry(row, file);
+    const endpoint = options.endpoint ?? process.env.ORCHESTRATOR_OTEL_ENDPOINT;
+    // Not awaited: a slow or dead collector must never hold the loop back.
+    if (endpoint) void (options.exporter ?? ((ended) => exportStep(ended, { endpoint, file })))(row).catch(() => undefined);
   } catch {
     // Dropped on purpose.
   }

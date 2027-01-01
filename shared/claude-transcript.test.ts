@@ -12,10 +12,10 @@ function use(id: string, name: string, at: number, sidechain = false): string {
   });
 }
 
-function result(id: string, at: number, sidechain = false): string {
+function result(id: string, at: number, sidechain = false, isError = false): string {
   return JSON.stringify({
     type: "user", timestamp: iso(at), isSidechain: sidechain,
-    message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+    message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok", ...(isError ? { is_error: true } : {}) }] },
   });
 }
 
@@ -31,7 +31,19 @@ test("a tool_use paired with its tool_result gives the gap in ms, one entry per 
   // Act
   const times = toolTimesFromTranscript(lines);
   // Assert
-  assert.deepEqual(times, [{ name: "Bash", ms: 88_000 }, { name: "Read", ms: 80 }]);
+  assert.deepEqual(times, [{ name: "Bash", ms: 88_000, at: T0 }, { name: "Read", ms: 80, at: T0 + 100_000 }]);
+});
+
+test("each entry carries its use time, and error: true only when the tool_result has is_error", () => {
+  // Arrange: one failed call and one OK call.
+  const lines = [use("f", "Bash", 5), result("f", 6, false, true), use("g", "Read", 7), result("g", 8)];
+  // Act
+  const times = toolTimesFromTranscript(lines);
+  // Assert: the OK entry has no error key at all.
+  assert.deepEqual(times, [
+    { name: "Bash", ms: 1_000, at: T0 + 5_000, error: true },
+    { name: "Read", ms: 1_000, at: T0 + 7_000 },
+  ]);
 });
 
 test("a window keeps only calls whose result lands inside it, ends included", () => {
@@ -44,7 +56,7 @@ test("a window keeps only calls whose result lands inside it, ends included", ()
   // Act: the window is exactly [10 s, 50 s].
   const times = toolTimesFromTranscript(lines, { from: T0 + 10_000, to: T0 + 50_000 });
   // Assert
-  assert.deepEqual(times, [{ name: "Bash", ms: 10_000 }, { name: "Read", ms: 10_000 }]);
+  assert.deepEqual(times, [{ name: "Bash", ms: 10_000, at: T0 }, { name: "Read", ms: 10_000, at: T0 + 40_000 }]);
 });
 
 test("no lines give an empty list", () => {

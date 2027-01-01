@@ -1,6 +1,9 @@
 export interface ToolTime {
   name: string;
   ms: number;
+  // Epoch ms of the tool_use, and true when the tool_result had is_error. Absent on rows written before OG-S5.
+  at?: number;
+  error?: true;
 }
 
 interface Item {
@@ -8,6 +11,7 @@ interface Item {
   id?: string;
   name?: string;
   tool_use_id?: string;
+  is_error?: boolean;
 }
 
 interface Line {
@@ -45,7 +49,7 @@ export function toolTimesFromTranscript(lines: string[], window?: { from: number
         const use = started.get(item.tool_use_id);
         if (!use || (window && (at < window.from || at > window.to))) continue;
         started.delete(item.tool_use_id);
-        out.push({ name: use.name, ms: at - use.at });
+        out.push({ name: use.name, ms: at - use.at, at: use.at, ...(item.is_error ? { error: true as const } : {}) });
       }
     }
   }

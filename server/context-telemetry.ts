@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { BlockCause } from "../shared/block-cause";
 import type { ContextSummary } from "../shared/context";
+import type { ToolTime } from "../shared/claude-transcript";
 import type { Explore } from "../shared/exploration";
 import { loopOverhead, overheadShares } from "./loop-overhead";
 
@@ -41,7 +42,9 @@ export type TelemetryEvent =
   // A loop step ended (done, blocked, failed or canceled), from A4 on.
   | "step.end"
   // A Verify run whose lint failed, from the lint-in-Verify story on; `lintFiles` is how many changed files it checked.
-  | "verify.lint";
+  | "verify.lint"
+  // One opt-in OpenTelemetry export attempt (`ORCHESTRATOR_OTEL_ENDPOINT` set), from OG-S5 on.
+  | "otel.export";
 
 export type TelemetryRow = {
   at: string;
@@ -103,12 +106,18 @@ export type TelemetryRow = {
   toolCalls?: number;
   toolErrors?: number;
   // On `turn` and `turn.stopped` rows of a Claude seat: each paired tool call's name and milliseconds, read from the
-  // Claude transcript. Absent (never empty) for other providers or when nothing was read.
-  toolMs?: { name: string; ms: number }[];
+  // Claude transcript, with the call's start (`at`, epoch ms) and `error: true` when it failed (both absent on rows
+  // written before OG-S5). Absent (never empty) for other providers or when nothing was read.
+  toolMs?: ToolTime[];
   // On `turn` and `turn.stopped` rows of a loop step that got a memory brief (label `loop-brief`): how many lines it had.
   brief?: number;
   // On `verify.lint` rows: how many changed files the failed lint run checked.
   lintFiles?: number;
+  // On `otel.export` rows: how many spans were sent, whether the collector took them (false on a network error, a
+  // non-2xx answer or the timeout), and how many tool spans went over the per-export cap (absent when none).
+  spans?: number;
+  ok?: boolean;
+  dropped?: number;
 };
 
 // The factory's own agents that carry no seat labels (its managers), by agent id. The factory tick writes it; the

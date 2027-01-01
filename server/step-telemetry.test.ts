@@ -135,3 +135,54 @@ test("endStep records the cause in the telemetry file", async () => {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].cause, "provider-error");
 });
+
+test("endStep hands the row to the exporter only when an endpoint is set, and never waits for it", async () => {
+  // Arrange: one story per case; the exporter stub records its rows.
+  const seen: string[] = [];
+  const exporter = async (row: { story?: string | null }) => {
+    seen.push(String(row.story));
+  };
+  const off = await storyWith("o1", `step: plan\nstep_started_at: ${STARTED}`);
+  const on = await storyWith("o2", `step: plan\nstep_started_at: ${STARTED}`);
+  const hang = await storyWith("o3", `step: plan\nstep_started_at: ${STARTED}`);
+  const saved = process.env.ORCHESTRATOR_OTEL_ENDPOINT;
+  delete process.env.ORCHESTRATOR_OTEL_ENDPOINT;
+
+  try {
+    // Act + Assert: no endpoint, no call; the step row is still written.
+    await endStep(off, "done", [], { now: NOW, file, exporter });
+    assert.deepEqual(seen, []);
+    assert.equal((await readTelemetry(file)).filter((row) => row.story === "o1").length, 1);
+
+    // An endpoint from the options: one call with the row that was written.
+    await endStep(on, "done", [], { now: NOW, file, exporter, endpoint: "http://collector/v1/traces" });
+    assert.deepEqual(seen, ["o2"]);
+
+    // An endpoint from the environment counts too.
+    process.env.ORCHESTRATOR_OTEL_ENDPOINT = "http://collector/v1/traces";
+    const env = await storyWith("o4", `step: plan\nstep_started_at: ${STARTED}`);
+    await endStep(env, "done", [], { now: NOW, file, exporter });
+    assert.deepEqual(seen, ["o2", "o4"]);
+
+    // An exporter that never settles does not hold endStep back.
+    await endStep(hang, "done", [], { now: NOW, file, exporter: () => new Promise(() => undefined) });
+  } finally {
+    if (saved === undefined) delete process.env.ORCHESTRATOR_OTEL_ENDPOINT;
+    else process.env.ORCHESTRATOR_OTEL_ENDPOINT = saved;
+  }
+});
+
+test("an exporter that rejects or throws does not make endStep throw", async () => {
+  const endpoint = "http://collector/v1/traces";
+  const rejecting = await storyWith("o5", `step: plan\nstep_started_at: ${STARTED}`);
+  const throwing = await storyWith("o6", `step: plan\nstep_started_at: ${STARTED}`);
+
+  await assert.doesNotReject(endStep(rejecting, "done", [], { now: NOW, file, endpoint, exporter: () => Promise.reject(new Error("x")) }));
+  await assert.doesNotReject(endStep(throwing, "done", [], {
+    now: NOW, file, endpoint, exporter: () => {
+      throw new Error("y");
+    },
+  }));
+  // The step rows were written before the exporter ran.
+  assert.equal((await readTelemetry(file)).filter((row) => row.story === "o5" || row.story === "o6").length, 2);
+});
