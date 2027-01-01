@@ -76,6 +76,14 @@ test("a plan-done turn end writes planned_files and the median of 5 comparable m
   assert.equal(meta.expected, jsonLine({ costUsd: 1, reviewRounds: 1, fixAttempts: 0, minutes: 60 }));
 });
 
+test("plan approval writes planned_paths as the comma list of the plan's files", async () => {
+  const run = planDone(5, state(FILES_2));
+
+  await run.end();
+
+  assert.equal(run.meta().planned_paths, "server/a.ts,server/b.ts");
+});
+
 test("with fewer than 5 comparable stories it writes planned_files and expected: null", async () => {
   const run = planDone(4, state(FILES_2));
 

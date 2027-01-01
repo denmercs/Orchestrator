@@ -58,6 +58,9 @@ export const repoPipelineFile = z.object({
   // The `## Expected result` block Implement, Review and Fix get when the story has an `expected`. Absent or true
   // shows it, false leaves it out for this repo.
   expectedResult: z.boolean().optional(),
+  // The `## Previous related story` block Plan gets when an earlier story in the initiative shares a file. Absent or
+  // true shows it, false leaves it out (and records nothing) for this repo.
+  relatedStory: z.boolean().optional(),
   // The phase net-lines line (SC-7): a fully merged phase over it gets one subtract story before acceptance. 0 turns
   // the gate off for this repo. Absent uses SC7_PHASE_LINE.
   subtractLine: z.number().int().min(0).max(1_000_000).optional(),
@@ -131,6 +134,11 @@ export function autoMergeOf(override: RepoPipeline | null): boolean {
 // A repo-only setting: the Expected result block is on unless the repo turned it off.
 export function expectedResultOf(override: RepoPipeline | null): boolean {
   return override?.expectedResult ?? true;
+}
+
+// A repo-only setting: the related story block is on unless the repo turned it off.
+export function relatedStoryOf(override: RepoPipeline | null): boolean {
+  return override?.relatedStory ?? true;
 }
 
 // The default phase net-lines line (SC-7), shared by the gate and the repo setting.

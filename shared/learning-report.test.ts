@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { learningReportRpc, overheadTrendLines, repoLearningReport, scLines, seatRoutingLines, sparkPath } from "./learning-report";
+import { learningReportRpc, overheadTrendLines, relatedLine, repoLearningReport, scLines, seatRoutingLines, sparkPath } from "./learning-report";
 
 const tally = { hit: 3, missed: 1, none: 0, worst: [{ id: "S-1", variance: 1.4 }] };
 const shift = { then: 2, now: 1 };
 const side = { n: 5, costRatio: 0.9, extraRounds: 1, successShare: 0.8 };
 const route = { trial: side, usual: { ...side, costRatio: null }, enough: false };
+const relatedSide = { n: 5, costUsd: 1.5, reviewRounds: 0.6, successShare: 0.4 };
 const seatSide = { n: 12, costUsd: 0.5, meanRounds: 1.5, successShare: 0.9 };
 const seatLever = { routed: seatSide, usual: { ...seatSide, costUsd: 1 }, enough: true };
 const numbers = { successShare: 0.8, medianCost: 1.5, meanRounds: 1.2, count: 5 };
@@ -21,6 +22,7 @@ const report = {
   trend: { points: [{ id: "S-1", costUsd: null, reviewRounds: 1, exploration: 5 }], costUsd: shift, reviewRounds: shift, exploration: { then: null, now: null } },
   untracked: { count: 1, total: 2, all: false },
   expectedResult: { shown: { n: 5, costUsd: 1.2, reviewRounds: 1 }, holdout: { n: 5, costUsd: null, reviewRounds: null }, enough: true },
+  relatedStory: { shown: relatedSide, held: { ...relatedSide, costUsd: null, successShare: 0 }, enough: true },
   routing: { plan: route, implement: route, review: route, fix: route },
   seatRouting: { ladder: seatLever, small: seatLever, r2: seatLever },
   overhead: { weeks: [{ start: "2026-12-25", spend: 0.2, wall: null, failures: 1, hasData: true }], direction: "not enough data yet" },
@@ -97,6 +99,12 @@ test("scLines gives the met and missed lines and the human-detection note", () =
     "SC-4 no human involvement: missed (memory 80% vs holdout 90%, outside an exception: memory 2, holdout 1)",
     "human = a `you` line in the story's decision log; exception = the story also has an alert",
   ]);
+});
+
+test("relatedLine gives shown against held, or how little data there is under five a side", () => {
+  const { relatedStory } = report;
+  assert.equal(relatedLine(relatedStory), "Related story: shown 5 stories, cost $1.50, 0.6 rounds, 40% success; held 5 stories, cost none, 0.6 rounds, 0% success");
+  assert.equal(relatedLine({ ...relatedStory, enough: false }), "Related story: not enough data yet (5 shown, 5 held)");
 });
 
 test("seatRoutingLines gives one line per lever with routed against usual, or how short the data is", () => {

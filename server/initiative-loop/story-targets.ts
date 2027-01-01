@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { writeFrontmatter } from "../harness-layout";
 import { planFilesIn } from "../plan-files";
 import { parseFrontmatter } from "../plan-render";
+import { recordPlannedPaths } from "../related-story";
 import { repoExpectedResult } from "../repo-pipeline";
 import { fileSource } from "../repo-targets";
 import { actualVsExpected, expectedFor, jsonLine, sameSize, sizeBucket, storyActuals, varianceOf, type StoryNumbers } from "../story-targets";
@@ -16,6 +17,7 @@ export const rowsOf = (ctx: LoopContext) => (ctx.readCost ? ctx.readCost.rows() 
 // Writes `planned_files`, `expected` (one-line JSON, or `null`) and, when expected is set, `expected_n` (the stories it came from) to the story from its `## Plan` and the repo's merged stories.
 // A failure only warns: it never fails the plan step.
 export async function recordExpected(ctx: LoopContext, init: Initiative, story: StoryFile, state: string): Promise<void> {
+  recordPlannedPaths(story.path, state);
   try {
     const planned = planFilesIn(state).length;
     const bucket = sizeBucket(planned);

@@ -321,6 +321,27 @@ test("Known mistakes reach a Plan prompt after the brief, and a repo that switch
   assert.equal(frontmatter(readFileSync(off.storyFile, "utf8")).loaded_corrections, undefined);
 });
 
+test("Related story: a Plan start gets the previous related story, and Implement does not", async () => {
+  // Arrange: an earlier merged story in the initiative that names the same file.
+  const { fake, start, storyFile, phaseDir } = fixture({ memory: false });
+  writeFileSync(
+    join(phaseDir, "stories", "02-earlier.md"),
+    "---\nid: S0\ntitle: Earlier\nstatus: merged\nmerged_at: 2026-01-01T00:00:00Z\npr: #7\n---\n\nTouched server/a.ts.\n",
+    "utf8",
+  );
+  writeFileSync(storyFile, readFileSync(storyFile, "utf8").replace("Ship it.", "Ship it in server/a.ts."), "utf8");
+  writeFrontmatter(storyFile, { memory_arm: "memory" });
+
+  // Act
+  await start("plan");
+  await start("implement");
+
+  // Assert
+  assert.match(fake.created[0]!.prompt ?? "", /## Previous related story\n- S0 merged/);
+  assert.doesNotMatch(fake.created[1]!.prompt ?? "", /## Previous related story/);
+  assert.equal(frontmatter(readFileSync(storyFile, "utf8")).related_shown, "true");
+});
+
 // A story at Implement with an expected result set, in a repo with no memory.
 const EXPECTED = JSON.stringify({ costUsd: 1.5, reviewRounds: 1, fixAttempts: 0, minutes: 30 });
 const withExpected = (storyFile: string) => writeFrontmatter(storyFile, { memory_arm: "memory", planned_files: 2, expected: EXPECTED, expected_n: 6 });

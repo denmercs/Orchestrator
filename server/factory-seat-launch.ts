@@ -17,6 +17,7 @@ import { materializeProfile, profileForTier } from "../shared/agent-profiles";
 import { MEMORY_DIR } from "./memory";
 import { factoryExpectedResult } from "./factory-memory";
 import { repoKnownMistakes } from "./repo-pipeline";
+import { relatedForPlan } from "./related-story";
 import { stepMemory } from "./step-memory";
 import { highRiskTouched, launchStep } from "./story-steps";
 import { quickpressSeatLines } from "./quickpress-rea-factory";
@@ -248,6 +249,8 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
         // Non-fatal: never block the seat launch on a frontmatter stamp.
       }
     }
+    // Plan's previous related story, not gated on memory: relatedForPlan assigns the arm when none is set.
+    const related = step === "plan" && existsSync(state.story) ? relatedForPlan(state.worktree, { id: spend.story, path: state.story }) : undefined;
     let agent: string;
     try {
       agent = await launchStep({
@@ -278,6 +281,7 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
         mistakes: memory.mistakes,
         memoryWarnings: memory.warnings,
         ...(expected ? { expected } : {}),
+        ...(related ? { related } : {}),
         ...(hasMemory ? { tuningRoot: memoryRoot } : {}),
         create: (spec) => {
           // Honor the wiscodes-quickpress Review r2 step-down from Neon to Helium over pipeline.json's pinned reviewer model.

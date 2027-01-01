@@ -96,6 +96,8 @@ export type StepExtra = {
   brief?: string[];
   // Plan: past-mistake lines, shown as `## Known mistakes` right after the brief. Absent or empty leaves the prompt unchanged.
   mistakes?: string[];
+  // Plan: the previous related story's lines, shown as `## Previous related story` after Known mistakes. Absent or empty leaves the prompt unchanged.
+  related?: string[];
   // Implement, review and fix: the story's expected numbers and actuals so far, shown as `## Expected result`.
   // Absent leaves the prompt unchanged.
   expected?: ExpectedResult;
@@ -571,6 +573,12 @@ function knownMistakesBlock(mistakes: string[] | undefined) {
   return `## Known mistakes\n${lines}\nPast stories here made these mistakes; plan so this one doesn't.`;
 }
 
+// The `## Previous related story` block: the lines as bullets. Empty when there are none.
+function relatedBlock(related: string[] | undefined) {
+  if (!related?.length) return "";
+  return `## Previous related story\n${related.map((l) => `- ${l}`).join("\n")}`;
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The `## Expected result` block. Implement also gets the line that asks why it went past the expected files.
@@ -596,8 +604,8 @@ function expectedBlock(expected: ExpectedResult | undefined, { files }: { files:
 const STEP_DATA: Partial<Record<LoopStep, (story: StoryContext, extra: StepExtra) => string>> = {
   diagnose: (story) => `## Bug
 ${[story.ticketKey, story.ticketUrl].filter(Boolean).join(" — ") || "(no ticket; the story body describes the bug)"}`,
-  plan: (_story, { brief, mistakes }) =>
-    [memoryBrief(brief, { report: true }), knownMistakesBlock(mistakes)].filter(Boolean).join("\n\n"),
+  plan: (_story, { brief, mistakes, related }) =>
+    [memoryBrief(brief, { report: true }), knownMistakesBlock(mistakes), relatedBlock(related)].filter(Boolean).join("\n\n"),
   implement: (_story, { round, cycle, cycles, plan, failing, brief, expected }) => {
     // The checks a QA seat saw fail, for the Implement round that follows it.
     const failed = failing ? `## Failing checks\n${failing}` : "";
