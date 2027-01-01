@@ -44,7 +44,7 @@ import {
 import { QUICKPRESS_REA_MISSION } from "./mission-models";
 import { canSkipQaOnNonUiR2, wpEnvOnlyBlock } from "./factory-qa-skip";
 import { defaultE2ePorts, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
-import { FIX_LIST, blockSliceOnGuardrail, block, buildGateHold, gateList, runBuildGate } from "./factory-block";
+import { FIX_LIST, blockSliceOnGuardrail, blockSliceWithAlert, block, buildGateHold, gateList, runBuildGate } from "./factory-block";
 import { buildEvidence, evidenceCheckOn, evidenceCommand, evidenceProofLine } from "./factory-evidence";
 import { infraRetry } from "./factory-infra";
 import { failsOnBaseGate, noteFailedRound, openFindings, roundCapGate } from "./factory-stuck-cap";
@@ -72,6 +72,7 @@ import {
   TEST_DONE,
   TEST_FAILED,
 } from "./factory-seat-state";
+import { factorySecondReview, secondReviewShipHold } from "./factory-second-review";
 import { confirmDead, launcher, sliceSpendKey } from "./factory-seat-launch";
 import { recordPlannedPaths } from "./related-story";
 import { factoryReviewRounds, recordFactoryExpected, recordFactoryReviewFailed } from "./factory-memory";
@@ -724,6 +725,14 @@ export async function leaveReview(
     // Review round 2 has ended and round 3 is about to start: tell the manager before it spends anything.
     if (reviewRound + 1 === ROUND_NUDGE_AT) await sliceNudge(slice, ports, reviewRound + 1);
     writeFrontmatter(state.story, { review_round: reviewRound + 1 });
+    // A second Review that finds problems twice is an exception: the person is alerted instead of another fix round.
+    if (meta.second_review) {
+      const blocks = (Math.floor(Number(meta.second_review_blocks)) || 0) + 1;
+      writeFrontmatter(state.story, { second_review: null, second_review_blocks: blocks });
+      writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { second_review_result: "blocked", second_review_result_sha: (await worktreeHead(state.worktree)) || null });
+      // A build round can't push onto an open PR, so findings on a PR's recheck go to a person too.
+      if (blocks >= 2 || state.pr) return blockSliceWithAlert(root, slice, ports, "second-review", "The second Review still has findings after a fix round; read them in the worktree.");
+    }
     recordFactoryReviewFailed(root, slice, reviewRound, worktreeState);
     noteFailedRound(root, slice, "review", openFindings(worktreeState));
     await noteReviewed(root, slice, openFindings(worktreeState));
@@ -743,6 +752,9 @@ export async function leaveReview(
     const head = await worktreeHead(state.worktree);
     if (head) writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), { review_done_head: head });
   }
+  // A ship slice whose branch touches the repo's high-risk paths gets a second Review before it goes on to ship.
+  const second = await factorySecondReview(root, slice, ports, launch);
+  if (second) return second;
   return cleanReview(root, slice, ports);
 }
 
@@ -841,6 +853,10 @@ export async function leaveShip(
   // A seat that is still working here may be mid-merge: ship once it stops, never over its half-done work.
   const shipSeat = !state.pr || marker === MARKERS.fixDone ? await seatInWorktree(ports, state.worktree) : undefined;
   if (shipSeat) return { kind: "waiting", slice: id, why: `a seat is still working in its worktree (${shipSeat})` };
+
+  // The high-risk files changed since the second Review passed: back to review before anything opens or reports ready.
+  const held = await secondReviewShipHold(root, slice, () => launcher(root, slice, ports, ctx));
+  if (held) return held;
 
   if (!state.pr) {
     const maxRounds = factoryReviewRounds(root, slice, meta.memory_arm);

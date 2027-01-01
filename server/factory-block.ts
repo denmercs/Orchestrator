@@ -8,7 +8,7 @@ import { sliceDir, writeSliceState } from "./factory-layout";
 import { factoryVerifyStep } from "./factory-verify-gate";
 import { GuardrailRefusal } from "./guardrail-calls";
 import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
-import { blockOnGuardrail } from "./initiative-loop/common";
+import { block as loopBlock } from "./initiative-loop/common";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { noteFailedRound } from "./factory-stuck-cap";
 import { headSha, readText, sliceHarnessPath } from "./factory-seat-state";
@@ -77,33 +77,39 @@ export async function buildGateHold(
   return { kind: "waiting", slice: slice.id, why: `the build gate found ${problems.length} problem(s) before QA` };
 }
 
-// A guardrail refusal ends the slice's step without a retry: the slice goes `ready: blocked` and is not counted as a failed round.
-// An initiative story gets the loop's own guardrail block (status, `alert: guardrail`, a `policy` decision); any other slice gets
-// the same alert built from its worktree state file. One alert goes out, with the loop's key, so the loop's sweep dedupes it.
-export async function blockSliceOnGuardrail(
+// A slice that needs a person ends its step without a retry: the slice goes `ready: blocked` and is not counted as a failed round.
+// An initiative story gets the loop's own block (status, `alert: <cause>`, a decision line); any other slice gets the same alert
+// built from its worktree state file. One alert goes out, with the loop's key, so the loop's sweep dedupes it. `cause` is the
+// alert's (`guardrail`, `second-review`); a guardrail block is the policy's, any other the plugin's.
+export async function blockSliceWithAlert(
   root: string,
   slice: FactorySlice,
   ports: Pick<TickPaseo, "steer" | "guardrails">,
-  violation: Violation,
+  cause: "guardrail" | "second-review",
+  why: string,
 ): Promise<TickResult> {
-  const why = `Guardrail ${violation.rule}: ${violation.reason}`;
+  const by = cause === "guardrail" ? "policy" : "plugin";
   const path = slice.state.story;
   const story = path && existsSync(path) && STORY_FILE.test(path) ? readStoryFiles(dirname(dirname(path))).find((file) => file.path === path) : undefined;
   let alertStory: AlertStory;
   let slug: string;
   if (story) {
-    blockOnGuardrail(story, violation.rule, violation.reason);
+    loopBlock(story, why, cause, "step", cause === "guardrail", undefined, cause, by);
     alertStory = { id: story.id, path: story.path, meta: frontmatter(readText(story.path)) };
     slug = /[\\/]initiatives[\\/]([^\\/]+)[\\/]/.exec(story.path)?.[1] ?? slice.mission;
   } else {
-    const meta = { title: slice.id, status: "blocked", alert: "guardrail", blocked_reason: why, blocked_at: new Date().toISOString() };
+    const meta = { title: slice.id, status: "blocked", alert: cause, blocked_reason: why, blocked_at: new Date().toISOString() };
     alertStory = { id: slice.id, path: sliceHarnessPath(root, slice), meta };
     slug = slice.mission;
   }
   try {
     for (const event of alertEvents(slug, alertStory, "")) await ports.guardrails?.alert(event);
   } catch (error) {
-    console.warn("orchestrator: guardrail alert failed", slice.id, error);
+    console.warn(`orchestrator: ${cause} alert failed`, slice.id, error);
   }
-  return block(root, slice, ports, `${why} (by policy).`, undefined, false);
+  return block(root, slice, ports, cause === "guardrail" ? `${why} (by policy).` : why, undefined, false);
 }
+
+// A guardrail refusal is that block, worded with the rule.
+export const blockSliceOnGuardrail = (root: string, slice: FactorySlice, ports: Pick<TickPaseo, "steer" | "guardrails">, violation: Violation) =>
+  blockSliceWithAlert(root, slice, ports, "guardrail", `Guardrail ${violation.rule}: ${violation.reason}`);

@@ -16,7 +16,8 @@ import { readArm } from "./holdout";
 import { materializeProfile, profileForTier } from "../shared/agent-profiles";
 import { MEMORY_DIR } from "./memory";
 import { factoryExpectedResult } from "./factory-memory";
-import { repoKnownMistakes } from "./repo-pipeline";
+import { repoKnownMistakes, repoSecondReview } from "./repo-pipeline";
+import { secondReviewPaths } from "./second-review";
 import { relatedForPlan } from "./related-story";
 import { stepMemory } from "./step-memory";
 import { highRiskTouched, launchStep } from "./story-steps";
@@ -148,6 +149,12 @@ export async function missionLaunchModel(
   return missionStepModel(root, mission, step, await missionProfiles(ports));
 }
 
+// The second Review a story already in it runs again: the repo's secondReview profile over the branch's matching paths.
+const secondOf = (worktree: string, base: string) => {
+  const block = repoSecondReview(worktree);
+  return block ? { profile: block.profile, paths: secondReviewPaths(worktree, base) } : undefined;
+};
+
 // Starts one loop step in the slice's worktree, as the slice's builder (the reviewer for Review), and records the agent. `attempt` marks a restart
 // of a step whose session died: its prompt gets the refocus lines. `failing` is the checks a QA seat saw fail.
 export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ctx: Parameters<typeof launchStep>[0]["ctx"]) {
@@ -156,8 +163,15 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
   const factory = readFactory(root);
   const outcome = factory.missions.find((item) => item.id === mission)?.outcome ?? "";
   const spend = sliceSpendKey(slice);
-  return async (step: LoopStep, round: number, extra: { cycle?: ReturnType<typeof readCycles>[number]; cycles?: ReturnType<typeof readCycles>; attempt?: number; failing?: string; reviewMode?: ReviewMode } = {}) => {
+  return async (step: LoopStep, round: number, extra: { cycle?: ReturnType<typeof readCycles>[number]; cycles?: ReturnType<typeof readCycles>; attempt?: number; failing?: string; reviewMode?: ReviewMode; second?: { profile: string; paths: string[] } } = {}) => {
     const seat = step === "review" ? "reviewer" : "builder";
+    // The second Review, by what the caller asked for or, on a restart or a stale-head relaunch, by the story's own `second_review`:
+    // it runs on the repo's secondReview profile whatever pins or routing would pick.
+    const second =
+      extra.second ??
+      (step === "review" && state.story && existsSync(state.story) && frontmatter(readText(state.story)).second_review
+        ? secondOf(state.worktree, ctx.base || "origin/main")
+        : undefined);
     // One step agent per slice: while the slice's seat or the story's agent is still working, nothing new starts. A manager
     // that rewrites the story's step mid-review would otherwise get a second reviewer one tick later, reloading every skill.
     const live = await liveStepAgent(ports, [state.agent, state.story && existsSync(state.story) ? frontmatter(readText(state.story)).agent : undefined]);
@@ -275,6 +289,7 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
         },
         readPipeline: steps.readPipeline,
         readAgentConfig: () => steps.readAgentConfig(step, mission),
+        ...(second ? { second } : {}),
         routeLadder,
         ...(routeLadder.length ? { routeOverPhase: true } : {}),
         brief: memory.brief,
@@ -290,10 +305,12 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
             step === "review" &&
             round >= 2 &&
             spec.config.provider === "antigravity/gemini-helium";
-          let config = reviewR2Helium ? spec.config : (pinned?.config ?? spec.config);
+          let config = second || reviewR2Helium ? spec.config : (pinned?.config ?? spec.config);
           // `route_kind` tells the learning report this story ran in a factory seat, not the initiative loop.
           const marks: Record<string, string> = routed ? { route_kind: "factory-seat" } : {};
-          if (smallProfile) {
+          if (second) {
+            // The second Review's profile stays: no small lever, step-down or pin.
+          } else if (smallProfile) {
             config = materializeProfile(smallProfile);
             marks.seat_route_small = "true";
           } else if (stepDown) {

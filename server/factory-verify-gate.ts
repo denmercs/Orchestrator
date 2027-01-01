@@ -19,11 +19,11 @@ const OFF = new Set(["off", "false", "0"]);
 
 export type VerifyGatePorts = { driver: VerifyDriver; home?: string };
 
-// Whether a slice is gated: only `ship` slices are, and only unless `verify_gate: off` (the slice's own setting first).
-export function verifyGateSetting(root: string, slice: FactorySlice): boolean {
+// Whether a switch is on for a slice: only `ship` slices have one, and only unless `<key>: off` (the slice's own setting first).
+export function shipSwitchOn(root: string, slice: FactorySlice, key: string): boolean {
   if (slice.state.kind !== "ship") return false;
-  const own = (frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md"))).verify_gate ?? "").trim().toLowerCase();
-  const mission = (frontmatter(readText(join(factoryDir(root), "missions", slice.mission, "mission.md"))).verify_gate ?? "").trim().toLowerCase();
+  const own = (frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md")))[key] ?? "").trim().toLowerCase();
+  const mission = (frontmatter(readText(join(factoryDir(root), "missions", slice.mission, "mission.md")))[key] ?? "").trim().toLowerCase();
   return !OFF.has(own || mission);
 }
 
@@ -37,7 +37,7 @@ export async function factoryVerifyStep(root: string, slice: FactorySlice, head:
   const dir = sliceDir(root, slice.mission, slice.id);
   const state = join(dir, "state.md");
   const record = (result: string) => writeFrontmatter(state, { verify_result: result, verify_result_sha: head });
-  if (!verifyGateSetting(root, slice)) {
+  if (!shipSwitchOn(root, slice, "verify_gate")) {
     record("off");
     return [];
   }
