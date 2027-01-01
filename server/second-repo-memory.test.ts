@@ -13,10 +13,12 @@ import { sliceDir } from "./factory-layout";
 import { launcher } from "./factory-seat-launch";
 import type { TickPaseo } from "./factory-tick";
 import { frontmatter } from "./harness-layout";
-import { memoryArm } from "./holdout";
+import { checkAutoOff, memoryArm, readHoldout } from "./holdout";
 import { readLearningReport } from "./learning-report";
 import { parseNote, writeNote, type Note } from "./memory";
 import { analyze } from "./repo-analyzer";
+import { fileSource } from "./repo-targets";
+import { stepMemory } from "./step-memory";
 
 // A made-up Python repo: no CONTEXT.md, 3 commits.
 function pythonRepo() {
@@ -93,13 +95,13 @@ test("a Python repo without CONTEXT.md seeds folder and root areas and cites onl
   }
 });
 
-function mergedSlice(repo: string, id: string, arm: "memory" | "holdout", day: string, mission = "birds", targetRepo?: string) {
+function mergedSlice(repo: string, id: string, arm: "memory" | "holdout", day: string, mission = "birds", targetRepo?: string, extra = "") {
   const dir = sliceDir(repo, mission, id);
   mkdirSync(dir, { recursive: true });
   if (targetRepo) writeFileSync(join(dir, "..", "..", "mission.md"), `---\nrepo: ${targetRepo}\n---\nOutcome: ship.\n`);
   const mergedAt = `2026-12-${day}T12:00:00.000Z`;
   writeFileSync(join(dir, "state.md"), `---\nkind: ship\nphase: ship\nrun: off\nmerged: ${mergedAt}\n---\n`);
-  writeFileSync(join(dir, MERGED_STORY_SNAPSHOT), `---\nid: ${id}\nstatus: merged\nmerged_at: ${mergedAt}\nmemory_arm: ${arm}\n---\n\n## Outcome\n`);
+  writeFileSync(join(dir, MERGED_STORY_SNAPSHOT), `---\nid: ${id}\nstatus: merged\nmerged_at: ${mergedAt}\nmemory_arm: ${arm}\n${extra}---\n\n## Outcome\n`);
 }
 
 test("the per-repo source reads only that repo's own factory slices", async () => {
@@ -212,5 +214,76 @@ test("a seeded second repo: a memory slice gets the brief, a holdout slice gets 
     for (const f of fixtures) f.done();
     seeded.done();
     bare.done();
+  }
+});
+
+// 12 memory slices that each took 3 review rounds, and 12 clean holdout slices: the memory arm misses the bar.
+function missingFactoryRepo() {
+  const fixture = pythonRepo();
+  for (let i = 0; i < 12; i++) {
+    const day = String(i + 1).padStart(2, "0");
+    mergedSlice(fixture.dir, `mem-${i}`, "memory", day, "birds", undefined, "review_rounds: 3\n");
+    mergedSlice(fixture.dir, `hold-${i}`, "holdout", day);
+  }
+  return fixture;
+}
+const offFile = (dir: string) => join(dir, ".harness", "memory", "auto-off.json");
+
+test("a repo with only initiative stories reads the same under the file and the per-repo source", async () => {
+  const fixture = pythonRepo();
+  try {
+    const stories = join(fixture.dir, ".harness", "initiatives", "birds", "stories");
+    mkdirSync(stories, { recursive: true });
+    for (const [id, arm] of [["i1", "memory"], ["i2", "holdout"]]) {
+      writeFileSync(join(stories, `${id}.md`), `---\nid: ${id}\nstatus: merged\nmerged_at: 2026-12-01T12:00:00.000Z\nmemory_arm: ${arm}\n---\n`);
+    }
+    const quiet = (source: ReturnType<typeof fileSource>) => ({ ...source, telemetry: async () => [] });
+    const file = quiet(fileSource());
+    const repo = quiet(repoSource());
+    assert.deepEqual(await checkAutoOff(fixture.dir, repo), await checkAutoOff(fixture.dir, file));
+    assert.deepEqual(await readHoldout([fixture.dir], repo), await readHoldout([fixture.dir], file));
+    assert.deepEqual(await readLearningReport(fixture.dir, null, repo, "2027-01-01"), await readLearningReport(fixture.dir, null, file, "2027-01-01"));
+  } finally {
+    fixture.done();
+  }
+});
+
+test("a factory-only repo turns memory off when the holdout says so", async () => {
+  const fixture = missingFactoryRepo();
+  const other = pythonRepo();
+  try {
+    mergedSlice(other.dir, "other-1", "memory", "03");
+    const source = { ...repoSource(), telemetry: async () => [] };
+    const off = await checkAutoOff(fixture.dir, source);
+    assert.ok(off);
+    assert.equal(off.memory.n, 12);
+    assert.ok(existsSync(offFile(fixture.dir)));
+
+    const { repos } = await readHoldout([fixture.dir, other.dir], source);
+    const mine = repos.find((r) => r.repo === fixture.dir);
+    assert.deepEqual([mine?.memory.n, mine?.holdout.n], [12, 12]);
+  } finally {
+    fixture.done();
+    other.done();
+  }
+});
+
+test("the memory step, the debrief and the holdout RPC read factory slices, not the file source", () => {
+  for (const file of ["step-memory.ts", "plugin/events.ts", "rpc/slack-memory.ts"]) {
+    assert.doesNotMatch(readFileSync(join(import.meta.dirname, file), "utf8"), /\bfileSource\b/, file);
+  }
+});
+
+test("stepMemory's default auto-off check sees a factory-only repo that missed the bar", async () => {
+  const fixture = missingFactoryRepo();
+  try {
+    const result = await stepMemory({
+      root: fixture.dir, worktree: fixture.dir, storyFile: join(fixture.dir, "story.md"), story: "birds/next", step: "review", plan: "", storyText: "",
+      base: "origin/main", inflight: new Map(), seed: async () => {},
+    });
+    assert.deepEqual(result.brief, []);
+    assert.ok(existsSync(offFile(fixture.dir)));
+  } finally {
+    fixture.done();
   }
 });
