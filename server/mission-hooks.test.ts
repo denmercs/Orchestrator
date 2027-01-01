@@ -9,6 +9,7 @@ import { wiscodesQuickpressStepConfig } from "./factory-manager";
 import { missionHooks, QUICKPRESS_REA_MISSION, WISCODES_QUICKPRESS_MISSION } from "./mission-hooks";
 import { missionModelsApply } from "./mission-models";
 import { quickpressSeatLines } from "./quickpress-rea-factory";
+import { DEFAULT_REA_EVIDENCE_REL } from "./quickpress-rea-pack-check";
 import type { FactorySlice } from "../shared/factory";
 
 const sliceOf = (mission: string): FactorySlice =>
@@ -19,6 +20,10 @@ const REGISTERED = [QUICKPRESS_REA_MISSION, WISCODES_QUICKPRESS_MISSION];
 test("missionHooks: both registered missions take their models from pipeline.json; others have no hooks", () => {
   for (const mission of REGISTERED) assert.equal(missionHooks(mission)?.modelsFromPipeline, true);
   for (const mission of ["other", "toString", "", null, undefined]) assert.equal(missionHooks(mission), null);
+});
+
+test("missionHooks: both registered missions carry the pack evidence folder, pinned to the mission module's default", () => {
+  for (const mission of REGISTERED) assert.equal(missionHooks(mission)?.packEvidenceRel, DEFAULT_REA_EVIDENCE_REL);
 });
 
 test("missionModelsApply: true for registered missions, false for others", () => {
@@ -36,14 +41,14 @@ test("wiscodesQuickpressStepConfig: a registered mission with no pipeline.json t
   assert.deepEqual(await wiscodesQuickpressStepConfig("plan", "other", profiles, fallback), { provider: "fallback/model" });
 });
 
-test("mission-models.ts, factory-manager.ts, factory-tick.ts, factory-phases.ts and factory-seat-launch.ts quote no registered mission id, and the last three import no mission module", () => {
-  for (const file of ["mission-models.ts", "factory-manager.ts", "factory-tick.ts", "factory-phases.ts", "factory-seat-launch.ts"]) {
+test("mission-models.ts, factory-manager.ts, factory-tick.ts, factory-phases.ts, factory-seat-launch.ts and factory-pack-guard.ts quote no registered mission id, and the last four import no mission module", () => {
+  for (const file of ["mission-models.ts", "factory-manager.ts", "factory-tick.ts", "factory-phases.ts", "factory-seat-launch.ts", "factory-pack-guard.ts"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8")
       .split("\n")
       .filter((line) => !line.trimStart().startsWith("//"))
       .join("\n");
     for (const mission of REGISTERED) assert.ok(!source.includes(mission), `${file} quotes ${mission}`);
-    if (file === "factory-tick.ts" || file === "factory-phases.ts" || file === "factory-seat-launch.ts") assert.ok(!/from "\.\/quickpress-rea-factory"/.test(source), `${file} imports the mission module`);
+    if (file === "factory-tick.ts" || file === "factory-phases.ts" || file === "factory-seat-launch.ts" || file === "factory-pack-guard.ts") assert.ok(!/from "\.\/quickpress-rea-/.test(source), `${file} imports the mission module`);
   }
 });
 
