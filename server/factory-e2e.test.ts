@@ -339,7 +339,7 @@ test("the scheduled full run starts on weekly slot or merge queue and opens one 
   writeFileSync(running.report, JSON.stringify({ failing: [STICKY], new: [STICKY], flaky: [] }), "utf8");
   await nightlySuite(root, "m1", repo, { e2e: fake.e2e, steer: async (line: string) => void said.push(line), now: () => sun.getTime() + 60_000 });
   assert.match(said[0]!, /Scheduled full suite on main/);
-  assert.match(said[0]!, /quickpress-e2e-full-new-failures/);
+  assert.match(said[0]!, /m1-e2e-full-new-failures/);
   const saved = JSON.parse(readFileSync(nightlyPath, "utf8")) as { failing: string[] };
   assert.deepEqual(saved.failing, [STICKY]);
 });
@@ -356,7 +356,7 @@ test("seat lines tier the browser tests: builder runs its own test, QA its area,
 });
 
 test("applyFullSuiteReport uses mission repo instead of hard-coded Windows path", async () => {
-  const { applyFullSuiteReport, FULL_BASELINE_BACKLOG_SLICE, FULL_NEW_FAILURES_SLICE } = await import("./factory-e2e-full-schedule");
+  const { applyFullSuiteReport, fullSuiteSlices } = await import("./factory-e2e-full-schedule");
   const root = mkdtempSync(join(tmpdir(), "e2e-sched-"));
   try {
     const missionDir = join(root, ".harness", "factory", "missions", "quickpress-rea");
@@ -370,8 +370,9 @@ test("applyFullSuiteReport uses mission repo instead of hard-coded Windows path"
       { failing: ["e2e/old.spec.ts › old", "e2e/new.spec.ts › fresh"] },
       "2 failed, 10 passed",
     );
-    const freshState = readFileSync(join(missionDir, "slices", FULL_NEW_FAILURES_SLICE, "state.md"), "utf8");
-    const baseState = readFileSync(join(missionDir, "slices", FULL_BASELINE_BACKLOG_SLICE, "state.md"), "utf8");
+    const ids = fullSuiteSlices(root, "quickpress-rea");
+    const freshState = readFileSync(join(missionDir, "slices", ids.newFailures, "state.md"), "utf8");
+    const baseState = readFileSync(join(missionDir, "slices", ids.backlog, "state.md"), "utf8");
     assert.match(freshState, /^repo: ~\/Studio\/QuickPress-wave1-mapper$/m);
     assert.match(baseState, /^repo: ~\/Studio\/QuickPress-wave1-mapper$/m);
     assert.doesNotMatch(freshState, /C:\/Users\/denme/);
@@ -380,3 +381,31 @@ test("applyFullSuiteReport uses mission repo instead of hard-coded Windows path"
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+for (const [name, frontLine, prefix] of [
+  ["e2e_full_slice_prefix keeps a chosen id shape", "e2e_full_slice_prefix: legacy\n", "legacy"],
+  ["a mission with no prefix names the slices after its id", "", "m2"],
+  ["a blank prefix falls back to the mission id", "e2e_full_slice_prefix:\n", "m2"],
+] as const) {
+  test(`full-suite slice ids: ${name}`, async () => {
+    const { applyFullSuiteReport } = await import("./factory-e2e-full-schedule");
+    const root = mkdtempSync(join(tmpdir(), "e2e-sched-"));
+    try {
+      // Arrange: mission m2 with the given prefix line (or none) and one baseline failure
+      const missionDir = join(root, ".harness", "factory", "missions", "m2");
+      mkdirSync(missionDir, { recursive: true });
+      writeFileSync(join(missionDir, "mission.md"), `---\n${frontLine}---\nOutcome.\n`, "utf8");
+      writeFileSync(join(missionDir, "e2e-nightly.json"), JSON.stringify({ failing: ["e2e/old.spec.ts › old"] }), "utf8");
+      // Act: report one baseline and one new failure
+      const line = applyFullSuiteReport(root, "m2", "abcdef1234567890", { failing: ["e2e/old.spec.ts › old", "e2e/new.spec.ts › fresh"] }, "2 failed");
+      const fresh = `${prefix}-e2e-full-new-failures`;
+      const backlog = `${prefix}-e2e-baseline-backlog`;
+      // Assert: both slices and the steer line use the prefix, or the mission id when there is none
+      assert.match(readFileSync(join(missionDir, "slices", fresh, "spec.md"), "utf8"), new RegExp(`^# ${fresh}$`, "m"));
+      assert.match(readFileSync(join(missionDir, "slices", backlog, "spec.md"), "utf8"), new RegExp(`^# ${backlog}$`, "m"));
+      assert.ok(line.includes(`slice ${fresh} `));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

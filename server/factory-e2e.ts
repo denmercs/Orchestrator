@@ -21,6 +21,7 @@ import { applyFullSuiteReport, weeklyFullDue, type FullSuiteReport } from "./fac
 //   e2e_watchdog_idle_minutes: 10         ship gate idle kill (passed as E2E_WATCHDOG_IDLE_MS)
 //   e2e_merge_full_every: 5               queue e2e_full_suite on main after this many merges
 //   e2e_full_weekly: Sun 23:00            weekly full suite (with e2e_full_tz, default America/Chicago)
+//   e2e_full_slice_prefix: legacy        prefix of the full-run slice ids (default: the mission id)
 //   e2e_nightly: 02:00                   legacy daily slot; omitted when using e2e_full_weekly only
 //
 // At ship the PR opens as a draft and the suite starts on its head commit while GitHub CI runs. The result is posted as a
