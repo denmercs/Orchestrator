@@ -1,4 +1,4 @@
-// size-ceiling: 3731
+// size-ceiling: 3761
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -12,6 +12,7 @@ import { MARKERS, readMarker } from "../shared/story-method";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { runnableSlices } from "../shared/factory";
 import { namedStories, readFactory, sliceDir, storyKey, writeSliceState } from "./factory-layout";
+import { missionHooks, QUICKPRESS_REA_MISSION } from "./mission-hooks";
 import { MANAGER_MODELS, steerManager, type ManagerPaseo } from "./factory-manager";
 import { buildContext, runFactoryTick, seatPrompt, type TickPaseo } from "./factory-tick";
 import type { PromptAnswer, SeatPrompt } from "./factory-prompts";
@@ -434,6 +435,35 @@ test("a build slice whose agent is dead gets one builder in its worktree, with t
   assert.match(state, /agent: new-1/);
   assert.match(state, /attempt: 2/);
   assert.match(state, /seat: builder/);
+});
+
+test("a mission with no hooks starts its builder with no worktree setup", async () => {
+  const { root, worktree } = setup("agent: dead-1\nattempt: 1");
+  const { paseo, created } = fakePaseo({ "dead-1": { status: "error" } });
+  assert.equal(missionHooks("m1"), null);
+  assert.equal((await runFactoryTick(root, paseo)).kind, "restarted");
+  assert.equal(created.length, 1);
+  // A registered mission's setup writes .orchestrator into the worktree; this one has no setup to run.
+  assert.equal(existsSync(join(worktree, ".orchestrator")), false);
+});
+
+test("a mission whose worktree setup throws waits, naming what the setup does and not the repo", async () => {
+  const { root, worktree } = setup("agent: dead-1\nattempt: 1");
+  const mission = QUICKPRESS_REA_MISSION;
+  const dir = sliceDir(root, mission, "s1");
+  put(join(root, ".harness", "factory", "missions", mission, "mission.md"), "Outcome: one slice lands.\n");
+  put(join(dir, "spec.md"), "Add the widget. No REA scout.\n");
+  put(join(dir, "state.md"), `---\nphase: build\nrun: on\nworktree: ${worktree}\nagent: dead-1\nattempt: 1\n---\n`);
+  rmSync(sliceDir(root, "m1", "s1"), { recursive: true });
+  // A file where the setup wants a folder makes it throw.
+  writeFileSync(join(worktree, ".orchestrator"), "");
+  const { paseo, created } = fakePaseo({ "dead-1": { status: "error" } });
+  const result = await runFactoryTick(root, paseo);
+  assert.equal(result.kind, "waiting");
+  const why = result.kind === "waiting" ? result.why : "";
+  assert.ok(why.includes(`(${missionHooks(mission)?.setupWhat})`), why);
+  assert.doesNotMatch(why, /quickpress/i);
+  assert.equal(created.length, 0);
 });
 
 test("a live agent is left alone only while its turn is in progress", async () => {
