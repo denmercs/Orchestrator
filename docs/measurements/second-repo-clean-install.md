@@ -26,6 +26,10 @@ Steps:
 
 ## Needed changes (28)
 
+The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S11: the architect prompt names
+`CONTEXT.md` and `docs/context/` only when the repo has them, and the check treats a file that tests for a path with
+`existsSync(` before naming it as fine. A new run no longer lists them, so the count drops to 26.
+
 Orchestrator `file:line` only. 26 lines special-case the second repo by name; 2 assume `docs/context/`, which the
 second repo does not have.
 

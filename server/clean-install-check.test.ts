@@ -268,6 +268,30 @@ test("comment lines are not assumptions: a line starting //, /* or * gives no fi
   assert.deepEqual(result.findings, [{ file: "server/z.ts", line: 4, why: "assumes CONTEXT.md; the repo has none" }]);
 });
 
+test("a file that checks for CONTEXT.md and docs/context before naming them gives no finding for them; an unguarded file still does", async () => {
+  // Arrange: the target has neither file. The guarded file tests for each path before its prompt names it.
+  const root = join(dir, "orchestrator-src");
+  write(
+    join(root, "server/guarded.ts"),
+    [
+      'const hasIndex = existsSync(join(root, "CONTEXT.md"));',
+      "const hasAreas = existsSync(join(root, 'docs/context'));",
+      'const read = hasIndex ? "CONTEXT.md, " : "";',
+      'const note = hasAreas ? " (an area file under docs/context/ can be)" : "";',
+    ].join("\n"),
+  );
+  write(join(root, "server/unguarded.ts"), 'read("CONTEXT.md"); read("docs/context/loop.md");\n');
+
+  // Act
+  const result = await cleanInstallCheck(target, { sourceRoot: root });
+
+  // Assert
+  assert.deepEqual(result.findings, [
+    { file: "server/unguarded.ts", line: 1, why: "assumes CONTEXT.md; the repo has none" },
+    { file: "server/unguarded.ts", line: 1, why: "assumes docs/context; the repo has none" },
+  ]);
+});
+
 test("a target that is the source repo itself gets no name findings", async () => {
   // Arrange: the source root's origin has the target's repo name, as when the check runs on its own checkout.
   const root = sourceRoot();

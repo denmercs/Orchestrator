@@ -219,7 +219,11 @@ async function nameKeys(target: string, sourceRoot: string): Promise<ScanKey[]> 
 // A comment line (starting `//`, `/*` or `*`) is not an assumption.
 const COMMENT = /^\s*(?:\/\/|\/\*|\*)/;
 
-// Orchestrator's own non-test TypeScript in `server/` and `shared/`, one finding per key per matching code line. This
+// A code line that tests for the path it names.
+const GUARD = /existsSync\(/;
+
+// Orchestrator's own non-test TypeScript in `server/` and `shared/`, one finding per key per matching code line. A key
+// gives no finding in a file that tests for its path with `existsSync(`: that file checks before it names. This
 // file is left out: its keys name every assumption.
 async function scan(root: string, keys: ScanKey[]): Promise<CleanInstallFinding[]> {
   if (keys.length === 0) return [];
@@ -235,9 +239,11 @@ async function scan(root: string, keys: ScanKey[]): Promise<CleanInstallFinding[
   const findings: CleanInstallFinding[] = [];
   for (const file of files.sort()) {
     const lines = (await readFile(join(root, file), "utf8")).split("\n");
+    const code = lines.filter((text) => !COMMENT.test(text));
+    const unguarded = keys.filter(({ pattern }) => !code.some((text) => GUARD.test(text) && pattern.test(text)));
     lines.forEach((text, i) => {
       if (COMMENT.test(text)) return;
-      for (const { pattern, why } of keys) if (pattern.test(text)) findings.push({ file, line: i + 1, why });
+      for (const { pattern, why } of unguarded) if (pattern.test(text)) findings.push({ file, line: i + 1, why });
     });
   }
   return findings;
