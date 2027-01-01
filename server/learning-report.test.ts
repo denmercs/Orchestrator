@@ -507,3 +507,17 @@ test("seatRouting leaves out loop stories, even ones that carry route_trial", ()
   assert.equal(seatRouting.ladder.routed.n, 12);
   assert.equal(seatRouting.ladder.usual.n, 12);
 });
+
+test("the report carries the weekly loop overhead trend over the repo's rows, and the reader passes its date", async () => {
+  // Arrange: one loop-caused failed attempt on 2026-12-29.
+  const failed: TelemetryRow = { agentId: "a", provider: "p", step: "implement", used: null, max: null, at: "2026-12-29T10:10:00.000Z", event: "step.end", story: "s1", initiative: "init", startedAt: "2026-12-29T10:00:00.000Z", durationMs: 600_000, outcome: "failed", errors: [], cause: "idle" };
+
+  // Act
+  const built = learningReport({ stories: [], initiative: null, rows: [failed], today: "2026-12-31" });
+  const read = await readLearningReport(readerRepo().root, "init", { stories: () => [], telemetry: async () => [failed] }, "2026-12-31");
+
+  // Assert
+  assert.equal(built.overhead.weeks.length, 8);
+  assert.deepEqual(built.overhead.weeks[7], { start: "2026-12-25", spend: null, wall: 1, failures: 1, hasData: true });
+  assert.deepEqual(read.overhead, built.overhead);
+});

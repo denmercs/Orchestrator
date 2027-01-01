@@ -588,6 +588,14 @@ const learned: LearningReport = {
     small: { routed: { n: 12, costUsd: 0.5, meanRounds: 1.5, successShare: 0.75 }, usual: { n: 20, costUsd: 1, meanRounds: 2, successShare: 0.9 }, enough: true },
     r2: { routed: { n: 0, costUsd: null, meanRounds: null, successShare: null }, usual: { n: 20, costUsd: 1, meanRounds: 2, successShare: 0.9 }, enough: false },
   },
+  overhead: {
+    weeks: [
+      { start: "2026-12-11", spend: 0.3, wall: 0.1, failures: 3, hasData: true },
+      { start: "2026-12-18", spend: null, wall: null, failures: 0, hasData: false },
+      { start: "2026-12-25", spend: 0.05, wall: 0.08, failures: 1, hasData: true },
+    ],
+    direction: "down",
+  },
   sc: {
     n: { memory: 0, holdout: 0 },
     sc1: { memory: null, holdout: null, verdict: "not enough data yet" },
@@ -710,4 +718,13 @@ test("Routing line says none, not no%, for a side with no stories", () => {
   // Assert
   assert.ok(html.includes("usual 0 stories, cost none, none extra rounds, none success"), html);
   assert.ok(!html.includes("no%"), "no no%");
+});
+
+test("the Trend section shows the loop overhead weeks and direction against the 15% line", () => {
+  // Act
+  const html = section(debriefPage({ ...data, learned }));
+
+  // Assert
+  assert.ok(html.includes("Loop overhead, week of 2026-12-11: spend 30%, wall 10%, 3 failures, over 15%"));
+  assert.ok(html.includes("Loop overhead is trending down (15% line)"));
 });
