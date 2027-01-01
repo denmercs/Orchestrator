@@ -1,15 +1,24 @@
 import type { FactorySlice } from "../shared/factory";
 import type { LoopStep } from "../shared/story-method";
+import type { PackGuardPorts } from "./factory-pack-guard";
 import {
   ensureQuickpressWorktreeBootstrap,
   ensureQuickpressWorktreeDeps,
   ensureQuickpressWorktreeMaxFixes,
+  filterQuickpressTestFailures,
+  isReaScout,
   quickpressNoteQaSpawn,
   quickpressOnQaTurnEnded,
   quickpressProofGuard,
   quickpressQaSpawnGate,
+  quickpressReaMissionMaxFixes,
+  quickpressReaReviewGate,
   quickpressReaStartGate,
+  quickpressReaUsesBuildSeat,
   quickpressSeatLines,
+  reaScoutGuard,
+  reaScoutPackProblems,
+  scoutProvesNoGap,
 } from "./quickpress-rea-factory";
 
 // What the tick hands a hook, and what a gate answers: the tick's own ports and waiting result, kept structural.
@@ -42,14 +51,44 @@ export type MissionHooks = {
     maxFixes: boolean;
   }) => void;
   setupWhat?: string;
+  // Scout slices (research that proves a gap with an evidence pack, or proves none) and the ship path they share.
+  isScout?: (root: string, slice: FactorySlice) => boolean;
+  usesBuildSeat?: (root: string, slice: FactorySlice, storyStep: string | undefined) => boolean;
+  // The scout's evidence pack problems before its review starts: none when it proves no gap; "waiting" while the pack guard runs.
+  scoutPackProblems?: (root: string, slice: FactorySlice, ports: PackGuardPorts | undefined) => Promise<string[] | { waiting: string }>;
+  filterTestFailures?: (root: string, slice: FactorySlice, failing: string) => { failing: string; setupOnly: boolean };
+  reviewGate?: (root: string, slice: FactorySlice, ports: HookPorts) => Promise<HookWaiting | null>;
+  // Max Fix rounds at ship, in place of the repo's own setting.
+  maxFixes?: (root: string) => number;
+  // A dead Fix agent is never restarted on the same head.
+  keepDeadFix?: true;
 };
 
 export const QUICKPRESS_REA_MISSION = "quickpress-rea";
 export const WISCODES_QUICKPRESS_MISSION = "wiscodes-quickpress";
 
+// Each of these already checks whether the mission's gate applies to the slice, so both missions take them.
+const SCOUT_HOOKS: MissionHooks = {
+  isScout: (root, slice) => isReaScout(root, slice),
+  usesBuildSeat: (root, slice, storyStep) => quickpressReaUsesBuildSeat(root, slice, storyStep),
+  scoutPackProblems: async (root, slice, packGuard) => {
+    if (!isReaScout(root, slice) || scoutProvesNoGap(slice.proof)) return [];
+    const problems = reaScoutPackProblems(root, slice);
+    // Only a pack that otherwise passes is worth the two guard runs.
+    if (problems.length) return problems;
+    const guard = await reaScoutGuard(root, slice, packGuard);
+    return "waiting" in guard ? guard : guard.problems;
+  },
+  filterTestFailures: (root, slice, failing) => filterQuickpressTestFailures(root, slice, failing),
+  reviewGate: (root, slice, ports) => quickpressReaReviewGate(root, slice, ports),
+};
+
 const MISSION_HOOKS: Readonly<Record<string, MissionHooks>> = {
   [QUICKPRESS_REA_MISSION]: {
+    ...SCOUT_HOOKS,
     modelsFromPipeline: true,
+    maxFixes: (root) => quickpressReaMissionMaxFixes(root),
+    keepDeadFix: true,
     // Arrows, so the import cycle through the mission module never reads a binding while this file loads.
     seatLines: (slice, seat, fullAtShip) => quickpressSeatLines(slice, seat, fullAtShip),
     proofGuard: (root, slice, ports) => quickpressProofGuard(root, slice, ports),
@@ -65,6 +104,7 @@ const MISSION_HOOKS: Readonly<Record<string, MissionHooks>> = {
     setupWhat: "yarn install (root + builder sub-package)",
   },
   [WISCODES_QUICKPRESS_MISSION]: {
+    ...SCOUT_HOOKS,
     modelsFromPipeline: true,
     seatLines: (slice, seat, fullAtShip) => quickpressSeatLines(slice, seat, fullAtShip),
     stepModels: {
