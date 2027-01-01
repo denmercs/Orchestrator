@@ -32,7 +32,7 @@ The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S
 
 Three more lines are fixed by open-gaps OG-S12 (PR pending): the two name
 constants in `server/mission-models.ts` (9, 10) and the duplicate in `server/factory-manager.ts` (20) now come from one
-seam, `server/mission-hooks.ts`. The seam's own two registration lines (12, 13) name the missions and are listed
+seam, `server/mission-hooks.ts`. The seam's own two registration lines (13, 14) name the missions and are listed
 instead: one line per mission, the only lines outside the mission module that register one. The count drops to 25.
 
 Orchestrator `file:line` only. 25 lines special-case the second repo by name (2 of them the seam's registration).
@@ -46,8 +46,8 @@ Orchestrator `file:line` only. 25 lines special-case the second repo by name (2 
 - server/factory-tick.ts:464 — names the second repo by name
 - server/factory-tick.ts:863 — names the second repo by name
 - server/jira.ts:19 — names the second repo by name
-- server/mission-hooks.ts:12 — names the second repo by name (registration)
 - server/mission-hooks.ts:13 — names the second repo by name (registration)
+- server/mission-hooks.ts:14 — names the second repo by name (registration)
 - One server module whose file name itself names the second repo, lines 25, 27, 154, 205, 286, 295, 440, 444, 445,
   461, 470, 514, 534, 697 (14 findings) — names the second repo by name
 
