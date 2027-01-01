@@ -7,7 +7,7 @@ import { factoryDir, sliceDir } from "./factory-layout";
 import { sliceRepoRoot } from "./factory-manager";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { type GuardJob, PACK_GUARD_RUNNER, RESULT_FILE } from "./pack-guard-program";
-import { DEFAULT_REA_EVIDENCE_REL } from "./quickpress-rea-pack-check";
+import { missionHooks } from "./mission-hooks";
 
 // The pack guard check. A scout's builder writes a guard spec in the target repo that is meant to fail when the evidence is
 // missing. The plugin proves it: the slice names the command in state.md (`pack_guard: <command>`), and a standalone script
@@ -17,7 +17,8 @@ import { DEFAULT_REA_EVIDENCE_REL } from "./quickpress-rea-pack-check";
 // folder. A result belongs to one head, command and evidence listing (file names, sizes and mtimes); a new head or command, or
 // changed evidence, runs again, and the same key reads the kept result again. A script that died or hung (its pid is
 // gone, or it started more than twice the run timeout ago) is respawned, up to MAX_SPAWNS runs per head, then it is a problem.
-// Nothing in the repo is renamed or deleted. No `pack_guard:` skips the check, unless the mission sets `pack_guard_required: on`
+// The evidence directory is the slice's `evidence:` path, else the mission's pack folder (its `packEvidenceRel` hook) under the
+// ticket; with neither it is a problem. Nothing in the repo is renamed or deleted. No `pack_guard:` skips the check, unless the mission sets `pack_guard_required: on`
 // (then it is a problem).
 
 export const GUARD_TIMEOUT_MS = 5 * 60_000;
@@ -107,9 +108,10 @@ function readResult(dir: string): Stored | null {
   }
 }
 
-// The evidence directories the slice has: its own `evidence:` path and the pack inside the worktree. The first that exists is the real pack.
-export function guardEvidenceDirs(fields: Record<string, string>, worktree: string, ticket: string): string[] {
-  const named = ticket && worktree ? join(worktree, DEFAULT_REA_EVIDENCE_REL, ticket) : "";
+// The evidence directories the slice has: its own `evidence:` path and the pack inside the worktree, under the folder
+// the mission names (`rel`). The first that exists is the real pack.
+export function guardEvidenceDirs(fields: Record<string, string>, worktree: string, ticket: string, rel?: string): string[] {
+  const named = rel && ticket && worktree ? join(worktree, rel, ticket) : "";
   return [...new Set([(fields.evidence || fields.evidence_dir || "").trim(), named].filter(Boolean))];
 }
 
@@ -135,7 +137,9 @@ export async function packGuardGate(
     }
     return { problems: [] };
   }
-  const real = guardEvidenceDirs(fields, worktree, ticket).find((dir) => existsSync(dir));
+  const dirs = guardEvidenceDirs(fields, worktree, ticket, missionHooks(slice.mission)?.packEvidenceRel);
+  if (!dirs.length) return { problems: ["no evidence path known for the pack guard: write `evidence: <dir>` in the slice's state.md"] };
+  const real = dirs.find((dir) => existsSync(dir));
   // With no evidence there is nothing to compare; the pack check reports the missing pack itself.
   if (!real) return { problems: [] };
 

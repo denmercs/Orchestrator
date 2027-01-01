@@ -19,7 +19,7 @@ import { diagnosisCount, failingChecks, failsOnBase, noteFailedRound, roundCapGa
 import { runFactoryTick, type TickPaseo } from "./factory-tick";
 import { scoutProvesNoGap } from "./quickpress-rea-factory";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
-import { checkReaEvidencePack, consistencyProblems } from "./quickpress-rea-pack-check";
+import { checkReaEvidencePack, consistencyProblems, DEFAULT_REA_EVIDENCE_REL } from "./quickpress-rea-pack-check";
 import { CAPTURE_STAMP_LINE, FORMAT_LINE, PACK_GUARD_LINE, PACK_RULES_LINE, REVIEW_STAMP_LINE, TOOL_RECORD_LINE, checkSliceReaPack, isReaScout, quickpressSeatLines } from "./quickpress-rea-factory";
 
 const roots: string[] = [];
@@ -981,6 +981,16 @@ test("pack guard tick: no pack_guard skips the check; pack_guard_required, off a
   const missing = factory({ state: `evidence: ${join(dir, "nope")}\npack_guard: guard` });
   assert.deepEqual(await packGuardGate(missing.root, slice(missing), "", "h1", g.ports), { problems: [] });
   assert.equal(g.spawned.length, 0, "nothing spawned");
+});
+
+test("pack guard: the evidence path comes from the mission", async () => {
+  const g = guardPorts(), run = (f: ReturnType<typeof factory>) => packGuardGate(f.root, { id: "s1", mission: f.mission, state: { worktree: f.worktree, jira: "" } } as unknown as FactorySlice, "T-1", "h1", g.ports);
+  const rea = factory({ state: "pack_guard: guard" }), named = join(rea.worktree, DEFAULT_REA_EVIDENCE_REL, "T-1"); // a registered mission guards its hook's folder
+  put(join(named, "a.txt"), "x"); await run(rea);
+  assert.match(JSON.stringify(await run(factory({ mission: "other", state: "pack_guard: guard" }))), /no evidence path known/);
+  const dir = pack(); // the same mission with `evidence:` still runs the guard
+  await run(factory({ mission: "other", state: `pack_guard: guard\nevidence: ${dir}` }));
+  assert.deepEqual(g.spawned.map((x) => x.job.real), [named, dir], "nothing spawned for the mission with no folder");
 });
 
 test("pack guard: the builder is told to read PACK_EVIDENCE_DIR", () => {

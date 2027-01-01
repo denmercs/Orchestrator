@@ -5,7 +5,7 @@ second repo is named nowhere in this repo: its path was typed on the command lin
 finding is written here as "names the second repo by name".
 
 - Date: 2027-01-01
-- Orchestrator commit: `c41e7a1` (plus this story's uncommitted check); list rerun after OG-S17 at `60c3d3d` plus that story's change, after OG-S13 on its branch, and after OG-S18 on this branch merged with main (20), and after OG-S15 on its branch (18)
+- Orchestrator commit: `c41e7a1` (plus this story's uncommitted check); list rerun after OG-S17 at `60c3d3d` plus that story's change, after OG-S13 on its branch, and after OG-S18 on this branch merged with main (20), after OG-S15 on its branch (18), and after OG-S16 on its branch (17)
 - Pipeline file: the second repo's own committed `.orchestrator/pipeline.json`
 - Target left untouched: the check cloned it with `git clone --local` into a scratch folder and deleted the folder after.
 
@@ -24,7 +24,7 @@ Steps:
   ok   factory read
 ```
 
-## Needed changes (18)
+## Needed changes (17)
 
 The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S11: the architect prompt names
 `CONTEXT.md` and `docs/context/` only when the repo has them, and the check treats a file that tests for a path with
@@ -63,12 +63,19 @@ hook's type gained two lines above them) and none is added. A rerun no longer li
 the count drops to 18. (As above, the second repo's path is not on this machine; the count follows from the file
 holding no mission import or name.)
 
-Orchestrator `file:line` only. All 18 special-case the second repo by name (3 of them the seam's registration).
+One more line is fixed by open-gaps OG-S16: `server/factory-pack-guard.ts` (10) no longer imports the mission module.
+The mission's evidence folder comes from one new hook, `packEvidenceRel`, registered once in the seam's shared scout
+hooks, so both missions keep their folder. A slice with no `evidence:` and no mission folder now gets the problem "no
+evidence path known" instead of guarding nothing. The seam's listed lines move to 23, 72 and 73 (an import and the hook's
+type sit above them) and none is added. A rerun no longer lists `server/factory-pack-guard.ts`, so the count drops to 17.
+(As above, the second repo's path is not on this machine; the count follows from the file holding no mission import or
+name.)
 
-- server/factory-pack-guard.ts:10 — names the second repo by name
-- server/mission-hooks.ts:22 — names the second repo by name (registration: import of the mission module)
-- server/mission-hooks.ts:69 — names the second repo by name (registration)
-- server/mission-hooks.ts:70 — names the second repo by name (registration)
+Orchestrator `file:line` only. All 17 special-case the second repo by name (3 of them the seam's registration).
+
+- server/mission-hooks.ts:23 — names the second repo by name (registration: import of the mission module)
+- server/mission-hooks.ts:72 — names the second repo by name (registration)
+- server/mission-hooks.ts:73 — names the second repo by name (registration)
 - One server module whose file name itself names the second repo, lines 25, 27, 154, 205, 286, 295, 440, 444, 445,
   461, 470, 514, 534, 697 (14 findings) — names the second repo by name
 

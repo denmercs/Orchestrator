@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import type { LoopStep } from "../shared/story-method";
 import type { PackGuardPorts } from "./factory-pack-guard";
@@ -64,6 +65,8 @@ export type MissionHooks = {
   keepDeadFix?: true;
   // The provider Review round 2 may keep over the mission's pinned reviewer model.
   reviewR2Provider?: string;
+  // The folder, relative to the worktree, that holds one evidence pack per ticket; the pack guard looks in `<folder>/<ticket>`.
+  packEvidenceRel?: string;
 };
 
 export const QUICKPRESS_REA_MISSION = "quickpress-rea";
@@ -71,6 +74,7 @@ export const WISCODES_QUICKPRESS_MISSION = "wiscodes-quickpress";
 
 // Each of these already checks whether the mission's gate applies to the slice, so both missions take them.
 const SCOUT_HOOKS: MissionHooks = {
+  packEvidenceRel: join(".harness", "initiatives", "bricks-parity-rea-rework", "evidence"),
   isScout: (root, slice) => isReaScout(root, slice),
   usesBuildSeat: (root, slice, storyStep) => quickpressReaUsesBuildSeat(root, slice, storyStep),
   scoutPackProblems: async (root, slice, packGuard) => {
