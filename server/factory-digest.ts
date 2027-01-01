@@ -65,7 +65,7 @@ export function writeDigest(root: string): void {
 // a mission with its own `manager:` gets its own line, the missions sharing manager.md's one line between them.
 export function managerAlerts(root: string, factory: Factory = readFactory(root)): string[] {
   const waiting = new Set(mergeWatch(factory));
-  const open = factory.missions.filter((mission) => mission.slices.some((slice) => !finished(slice, waiting)));
+  const open = factory.missions.filter((mission) => mission.slices.some((slice) => !slice.state.external && !finished(slice, waiting)));
   const missing = open.filter((mission) => !managerModelsFor(root, mission.id, factory).length);
   const own = missing.filter((mission) => mission.manager.trim());
   const shared = missing.length > own.length ? [`- manager.md: ${missingManagerModel()}`] : [];

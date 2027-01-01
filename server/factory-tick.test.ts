@@ -1,4 +1,4 @@
-// size-ceiling: 3851
+// size-ceiling: 3857
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -635,6 +635,11 @@ test("a pipeline: external build slice whose agent is archived or gone is not re
     // Act and assert
     assert.deepEqual(await runFactoryTick(root, paseo), { kind: "idle" });
     assert.equal(created.length, 0);
+    // Control: the same slice unmarked is restarted
+    const control = setup("agent: b-1");
+    const again = fakePaseo(known);
+    await runFactoryTick(control.root, again.paseo);
+    assert.equal(again.created.length, 1);
   }
 });
 

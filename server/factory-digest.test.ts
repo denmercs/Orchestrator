@@ -160,6 +160,17 @@ test("a mission with every slice closed raises no manager alert", () => {
   assert.deepEqual(managerAlerts(root), []);
 });
 
+test("a mission whose only open slice is pipeline: external raises no manager alert", () => {
+  // Arrange: no model anywhere; control is the same slice unmarked
+  const root = setup({ s1: "phase: build\nrun: on\npipeline: external" });
+  put(join(factoryDir(root), "manager.md"), "---\nagent: repo-mgr\n---\n");
+  // Act and assert: the factory never needs a manager for it
+  assert.deepEqual(managerAlerts(root), []);
+  const control = setup({ s1: "phase: build\nrun: on" });
+  put(join(factoryDir(control), "manager.md"), "---\nagent: repo-mgr\n---\n");
+  assert.equal(managerAlerts(control).length, 1);
+});
+
 test("a repo with no factory gets no file and no directory", () => {
   // Arrange: a repo with no factory
   const root = mkdtempSync(join(tmpdir(), "digest-"));
