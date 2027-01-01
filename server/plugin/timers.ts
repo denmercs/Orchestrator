@@ -13,6 +13,7 @@ import { closeIssue } from "../jira";
 import { factoryRepos } from "../factory-repos";
 import { runFactoryTick, type TickPaseo } from "../factory-tick";
 import { commitStory } from "../story-git";
+import { realVerifyDriver } from "../verify-gate";
 import { realCaptureCorrections, realDistillMemory, realRefreshMemory } from "../initiative-loop";
 import { noteFactoryAgents } from "../factory-agents";
 import { repoPipelineConfig } from "../repo-pipeline";
@@ -101,6 +102,7 @@ export function startTimers(deps: TimersDeps) {
     send: (agentId, text) => paseo.agents.ref(agentId).send(text),
     host: paseoLoopHost(paseo),
     guardrails: rpc.guardrails,
+    verify: realVerifyDriver,
     memory: { refresh: realRefreshMemory, distill: realDistillMemory, captureCorrections: realCaptureCorrections },
   });
   const paseoNow = () => connection.paseo() ?? handles.pipeline;

@@ -5,12 +5,13 @@ import type { Violation } from "../shared/guardrails";
 import { STORY_FILE, alertEvents, type AlertStory } from "./alerts";
 import { buildGateProblems } from "./factory-build-gate";
 import { sliceDir, writeSliceState } from "./factory-layout";
+import { factoryVerifyStep } from "./factory-verify-gate";
 import { GuardrailRefusal } from "./guardrail-calls";
 import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { blockOnGuardrail } from "./initiative-loop/common";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { noteFailedRound } from "./factory-stuck-cap";
-import { readText, sliceHarnessPath } from "./factory-seat-state";
+import { headSha, readText, sliceHarnessPath } from "./factory-seat-state";
 import { nudgePrompt } from "./story-steps";
 
 // A slice that cannot go on tells the manager once and leaves the runnable set (`ready: blocked`), so the next slice can run.
@@ -37,10 +38,17 @@ export const FIX_LIST = "fix-list.md";
 export const gateList = (problems: string[]) =>
   ["Build gate (checked by the plugin before QA):", ...problems.map((problem) => `- ${problem}`)].join("\n");
 
-// The build gate's problems, or the slice's block when the policy denies one of the gate's commands.
+// The build gate's problems, or the slice's block when the policy denies one of the gate's commands. With a `verify` port, a
+// `ship` slice whose build gate came back empty also runs the repo's Verify on its head: the result is that run's problems,
+// or `waiting` while it runs. A run recorded for this head means the build gate already passed, so only the run is polled.
 export async function runBuildGate(root: string, slice: FactorySlice, ports: TickPaseo): Promise<string[] | TickResult> {
   try {
-    return await (ports.buildGate ?? ((r, s) => buildGateProblems(r, s, ports.guardrails)))(root, slice);
+    const head = ports.verify ? await headSha(slice.state.worktree).catch(() => "") : "";
+    const running = head !== "" && frontmatter(readText(join(sliceDir(root, slice.mission, slice.id), "state.md"))).verify_job_sha === head;
+    const problems = running ? [] : await (ports.buildGate ?? ((r, s) => buildGateProblems(r, s, ports.guardrails)))(root, slice);
+    if (problems.length > 0 || !ports.verify || !head) return problems;
+    const verified = await factoryVerifyStep(root, slice, head, { driver: ports.verify, home: ports.guardrails?.home });
+    return verified ?? { kind: "waiting", slice: slice.id, why: "verify running" };
   } catch (error) {
     if (error instanceof GuardrailRefusal) return blockSliceOnGuardrail(root, slice, ports, error.violation);
     throw error;
