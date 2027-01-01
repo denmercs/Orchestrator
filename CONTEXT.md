@@ -12,7 +12,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 
 ## Terms
 
-- **Kit** · docs/context/kit-and-skills.md · The skills and rules this repo ships, grouped by Story pipeline phase, also packaged by four plugin manifests (`.claude-plugin/` and `.cursor-plugin/` `plugin.json` and `marketplace.json`).
+- **Kit** · docs/context/kit-and-skills.md · The skills and rules this repo ships, grouped by Story pipeline phase, also packaged by four plugin manifests.
 - **Skill source** · docs/context/kit-and-skills.md · Where skills are read from: git, folder or installed sources; Pin, Checkout.
 - **Catalog skill** · docs/context/kit-and-skills.md · One pickable skill in the catalog, with its source and kind.
 - **Skill ref** · docs/context/kit-and-skills.md · A pointer from the pipeline settings to a catalog skill.
@@ -48,11 +48,12 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **CI watch** · docs/context/loop.md · How a story PR's checks are followed to merge: merged, wait, fix, skip, give-up; Merge commit, Conflict fixer.
 - **Verify** · docs/context/loop.md · The repo pipeline file's `verify` block: commands that prove a story's work (plus the top-level `lint` on changed files), with timeout, scope and GitHub status.
 - **Run-it proof** · docs/context/loop.md · The `## Proof` Plan writes (`**Run:**` + `**Expect:**`, or `**Exempt:** ui|docs`) that Verify runs after the commands as a `kind: "proof"` row; none on a non-exempt story fails. Names: proofOf, proofInputOf, VerifyJob.proof.
+- **Clean-install check** · docs/context/loop.md · Read-only walk of the loop steps on a clone of a new repo.
 - **Second review** · docs/context/loop.md · The repo pipeline file's `secondReview` block: high-risk path globs and the profile that reviews them twice.
 - **Alerts** · docs/context/loop.md · The pass that sends one ntfy and host alert per HITL-1 exception, keyed so none repeats.
 - **Repo targets** · docs/context/loop.md · Per-repo targets from the last 20 merged stories (none under 5) and the breach alert after 3 stories in a row past 1.5×.
 - **Advisor** · docs/context/loop.md · The read-only deep-profile agent asked once per step and round when the same test keeps failing; its verdict lands under `## Advisor` in state.md.
-- **Phase acceptance** · docs/context/loop.md · The one Review-profile agent that checks a phase against its goal once its last story merges; the phase is done only after a pass. A subtraction gate before it files a delete-or-simplify story when the phase added over 5,000 net lines.
+- **Phase acceptance** · docs/context/loop.md · The one Review-profile agent that checks a phase against its goal once its last story merges; done only after a pass. Before it, a subtraction gate files a delete-or-simplify story past 5,000 net lines.
 - **Story record** · docs/context/loop.md · The per-story folder under `~/.orchestrator/stories` (`decisions.tsv` and `record.json` links) written when a story merges or the loop gives up, pruned after 90 days. Names: Record link, Prune.
 - **Attention list** · docs/context/loop.md · What a person should look at, as items (blocked, alert, over-cap, scope, untested, advisor) built from decision lines, the latest Verify run, the coverage snapshot and frontmatter. Names: attentionFor, attentionStories, AttentionItem.
 - **Phase summary** · docs/context/loop.md · The `## Summary` in `phase.md` (and `initiative.md`) on acceptance: shipped stories and PRs, gap rows changed, spend vs caps, net source lines (`net_lines`, from `recordNetLines`), Loop overhead (SC-6 share of spend and time lost), Attention.
