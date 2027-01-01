@@ -100,5 +100,5 @@ test("scLines gives the met and missed lines and the human-detection note", () =
 test("relatedLine gives shown against held, or how little data there is under five a side", () => {
   const { relatedStory } = report;
   assert.equal(relatedLine(relatedStory), "Related story: shown 5 stories, cost $1.50, 0.6 rounds, 40% success; held 5 stories, cost none, 0.6 rounds, 0% success");
-  assert.equal(relatedLine({ ...relatedStory, enough: false }), "Related story: not enough data (5 shown, 5 held)");
+  assert.equal(relatedLine({ ...relatedStory, enough: false }), "Related story: not enough data yet (5 shown, 5 held)");
 });

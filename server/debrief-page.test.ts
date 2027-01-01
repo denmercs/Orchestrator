@@ -688,7 +688,7 @@ test("Related story line shows shown against held, or not enough data under the 
   const few = section(debriefPage({ ...data, learned: { ...learned, relatedStory: { ...learned.relatedStory, enough: false } } }));
 
   assert.ok(enough.includes("Related story: shown 6 stories, cost $0.80, 0.5 rounds, 50% success; held 5 stories, cost $1.40, 1 rounds, 20% success"), enough);
-  assert.ok(few.includes("Related story: not enough data (6 shown, 5 held)"), few);
+  assert.ok(few.includes("Related story: not enough data yet (6 shown, 5 held)"), few);
 });
 
 test("Routing group lists each step's trial against usual, or not enough data under 10 trials", () => {

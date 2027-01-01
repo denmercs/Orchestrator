@@ -115,5 +115,5 @@ test("Related story line shows both sides when enough data, else how little ther
   const [few] = learningRows([{ ...full, relatedStory: { shown: { ...side, n: 2 }, held: side, enough: false } }]);
 
   assert.equal(row.relatedStory, "Related story: shown 5 stories, cost $2.00, 1 rounds, 50% success; held 5 stories, cost none, 1 rounds, 50% success");
-  assert.equal(few.relatedStory, "Related story: not enough data (2 shown, 5 held)");
+  assert.equal(few.relatedStory, "Related story: not enough data yet (2 shown, 5 held)");
 });

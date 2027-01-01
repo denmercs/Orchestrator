@@ -71,17 +71,20 @@ test("the story itself is not its own related story", () => {
   assert.equal(relatedStory(dir, "S2", CURRENT), null);
 });
 
-test("a story in another initiative is not found", () => {
-  const other = mkdtempSync(join(tmpdir(), "related-other-"));
-  try {
-    const stories = join(other, "phases", "p1", "stories");
-    mkdirSync(stories, { recursive: true });
-    writeFileSync(join(stories, "S1.md"), "---\nid: S1\nstatus: merged\nmerged_at: 2026-01-01T00:00:00Z\n---\n\nTouches server/foo.ts.\n");
+test("a path most stories in the initiative name does not relate them", () => {
+  // Arrange: four earlier stories all name the gap register; the current story names only it.
+  for (const id of ["S1", "S3", "S4", "S5"]) story(id, { status: "merged", merged_at: "2026-01-01T00:00:00Z" }, `Edits server/${id}.ts and docs/gaps.md.`);
 
-    assert.equal(relatedStory(dir, "S2", CURRENT), null);
-  } finally {
-    rmSync(other, { recursive: true, force: true });
-  }
+  // Act + Assert: the register alone is not a match, but a path of their own still is.
+  assert.equal(relatedStory(dir, "S2", "Update docs/gaps.md."), null);
+  assert.equal(relatedStory(dir, "S2", "Update docs/gaps.md and server/S3.ts.")?.id, "S3");
+});
+
+test("an unparseable merged_at does not stop a later story from winning", () => {
+  story("S1", { status: "merged", merged_at: "not a date" }, "server/foo.ts");
+  story("S3", { status: "merged", merged_at: "2026-02-01T00:00:00Z" }, "server/foo.ts");
+
+  assert.equal(relatedStory(dir, "S2", CURRENT)?.id, "S3");
 });
 
 test("a path in planned_paths counts when the story text does not name it", () => {
@@ -193,12 +196,36 @@ test("the holdout arm gets nothing and records related_shown false", () => {
   assert.equal(head(file).related_shown, "false");
 });
 
-test("a story with no arm is assigned one", () => {
+test("a story with no arm records related_shown from the arm it would get, and leaves memory_arm unset", () => {
   const { root, file } = repoWith(null);
 
-  relatedForPlan(root, { id: "S2", path: file });
+  const lines = relatedForPlan(root, { id: "S2", path: file });
 
-  assert.ok(["memory", "holdout"].includes(head(file).memory_arm ?? ""));
+  assert.equal(head(file).related_shown, String(lines !== undefined));
+  assert.equal(head(file).memory_arm, undefined);
+});
+
+test("a story in another initiative is not found", () => {
+  // Arrange: S1 matches, but it sits in init-b while S2 is in init-a.
+  const { root, file } = repoWith("memory");
+  rmSync(join(root, ".harness", "initiatives", "init-a", "phases", "p1", "stories", "S1.md"));
+  const other = join(root, ".harness", "initiatives", "init-b", "phases", "p1", "stories");
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, "S1.md"), "---\nid: S1\nstatus: merged\nmerged_at: 2026-01-01T00:00:00Z\n---\n\nTouches server/foo.ts.\n");
+
+  assert.equal(relatedForPlan(root, { id: "S2", path: file }), undefined);
+  assert.equal(head(file).related_story, undefined);
+});
+
+test("a read error gives nothing instead of throwing", () => {
+  const { root, file } = repoWith("memory");
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.equal(relatedForPlan(root, { id: "S2", path: `${file}.missing` }), undefined);
+  } finally {
+    console.warn = warn;
+  }
 });
 
 test("relatedStory false gives nothing and writes nothing", () => {

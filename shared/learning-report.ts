@@ -109,11 +109,11 @@ export function sparkPath(values: number[], width: number, height: number): stri
 export const mistakesLine = ({ shown, held, enough }: { shown: { n: number; recurred: number }; held: { n: number; recurred: number }; enough: boolean }) =>
   enough ? `Known mistakes: recurred ${shown.recurred}/${shown.n} shown vs ${held.recurred}/${held.n} held` : `Known mistakes: not enough data (${shown.n} shown, ${held.n} held)`;
 
-type RelatedLineSide = { n: number; costUsd: number | null; reviewRounds: number | null; successShare: number | null };
+type RelatedLineSide = z.infer<typeof relatedSide>;
 
 // "Related story: shown 5 stories, cost $1.50, 0.6 rounds, 40% success; held ...", or how little data there is while either side has under 5 stories.
 export function relatedLine({ shown, held, enough }: { shown: RelatedLineSide; held: RelatedLineSide; enough: boolean }): string {
-  if (!enough) return `Related story: not enough data (${shown.n} shown, ${held.n} held)`;
+  if (!enough) return `Related story: not enough data yet (${shown.n} shown, ${held.n} held)`;
   const side = (label: string, s: RelatedLineSide) =>
     `${label} ${s.n} stories, cost ${s.costUsd === null ? "none" : `$${s.costUsd.toFixed(2)}`}, ${s.reviewRounds === null ? "none" : round(s.reviewRounds)} rounds, ${s.successShare === null ? "none" : `${Math.round(s.successShare * 100)}%`} success`;
   return `Related story: ${side("shown", shown)}; ${side("held", held)}`;
