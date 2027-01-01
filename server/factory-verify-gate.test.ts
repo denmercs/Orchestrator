@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { factoryVerifyStep, verifyGateSetting } from "./factory-verify-gate";
+import { factoryVerifyStep, shipSwitchOn } from "./factory-verify-gate";
 import { runBuildGate } from "./factory-block";
 import { readFactory, sliceDir } from "./factory-layout";
 import type { TickPaseo } from "./factory-tick";
@@ -48,30 +48,53 @@ const never: VerifyDriver = {
   snapshot: async () => null,
 };
 
-describe("verifyGateSetting", () => {
+describe("shipSwitchOn verify_gate", () => {
   test("is on for a ship slice with nothing set", () => {
     const { root, slice } = factory();
-    assert.equal(verifyGateSetting(root, slice()), true);
+    assert.equal(shipSwitchOn(root, slice(), "verify_gate"), true);
   });
 
   test("mission `verify_gate: off` turns it off", () => {
     const { root, slice } = factory({ mission: "verify_gate: off" });
-    assert.equal(verifyGateSetting(root, slice()), false);
+    assert.equal(shipSwitchOn(root, slice(), "verify_gate"), false);
   });
 
   test("the slice's own `on` beats the mission's `off`", () => {
     const { root, slice } = factory({ mission: "verify_gate: off", state: "verify_gate: on" });
-    assert.equal(verifyGateSetting(root, slice()), true);
+    assert.equal(shipSwitchOn(root, slice(), "verify_gate"), true);
   });
 
   test("the slice's own `off` beats the mission's `on`", () => {
     const { root, slice } = factory({ mission: "verify_gate: on", state: "verify_gate: off" });
-    assert.equal(verifyGateSetting(root, slice()), false);
+    assert.equal(shipSwitchOn(root, slice(), "verify_gate"), false);
   });
 
   test("a scout slice is never gated", () => {
     const { root, slice } = factory({ kind: "scout", state: "verify_gate: on" });
-    assert.equal(verifyGateSetting(root, slice()), false);
+    assert.equal(shipSwitchOn(root, slice(), "verify_gate"), false);
+  });
+});
+
+describe("shipSwitchOn second_review", () => {
+  test("is on for a ship slice with nothing set", () => {
+    const { root, slice } = factory();
+    assert.equal(shipSwitchOn(root, slice(), "second_review"), true);
+  });
+
+  test("mission `second_review: off` turns it off, and the slice wins both ways", () => {
+    const off = factory({ mission: "second_review: off" });
+    assert.equal(shipSwitchOn(off.root, off.slice(), "second_review"), false);
+    const on = factory({ mission: "second_review: off", state: "second_review: on" });
+    assert.equal(shipSwitchOn(on.root, on.slice(), "second_review"), true);
+    const own = factory({ mission: "second_review: on", state: "second_review: off" });
+    assert.equal(shipSwitchOn(own.root, own.slice(), "second_review"), false);
+  });
+
+  test("does not read the verify_gate key, and a scout is off", () => {
+    const a = factory({ mission: "verify_gate: off" });
+    assert.equal(shipSwitchOn(a.root, a.slice(), "second_review"), true);
+    const b = factory({ kind: "scout" });
+    assert.equal(shipSwitchOn(b.root, b.slice(), "second_review"), false);
   });
 });
 

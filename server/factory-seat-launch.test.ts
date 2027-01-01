@@ -48,11 +48,12 @@ function note(over: Partial<Note>): Note {
   };
 }
 
-type Routing = { orchestrator?: boolean; mission?: string; pipeline?: string; manager?: string; storyId?: string; state?: string; arm?: "holdout"; highRisk?: boolean };
+type Routing = { orchestrator?: boolean; mission?: string; pipeline?: string; manager?: string; storyId?: string; state?: string; arm?: "holdout"; highRisk?: boolean; secondProfile?: string };
 
 const CLAUDE_PROFILES = [
   { id: "c-sonnet", name: "Sonnet", provider: "claude", model: "claude-sonnet-5-5" },
   { id: "c-opus", name: "Opus", provider: "claude", model: "claude-opus-5-5" },
+  { id: "a-opus", name: "AOpus", provider: "antigravity", model: "claude-opus-5-5" },
 ];
 
 function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout"; routing?: Routing; related?: boolean } = {}) {
@@ -94,7 +95,7 @@ function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout"; rout
   // A secondReview block over server/ makes the committed server/a.ts a high-risk change.
   if (opts.routing?.highRisk) {
     mkdirSync(join(worktree, ".orchestrator"), { recursive: true });
-    writeFileSync(join(worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ secondReview: { paths: ["server/**"], profile: "c-opus" } }), "utf8");
+    writeFileSync(join(worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ secondReview: { paths: ["server/**"], profile: opts.routing.secondProfile ?? "c-opus" } }), "utf8");
   }
   const mission = opts.routing?.mission ?? "m1";
   const missionDir = join(root, ".harness", "factory", "missions", mission);
@@ -422,4 +423,36 @@ test("seat routing: seat_route_small off and seat_route_r2 off each restore toda
   assert.equal(small.provider, "claude/claude-opus-5-5");
   assert.equal(r2.r2, undefined);
   assert.equal(r2.provider, "claude/claude-opus-5-5");
+});
+
+test("seat routing: a second Review keeps the secondReview profile's model under a mission pin", async () => {
+  // Arrange: the mission pins Review to Sonnet; the repo's secondReview profile is an allowed Opus.
+  const pipeline = JSON.stringify({ steps: { review: { provider: "antigravity/claude-sonnet-5-5" } } });
+  const fx = makeFixture({ routing: { orchestrator: true, mission: "quickpress-rea", pipeline, highRisk: true, secondProfile: "a-opus" } });
+  // Act
+  const res = await fx.launch("review", 1, { second: { profile: "a-opus", paths: ["server/a.ts"] } });
+  // Assert
+  assert.equal(res.kind, "restarted");
+  assert.equal(fx.created[0].provider, "antigravity/claude-opus-5-5");
+});
+
+test("seat routing: a second Review at Review round 2 stays on its profile instead of stepping down", async () => {
+  // Arrange: no secondReview paths on the branch, so the r2 step-down would apply to any other round 2 Review.
+  const fx = makeFixture({ routing: { orchestrator: true, state: BIG_STATE } });
+  // Act
+  await fx.launch("review", 2, { second: { profile: "c-opus", paths: ["server/a.ts"] } });
+  // Assert: Opus, not the step-down's Sonnet, and no step-down mark.
+  assert.equal(fx.created[0].provider, "claude/claude-opus-5-5");
+  assert.equal(frontmatter(readFileSync(fx.storyFile, "utf8")).seat_route_r2, undefined);
+});
+
+test("a restarted second Review (the story has second_review, no extra.second) is still the second Review", async () => {
+  // Arrange: the second Review's session died; the restart names no `second`.
+  const fx = makeFixture({ routing: { orchestrator: true, state: BIG_STATE, highRisk: true } });
+  writeFrontmatter(fx.storyFile, { second_review: "Opus" });
+  // Act
+  await fx.launch("review", 1, { attempt: 1 });
+  // Assert
+  assert.match(fx.created[0].title, /Second review/);
+  assert.equal(fx.created[0].provider, "claude/claude-opus-5-5");
 });
