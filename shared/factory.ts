@@ -15,6 +15,8 @@ export type SliceState = {
   workspace: string;
   story: string;
   kind: FactoryKind;
+  // A subtraction-gate slice (`shape: subtract`): while it is open, its mission's not-started slices are held.
+  subtract: boolean;
   depends: string[];
   run: boolean;
   design: boolean;
@@ -109,6 +111,7 @@ export function parseSliceState(fields: Record<string, string>): SliceState {
     workspace: fields.workspace ?? "",
     story: fields.story ?? "",
     kind: fields.kind === "ship" ? "ship" : fields.kind === "scout-fix" ? "scout-fix" : "scout",
+    subtract: fields.shape === "subtract",
     depends: list(fields.depends),
     run: fields.run === "on",
     design: fields.design === "on",
@@ -175,12 +178,19 @@ const isDone = (slice: FactorySlice) => slice.proof.trim() !== "" && (slice.stat
 
 // Every slice that can run now, in mission then slice order: run on, not ready, every depends id a done slice of the same
 // mission (an unknown id is not done), and no earlier mission open (a run: on slice that is not done).
+// The mission's open subtraction slice (not yet merged), if any.
+const subtractionOpen = (mission: FactoryMission): FactorySlice | undefined => mission.slices.find((slice) => slice.state.subtract && !slice.state.merged);
+// Not started: no phase past spec, no attempt, no agent.
+const notStarted = (slice: FactorySlice) => slice.state.phase === "spec" && slice.state.attempt === 0 && !slice.state.agent;
+const heldBySubtraction = (slice: FactorySlice, mission: FactoryMission) =>
+  !slice.state.subtract && notStarted(slice) && subtractionOpen(mission) !== undefined;
+
 export const runnableSlices = (factory: Factory): FactorySlice[] => {
   const runnable: FactorySlice[] = [];
   for (const mission of factory.missions) {
     const done = new Set(mission.slices.filter(isDone).map((slice) => slice.id));
     runnable.push(
-      ...mission.slices.filter((slice) => slice.state.run && !slice.state.ready && slice.state.depends.every((id) => done.has(id))),
+      ...mission.slices.filter((slice) => slice.state.run && !slice.state.ready && slice.state.depends.every((id) => done.has(id)) && !heldBySubtraction(slice, mission)),
     );
     if (mission.slices.some((slice) => slice.state.run && !isDone(slice))) break;
   }
@@ -198,6 +208,7 @@ export const mergeWatch = (factory: Factory): FactorySlice[] =>
 // loops back to the slice (itself included). Null otherwise: a dependency still in progress is a normal wait.
 export const heldBy = (slice: FactorySlice, mission: FactoryMission): string | null => {
   if (!slice.state.run || slice.state.ready) return null;
+  if (heldBySubtraction(slice, mission)) return `open subtraction slice ${subtractionOpen(mission)?.id}`;
   for (const id of slice.state.depends) {
     const dependency = mission.slices.find((item) => item.id === id);
     if (!dependency) return `unknown dependency ${id}`;

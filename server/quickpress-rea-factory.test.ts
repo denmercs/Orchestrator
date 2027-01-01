@@ -39,6 +39,7 @@ function qpSlice(head = "deadbeef"): FactorySlice {
       workspace: "",
       story: "",
       kind: "ship",
+      subtract: false,
       depends: [],
       run: true,
       design: false,

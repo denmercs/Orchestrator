@@ -11,6 +11,7 @@ test("parseSliceState reads an empty frontmatter as an idle scout at the spec ph
     worktree: "",
     story: "",
     kind: "scout",
+    subtract: false,
     depends: [],
     run: false,
     design: false,
@@ -53,6 +54,7 @@ test("parseSliceState reads every field", () => {
       worktree: "/w",
       story: "S1",
       kind: "ship",
+      shape: "subtract",
       depends: "a, b",
       run: "on",
       design: "on",
@@ -90,6 +92,7 @@ test("parseSliceState reads every field", () => {
       worktree: "/w",
       story: "S1",
       kind: "ship",
+      subtract: true,
       depends: ["a", "b"],
       run: true,
       design: true,
@@ -280,4 +283,26 @@ test("parseManager reads the manager file's settings, with ten minutes as the pr
     seatRoute: { ladder: true, small: true, r2: true },
   });
   for (const bad of ["0", "-3", "soon"]) assert.equal(parseManager({ prompt_minutes: bad }).promptMinutes, 10);
+});
+
+test("an open subtraction slice holds the mission's not-started slices, not started ones or itself, until it merges", () => {
+  const subtract = slice("subtract", "m1", { run: "on", shape: "subtract" });
+  const later = slice("later", "m1", { run: "on" });
+  const started = slice("started", "m1", { run: "on", attempt: "1", agent: "seat-1" });
+  const mission = (merged = "") => ({
+    id: "m1",
+    outcome: "",
+    manager: "",
+    repo: "",
+    slices: [{ ...subtract, state: { ...subtract.state, merged } }, later, started],
+  });
+  // Open: the later slice waits and the manager is told why; the started slice and the subtract slice keep going.
+  assert.deepEqual(ids(factoryOf(["m1", mission().slices])), ["subtract", "started"]);
+  assert.equal(heldBy(later, mission()), "open subtraction slice subtract");
+  assert.equal(heldBy(started, mission()), null);
+  assert.equal(heldBy(mission().slices[0], mission()), null);
+  // Merged: the hold is released.
+  const merged = mission("2026-01-01T00:00:00Z");
+  assert.deepEqual(ids(factoryOf(["m1", merged.slices])), ["subtract", "later", "started"]);
+  assert.equal(heldBy(later, merged), null);
 });

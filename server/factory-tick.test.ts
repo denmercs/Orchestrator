@@ -1,4 +1,4 @@
-// size-ceiling: 3692
+// size-ceiling: 3710
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -2846,6 +2846,23 @@ test("a ready ship slice whose PR merged is recorded on the slice and its story,
   // A recorded merge leaves the watch: later passes read nothing and start nothing.
   assert.equal(reads, 1);
   assert.equal(created.length + ship.pushed.length + ship.opened.length, 0);
+});
+
+test("a merge that takes the mission over the repo's subtractLine files one subtraction slice, with one more steer", async () => {
+  const { ctx } = waitingSlice();
+  put(join(ctx.root, ".orchestrator", "pipeline.json"), JSON.stringify({ subtractLine: 5000 }));
+  // An earlier merged slice already carries 9000 net lines, so this merge takes the mission over the line.
+  put(join(sliceDir(ctx.root, "m1", "s0"), "state.md"), `---\nphase: done\nrun: off\nmerged: 2026-11-01T10:00:00Z\nnet_lines: 9000\n---\n`);
+  const { paseo } = fakePaseo();
+  const steers: string[] = [];
+  paseo.steer = async (line) => void steers.push(line);
+  shipPorts(paseo, merged());
+  for (let pass = 0; pass < 2; pass++) await runFactoryTick(ctx.root, paseo);
+  const filed = join(sliceDir(ctx.root, "m1", "subtract"), "state.md");
+  assert.equal(field(filed, "shape"), "subtract");
+  assert.equal(field(filed, "kind"), "ship");
+  assert.equal(steers.filter((line) => /ubtraction/.test(line)).length, 1);
+  assert.equal(steers.filter((line) => /merged/.test(line)).length, 1);
 });
 
 test("a ready ship slice whose PR is still open changes nothing", async () => {

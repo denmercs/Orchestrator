@@ -14,7 +14,7 @@ export const phaseNetLines = (stories: StoryFile[]) => stories.filter(isMerged).
 /** True once a story with `shape: subtract` has merged with a negative `net_lines`, whoever filed it. */
 export const subtractionDone = (stories: StoryFile[]) => stories.some((story) => isMerged(story) && storyShape(story.meta) === "subtract" && (recordedNet(story) ?? 0) < 0);
 
-const BODY = "Delete, merge or simplify code in this phase until the phase's net source lines are lower than before this story. The story must merge net-negative (its `net_lines` below 0).";
+export const SUBTRACT_BODY = "Delete, merge or simplify code in this phase until the phase's net source lines are lower than before this story. The story must merge net-negative (its `net_lines` below 0).";
 
 /**
  * Runs on every merge, before acceptance is marked due, but only acts once every non-subtract story has merged.
@@ -43,7 +43,7 @@ export function gateSubtraction(init: Initiative, phaseDir: string, line: number
   }
   const title = `Subtract: ${meta.title || label}`;
   const { id, path } = nextStoryFile(init, phaseDir, title);
-  writeFileSync(path, `---\nid: ${id}\ntitle: ${title}\nstatus: todo\nshape: subtract\ndiscovered_from: subtraction-gate\n---\n\n${BODY}\n`, "utf8");
+  writeFileSync(path, `---\nid: ${id}\ntitle: ${title}\nstatus: todo\nshape: subtract\ndiscovered_from: subtraction-gate\n---\n\n${SUBTRACT_BODY}\n`, "utf8");
   note(`Subtraction gate filed ${id} for ${label}`, `${label} is over ${line} net lines.`);
   return "filed";
 }
