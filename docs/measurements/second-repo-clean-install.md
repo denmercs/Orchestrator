@@ -5,7 +5,7 @@ second repo is named nowhere in this repo: its path was typed on the command lin
 finding is written here as "names the second repo by name".
 
 - Date: 2027-01-01
-- Orchestrator commit: `c41e7a1` (plus this story's uncommitted check); list rerun after OG-S17 at `60c3d3d` plus that story's change, and after OG-S13 on its branch
+- Orchestrator commit: `c41e7a1` (plus this story's uncommitted check); list rerun after OG-S17 at `60c3d3d` plus that story's change, after OG-S13 on its branch, and after OG-S18 on this branch merged with main (20)
 - Pipeline file: the second repo's own committed `.orchestrator/pipeline.json`
 - Target left untouched: the check cloned it with `git clone --local` into a scratch folder and deleted the folder after.
 
@@ -24,7 +24,7 @@ Steps:
   ok   factory read
 ```
 
-## Needed changes (21)
+## Needed changes (20)
 
 The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S11: the architect prompt names
 `CONTEXT.md` and `docs/context/` only when the repo has them, and the check treats a file that tests for a path with
@@ -44,12 +44,16 @@ module; the tick calls the seam's factory hooks (`seatLines`, `proofGuard`, `sta
 `setupWorktree`). The seam registers them, which adds one line: its import of the mission module (13), listed instead.
 A rerun no longer lists `server/factory-tick.ts`, so the count drops to 21.
 
-Orchestrator `file:line` only. All 21 special-case the second repo by name (3 of them the seam's registration).
+The `server/jira.ts` line (19) is fixed by open-gaps OG-S18: the Jira project key and board name are read from
+`JIRA_PROJECT_KEY` and `JIRA_BOARD_NAME` on the daemon, and a board with neither set says Jira is not configured. The
+file no longer names the second repo (`grep` finds nothing). A rerun on the second repo no longer lists it, so the
+count drops to 20.
+
+Orchestrator `file:line` only. All 20 special-case the second repo by name (3 of them the seam's registration).
 
 - server/factory-pack-guard.ts:10 — names the second repo by name
 - server/factory-phases.ts:43 — names the second repo by name
 - server/factory-seat-launch.ts:24 — names the second repo by name
-- server/jira.ts:19 — names the second repo by name
 - server/mission-hooks.ts:13 — names the second repo by name (registration: import of the mission module)
 - server/mission-hooks.ts:47 — names the second repo by name (registration)
 - server/mission-hooks.ts:48 — names the second repo by name (registration)
