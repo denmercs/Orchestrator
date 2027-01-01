@@ -454,12 +454,24 @@ test("learningReport returns the SC report, counting human lines from the activi
   const activity = [{ at: "2026-12-01T00:00:00.000Z", who: "you" as const, text: "You approved m0", story: "m0", initiative: "init" }];
 
   // Act
-  const { sc } = learningReport({ stories, initiative: null, activity });
+  const [sc] = learningReport({ stories, initiative: null, activity }).sc;
 
   // Assert: both arms are counted and the human line lowers the memory arm's no-human share.
   assert.deepEqual(sc.n, { memory: 12, holdout: 12 });
   assert.equal(sc.sc4.memory, 11 / 12);
   assert.equal(sc.sc4.holdout, 1);
+});
+
+test("learningReport splits the SC report per provider, each with its own n", () => {
+  // Arrange: two memory stories run by claude, one holdout story run by antigravity.
+  const stories = [armed("m1", 1, "memory"), armed("m2", 2, "memory"), armed("h1", 3, "holdout")];
+  const rows = ["m1", "m2", "h1"].map((id) => ({ ...turnRow(id, 1, 0), provider: id === "h1" ? "antigravity" : "claude" }));
+
+  // Act
+  const { sc } = learningReport({ stories, initiative: null, rows });
+
+  // Assert
+  assert.deepEqual(sc.map((g) => [g.provider, g.n]), [["antigravity", { memory: 0, holdout: 1 }], ["claude", { memory: 2, holdout: 0 }]]);
 });
 
 test("readLearningReport reads human lines from each initiative's activity.jsonl", async () => {
@@ -470,7 +482,7 @@ test("readLearningReport reads human lines from each initiative's activity.jsonl
   writeFileSync(join(dir, "activity.jsonl"), `${JSON.stringify({ at: "2026-12-01T00:00:00.000Z", who: "you", text: "You approved a", story: "a" })}\n`);
 
   // Act
-  const { sc } = await readLearningReport(root, "init", source, "2026-12-29");
+  const [sc] = (await readLearningReport(root, "init", source, "2026-12-29")).sc;
 
   // Assert: story a (memory arm) counts as human-involved, so its arm's no-human share is 0.
   assert.equal(sc.sc4.memory, 0);

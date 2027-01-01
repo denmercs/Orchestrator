@@ -114,7 +114,7 @@ test("the per-repo source reads only that repo's own factory slices", async () =
     const stories = repoSource().stories(fixture.dir);
     assert.deepEqual(stories.map((s) => s.id).sort(), ["hold-1", "mem-1"]);
     const report = await readLearningReport(fixture.dir, null, repoSource(), "2027-01-01");
-    assert.deepEqual(report.sc.n, { memory: 1, holdout: 1 });
+    assert.deepEqual(report.sc.map((g) => g.n), [{ memory: 1, holdout: 1 }]);
   } finally {
     fixture.done();
     other.done();

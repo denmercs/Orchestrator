@@ -37,6 +37,10 @@ export const scReport = z.object({
 });
 export type ScReport = z.infer<typeof scReport>;
 
+// The SC report for the stories one provider ran; "unknown" holds stories with no provider on record.
+export const providerSc = scReport.extend({ provider: z.string() });
+export type ProviderSc = z.infer<typeof providerSc>;
+
 // Merged stories each arm needs before the pass bar and the SC report are judged.
 export const MIN_PER_ARM = 12;
 

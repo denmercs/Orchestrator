@@ -21,13 +21,16 @@ const empty: RepoLearningReport = {
   routing: Object.fromEntries(["plan", "implement", "review", "fix"].map((step) => [step, { trial: noSide, usual: noSide, enough: false }])) as RepoLearningReport["routing"],
   seatRouting: Object.fromEntries(["ladder", "small", "r2"].map((lever) => [lever, { routed: noSeatSide, usual: noSeatSide, enough: false }])) as RepoLearningReport["seatRouting"],
   overhead: { weeks: [], direction: "not enough data yet" },
-  sc: {
-    n: { memory: 0, holdout: 0 },
-    sc1: { memory: null, holdout: null, verdict: "not enough data yet" },
-    sc2: { memory: null, holdout: null, verdict: "not enough data yet" },
-    sc3: { memory: null, holdout: null, verdict: "not enough data yet" },
-    sc4: { memory: null, holdout: null, verdict: "not enough data yet", outside: { memory: 0, holdout: 0 } },
-  },
+  sc: [
+    {
+      provider: "unknown",
+      n: { memory: 0, holdout: 0 },
+      sc1: { memory: null, holdout: null, verdict: "not enough data yet" },
+      sc2: { memory: null, holdout: null, verdict: "not enough data yet" },
+      sc3: { memory: null, holdout: null, verdict: "not enough data yet" },
+      sc4: { memory: null, holdout: null, verdict: "not enough data yet", outside: { memory: 0, holdout: 0 } },
+    },
+  ],
 };
 const numbers = { successShare: 0.9, medianCost: 2.5, meanRounds: 1.5, count: 4 };
 const full: RepoLearningReport = {
