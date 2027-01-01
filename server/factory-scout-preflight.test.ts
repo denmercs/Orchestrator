@@ -988,9 +988,9 @@ test("pack guard: the evidence path comes from the mission", async () => {
   const rea = factory({ state: "pack_guard: guard" }), named = join(rea.worktree, DEFAULT_REA_EVIDENCE_REL, "T-1"); // a registered mission guards its hook's folder
   put(join(named, "a.txt"), "x"); await run(rea);
   assert.match(JSON.stringify(await run(factory({ mission: "other", state: "pack_guard: guard" }))), /no evidence path known/);
-  const dir = pack(); // the same mission with `evidence:` still runs the guard
-  await run(factory({ mission: "other", state: `pack_guard: guard\nevidence: ${dir}` }));
-  assert.deepEqual(g.spawned.map((x) => x.job.real), [named, dir], "nothing spawned for the mission with no folder");
+  assert.match(JSON.stringify(await packGuardGate(rea.root, { id: "s1", mission: rea.mission, state: { worktree: rea.worktree, jira: "" } } as unknown as FactorySlice, "", "h1", g.ports)), /no evidence path known/); // the hook with no ticket
+  const dir = pack(); await run(factory({ mission: "other", state: `pack_guard: guard\nevidence: ${dir}` })); // `evidence:` still runs the guard
+  assert.deepEqual(g.spawned.map((x) => x.job.real), [named, dir], "the registered mission's folder and the evidence: dir run; the mission with no folder and the empty ticket do not");
 });
 
 test("pack guard: the builder is told to read PACK_EVIDENCE_DIR", () => {

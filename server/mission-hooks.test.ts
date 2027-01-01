@@ -22,9 +22,8 @@ test("missionHooks: both registered missions take their models from pipeline.jso
   for (const mission of ["other", "toString", "", null, undefined]) assert.equal(missionHooks(mission), null);
 });
 
-test("missionHooks: both registered missions carry the pack evidence folder, pinned to the mission module's default; others none", () => {
+test("missionHooks: both registered missions carry the pack evidence folder, pinned to the mission module's default", () => {
   for (const mission of REGISTERED) assert.equal(missionHooks(mission)?.packEvidenceRel, DEFAULT_REA_EVIDENCE_REL);
-  assert.equal(missionHooks("other"), null);
 });
 
 test("missionModelsApply: true for registered missions, false for others", () => {
