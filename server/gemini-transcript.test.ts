@@ -31,7 +31,7 @@ after(() => {
 
 test("finds the session by project root and session id", () => {
   // Arrange: the named session and a newer decoy with other timing.
-  const decoy = JSON.stringify({ sessionId: "other" }) + "\n" + JSON.stringify({ toolCalls: [{ name: "decoy", startTime: T0 + 1000, endTime: T0 + 2000 }] });
+  const decoy = `${JSON.stringify({ sessionId: "other" })}\n${JSON.stringify({ toolCalls: [{ name: "decoy", startTime: T0 + 1000, endTime: T0 + 2000 }] })}`;
   const h = home("/repo", { "session-a.jsonl": fixture, "session-b.jsonl": decoy });
   utimesSync(join(h, ".gemini/tmp/proj/chats/session-b.jsonl"), new Date(), new Date(Date.now() + 5000));
   // Act
@@ -41,14 +41,21 @@ test("finds the session by project root and session id", () => {
 });
 
 test("without a matching session id, the newest file with calls in the window is used", () => {
+  // Arrange: one session file, asked for under an id it does not carry.
   const h = home("/repo", { "session-a.jsonl": fixture });
+  // Act + Assert: the fallback still finds its 3 calls.
   assert.equal(readGeminiToolMs({ ...query, sessionId: "nope" }, h)?.length, 3);
 });
 
 test("undefined when no project matches, the window is empty, or the file records no timing", () => {
+  // Arrange + Act + Assert, case by case.
+  // No project folder whose .project_root is the cwd:
   assert.equal(readGeminiToolMs(query, home("/elsewhere", { "session-a.jsonl": fixture })), undefined);
+  // A window before every call:
   assert.equal(readGeminiToolMs({ ...query, from: 0, to: 1 }, home("/repo", { "session-a.jsonl": fixture })), undefined);
+  // A call with no start or end time:
   const bare = JSON.stringify({ toolCalls: [{ name: "grep", status: "success" }] });
   assert.equal(readGeminiToolMs(query, home("/repo", { "session-a.jsonl": bare })), undefined);
+  // A home folder that does not exist:
   assert.equal(readGeminiToolMs(query, join(tmpdir(), "no-such-home-dir")), undefined);
 });

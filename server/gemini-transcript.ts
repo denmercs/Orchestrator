@@ -1,25 +1,13 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ToolTime } from "../shared/claude-transcript";
 import { toolTimesFromGemini } from "../shared/gemini-transcript";
-import type { ToolMsQuery } from "./claude-transcript";
+import { newestFirst, type ToolMsQuery } from "./claude-transcript";
 
 function read(file: string): string[] {
   try {
     return readFileSync(file, "utf8").split("\n");
-  } catch {
-    return [];
-  }
-}
-
-function newestFirst(folder: string): string[] {
-  try {
-    return readdirSync(folder)
-      .filter((f) => f.endsWith(".jsonl"))
-      .map((f) => ({ file: join(folder, f), mtime: statSync(join(folder, f)).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime)
-      .map((f) => f.file);
   } catch {
     return [];
   }

@@ -50,14 +50,15 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
     const times = (input.steps ?? []).filter((r) => r.event === "step.end" && r.step && STEP_NODE[r.step] === key && typeof r.durationMs === "number").map((r) => r.durationMs as number);
     return times.length > 0 ? times.reduce((a, b) => a + b, 0) : null;
   };
+  const turnRowsOf = (key: TrailNode["key"]) => (input.steps ?? []).filter((r) => (r.event === "turn" || r.event === "turn.stopped") && r.step && STEP_NODE[r.step] === key);
   // The node's 3 slowest calls over its turn rows; null when no row carries `toolMs`.
   const slowOf = (key: TrailNode["key"]) => {
-    const calls = (input.steps ?? []).filter((r) => (r.event === "turn" || r.event === "turn.stopped") && r.step && STEP_NODE[r.step] === key).flatMap((r) => r.toolMs ?? []);
+    const calls = turnRowsOf(key).flatMap((r) => r.toolMs ?? []);
     return calls.length > 0 ? calls.sort((a, b) => b.ms - a.ms).slice(0, 3) : null;
   };
   // The providers whose turn rows for the node say their tool times could not be read; absent when none do.
   const unavailableOf = (key: TrailNode["key"]) => {
-    const providers = (input.steps ?? []).filter((r) => (r.event === "turn" || r.event === "turn.stopped") && r.step && STEP_NODE[r.step] === key && r.toolMsUnavailable).map((r) => r.toolMsUnavailable as string);
+    const providers = turnRowsOf(key).flatMap((r) => (r.toolMsUnavailable ? [r.toolMsUnavailable] : []));
     return providers.length > 0 ? { slowToolsUnavailable: [...new Set(providers)].sort() } : {};
   };
   const node = (index: number, key: TrailNode["key"], label: string, time: string | null, detail: string | null, withRound = false): TrailNode => ({

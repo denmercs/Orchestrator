@@ -16,7 +16,7 @@ export const duration = (ms) => {
   const m = Math.round(s / 60);
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 };
-// A trail node's slowest tool calls as one line; nothing when the node has none (not a Claude seat, or no times).
+// A trail node's slowest tool calls as one line; "not available (<provider>)" for a node marked so, and nothing when there is no data at all.
 export const SlowTools = ({ slowTools, slowToolsUnavailable }) =>
   slowTools?.length
     ? html`<span class="meta">slowest: ${slowTools.map((t) => `${t.name} ${duration(t.ms)}`).join(", ")}</span>`

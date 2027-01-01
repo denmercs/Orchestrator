@@ -1,4 +1,4 @@
-// size-ceiling: 1318
+// size-ceiling: 1332
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -366,11 +366,12 @@ test("onTurnEnded: a turn row counts its tool calls and failures, only over item
   );
 });
 
+const TOOL_CALL: Item = { type: "tool_call", status: "completed", detail: { type: "shell", command: "ls" } };
 type Times = { name: string; ms: number }[];
 const BASH: Times = [{ name: "Bash", ms: 88_000 }];
 
 // An agent on a loop story (the only seats whose tool times are read), with the transcript readers faked.
-function toolMsRun(answer: Times | undefined, over: Partial<WatchAgent> = {}, provider = "claude", store?: ContextWatchStore) {
+function toolMsRun(answer: Times | undefined, over: Partial<WatchAgent> = {}, provider = "claude", store?: ContextWatchStore, calls: Item[] = [TOOL_CALL]) {
   const queries: unknown[] = [];
   const { port, rows } = fakePort({ a1: { ...agent(40_000, { "loop-story": "S1" }), cwd: "/repo", sessionId: "s1", ...over } });
   const reader = (query: unknown) => {
@@ -378,7 +379,7 @@ function toolMsRun(answer: Times | undefined, over: Partial<WatchAgent> = {}, pr
     return answer;
   };
   const watch = createContextWatch(port, store, { claude: reader, gemini: reader });
-  const end = () => watch.onTurnEnded({ ...turn("a1"), agent: { id: "a1", provider } });
+  const end = () => watch.onTurnEnded({ ...turn("a1", calls), agent: { id: "a1", provider } });
   return { end, rows, queries };
 }
 
@@ -430,6 +431,19 @@ test("onTurnEnded: a Gemini turn with no timing, and a Cursor turn with no reade
   assert.equal(cursor.rows[0].toolMsUnavailable, "cursor");
   assert.equal("toolMs" in gemini.rows[0], false);
   assert.equal("toolMsUnavailable" in unlabeled.rows[0], false);
+});
+
+test("onTurnEnded: a Gemini or Cursor turn that called no tool is not marked, since there was nothing to time", async () => {
+  // Arrange: the same seats as the marked case, but the turn's timeline holds no tool call.
+  const gemini = toolMsRun(undefined, {}, "gemini", undefined, []);
+  const cursor = toolMsRun(undefined, {}, "cursor", undefined, []);
+  const called = toolMsRun(undefined, {}, "gemini");
+  // Act
+  for (const run of [gemini, cursor, called]) await run.end();
+  // Assert: the zero-call rows stay unmarked; the same seat with a call is marked.
+  assert.equal("toolMsUnavailable" in gemini.rows[0], false);
+  assert.equal("toolMsUnavailable" in cursor.rows[0], false);
+  assert.equal(called.rows[0].toolMsUnavailable, "gemini");
 });
 
 test("onTurnEnded: without a session id the query has no sessionId key", async () => {

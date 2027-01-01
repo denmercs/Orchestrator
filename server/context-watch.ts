@@ -583,13 +583,15 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore, r
     const loopSeat = agent.cwd && agent.labels["loop-story"];
     const read = loopSeat ? readers[provider] : undefined;
     const timed = read && agent.cwd ? read({ cwd: agent.cwd, ...(agent.sessionId ? { sessionId: agent.sessionId } : {}), from: state.lastTurnAt ?? 0, to: turnEndedAt }) : undefined;
-    const unavailable = loopSeat && provider !== "claude" && !timed?.length ? { toolMsUnavailable: provider } : {};
+    // A turn that called no tool has nothing to time, so it is not marked.
+    const calls = toolCounts(unseen);
+    const unavailable = loopSeat && provider !== "claude" && calls.toolCalls > 0 && !timed?.length ? { toolMsUnavailable: provider } : {};
     state.lastTurnAt = turnEndedAt;
     await record(agentId, state, agent, turnEvent, {
       ...counted,
       turnId: event.turnId,
       turnCostUsd,
-      ...toolCounts(unseen),
+      ...calls,
       ...(timed?.length ? { toolMs: timed } : {}),
       ...unavailable,
       ...brief,
