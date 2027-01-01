@@ -125,20 +125,33 @@ const PhaseToggle = ({ p, onRun }) =>
 
 const runKey = (r) => `run:${r.story.storyId}`;
 
-const Running = ({ board, focusKey, onRun, onLog }) => html`
+// A factory-owned run shows under its mission when its slice is listed there; otherwise it stays a pipeline row.
+const pipelineRuns = (board) => board.running.filter((r) => !r.underMission);
+
+const Running = ({ board, focusKey, onRun, onLog }) => {
+  const pipeline = pipelineRuns(board);
+  return html`
   <section aria-label="Running">
     <h2>Running</h2>
     <${ParallelStepper} loop=${board.loop} onRun=${onRun} />
-    ${board.running.length === 0 ? html`<p class="empty">Nothing is running.</p>` : board.running.map((r) => html`
+    <h3>Story pipeline</h3>
+    ${pipeline.length === 0 ? html`<p class="empty">No story-pipeline run is live.</p>` : pipeline.map((r) => html`
       <article class=${focusKey === runKey(r) ? "card focused" : "card"} aria-label=${`Running ${r.story.storyId}`} tabindex="-1" data-key=${runKey(r)} key=${runKey(r)}>
         <header>
           <strong><a href=${storyHref(BASE, r.story.repo, r.story.initiative, r.story.storyId)}>${r.story.storyId}</a> ${r.story.title}</strong>
           <span class="meta">${r.step} · round ${r.round}</span>
         </header>
-        <p>${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.pr === null ? "" : html`<${CiChip} ci=${r.ci} /> <${VerifyChip} label=${r.verifyLabel} state=${r.verify} /> `}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}${r.pauseAfterStep ? ` · pauses after ${r.step[0].toUpperCase()}${r.step.slice(1)}` : ""}</p>
+        <p>${r.owner === "external" ? html`<span class="chip">external</span> ` : ""}${r.owner === "factory" ? html`<span class="chip">factory</span> ` : ""}${r.quiet ? html`<span class="chip quiet">quiet</span> ` : ""}${r.pr === null ? "" : html`<${CiChip} ci=${r.ci} /> <${VerifyChip} label=${r.verifyLabel} state=${r.verify} /> `}${r.startedAt ? `started ${age(r.startedAt)} ago` : ""}${r.startedAt && r.lastActivityAt ? " · " : ""}${r.lastActivityAt ? `last activity ${age(r.lastActivityAt)} ago` : ""}${r.pausedUntil ? ` · paused until ${clock(r.pausedUntil)}` : ""}${r.pauseAfterStep ? ` · pauses after ${r.step[0].toUpperCase()}${r.step.slice(1)}` : ""}</p>
         <div class="actions"><button class="btn" disabled=${!board.connected} title=${board.connected ? "" : NOT_CONNECTED} onClick=${() => onLog(r.story)}>View log</button>${r.step === "pr" || r.step === "merge" ? "" : html`<button class="btn" onClick=${() => onRun({ action: "pause-after-step", input: { repo: r.story.repo, initiative: r.story.initiative, storyId: r.story.storyId, on: !r.pauseAfterStep } })}>${r.pauseAfterStep ? "Don't pause" : "Pause after this step"}</button>`}</div>
       </article>`)}
+    <h3>Factory <span class="meta">(harness repo)</span></h3>
+    ${board.factory.length === 0 ? html`<p class="empty">No factory slice is running.</p>` : board.factory.map((m) => html`
+      <article class="card" aria-label=${`Factory ${m.id}`} key=${m.id}>
+        <header><strong>${m.id}</strong><span class="meta">${m.outcome}</span></header>
+        ${m.slices.map((s) => html`<p key=${s.id}>${s.id} · phase ${s.phase} · ${s.seat}</p>`)}
+      </article>`)}
   </section>`;
+};
 
 const Shortcuts = ({ onClose }) => html`
   <div class="overlay" onClick=${onClose}>
@@ -491,7 +504,7 @@ const App = () => {
 
   // The keys act on what is on screen now; the handler is rebuilt each render and called through a ref.
   const cards = board ? board.needsYou.filter((c) => !dismissed.has(c.key)) : [];
-  const items = board ? (route || section === "activity" || section === "landed" || section === "coverage" ? [] : section === "running" ? board.running.map(runKey) : cards.map((c) => c.key)) : [];
+  const items = board ? (route || section === "activity" || section === "landed" || section === "coverage" ? [] : section === "running" ? pipelineRuns(board).map(runKey) : cards.map((c) => c.key)) : [];
   keys.current = (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const typing = event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);

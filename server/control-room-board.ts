@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { PLAIN_CAUSE, type BlockCause } from "../shared/block-cause";
 import { clockTime } from "../shared/plan-usage";
+import { runnableSlices, type Factory } from "../shared/factory";
 import { cardKey, type BoardView, type ButtonView, type CardKind, type CardView, type LiveView, type RunningView, type StepName, type StoryRef } from "../shared/control-room";
 import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { readVerifyRuns } from "./verify-store";
@@ -31,6 +32,12 @@ export type BoardInputs = {
   baseCap: number;
   // Whether a factory slice names the story file (by its path).
   adopted: (storyPath: string) => boolean;
+  // Whether an outside pipeline's factory slice (`pipeline: external`) names the story file.
+  external?: (storyPath: string) => boolean;
+  // Whether a slice listed under a mission in the board's `factory` names the story file.
+  listed?: (storyPath: string) => boolean;
+  // The harness repo's factory, read once by the caller; null or absent when it has none.
+  factory?: Factory | null;
   // The GitHub URL of each repo root, for PR links; a repo missing here gets a disabled link.
   repoUrls?: Record<string, string>;
   // The clock for `quiet`; tests inject one.
@@ -367,6 +374,8 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
           const last = lastActivity(file.path, meta.worktree || "");
           out.push({
             story: { repo, initiative, storyId: file.id, title: meta.title || file.id, phase },
+            owner: inputs.adopted(file.path) ? "factory" : inputs.external?.(file.path) ? "external" : "loop",
+            underMission: inputs.adopted(file.path) && inputs.listed?.(file.path) === true,
             step: STEP_OF[meta.status] ?? "implement",
             round: Number(meta.round) > 0 ? Number(meta.round) : 1,
             startedAt: meta.step_started_at || null,
@@ -383,6 +392,19 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
     }
   }
   return out;
+}
+
+// The factory missions with a runnable slice, each with those slices; an external slice is the other pipeline's, so it never shows here.
+function buildFactory(factory: Factory | null | undefined): BoardView["factory"] {
+  if (!factory) return [];
+  const running = runnableSlices(factory);
+  return factory.missions
+    .map((mission) => ({
+      id: mission.id,
+      outcome: mission.outcome.split("\n")[0].trim(),
+      slices: running.filter((slice) => slice.mission === mission.id).map((slice) => ({ id: slice.id, phase: slice.state.phase, seat: slice.state.seat })),
+    }))
+    .filter((mission) => mission.slices.length > 0);
 }
 
 // The stories an initiative could start in its active phase now (none in a held phase).
@@ -458,6 +480,7 @@ export function buildBoard(inputs: BoardInputs): BoardView {
     loop: { parallel: inputs.parallelOverride ?? inputs.parallelSetting ?? 0, parallelSetting: inputs.parallelSetting ?? 0, parallelOverride: inputs.parallelOverride ?? null, inFlight: running.length, ready, paused: initiatives.some((i) => i.loop !== "done") && !initiatives.some((i) => i.loop === "on"), holdWindow: inputs.holdWindow?.label ?? null, usagePausedUntil: gate ? new Date(gate).toISOString() : null, usageResumable },
     needsYou,
     running,
+    factory: buildFactory(inputs.factory),
     live: null,
     autoConfirm: inputs.autoConfirm ?? { cap: false, round: false, parallel: false },
   };
