@@ -86,7 +86,6 @@ export async function factorySecondReview(
 export async function secondReviewShipHold(
   root: string,
   slice: FactorySlice,
-  ports: TickPaseo,
   launch: ReturnType<typeof launcher>,
 ): Promise<TickResult | null> {
   const { state } = slice;

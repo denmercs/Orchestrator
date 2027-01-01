@@ -237,12 +237,12 @@ describe("secondReviewShipHold", () => {
     writeFileSync(join(fx.worktree, ".harness", "story.md"), readFileSync(join(fx.worktree, ".harness", "story.md"), "utf8").replace("round: 1", `round: 1\nsecond_review_sha: ${passed}`));
     const later = fx.commit("server/a.ts", "export const a = 2;\n");
     const { calls, launch } = fakeLaunch();
-    const out = await secondReviewShipHold(fx.root, fx.slice(), ports, launch);
+    const out = await secondReviewShipHold(fx.root, fx.slice(), launch);
     assert.equal(out?.kind, "restarted");
     assert.equal(fx.slice().state.phase, "review");
     assert.equal(calls.length, 1);
     assert.equal(calls[0]?.step, "review");
-    assert.deepEqual((calls[0]?.extra as { second: { paths: string[] } }).second.paths, ["server/a.ts"]);
+    assert.deepEqual(((calls[0]?.extra ?? {}) as { second?: { paths: string[] } }).second?.paths, ["server/a.ts"]);
     assert.equal(fx.storyFields().second_review_sha, undefined);
     assert.equal(fx.head(), later);
   });
@@ -254,7 +254,7 @@ describe("secondReviewShipHold", () => {
     writeFileSync(join(fx.worktree, ".harness", "story.md"), readFileSync(join(fx.worktree, ".harness", "story.md"), "utf8").replace("round: 1", `round: 1\nsecond_review_sha: ${passed}`));
     fx.commit("docs/a.md", "notes\n");
     const { calls, launch } = fakeLaunch();
-    assert.equal(await secondReviewShipHold(fx.root, fx.slice(), ports, launch), null);
+    assert.equal(await secondReviewShipHold(fx.root, fx.slice(), launch), null);
     assert.equal(calls.length, 0);
     assert.equal(fx.slice().state.phase, "review");
   });
@@ -265,7 +265,7 @@ describe("secondReviewShipHold", () => {
     writeFileSync(join(fx.worktree, ".harness", "story.md"), readFileSync(join(fx.worktree, ".harness", "story.md"), "utf8").replace("round: 1", `round: 1\nsecond_review_sha: ${passed}`));
     fx.commit("server/a.ts", "export const a = 2;\n");
     const { calls, launch } = fakeLaunch();
-    const out = await secondReviewShipHold(fx.root, fx.slice(), ports, launch);
+    const out = await secondReviewShipHold(fx.root, fx.slice(), launch);
     assert.equal(out?.kind, "waiting");
     assert.equal(calls.length, 0);
   });
