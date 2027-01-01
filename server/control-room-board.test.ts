@@ -910,13 +910,25 @@ test("the board lists a factory mission with only its running slices, the first 
   assert.deepEqual(board.factory, [{ id: "m-alpha", outcome: "Ship the alpha.", slices: [{ id: "s-one", phase: "build", seat: "builder" }] }]);
 });
 
-test("with no live story run the board's running is empty and the factory mission is still listed; no factory gives none", () => {
-  const withFactory = buildBoard({ ...inputs(), factory: alphaFactory() });
-  const without = buildBoard(inputs());
+test("with no live story run the board's running is empty and the factory mission is still listed", () => {
+  const board = buildBoard({ ...inputs(), factory: alphaFactory() });
 
-  assert.deepEqual(withFactory.running, []);
-  assert.equal(withFactory.factory.length, 1);
-  assert.deepEqual(without.factory, []);
+  assert.deepEqual(board.running, []);
+  assert.equal(board.factory.length, 1);
+});
+
+test("with no factory the board's factory list is empty", () => {
+  assert.deepEqual(buildBoard(inputs()).factory, []);
+});
+
+test("an adopted live story is under its mission only when its slice is listed there; one held at ready: ci stays a pipeline row", () => {
+  const listedPath = story("1-first", "A1", { status: "implementing" });
+  const heldPath = story("1-first", "A2", { status: "implementing" });
+
+  const running = buildRunning({ ...inputs(), adopted: () => true, listed: (path) => path === listedPath });
+
+  assert.deepEqual(running.map((r) => [r.story.storyId, r.underMission]), [["A1", true], ["A2", false]]);
+  assert.notEqual(heldPath, listedPath);
 });
 
 test("a live external slice's story is a pipeline run labelled external and is not listed under its mission", () => {

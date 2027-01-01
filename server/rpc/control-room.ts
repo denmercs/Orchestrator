@@ -31,7 +31,8 @@ import type { RepoPicker } from "../../shared/control-room";
 import { activityFile, readActivity } from "../activity-log";
 import { inHoldWindow } from "../usage-limit";
 import { readTelemetry } from "../context-telemetry";
-import { readFactory, storyKey } from "../factory-layout";
+import { readFactory, sliceStories, storyKey } from "../factory-layout";
+import { runnableSlices } from "../../shared/factory";
 import type { RpcDeps } from "./deps";
 
 // The Control Room: the context and gate actions, the hold window, the repos it lists, the plugin's live and landed
@@ -204,11 +205,8 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
     if (lastBoard?.signature === signature) return withBoardSettings(lastBoard.board, roomFile);
     const { repo } = await readHarness();
     const factory = repo ? readFactory(repo) : null;
-    const named = new Set<string>();
-    const outside = new Set<string>();
-    for (const slice of factory?.missions.flatMap((mission) => mission.slices) ?? []) {
-      if (slice.state.story) (slice.state.external ? outside : named).add(storyKey(slice.state.story, repo));
-    }
+    const { named, external: outside } = factory && repo ? sliceStories(factory, repo) : { named: new Set<string>(), external: new Set<string>() };
+    const listed = new Set((factory ? runnableSlices(factory) : []).filter((slice) => slice.state.story).map((slice) => storyKey(slice.state.story, repo)));
     const repoUrls: Record<string, string> = {};
     for (const root of repos) repoUrls[root] = await githubUrl(root);
     const board = buildBoard({
@@ -219,6 +217,7 @@ export function registerControlRoom(server: PluginServerContext, deps: RpcDeps) 
       baseCap: await readCost.cap(),
       adopted: (path) => named.has(storyKey(path)),
       external: (path) => outside.has(storyKey(path)),
+      listed: (path) => listed.has(storyKey(path)),
       factory,
       holdWindow: await holdWindowView(),
       parallelSetting,

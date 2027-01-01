@@ -90,6 +90,8 @@ export type RunningView = {
   story: StoryRef & { title: string; phase: string };
   // Who runs it: the initiative loop, a factory slice that names the story, or an outside pipeline's slice.
   owner: "loop" | "factory" | "external";
+  // A factory-owned run whose slice is listed under its mission in `factory`; the page shows it there, not as a pipeline row.
+  underMission: boolean;
   step: StepName;
   round: number;
   startedAt: string | null;

@@ -34,6 +34,8 @@ export type BoardInputs = {
   adopted: (storyPath: string) => boolean;
   // Whether an outside pipeline's factory slice (`pipeline: external`) names the story file.
   external?: (storyPath: string) => boolean;
+  // Whether a slice listed under a mission in the board's `factory` names the story file.
+  listed?: (storyPath: string) => boolean;
   // The harness repo's factory, read once by the caller; null or absent when it has none.
   factory?: Factory | null;
   // The GitHub URL of each repo root, for PR links; a repo missing here gets a disabled link.
@@ -373,6 +375,7 @@ export function buildRunning(inputs: BoardInputs): RunningView[] {
           out.push({
             story: { repo, initiative, storyId: file.id, title: meta.title || file.id, phase },
             owner: inputs.adopted(file.path) ? "factory" : inputs.external?.(file.path) ? "external" : "loop",
+            underMission: inputs.adopted(file.path) && inputs.listed?.(file.path) === true,
             step: STEP_OF[meta.status] ?? "implement",
             round: Number(meta.round) > 0 ? Number(meta.round) : 1,
             startedAt: meta.step_started_at || null,

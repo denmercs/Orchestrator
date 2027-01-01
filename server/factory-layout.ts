@@ -72,15 +72,17 @@ export function storyKey(file: string, base = "") {
 }
 
 // The story files the factory's slices name (real paths, relative ones taken from the factory root), so the initiative loop can leave them to the tick.
-export const namedStories = (factoryRoot: string): Set<string> =>
-  new Set(
-    readFactory(factoryRoot)
-      .missions.flatMap((mission) => mission.slices)
-      .filter((slice) => !slice.state.external)
-      .map((slice) => slice.state.story)
-      .filter(Boolean)
-      .map((story) => storyKey(story, factoryRoot)),
-  );
+export const namedStories = (factoryRoot: string): Set<string> => sliceStories(readFactory(factoryRoot), factoryRoot).named;
+
+// The story files a factory's slices name, split by who runs them: `named` for the factory's own, `external` for an outside pipeline's.
+export function sliceStories(factory: Factory, factoryRoot: string) {
+  const named = new Set<string>();
+  const external = new Set<string>();
+  for (const slice of factory.missions.flatMap((mission) => mission.slices)) {
+    if (slice.state.story) (slice.state.external ? external : named).add(storyKey(slice.state.story, factoryRoot));
+  }
+  return { named, external };
+}
 
 type SliceStatePatch = { [K in keyof SliceState]?: SliceState[K] | null };
 

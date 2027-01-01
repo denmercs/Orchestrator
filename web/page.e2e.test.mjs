@@ -1,4 +1,4 @@
-// size-ceiling: 1351
+// size-ceiling: 1385
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1335,6 +1335,36 @@ test("Running shows the story pipeline next to factory missions", async (t) => {
   assert.ok(await page.getByText("external", { exact: true }).isVisible());
   assert.ok(await page.getByText("m-alpha").isVisible());
   assert.ok(await page.getByText("s-one · phase build · builder").isVisible());
+});
+
+test("Running leaves a factory-owned run out of the pipeline rows and keys skip it", async (t) => {
+  const opened = await open(t, true, "", { boardInputs: { factory: alphaFactory(), adopted: () => true, listed: () => true } });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  await page.keyboard.press("j");
+
+  await page.getByText("s-one · phase build · builder").waitFor();
+  assert.equal(await page.getByRole("article", { name: /^Running / }).count(), 0);
+  assert.equal(await page.locator(".card.focused").count(), 0);
+});
+
+test("Running keeps a factory-owned run as a pipeline row when its slice is not listed, and j focuses it", async (t) => {
+  const opened = await open(t, true, "", { boardInputs: { factory: alphaFactory(), adopted: () => true, listed: () => false } });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  await page.keyboard.press("j");
+
+  assert.ok(await page.getByRole("article", { name: "Running S9" }).isVisible());
+  assert.ok(await page.getByText("factory", { exact: true }).isVisible());
+  assert.equal(await page.locator(".card.focused").count(), 1);
 });
 
 test("Running says so when no story-pipeline run or factory slice is live", async (t) => {
