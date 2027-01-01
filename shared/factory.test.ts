@@ -12,6 +12,7 @@ test("parseSliceState reads an empty frontmatter as an idle scout at the spec ph
     story: "",
     kind: "scout",
     subtract: false,
+    external: false,
     depends: [],
     run: false,
     design: false,
@@ -55,6 +56,7 @@ test("parseSliceState reads every field", () => {
       story: "S1",
       kind: "ship",
       shape: "subtract",
+      pipeline: "external",
       depends: "a, b",
       run: "on",
       design: "on",
@@ -93,6 +95,7 @@ test("parseSliceState reads every field", () => {
       story: "S1",
       kind: "ship",
       subtract: true,
+      external: true,
       depends: ["a", "b"],
       run: true,
       design: true,
@@ -135,6 +138,12 @@ test("parseSliceState falls back on unknown values", () => {
   const odd = parseSliceState({ ready: "soon", approve: "yes" });
   assert.deepEqual([odd.ready, odd.approve], ["", ""]);
   assert.equal(parseSliceState({ ready: "review" }).ready, "review");
+});
+
+test("parseSliceState marks a slice external only for pipeline: external", () => {
+  assert.equal(parseSliceState({ pipeline: "external" }).external, true);
+  assert.equal(parseSliceState({}).external, false);
+  assert.equal(parseSliceState({ pipeline: "factory" }).external, false);
 });
 
 test("parseSliceState keeps a valid ticket key and drops anything else", () => {
@@ -343,3 +352,15 @@ for (const [name, fields, mission] of [
     assert.ok(ids({ ...factoryOf(), missions: [built] }).includes("later"));
   });
 }
+
+test("a run: on external slice is not runnable, does not hold its mission open, and is held by nobody", () => {
+  // Arrange: m1 has only an outside-pipeline slice that is run: on and not done; m2 has a normal slice
+  const outside = slice("s1", "m1", { run: "on", pipeline: "external" });
+  const later = slice("s2", "m2", { run: "on" });
+  const factory = factoryOf(["m1", [outside]], ["m2", [later]]);
+  // Act and assert: the factory skips it, and m2 still runs behind it
+  assert.deepEqual(ids(factory), ["s2"]);
+  assert.equal(heldBy(outside, factory.missions[0]), null);
+  // Control: the same slice unmarked is runnable and keeps m2 waiting
+  assert.deepEqual(ids(factoryOf(["m1", [slice("s1", "m1", { run: "on" })]], ["m2", [later]])), ["s1"]);
+});

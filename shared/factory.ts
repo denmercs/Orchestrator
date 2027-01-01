@@ -17,6 +17,8 @@ export type SliceState = {
   kind: FactoryKind;
   // A subtraction-gate slice (`shape: subtract`): while it is open, its mission's not-started slices are held.
   subtract: boolean;
+  // Another pipeline's slice (`pipeline: external`): the factory never runs it, restarts it or waits on it.
+  external: boolean;
   depends: string[];
   run: boolean;
   design: boolean;
@@ -113,6 +115,7 @@ export function parseSliceState(fields: Record<string, string>): SliceState {
     story: fields.story ?? "",
     kind: fields.kind === "ship" ? "ship" : fields.kind === "scout-fix" ? "scout-fix" : "scout",
     subtract: fields.shape === "subtract",
+    external: fields.pipeline === "external",
     depends: list(fields.depends),
     run: fields.run === "on",
     design: fields.design === "on",
@@ -193,9 +196,9 @@ export const runnableSlices = (factory: Factory): FactorySlice[] => {
   for (const mission of factory.missions) {
     const done = new Set(mission.slices.filter(isDone).map((slice) => slice.id));
     runnable.push(
-      ...mission.slices.filter((slice) => slice.state.run && !slice.state.ready && slice.state.depends.every((id) => done.has(id)) && !heldBySubtraction(slice, mission)),
+      ...mission.slices.filter((slice) => !slice.state.external && slice.state.run && !slice.state.ready && slice.state.depends.every((id) => done.has(id)) && !heldBySubtraction(slice, mission)),
     );
-    if (mission.slices.some((slice) => slice.state.run && !isDone(slice))) break;
+    if (mission.slices.some((slice) => !slice.state.external && slice.state.run && !isDone(slice))) break;
   }
   return runnable;
 };
@@ -210,7 +213,7 @@ export const mergeWatch = (factory: Factory): FactorySlice[] =>
 // is not a slice of its own mission, or is idle (`run` off and not done, so nothing will ever run it); or a depends chain that
 // loops back to the slice (itself included). Null otherwise: a dependency still in progress is a normal wait.
 export const heldBy = (slice: FactorySlice, mission: FactoryMission): string | null => {
-  if (!slice.state.run || slice.state.ready) return null;
+  if (!slice.state.run || slice.state.ready || slice.state.external) return null;
   if (heldBySubtraction(slice, mission)) return `open subtraction slice ${subtractionOpen(mission)?.id}`;
   for (const id of slice.state.depends) {
     const dependency = mission.slices.find((item) => item.id === id);

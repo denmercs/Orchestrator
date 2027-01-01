@@ -17,6 +17,10 @@ export async function factoryProjection(root: string, alive: (agent: string) => 
   for (const mission of factory.missions) {
     lines.push("", `Mission ${mission.id}: ${mission.outcome}`);
     for (const { id, state, proof } of mission.slices) {
+      if (state.external) {
+        lines.push(`- ${id}: external`);
+        continue;
+      }
       const agent = state.agent ? ((await alive(state.agent)) ? "alive" : "dead") : "none";
       lines.push(
         `- ${id}: phase ${state.phase}, run ${state.run ? "on" : "off"}${state.ready ? `, ready ${state.ready}` : ""}, attempt ${state.attempt}, proof ${proof ? "yes" : "no"}, agent ${agent}${state.prompt ? `, waiting on a permission prompt since ${state.prompt_since}` : ""}`,

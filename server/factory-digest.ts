@@ -16,7 +16,8 @@ const finished = (slice: FactorySlice, waiting: Set<FactorySlice>) =>
 // `alerts` are extra Needs you lines that aren't about one slice (a manager with no model).
 export function renderDigest(factory: Factory, alerts: string[] = []): string {
   const waiting = new Set(mergeWatch(factory));
-  const slices = factory.missions.flatMap((mission) => mission.slices.map((slice) => ({ slice, mission }))).filter(({ slice }) => !finished(slice, waiting));
+  const slices = factory.missions.flatMap((mission) => mission.slices.map((slice) => ({ slice, mission }))).filter(({ slice }) => !slice.state.external && !finished(slice, waiting));
+  const external = factory.missions.flatMap((mission) => mission.slices.filter((slice) => slice.state.external).map((slice) => `- ${mission.id}/${slice.id}: external`));
   const blocked: string[] = [];
   const blockedSlices = new Set<FactorySlice>();
   for (const { slice, mission } of slices) {
@@ -47,7 +48,7 @@ export function renderDigest(factory: Factory, alerts: string[] = []): string {
     .filter((slice) => live.has(slice) && !blockedSlices.has(slice) && !needsWhy(slice))
     .map((slice) => line(slice));
   const needs = [...alerts, ...slices.flatMap(({ slice }) => (needsWhy(slice) ? [line(slice, needsWhy(slice))] : []))];
-  return [`Project: ${factory.project}`, "", ...section("Running", running), ...section("Blocked", blocked), ...section("Needs you", needs)].join("\n");
+  return [`Project: ${factory.project}`, "", ...section("Running", running), ...section("Blocked", blocked), ...section("Needs you", needs), ...(external.length ? section("External", external) : [])].join("\n");
 }
 
 // Writes `.harness/factory/digest.md` from the factory's files, only when the content changed. A repo with no factory gets no file.

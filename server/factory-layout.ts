@@ -76,6 +76,7 @@ export const namedStories = (factoryRoot: string): Set<string> =>
   new Set(
     readFactory(factoryRoot)
       .missions.flatMap((mission) => mission.slices)
+      .filter((slice) => !slice.state.external)
       .map((slice) => slice.state.story)
       .filter(Boolean)
       .map((story) => storyKey(story, factoryRoot)),
