@@ -419,7 +419,12 @@ export async function leaveBuild(
   }
   if (!steps || !state.story || !existsSync(state.story)) return null;
   // A story the loop's own session still runs isn't ours yet.
-  if (meta.agent && meta.agent !== state.agent && !(await confirmDead(ports.agents, meta.agent, (await ports.agents.ref(meta.agent).refresh())?.agent))) return null;
+  if (meta.agent && meta.agent !== state.agent && !(await confirmDead(ports.agents, meta.agent, (await ports.agents.ref(meta.agent).refresh())?.agent))) {
+    // A finished seat held here would be restarted and counted as a stall, so the stall names the agent in the way.
+    if (sliceBuildMarkerState(root, slice).marker === MARKERS.implementDone)
+      logStall(root, slice, `implement-done held: the story still names agent ${meta.agent}, which is not confirmed dead`);
+    return null;
+  }
 
   const launch = launcher(root, slice, ports, ctx);
   const first: LoopStep = meta.track === "diagnose" ? "diagnose" : "plan";
