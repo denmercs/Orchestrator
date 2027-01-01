@@ -425,9 +425,20 @@ test("storyProvider is the provider with the most turn rows, without the model",
   assert.equal(storyProvider(story("S1", {}), rows), "claude");
 });
 
+test("storyProvider breaks a tie by taking the alphabetically first provider", () => {
+  // Arrange: one claude and one antigravity turn row.
+  const rows = [withProvider(turn("S1", "a", 1), "claude"), withProvider(turn("S1", "b", 1), "antigravity")];
+
+  // Act / Assert
+  assert.equal(storyProvider(story("S1", {}), rows), "antigravity");
+});
+
 test("storyProvider ignores step.end rows with no provider and gives unknown with no rows", () => {
+  // Arrange: two provider-less step.end rows and one antigravity turn row.
   const stepEnd: TelemetryRow = { ...withProvider(turn("S1", "a", 1), ""), event: "step.end" };
   const rows = [stepEnd, stepEnd, withProvider(turn("S1", "b", 1), "antigravity")];
+
+  // Act / Assert
   assert.equal(storyProvider(story("S1", {}), rows), "antigravity");
   assert.equal(storyProvider(story("S1", {}), [stepEnd]), "unknown");
   assert.equal(storyProvider(story("S9", {}), rows), "unknown");
@@ -458,19 +469,35 @@ test("scByProvider judges each provider on its own n and verdict", () => {
 });
 
 test("scByProvider puts a story with no turn rows in unknown only, last", () => {
+  // Arrange: twelve claude stories per arm plus one story nothing ran.
   const claude = byProvider("claude", { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 }, "c-");
   const lone = story("lone", { memory_arm: "memory" });
+
+  // Act
   const groups = scByProvider([lone, ...claude.stories], claude.rows, []);
+
+  // Assert
   assert.deepEqual(groups.map((g) => g.provider), ["claude", "unknown"]);
   assert.deepEqual(groups[1].n, { memory: 1, holdout: 0 });
   assert.deepEqual(groups[0].n, { memory: 12, holdout: 12 });
 });
 
-test("scByProvider on one provider equals scReport, and on no stories gives one empty unknown group", () => {
+test("scByProvider on one provider gives one group equal to scReport", () => {
+  // Arrange
   const { stories, rows } = armed(12, { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 });
+
+  // Act
   const { provider, ...report } = scByProvider(stories, rows, [])[0];
+
+  // Assert
   assert.equal(provider, "cursor");
   assert.deepEqual(report, scReport(stories, rows, []));
+});
+
+test("scByProvider on no stories gives one empty unknown group", () => {
+  // Act
   const empty = scByProvider([], [], []);
+
+  // Assert
   assert.deepEqual(empty.map((g) => [g.provider, g.n]), [["unknown", { memory: 0, holdout: 0 }]]);
 });
