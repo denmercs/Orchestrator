@@ -62,6 +62,8 @@ export type MissionHooks = {
   maxFixes?: (root: string) => number;
   // A dead Fix agent is never restarted on the same head.
   keepDeadFix?: true;
+  // The provider Review round 2 may keep over the mission's pinned reviewer model.
+  reviewR2Provider?: string;
 };
 
 export const QUICKPRESS_REA_MISSION = "quickpress-rea";
@@ -107,6 +109,7 @@ const MISSION_HOOKS: Readonly<Record<string, MissionHooks>> = {
     ...SCOUT_HOOKS,
     modelsFromPipeline: true,
     seatLines: (slice, seat, fullAtShip) => quickpressSeatLines(slice, seat, fullAtShip),
+    reviewR2Provider: "antigravity/gemini-helium",
     stepModels: {
       plan: "claude-opus-5-5",
       review: "gemini-4-neon",
