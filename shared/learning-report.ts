@@ -63,6 +63,8 @@ export const trendPoint = z.object({
 
 export const expectedSide = z.object({ n: z.number(), costUsd: z.number().nullable(), reviewRounds: z.number().nullable() });
 
+export const relatedSide = z.object({ n: z.number(), costUsd: z.number().nullable(), reviewRounds: z.number().nullable(), successShare: z.number().nullable() });
+
 export const routeSide = z.object({ n: z.number(), costRatio: z.number().nullable(), extraRounds: z.number().nullable(), successShare: z.number().nullable() });
 export const routeComparison = z.object({ trial: routeSide, usual: routeSide, enough: z.boolean() });
 
@@ -76,6 +78,7 @@ export const learningReport = z.object({
   trend: z.object({ points: z.array(trendPoint), costUsd: shift, reviewRounds: shift, exploration: shift }),
   untracked: z.object({ count: z.number(), total: z.number(), all: z.boolean() }),
   expectedResult: z.object({ shown: expectedSide, holdout: expectedSide, enough: z.boolean() }),
+  relatedStory: z.object({ shown: relatedSide, held: relatedSide, enough: z.boolean() }),
   routing: z.object({ plan: routeComparison, implement: routeComparison, review: routeComparison, fix: routeComparison }),
   sc: scReport,
 });
@@ -105,6 +108,16 @@ export function sparkPath(values: number[], width: number, height: number): stri
 // "Known mistakes: recurred 1/6 shown vs 3/5 held", or how little data there is while either side has under 5 stories.
 export const mistakesLine = ({ shown, held, enough }: { shown: { n: number; recurred: number }; held: { n: number; recurred: number }; enough: boolean }) =>
   enough ? `Known mistakes: recurred ${shown.recurred}/${shown.n} shown vs ${held.recurred}/${held.n} held` : `Known mistakes: not enough data (${shown.n} shown, ${held.n} held)`;
+
+type RelatedLineSide = { n: number; costUsd: number | null; reviewRounds: number | null; successShare: number | null };
+
+// "Related story: shown 5 stories, cost $1.50, 0.6 rounds, 40% success; held ...", or how little data there is while either side has under 5 stories.
+export function relatedLine({ shown, held, enough }: { shown: RelatedLineSide; held: RelatedLineSide; enough: boolean }): string {
+  if (!enough) return `Related story: not enough data (${shown.n} shown, ${held.n} held)`;
+  const side = (label: string, s: RelatedLineSide) =>
+    `${label} ${s.n} stories, cost ${s.costUsd === null ? "none" : `$${s.costUsd.toFixed(2)}`}, ${s.reviewRounds === null ? "none" : round(s.reviewRounds)} rounds, ${s.successShare === null ? "none" : `${Math.round(s.successShare * 100)}%`} success`;
+  return `Related story: ${side("shown", shown)}; ${side("held", held)}`;
+}
 
 // One line per outcome criterion, then the note on how a human story is told: "SC-1 cost per story: met (memory $0.50 vs holdout $1.00)",
 // or how little data there is while the verdict is "not enough data yet".

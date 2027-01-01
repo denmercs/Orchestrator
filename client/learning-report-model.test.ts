@@ -16,6 +16,7 @@ const empty: RepoLearningReport = {
   trend: { points: [], costUsd: { then: null, now: null }, reviewRounds: { then: null, now: null }, exploration: { then: null, now: null } },
   untracked: { count: 0, total: 0, all: false },
   expectedResult: { enough: false, shown: { n: 0, costUsd: null, reviewRounds: null }, holdout: { n: 0, costUsd: null, reviewRounds: null } },
+  relatedStory: { enough: false, shown: { n: 0, costUsd: null, reviewRounds: null, successShare: null }, held: { n: 0, costUsd: null, reviewRounds: null, successShare: null } },
   routing: Object.fromEntries(["plan", "implement", "review", "fix"].map((step) => [step, { trial: noSide, usual: noSide, enough: false }])) as RepoLearningReport["routing"],
   sc: {
     n: { memory: 0, holdout: 0 },
@@ -106,4 +107,13 @@ test("learningRows adds targets, settings with their state, corrections and the 
   // Assert: one sentence, no zero numbers for targets, settings or promotions.
   assert.match(all.notice ?? "", /factory or pipeline merges/);
   assert.deepEqual([all.targets, all.settings, all.promotions], [[], [], []]);
+});
+
+test("Related story line shows both sides when enough data, else how little there is", () => {
+  const side = { n: 5, costUsd: 2, reviewRounds: 1, successShare: 0.5 };
+  const [row] = learningRows([{ ...full, relatedStory: { shown: side, held: { ...side, costUsd: null }, enough: true } }]);
+  const [few] = learningRows([{ ...full, relatedStory: { shown: { ...side, n: 2 }, held: side, enough: false } }]);
+
+  assert.equal(row.relatedStory, "Related story: shown 5 stories, cost $2.00, 1 rounds, 50% success; held 5 stories, cost none, 1 rounds, 50% success");
+  assert.equal(few.relatedStory, "Related story: not enough data (2 shown, 5 held)");
 });

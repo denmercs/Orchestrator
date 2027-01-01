@@ -1,6 +1,6 @@
 # Orchestrator: vocabulary
 
-This file defines the words the plugin code uses: the Skills drawer, the Story pipeline and the skill sources behind them, and the context meter that watches each session's size. Later work should reuse these names instead of making up new ones. When code adds or renames one of these concepts, update the term's file in docs/context/ and its index line in the same change.
+This file defines the words the plugin code uses. When code adds or renames one of these concepts, update the term's file in docs/context/ and its index line in the same change.
 
 ## How to read this
 
@@ -58,6 +58,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Phase summary** · docs/context/loop.md · The `## Summary` in `phase.md` (and `initiative.md`) on acceptance: shipped stories and PRs, gap rows changed, spend vs caps, net source lines (`net_lines`, from `recordNetLines`), Loop overhead (SC-6 share of spend and time lost), Attention.
 - **Guardrails** · docs/context/loop.md · One org policy file (`~/.orchestrator/guardrails.json`) and the check `guard` runs before a model start, push, Verify command or phone push.
 - **Story targets** · docs/context/loop.md · A story's expected result (`planned_files`, `expected`) written at plan approval and its `variance` plus `### Actual vs expected` Outcome entry written at merge. Names: recordExpected, recordVariance, expectedFor, storyActuals, varianceOf.
+- **Previous related story** · docs/context/loop.md · The Plan block from the newest merged or blocked story sharing a file path. Names: relatedStory, relatedForPlan, recordPlannedPaths.
 - **Tuning file** · docs/context/loop.md · `.harness/memory/tuning.json`: the per-repo settings the L3 tuner may change, with code-owned bounds, a protected list and one reader that returns only valid overrides. Names: readTuning, setTuning, TUNABLES, PROTECTED, tunedReviewRounds.
 - **Model routing** · docs/context/loop.md · Per-step trials of the neighbouring model on a ladder (`routeLadder`); a better profile is promoted into the tuning file at merge, rolled back if worse. Names: routeLadder, defaultRouteLadder, routeTrialFor, neighbourFor, applyRouteTrial, promotionFor, promoteRoutes, rollbacksFor, rollbackPromotions, promotionBlocked, revertTuning, route_trial, profileHighRisk.
 - **Auto-tuner** · docs/context/loop.md · after each merge, changes one tuning setting when a metric runs over expected, keeps it or rolls it back after 12 stories, and leaves holdout stories on defaults. Names: planTune, applyTune, autoTune, NUDGES, windowStories.

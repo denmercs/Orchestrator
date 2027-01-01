@@ -381,6 +381,42 @@ test("Expected result is not enough under five stories on either side", () => {
   assert.equal(expectedResult.holdout.costUsd, 2.5);
 });
 
+// A merged story with the related-story stamp the loop writes and the rounds and fixes it took.
+function related(id: string, shown: boolean, opts: { rounds?: number; fixes?: number } = {}): StoryInput {
+  const meta = `related_story: init/prior\nrelated_shown: ${shown}\nreview_rounds: ${opts.rounds ?? 0}\nfix_attempts: ${opts.fixes ?? 0}\n`;
+  return { initiative: "init", id, mergedAt: "2026-12-01T00:00:00.000Z", text: `---\ntitle: ${id}\n${meta}---\n\n## Outcome\n` };
+}
+
+test("Related story puts shown and held stories side by side with n, median cost, mean rounds and success share", () => {
+  // Arrange: five shown stories (costs 1-5, rounds 0,0,0,1,2, one with a fix) and five held (costs 2-10, one round each), plus a plain story.
+  const shown = [0, 0, 0, 1, 2].map((rounds, i) => related(`s${i}`, true, { rounds, fixes: i === 1 ? 1 : 0 }));
+  const held = Array.from({ length: 5 }, (_, i) => related(`h${i}`, false, { rounds: 1 }));
+  const rows = [...shown.map((s, i) => costRow(s.id, i + 1)), ...held.map((s, i) => costRow(s.id, (i + 1) * 2))];
+
+  // Act
+  const { relatedStory } = learningReport({ stories: [...shown, ...held, story("plain", ok)], initiative: null, rows });
+
+  // Assert: shown succeeded on s0 and s2 of five; held never did.
+  assert.deepEqual(relatedStory, {
+    shown: { n: 5, costUsd: 3, reviewRounds: 0.6, successShare: 0.4 },
+    held: { n: 5, costUsd: 6, reviewRounds: 1, successShare: 0 },
+    enough: true,
+  });
+});
+
+test("Related story is not enough under five stories on either side", () => {
+  // Arrange: five shown but only four held.
+  const shown = Array.from({ length: 5 }, (_, i) => related(`s${i}`, true));
+  const held = Array.from({ length: 4 }, (_, i) => related(`h${i}`, false));
+
+  // Act
+  const { relatedStory } = learningReport({ stories: [...shown, ...held], initiative: null });
+
+  // Assert: the numbers still show, with null cost when no telemetry exists.
+  assert.equal(relatedStory.enough, false);
+  assert.deepEqual(relatedStory.held, { n: 4, costUsd: null, reviewRounds: 0, successShare: 1 });
+});
+
 // A merged story with the frontmatter routing reads: an optional route trial, the rounds, and a variance of its own.
 function routed(id: string, opts: { step?: string; cost: number; rounds?: number; fixes?: number; holdout?: boolean }): StoryInput {
   const trial = opts.step ? `route_trial: ${JSON.stringify({ step: opts.step, dir: "cheaper", profile: "cheap", from: "usual" })}\n` : "";

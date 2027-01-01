@@ -46,7 +46,7 @@ function note(over: Partial<Note>): Note {
   };
 }
 
-function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout" } = {}) {
+function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout"; related?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "fsl-")));
   roots.push(root);
   const memoryRoot = opts.repoDir ? join(root, "repo") : root;
@@ -64,10 +64,16 @@ function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout" } = {
   git("add", "server/a.ts");
   git("commit", "-q", "-m", "work");
 
-  const storyFile = join(worktree, ".harness", "story.md");
+  // A story in an initiative folder, with an earlier merged story that names the same file, is the related-story case.
+  const stories = join(worktree, ".harness", "initiatives", "init", "phases", "p1", "stories");
+  if (opts.related) {
+    mkdirSync(stories, { recursive: true });
+    writeFileSync(join(stories, "S0.md"), "---\nid: S0\nstatus: merged\nmerged_at: 2026-01-01T00:00:00Z\npr: #7\n---\n\nTouches server/a.ts.\n", "utf8");
+  }
+  const storyFile = opts.related ? join(stories, "S1.md") : join(worktree, ".harness", "story.md");
   writeFileSync(
     storyFile,
-    `---\nid: S1\ntitle: Rework server-harness loader\nstatus: planning\n${opts.arm ? `memory_arm: ${opts.arm}\n` : ""}---\n\nShip it.\n`,
+    `---\nid: S1\ntitle: Rework server-harness loader\nstatus: planning\n${opts.arm ? `memory_arm: ${opts.arm}\n` : ""}---\n\n${opts.related ? "Ship it in server/a.ts." : "Ship it."}\n`,
     "utf8",
   );
   writeFileSync(
@@ -265,4 +271,18 @@ test("launcher skips the memory brief for a holdout story and labels loop-arm: h
   assert.equal(fx.created[0].labels["loop-brief"], undefined);
   assert.equal(fx.created[0].labels["loop-arm"], "holdout");
   assert.equal(frontmatter(readFileSync(fx.storyFile, "utf8")).memory_step_loaded ?? "", "");
+});
+
+test("launcher gives only Plan the related story, and a holdout story records it unshown", async () => {
+  const shown = makeFixture({ arm: "memory", related: true });
+  await shown.launch("plan", 1);
+  await shown.launch("implement", 1);
+  assert.match(shown.created[0].prompt, /## Previous related story\n- S0 merged #7/);
+  assert.doesNotMatch(shown.created[1].prompt, /## Previous related story/);
+  assert.equal(frontmatter(readFileSync(shown.storyFile, "utf8")).related_shown, "true");
+
+  const held = makeFixture({ arm: "holdout", related: true });
+  await held.launch("plan", 1);
+  assert.doesNotMatch(held.created[0].prompt, /## Previous related story/);
+  assert.equal(frontmatter(readFileSync(held.storyFile, "utf8")).related_shown, "false");
 });

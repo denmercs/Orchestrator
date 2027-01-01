@@ -5,7 +5,7 @@ import { DEFAULT_PHASES, type PipelineConfig } from "./pipeline";
 import { DEFAULT_UI_GLOBS } from "./runtime-evidence";
 import { DEFAULT_FEATURE_MAP } from "./feature-map";
 import { AGENT_CLI_IDS } from "../server/agent-clis";
-import { applyRepoPipeline, expectedResultOf, featureMapOf, HOST_CLI_IDS, knownMistakesOf, lintOf, parseRepoPipeline, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
+import { applyRepoPipeline, expectedResultOf, featureMapOf, HOST_CLI_IDS, knownMistakesOf, lintOf, parseRepoPipeline, relatedStoryOf, REPO_PIPELINE_FILE, reviewModeOf, rulesOf, secondReviewOf, SC7_PHASE_LINE, subtractLineOf, uiGlobsOf, verifyOf } from "./repo-pipeline";
 
 const host: PipelineConfig = {
   enabled: true,
@@ -351,4 +351,15 @@ test("Expected result is on unless the repo sets expectedResult to false", () =>
   assert.equal(expectedResultOf(null), true);
   // A non-boolean is refused rather than read
   assert.notEqual(parseRepoPipeline(JSON.stringify({ expectedResult: "no" })).error, null);
+});
+
+test("the related story block is on unless the repo sets relatedStory to false", () => {
+  const off = parseRepoPipeline(JSON.stringify({ relatedStory: false }));
+
+  assert.equal(off.error, null);
+  assert.equal(relatedStoryOf(off.override), false);
+  assert.equal(relatedStoryOf(parseRepoPipeline(JSON.stringify({ relatedStory: true })).override), true);
+  assert.equal(relatedStoryOf(parseRepoPipeline(JSON.stringify({ autoMerge: true })).override), true);
+  assert.equal(relatedStoryOf(null), true);
+  assert.notEqual(parseRepoPipeline(JSON.stringify({ relatedStory: "no" })).error, null);
 });

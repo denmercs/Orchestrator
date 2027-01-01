@@ -6,7 +6,7 @@ import type { Graph } from "./debrief-graph";
 import type { Reader, ReaderFile, ReaderNote } from "./debrief-reader";
 import type { ExpectationsReport } from "./debrief-expectations";
 import type { MotionResult } from "./motion-brief";
-import { mistakesLine, scLines, sparkPath } from "../shared/learning-report";
+import { mistakesLine, relatedLine, scLines, sparkPath } from "../shared/learning-report";
 import type { LearningReport, TargetMetric } from "./learning-report";
 
 // The Debrief page (see CONTEXT.md, "Debrief renderer"): one fixed template, one file, its own CSS,
@@ -439,6 +439,7 @@ function learnedSection(report: LearningReport): string {
     ...(memory.off ? [`Memory turned off ${memory.off.at}: ${memory.off.missed.join("; ")}`] : []),
     `${memory.memoryStories} memory stories, ${memory.holdoutStories} holdout stories`,
     mistakesLine(mistakes),
+    relatedLine(report.relatedStory),
     ...(memory.bar ? [`Pass bar: ${memory.bar.length ? memory.bar.join("; ") : "met"}`] : memory.progress ? [`Pass bar: ${memory.progress}`] : []),
   ];
   const { expectedResult: er } = report;

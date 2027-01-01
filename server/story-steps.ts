@@ -162,6 +162,8 @@ export type LaunchInput = {
   brief?: string[];
   // The Known mistakes lines for the Plan prompt (`## Known mistakes`, after the brief).
   mistakes?: string[];
+  // The previous related story lines for the Plan prompt (`## Previous related story`, after Known mistakes).
+  related?: string[];
   memoryWarnings?: string[];
   // Implement, review and fix: the story's expected numbers and actuals so far, shown as `## Expected result`.
   expected?: ExpectedResult;
@@ -335,6 +337,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
     plan: readSection(state, "Plan"),
     ...(input.brief?.length ? { brief: input.brief } : {}),
     ...(input.mistakes?.length ? { mistakes: input.mistakes } : {}),
+    ...(input.related?.length ? { related: input.related } : {}),
     ...(input.expected ? { expected: input.expected } : {}),
     missing: planMissing(step, state, worktree),
     skills,
