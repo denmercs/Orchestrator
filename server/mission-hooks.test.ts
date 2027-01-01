@@ -33,14 +33,14 @@ test("wiscodesQuickpressStepConfig: a registered mission with no pipeline.json t
   assert.deepEqual(await wiscodesQuickpressStepConfig("plan", "other", profiles, fallback), { provider: "fallback/model" });
 });
 
-test("mission-models.ts, factory-manager.ts and factory-tick.ts quote no registered mission id and factory-tick.ts imports no mission module", () => {
-  for (const file of ["mission-models.ts", "factory-manager.ts", "factory-tick.ts"]) {
+test("mission-models.ts, factory-manager.ts, factory-tick.ts and factory-phases.ts quote no registered mission id, and factory-tick.ts and factory-phases.ts import no mission module", () => {
+  for (const file of ["mission-models.ts", "factory-manager.ts", "factory-tick.ts", "factory-phases.ts"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8")
       .split("\n")
       .filter((line) => !line.trimStart().startsWith("//"))
       .join("\n");
     for (const mission of REGISTERED) assert.ok(!source.includes(mission), `${file} quotes ${mission}`);
-    if (file === "factory-tick.ts") assert.ok(!/from "\.\/quickpress-rea-factory"/.test(source), `${file} imports the mission module`);
+    if (file === "factory-tick.ts" || file === "factory-phases.ts") assert.ok(!/from "\.\/quickpress-rea-factory"/.test(source), `${file} imports the mission module`);
   }
 });
 
@@ -74,4 +74,24 @@ test("missionHooks: setupWorktree does nothing on a worktree that is missing", (
     hooks?.setupWorktree?.({ root: "/nonexistent-root", slice: sliceOf(QUICKPRESS_REA_MISSION), worktree: "/nonexistent-worktree", isolated: false, source: undefined, deps: true, maxFixes: true }),
   );
   assert.equal(existsSync("/nonexistent-worktree"), false);
+});
+
+test("missionHooks: the first mission carries every scout and ship hook, the second only the self-gating ones, others none", () => {
+  const selfGating = ["isScout", "usesBuildSeat", "scoutPackProblems", "filterTestFailures", "reviewGate"] as const;
+  const first = missionHooks(QUICKPRESS_REA_MISSION);
+  for (const name of [...selfGating, "maxFixes"] as const) assert.equal(typeof first?.[name], "function", name);
+  assert.equal(first?.keepDeadFix, true);
+  assert.equal(first?.maxFixes?.("/nonexistent-root"), 0);
+  const second = missionHooks(WISCODES_QUICKPRESS_MISSION);
+  for (const name of selfGating) assert.equal(typeof second?.[name], "function", name);
+  assert.equal(second?.maxFixes, undefined);
+  assert.equal(second?.keepDeadFix, undefined);
+});
+
+test("missionHooks: scoutPackProblems resolves no problems for a proof that shows no gap, without running the guard", async () => {
+  const slice = { ...sliceOf(QUICKPRESS_REA_MISSION), proof: "- no-gap: the behaviour is already covered" } as FactorySlice;
+  let guardRuns = 0;
+  const packGuard = new Proxy({}, { get: () => () => guardRuns++ }) as never;
+  assert.deepEqual(await missionHooks(QUICKPRESS_REA_MISSION)?.scoutPackProblems?.("/nonexistent-root", slice, packGuard), []);
+  assert.equal(guardRuns, 0);
 });

@@ -31,17 +31,7 @@ import { type launchStep, nudgePrompt } from "./story-steps";
 import { budgetMoney } from "../shared/stats-strip";
 import { ROUND_NUDGE_AT, roundNudgeDetail, roundNudgeDue, roundNudgeLine } from "../shared/round-nudge";
 import { maybeRoundNudge } from "./round-nudge";
-import {
-  filterQuickpressTestFailures,
-  isReaScout,
-  quickpressReaUsesBuildSeat,
-  quickpressReaMissionMaxFixes,
-  quickpressReaReviewGate,
-  reaScoutGuard,
-  reaScoutPackProblems,
-  scoutProvesNoGap,
-} from "./quickpress-rea-factory";
-import { QUICKPRESS_REA_MISSION } from "./mission-models";
+import { missionHooks } from "./mission-hooks";
 import { canSkipQaOnNonUiR2, wpEnvOnlyBlock } from "./factory-qa-skip";
 import { defaultE2ePorts, missionE2e, noteMergeForFullSuite, shipSuite } from "./factory-e2e";
 import { FIX_LIST, blockSliceOnGuardrail, blockSliceWithAlert, block, buildGateHold, gateList, runBuildGate } from "./factory-block";
@@ -114,6 +104,8 @@ export type SeatAgent = {
 
 export const seatTurnIdle = (session: SeatAgent | undefined | null) =>
   turnEnded(session) && (session?.status === "idle" || session?.attentionReason === "finished");
+
+const sliceIsScout = (root: string, slice: FactorySlice) => missionHooks(slice.mission)?.isScout?.(root, slice) ?? false;
 
 const turnEnded = (session: SeatAgent | undefined | null) =>
   !session || (session.status !== "running" && session.status !== "initializing");
@@ -197,7 +189,7 @@ async function completeBuildSeat(
   if (gate.length) return buildGateHold(root, slice, ports, Boolean(session), gate, head, buildDoneCount(slice.proof));
   if (existsSync(sliceState)) writeFrontmatter(sliceState, { gate_head: null, build_done_seen: null });
   rmSync(join(sliceDir(root, mission, id), FIX_LIST), { force: true });
-  const scout = isReaScout(root, slice);
+  const scout = sliceIsScout(root, slice);
   if (state.story && existsSync(state.story)) {
     const meta = frontmatter(readText(state.story));
     // A scout's story stays on its capture step, so nothing later reads it as an Implement round.
@@ -260,7 +252,7 @@ export async function stallEmptyBuild(
   if (state.phase !== "build") return null;
   if (buildDoneSignal(slice, undefined)) return null;
   if (!state.build_nudged && ports.send) {
-    const ask = isReaScout(root, slice)
+    const ask = sliceIsScout(root, slice)
       ? "Write `build-done` on its own line in your slice `proof.md` after you commit on the slice branch."
       : "Write `build-done` on its own line in your slice `proof.md` (or set `## Status` to `implement-done` in `.harness/state.md`) after you commit on the slice branch.";
     await ports.send(agentId, nudgePrompt(ask)).catch(() => undefined);
@@ -397,10 +389,10 @@ export async function leaveBuild(
   const storyStep = meta.step as LoopStep | undefined;
   // quickpress-rea scouts use the builder seat + `build-done`; ship slices in `implement` accept `build-done` or `implement-done`
   // from `.harness/state.md` so providers omitting `session.lastMessage` still hand off cleanly.
-  if (quickpressReaUsesBuildSeat(root, slice, storyStep)) {
+  if (missionHooks(slice.mission)?.usesBuildSeat?.(root, slice, storyStep)) {
     const session = state.agent ? (await ports.agents.ref(state.agent).refresh())?.agent : undefined;
     if (session?.status === "running" || session?.status === "initializing") return null;
-    if (!isReaScout(root, slice) && storyStep === "implement") {
+    if (!sliceIsScout(root, slice) && storyStep === "implement") {
       const { text: worktreeState, marker } = sliceBuildMarkerState(root, slice);
       if (marker === MARKERS.implementBlocked) return block(root, slice, ports, "implement is blocked.");
       if (marker === MARKERS.implementDone) {
@@ -620,19 +612,12 @@ export async function leaveTest(
       return { kind: "waiting", slice: id, why: `QA's ${marker} covers ${short(moved.seen)}, but the branch head is ${short(moved.now)}; QA runs again` };
     }
   }
-  const scout = isReaScout(root, slice);
   if (marker === TEST_DONE) {
     if (!slice.proof) return { kind: "waiting", slice: id, why: "proof.md is empty" };
     // A scout's pack must agree with itself before a review round is spent on it.
-    // A scout that proved no gap has no pack: Review checks that claim instead.
-    const packed = scout && !scoutProvesNoGap(slice.proof);
-    const packProblems = packed ? reaScoutPackProblems(root, slice) : [];
-    // Only a pack that otherwise passes is worth the two guard runs.
-    if (packed && !packProblems.length) {
-      const guard = await reaScoutGuard(root, slice, ports.packGuard);
-      if ("waiting" in guard) return { kind: "waiting", slice: id, why: guard.waiting };
-      packProblems.push(...guard.problems);
-    }
+    const checked = await missionHooks(slice.mission)?.scoutPackProblems?.(root, slice, ports.packGuard);
+    if (checked && "waiting" in checked) return { kind: "waiting", slice: id, why: checked.waiting };
+    const packProblems = checked ?? [];
     if (!packProblems.length) {
       // The head QA passed, so Review can tell when commits land after it.
       const head = await worktreeHead(state.worktree);
@@ -648,7 +633,7 @@ export async function leaveTest(
   // Back to build as the next Implement round, told what failed. `fix` stays the CI step's.
   const status = statusSection(worktreeState);
   let failing = checkLines(status) || status.split("\n").map((line) => line.trim()).filter(Boolean).slice(1).join("\n");
-  const filtered = filterQuickpressTestFailures(root, slice, failing);
+  const filtered = missionHooks(slice.mission)?.filterTestFailures?.(root, slice, failing) ?? { failing, setupOnly: false };
   if (filtered.setupOnly) {
     writeFileSync(harnessFile, writeMarker(worktreeState, TEST_DONE), "utf8");
     writeSliceState(root, mission, id, { phase: "review", seat: null, agent: null });
@@ -666,7 +651,7 @@ export async function leaveTest(
     return onBase;
   }
   noteFailedRound(root, slice, "test", detail);
-  if (scout) return scoutBackToBuild(root, slice, ports, detail);
+  if (sliceIsScout(root, slice)) return scoutBackToBuild(root, slice, ports, detail);
   writeSliceState(root, mission, id, { phase: "build" });
   // Over the round cap the next round doesn't start. The story keeps the round and its failing checks, so a retry
   // relaunches Implement with them.
@@ -742,7 +727,7 @@ export async function leaveReview(
     recordFactoryReviewFailed(root, slice, reviewRound, worktreeState);
     noteFailedRound(root, slice, "review", openFindings(worktreeState));
     await noteReviewed(root, slice, openFindings(worktreeState));
-    if (isReaScout(root, slice)) return scoutBackToBuild(root, slice, ports, openFindings(worktreeState));
+    if (sliceIsScout(root, slice)) return scoutBackToBuild(root, slice, ports, openFindings(worktreeState));
     writeSliceState(root, mission, id, { phase: "build" });
     const stuck = await roundCapGate(root, slice, ports);
     if (stuck) {
@@ -769,7 +754,7 @@ export async function leaveReview(
 async function cleanReview(root: string, slice: FactorySlice, ports: TickPaseo): Promise<TickResult> {
   const { id, mission, state } = slice;
   if (slice.state.kind === "scout" || slice.state.kind === "scout-fix") {
-    if (isReaScout(root, slice)) {
+    if (sliceIsScout(root, slice)) {
       // An REA scout's pack is proven by QA, not by Review: commits that landed after QA passed send it back to Test.
       const head = await worktreeHead(state.worktree);
       const verdictHead = (sliceFields(root, slice).qa_verdict_head ?? "").trim();
@@ -784,8 +769,8 @@ async function cleanReview(root: string, slice: FactorySlice, ports: TickPaseo):
     // QuickPress REA scouts/audit follow-ups may not close without a passing evidence pack. One that has it is finished:
     // it closes audit-done (phase done, run off) on the head that was reviewed and proven, and the manager is told the
     // product slice can start. Other scouts wait on the manager at ready: review.
-    if (isReaScout(root, slice)) {
-      const packHold = await quickpressReaReviewGate(root, slice, ports);
+    if (sliceIsScout(root, slice)) {
+      const packHold = await missionHooks(slice.mission)?.reviewGate?.(root, slice, ports);
       if (packHold) return packHold;
       const head = await worktreeHead(state.worktree);
       writeFrontmatter(join(sliceDir(root, mission, id), "state.md"), {
@@ -920,9 +905,9 @@ export async function leaveShip(
   const suite = open ? await shipSuite(root, slice, ports, { number: String(pr.number), headSha: pr.headSha }) : ({ state: "off" } as const);
   const suiteContext = missionE2e(root, mission)?.context;
   const watch = { fixedSha: meta.fixed_sha ?? null, attempts: Number(meta.fix_attempts) || 0 };
-  // quickpress-rea: GitHub Actions is never the fix target — local CI @ PR head gates merge (`max_fixes` default 0).
-  const maxFixes =
-    mission === QUICKPRESS_REA_MISSION ? quickpressReaMissionMaxFixes(root) : (repoMaxFixes(cwd) ?? DEFAULT_LOOP_CONFIG.maxFixes);
+  // A mission may fix the max (quickpress-rea: GitHub Actions is never the fix target, local CI @ PR head gates merge).
+  const hooks = missionHooks(mission);
+  const maxFixes = hooks?.maxFixes?.(root) ?? repoMaxFixes(cwd) ?? DEFAULT_LOOP_CONFIG.maxFixes;
   const action = ciAction(pr, watch, maxFixes, false);
   const launch = launcher(root, slice, ports, ctx);
   const round = Number(meta.round) || 1;
@@ -940,9 +925,9 @@ export async function leaveShip(
     }
     return { kind: "waiting", slice: id, why };
   }
-  // A Fix agent that died mid-step starts again on the same head, not as a new attempt (never on quickpress-rea).
+  // A Fix agent that died mid-step starts again on the same head, not as a new attempt (unless the mission keeps it dead).
   if (
-    mission !== QUICKPRESS_REA_MISSION &&
+    !hooks?.keepDeadFix &&
     fixing &&
     action.kind === "wait" &&
     action.ci === "failing" &&
