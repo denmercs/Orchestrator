@@ -10,6 +10,7 @@ import {
   type AgentCreateConfig,
 } from "../shared/agent-runner";
 import { createAgentInFolder, type FolderAgentPaseo } from "../shared/folder-agent";
+import { missionHooks } from "./mission-hooks";
 import { missionManagerModels, missionStepModel } from "./mission-models";
 import type { LoopStep } from "../shared/story-method";
 import type { Factory } from "../shared/factory";
@@ -17,7 +18,7 @@ import { factoryDir, readFactory } from "./factory-layout";
 import { frontmatter, initiativesDir, writeFrontmatter } from "./harness-layout";
 
 export const HEARTHPLAY_E4_MISSION = "hearthplay-e4";
-export const WISCODES_QUICKPRESS_MISSION = "wiscodes-quickpress";
+export { WISCODES_QUICKPRESS_MISSION } from "./mission-hooks";
 
 // QuickPress factory: honor mission `pipeline.json` when configured; otherwise Antigravity Claude Opus 5.5 for Plan,
 // Gemini 4 Neon for Review, Gemini Helium for everything else.
@@ -28,7 +29,8 @@ export async function wiscodesQuickpressStepConfig(
   fallback: () => Promise<AgentCreateConfig>,
   factoryRoot?: string,
 ): Promise<AgentCreateConfig> {
-  if (mission !== WISCODES_QUICKPRESS_MISSION) return fallback();
+  const stepModels = missionHooks(mission)?.stepModels;
+  if (!mission || !stepModels) return fallback();
   let profiles: ReturnType<typeof profilesFromConfigGet> = [];
   try {
     profiles = profilesFromConfigGet(await profilesPort.config.get());
@@ -39,14 +41,7 @@ export async function wiscodesQuickpressStepConfig(
     const configured = missionStepModel(factoryRoot, mission, step, profiles);
     if (configured && "config" in configured) return configured.config;
   }
-  const target =
-    step === "plan"
-      ? "claude-opus-5-5"
-      : step === "review"
-        ? "gemini-4-neon"
-        : step === "implement" || step === "fix" || step === "diagnose"
-          ? "gemini-helium"
-          : null;
+  const target = stepModels[step];
   if (!target) return fallback();
   const match = profiles.find((item) => item.provider === "antigravity" && item.model === target);
   if (match) return materializeProfile(match);

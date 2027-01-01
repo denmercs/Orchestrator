@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { materializeProfile, type AgentCreateConfig, type AgentProfile } from "../shared/agent-runner";
 import type { LoopStep } from "../shared/story-method";
 import { factoryDir } from "./factory-layout";
+import { missionHooks } from "./mission-hooks";
 
 // Missions whose every seat and step model comes from the mission's own `pipeline.json` (steps and seats), never from
 // the Orchestrator, Hearthplay or product-repo defaults (Cursor Opus for Plan, Grok for Review, Claude Opus managers).
-export const QUICKPRESS_REA_MISSION = "quickpress-rea";
-export const WISCODES_QUICKPRESS_MISSION = "wiscodes-quickpress";
+export { QUICKPRESS_REA_MISSION, WISCODES_QUICKPRESS_MISSION } from "./mission-hooks";
 
 // The models a quickpress-rea seat may start on. Den, 2026-12-16: QuickPress work moves to Kiro (Claude Opus thinks,
 // Sonnet builds) after Cursor's plan ran out; the Cursor pair stays allowed for a pipeline.json that still names it.
@@ -33,8 +33,7 @@ const DEEP_STEPS: ReadonlySet<LoopStep> = new Set<LoopStep>(["plan", "diagnose",
 type ModelEntry = { provider: string; thinkingOptionId?: string; modeId?: string };
 export type MissionPipeline = { steps: Partial<Record<string, ModelEntry>>; seats: Partial<Record<string, ModelEntry>> };
 
-export const missionModelsApply = (mission: string | null | undefined) =>
-  mission === QUICKPRESS_REA_MISSION || mission === WISCODES_QUICKPRESS_MISSION;
+export const missionModelsApply = (mission: string | null | undefined) => missionHooks(mission)?.modelsFromPipeline === true;
 
 export const missionPipelineFile = (root: string, mission: string) => join(factoryDir(root), "missions", mission, "pipeline.json");
 
