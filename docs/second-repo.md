@@ -3,6 +3,38 @@
 Before a new repo runs stories, check how it fares on a clean install. The check is read-only: it finds what would
 break and where Orchestrator's code assumes its own repo, and changes nothing.
 
+## Install the plugin
+
+Install it once on the Paseo daemon that will run the repo's stories (turn on **Settings → Plugins** first), from
+GitHub or from a checkout of this repo:
+
+```
+paseo plugin install github:denmercs/Orchestrator
+# or from a checkout
+npm install && npm run typecheck && paseo plugin install /path/to/Orchestrator
+```
+
+An installed plugin does not update itself: run the install again after a merge. Other editors: see Install in
+[README.md](../README.md).
+
+## Add the pipeline file
+
+Commit `.orchestrator/pipeline.json` at the new repo's root. A minimal one names the repo's own checks:
+
+```json
+{
+  "verify": { "commands": ["make test"] },
+  "lint": "make lint"
+}
+```
+
+- `verify.commands`: what Verify runs after each story, in order; each must pass.
+- `lint`: the lint command Verify runs on the story's changed files.
+- `phases`: optional, a Paseo agent profile per step (`{ "plan": { "profile": "<profile id>" }, ... }`); without it
+  each step keeps the profile set in the plugin's settings.
+
+Orchestrator's own [.orchestrator/pipeline.json](../.orchestrator/pipeline.json) shows the other keys.
+
 ## Run the check
 
 ```

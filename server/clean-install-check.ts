@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { pipelineSettings } from "../shared/pipeline";
@@ -101,12 +101,15 @@ function pipelineRead(clone: string) {
   return null;
 }
 
-// What a step prompt can name, and the file or folder the clone needs for it. `.harness/bin/brief` is left out: the
-// plugin writes it into the worktree.
-const PROMPT_NEEDS: { named: string; needs: string }[] = [
-  { named: "npm test", needs: "package.json" },
-  { named: "CONTEXT.md", needs: "CONTEXT.md" },
-  { named: "docs/context/", needs: "docs/context" },
+// What Orchestrator may assume a repo has: what a step prompt names for it, the file or folder the clone needs, and
+// how a code line shows the assumption. The clone lacking one fails the plan prompt step when the prompt names it, and
+// keys the scan either way: the loop's vocabulary reads `CONTEXT.md` and `docs/context/` even when the prompt does
+// not name them. `.harness/bin/brief` is left out: the plugin writes it into the worktree.
+type ScanKey = { pattern: RegExp; why: string };
+const ASSUMED: (ScanKey & { named: string; needs: string })[] = [
+  { named: "npm test", needs: "package.json", pattern: /npm test|package\.json/, why: "assumes package.json (npm test); the repo has none" },
+  { named: "CONTEXT.md", needs: "CONTEXT.md", pattern: /CONTEXT\.md/, why: "assumes CONTEXT.md; the repo has none" },
+  { named: "docs/context/", needs: "docs/context", pattern: /docs\/context/, why: "assumes docs/context; the repo has none" },
 ];
 
 const MADE_UP_STORY: StoryContext = {
@@ -128,13 +131,19 @@ const MADE_UP_STORY: StoryContext = {
 
 function planPrompt(clone: string) {
   const prompt = stepPrompt("plan", MADE_UP_STORY, { round: 1 });
-  const lacking = PROMPT_NEEDS.filter(({ named, needs }) => prompt.includes(named) && !existsSync(join(clone, needs)));
+  const lacking = ASSUMED.filter(({ named, needs }) => prompt.includes(named) && !existsSync(join(clone, needs)));
   return lacking.length ? lacking.map(({ named, needs }) => `the prompt names ${named} but the repo has no ${needs}`).join("; ") : null;
 }
 
-// A command's first word is a file in the clone or a program on PATH. The command is not run.
+// The plugin writes this into the worktree, so the clone lacking it is not a finding.
+const BRIEF = ".harness/bin/brief";
+
+// A command's first word is an absolute file, a file in the clone, a program on PATH, or the plugin's `brief`. The
+// command is not run.
 function resolves(clone: string, command: string) {
   const word = command.trim().split(/\s+/)[0] ?? "";
+  if (word === BRIEF) return true;
+  if (isAbsolute(word)) return existsSync(word);
   if (word.includes("/")) return existsSync(join(clone, word));
   return (process.env.PATH ?? "").split(delimiter).some((dir) => dir && existsSync(join(dir, word)));
 }
@@ -186,16 +195,6 @@ function factoryRead(clone: string) {
   factoryRepos(clone);
   return null;
 }
-
-// What Orchestrator's code may assume a repo has, and how a line shows the assumption. The clone lacking one is what
-// keys the scan: `package.json` is the plan prompt step's own failure (it names `npm test`); the prompt does not name
-// `CONTEXT.md` or `docs/context/`, but the loop's vocabulary reads them, so their absence keys the scan the same way.
-type ScanKey = { pattern: RegExp; why: string };
-const ASSUMED: (ScanKey & { needs: string })[] = [
-  { needs: "package.json", pattern: /npm test|package\.json/, why: "assumes package.json (npm test); the repo has none" },
-  { needs: "CONTEXT.md", pattern: /CONTEXT\.md/, why: "assumes CONTEXT.md; the repo has none" },
-  { needs: "docs/context", pattern: /docs\/context/, why: "assumes docs/context; the repo has none" },
-];
 
 const DEFAULT_SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 

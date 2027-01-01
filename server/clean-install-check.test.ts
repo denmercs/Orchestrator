@@ -178,6 +178,28 @@ test("a verify command whose first word resolves nowhere fails the verify step a
   assert.match(result.steps.find((s) => s.name === "verify")?.detail ?? "", /missing\.sh/);
 });
 
+test("an absolute verify command that exists passes the verify step", async () => {
+  // Arrange: the running node binary is an absolute path that exists outside the clone.
+  shapeForWalk(JSON.stringify({ verify: { commands: [`${process.execPath} check.mjs`] }, lint: "node lint.mjs" }));
+
+  // Act
+  const result = await cleanInstallCheck(target);
+
+  // Assert
+  assert.deepEqual(failed(result.steps), [], JSON.stringify(result.steps));
+});
+
+test("a verify command run through .harness/bin/brief passes, since the plugin writes brief into the worktree", async () => {
+  // Arrange: the clone has no .harness/, so brief is not there yet.
+  shapeForWalk('{"verify":{"commands":[".harness/bin/brief ./check.sh"]},"lint":".harness/bin/brief node lint.mjs"}\n');
+
+  // Act
+  const result = await cleanInstallCheck(target);
+
+  // Assert
+  assert.deepEqual(failed(result.steps), [], JSON.stringify(result.steps));
+});
+
 test("a repo with no package.json fails the plan prompt step, since the prompt names npm test", async () => {
   // Arrange
   shapeForWalk(GOOD_PIPELINE);
@@ -270,14 +292,14 @@ const cli = (...args: string[]) =>
   });
 
 test("the command prints the step list and the needed changes for a repo and exits 0", () => {
-  // Act: the target from beforeEach has no package.json or CONTEXT.md, so the live code gives findings.
+  // Act: the live code decides which findings there are; the fixture-root tests prove the findings themselves.
   const out = cli(target);
 
   // Assert
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /^ {2}ok {3}pipeline read$/m);
   assert.match(out.stdout, /^ {2}fail {1}plan prompt — /m);
-  assert.match(out.stdout, /^Needed changes \(\d+\):\n {2}(server|shared)\/\S+\.ts:\d+ — /m);
+  assert.match(out.stdout, /^Needed changes(: none| \(\d+\):)$/m);
 });
 
 test("the command exits 1 with a message on stderr when the target does not exist", () => {
