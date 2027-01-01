@@ -480,9 +480,9 @@ test("a step with no durationMs, or no rows at all, leaves the duration unknown 
   assert.deepEqual(durations(none), [null, null, null]);
 });
 
-const turnRow = (step: string, toolMs?: { name: string; ms: number }[], event: "turn" | "turn.stopped" = "turn"): TelemetryRow => ({
+const turnRow = (step: string, toolMs?: { name: string; ms: number }[], event: "turn" | "turn.stopped" = "turn", toolMsUnavailable?: string): TelemetryRow => ({
   at: "2026-12-09T10:00:00.000Z", agentId: "a1", provider: "claude", step, used: null, max: null, event,
-  story: "V1", initiative: "init", ...(toolMs ? { toolMs } : {}),
+  story: "V1", initiative: "init", ...(toolMs ? { toolMs } : {}), ...(toolMsUnavailable ? { toolMsUnavailable } : {}),
 });
 const slow = (trail: TrailNode[]) => trail.slice(0, 3).map((node) => node.slowTools);
 
@@ -518,6 +518,22 @@ test("a node with no toolMs on any turn row, or no rows at all, has null slowToo
   // Assert
   assert.deepEqual(slow(noTimes), [null, [{ name: "Bash", ms: 50 }], null]);
   assert.deepEqual(slow(none), [null, null, null]);
+});
+
+test("a node whose turn rows are marked not available says so, and still lists real timings from other rows", () => {
+  // Arrange: plan has only a marked Gemini turn; implement has a marked turn and a timed one; review has none.
+  const rows = [
+    turnRow("plan", undefined, "turn", "gemini"),
+    turnRow("implement", undefined, "turn", "gemini"),
+    turnRow("implement", [{ name: "Bash", ms: 9_000 }]),
+  ];
+
+  // Act
+  const trail = storyTrail(story({ status: "reviewing", step: "review" }), { activity: [], live: "unknown", steps: rows });
+
+  // Assert
+  assert.deepEqual(slow(trail), [null, [{ name: "Bash", ms: 9_000 }], null]);
+  assert.deepEqual(trail.slice(0, 3).map((n) => n.slowToolsUnavailable), [["gemini"], ["gemini"], undefined]);
 });
 
 test("the story view reads durations through the telemetry reader", async () => {

@@ -237,3 +237,15 @@ test("the Story trail lists a node's slowest tool calls with their times, and sh
   // Unknown or absent is blank, never an empty "slowest:" line.
   for (const none of [null, undefined, []]) assert.equal(words(SlowTools({ slowTools: none })).join("").trim(), "");
 });
+
+test("the Story trail says a seat's tool times are not available, naming the provider, unless real timings exist", async () => {
+  const { SlowTools } = await import(new URL("sections/story.js", dir));
+
+  const marked = words(SlowTools({ slowTools: null, slowToolsUnavailable: ["gemini"] })).join(" ");
+  const mixed = words(SlowTools({ slowTools: [{ name: "Bash", ms: 45_000 }], slowToolsUnavailable: ["gemini"] })).join(" ");
+
+  assert.match(marked, /slowest:\s+not available \(gemini\)/);
+  // Real timings win over the marker.
+  assert.match(mixed, /slowest:\s+Bash 45s/);
+  assert.doesNotMatch(mixed, /not available/);
+});

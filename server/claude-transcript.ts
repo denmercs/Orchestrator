@@ -18,7 +18,7 @@ function times(file: string, window: { from: number; to: number }): ToolTime[] {
   }
 }
 
-function newestFirst(folder: string): string[] {
+export function newestFirst(folder: string): string[] {
   try {
     return readdirSync(folder)
       .filter((f) => f.endsWith(".jsonl"))
