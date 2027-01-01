@@ -442,9 +442,10 @@ test("readLearningReport reads human lines from each initiative's activity.jsonl
 });
 
 // A merged factory story: no variance, only the seat-routing markers the launcher writes, with its rounds and fixes.
-function seated(id: string, opts: { marks?: string; rounds?: number; fixes?: number; holdout?: boolean }): StoryInput {
+function seated(id: string, opts: { marks?: string; rounds?: number; fixes?: number; holdout?: boolean; loop?: boolean }): StoryInput {
   const arm = opts.holdout ? "memory_arm: holdout\n" : "";
-  const meta = `${opts.marks ?? ""}${arm}review_rounds: ${opts.rounds ?? 0}\nfix_attempts: ${opts.fixes ?? 0}\n`;
+  const kind = opts.loop ? "" : "route_kind: factory-seat\n";
+  const meta = `${kind}${opts.marks ?? ""}${arm}review_rounds: ${opts.rounds ?? 0}\nfix_attempts: ${opts.fixes ?? 0}\n`;
   return { initiative: "init", id, mergedAt: "2026-12-01T00:00:00.000Z", text: `---\ntitle: ${id}\n${meta}---\n\n## Outcome\n` };
 }
 
@@ -489,4 +490,20 @@ test("seatRouting counts a story with seat_route_r2 as routed for the r2 lever o
   assert.equal(seatRouting.r2.enough, true);
   assert.equal(seatRouting.small.routed.n, 0);
   assert.equal(seatRouting.ladder.routed.n, 0);
+});
+
+test("seatRouting leaves out loop stories, even ones that carry route_trial", () => {
+  // Arrange: 12 factory ladder trials and 12 usual factory stories, plus loop stories (a trial and usual ones) that must not count.
+  const trialMark = `route_trial: ${JSON.stringify({ step: "implement", dir: "cheaper", profile: "cheap", from: "usual" })}\n`;
+  const factoryTrials = Array.from({ length: 12 }, (_, i) => seated(`f${i}`, { marks: trialMark }));
+  const factoryUsual = Array.from({ length: 12 }, (_, i) => seated(`u${i}`, {}));
+  const loopTrials = Array.from({ length: 5 }, (_, i) => seated(`lt${i}`, { marks: trialMark, loop: true }));
+  const loopUsual = Array.from({ length: 5 }, (_, i) => seated(`lu${i}`, { loop: true }));
+
+  // Act
+  const { seatRouting } = learningReport({ stories: [...factoryTrials, ...factoryUsual, ...loopTrials, ...loopUsual], initiative: null });
+
+  // Assert: only the factory stories are counted, on both sides.
+  assert.equal(seatRouting.ladder.routed.n, 12);
+  assert.equal(seatRouting.ladder.usual.n, 12);
 });

@@ -22,6 +22,7 @@ import { resolveSliceRepo, sliceRepoFolder } from "./factory-repo";
 import { ensureSliceWorkspace } from "./factory-slice-workspace";
 import { answerSeatPrompts, type PromptAnswer, type SeatPrompt } from "./factory-prompts";
 import { factoryDir, factoryTick, readFactory, readSlice, sliceDir, writeSliceState } from "./factory-layout";
+import { onFactorySliceMerged, type FactoryMemoryPorts } from "./factory-memory";
 import { sliceHarness } from "./factory-slice-harness";
 import { missionModelsApply, missionSeatModel } from "./mission-models";
 import {
@@ -84,7 +85,6 @@ import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
 import type { ReadCost } from "./initiative-loop";
 import type { OpenedPr } from "./story-git";
 import { MARK } from "./story-steps";
-import { seatSwitches } from "./factory-seat-routing";
 import { fileSource } from "./repo-targets";
 import { promoteRoutes, rollbackPromotions } from "./initiative-loop/model-routing";
 import type { StoryFile } from "./initiative-loop/common";
@@ -155,6 +155,8 @@ export type TickPaseo = {
   // The org policy: `home` holds `.orchestrator/guardrails.json`, `alert` sends one alert (`alerts.send` in the real wiring).
   // Absent: nothing is guarded.
   guardrails?: GuardrailPorts;
+  // Agent Memory merge hooks (refresh, distill, captureCorrections). Absent: refresh/distill/capture are skipped while merge upkeep still runs when memory exists.
+  memory?: FactoryMemoryPorts;
   agents: {
     ref(id: string): {
       refresh(): Promise<{
@@ -654,12 +656,20 @@ async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPas
   }
   const mergedAt = pr.mergedAt ?? new Date().toISOString();
   writeSliceState(root, mission, id, { merged: mergedAt });
-  if (state.story && existsSync(state.story)) writeFrontmatter(state.story, { status: "merged", merged_at: mergedAt });
+  if (state.story && existsSync(state.story)) {
+    writeFrontmatter(state.story, {
+      status: "merged",
+      merged_at: mergedAt,
+      ...(pr.mergeCommit ? { merge_commit: pr.mergeCommit } : {}),
+    });
+  }
+  // Memory upkeep, variance, auto-tuner and correction capture, then routing rollback and promotion, run before `closeSlices` archives the worktree.
+  await onFactorySliceMerged(root, slice, ports, pr, mergedAt);
+  await routeAtMerge(root, slice, ports);
   // The merge is already recorded: a steer that throws must not undo it or stop the pass.
   await Promise.resolve()
     .then(() => ports.steer?.(`Slice ${id} merged: PR ${pr.url} is on the base branch.${closed ? ` ${key} closed.` : ""}`, mission))
     .catch(() => undefined);
-  await routeAtMerge(root, slice, ports);
   return true;
 }
 
@@ -669,8 +679,7 @@ async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPas
 async function routeAtMerge(root: string, slice: FactorySlice, ports: TickPaseo) {
   try {
     const repo = sliceRepoFolder(root, slice);
-    const managerFile = join(factoryDir(root), "manager.md");
-    if (!ports.host || !isOrchestratorRepo(repo) || !seatSwitches(frontmatter(existsSync(managerFile) ? readFileSync(managerFile, "utf8") : "")).ladder) return;
+    if (!ports.host || !isOrchestratorRepo(repo) || !readFactory(root).manager.seatRoute.ladder) return;
     const init = { root: repo, slug: slice.mission, dir: join(repo, ".harness", "initiatives", slice.mission) };
     const file = { id: slice.id } as StoryFile;
     const rows = ports.cost ? ports.cost.rows : () => fileSource().telemetry();

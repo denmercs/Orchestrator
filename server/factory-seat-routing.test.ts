@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { materializeProfile, type AgentProfile } from "../shared/agent-profiles";
-import { reviewStepDown, seatLadder, seatSwitches, smallStory } from "./factory-seat-routing";
+import { reviewStepDown, seatLadder, smallStory } from "./factory-seat-routing";
 
 const profile = (id: string, provider: string, model: string): AgentProfile => ({ id, name: id, provider, model });
 const profiles = [
@@ -31,16 +31,16 @@ test("seat routing small story: two files and a bugfix is small, two files and a
   assert.equal(smallStory(state("feature", ["a.ts", "b.ts"])), false);
 });
 
+test("seat routing small story: three files is small, four is not, and a non-docs exemption is not small by itself", () => {
+  const files = (n: number) => ["a", "b", "c", "d", "e"].slice(0, n).map((f) => `${f}.ts`);
+  assert.equal(smallStory(state("bugfix", files(3))), true);
+  assert.equal(smallStory(state("bugfix", files(4))), false);
+  assert.equal(smallStory(state("bugfix", files(4), "**Exempt:** config")), false);
+});
+
 test("seat routing small story: five files is not small, and no plan is not small", () => {
   assert.equal(smallStory(state("bugfix", ["a", "b", "c", "d", "e"].map((n) => `${n}.ts`))), false);
   assert.equal(smallStory(""), false);
-});
-
-test("seat routing switches default all on and each off key turns off one", () => {
-  assert.deepEqual(seatSwitches({}), { ladder: true, small: true, r2: true });
-  assert.deepEqual(seatSwitches({ seat_route_ladder: "off" }), { ladder: false, small: true, r2: true });
-  assert.deepEqual(seatSwitches({ seat_route_small: "off" }), { ladder: true, small: false, r2: true });
-  assert.deepEqual(seatSwitches({ seat_route_r2: "off" }), { ladder: true, small: true, r2: false });
 });
 
 test("seat routing review step-down: r1 none, r2 opus to sonnet, bottom rung none", () => {

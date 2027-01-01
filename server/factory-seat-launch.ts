@@ -7,17 +7,18 @@ import { readSection, type LoopStep, type readCycles } from "../shared/story-met
 import { profilesFromConfigGet, type AgentProfile } from "../shared/agent-runner";
 import { GuardrailRefusal, providerViolation, slicePolicyPath } from "./guardrail-calls";
 import type { TickPaseo, TickResult } from "./factory-tick";
-import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
+import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { isOrchestratorRepo } from "./factory-manager";
-import { reviewStepDown, seatLadder, seatSwitches, smallStory } from "./factory-seat-routing";
+import { reviewStepDown, seatLadder, smallStory } from "./factory-seat-routing";
 import { sliceRepoFolder } from "./factory-repo";
 import { frontmatter, storyPhase, writeFrontmatter } from "./harness-layout";
 import { readArm } from "./holdout";
 import { materializeProfile, profileForTier } from "../shared/agent-profiles";
 import { MEMORY_DIR } from "./memory";
+import { factoryExpectedResult } from "./factory-memory";
 import { repoKnownMistakes } from "./repo-pipeline";
 import { stepMemory } from "./step-memory";
-import { launchStep } from "./story-steps";
+import { highRiskTouched, launchStep } from "./story-steps";
 import { quickpressSeatLines } from "./quickpress-rea-factory";
 import { guardMissionSeat, missionModelsApply, missionStepModel, WISCODES_QUICKPRESS_MISSION, type MissionModel } from "./mission-models";
 import { blockSliceOnGuardrail } from "./factory-phases";
@@ -222,19 +223,31 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
     // Model routing, in order: a pin wins; a holdout story gets none; then a small story (Implement and Fix on "fast", Review
     // round 1 on "deep"); then Review round 2 one rung cheaper; then the ladder trial. Only on the Orchestrator repo, and
     // manager.md can turn each lever off. The small and round 2 levers trial nothing, so they pass no ladder.
-    const switches = seatSwitches(frontmatter(readText(join(factoryDir(root), "manager.md"))));
+    const switches = factory.manager.seatRoute;
     const routed = !pinned && isOrchestratorRepo(memoryRoot);
     const holdout = Boolean(state.story) && existsSync(state.story) && readArm(state.story, `${spend.initiative}/${ctx.id}`) === "holdout";
     const profiles = routed && !holdout ? await missionProfiles(ports) : [];
+    // A branch on the repo's secondReview paths keeps the step's own (or tuned high-risk) profile.
+    const highRisk = profiles.length > 0 && highRiskTouched(state.worktree, ctx.base || "origin/main", readText(join(state.worktree, stateRel)));
     const small =
       profiles.length > 0 &&
+      !highRisk &&
       switches.small &&
       (step === "implement" || step === "fix" || (step === "review" && round < 2)) &&
       smallStory(readText(join(state.worktree, stateRel)));
     const smallProfile = small ? profileForTier(profiles, step === "review" ? "deep" : "fast", "claude") : null;
-    const stepDown = !smallProfile && switches.r2 && step === "review" && round >= 2;
+    const stepDown = !smallProfile && !highRisk && switches.r2 && step === "review" && round >= 2;
     const routes = routed && !holdout && !smallProfile && !stepDown && switches.ladder;
     const routeLadder = routes ? seatLadder(profiles) : [];
+    // Expected result runs after stepMemory, which sets the holdout arm.
+    const expected = hasMemory ? await factoryExpectedResult(root, slice, step, ports) : null;
+    if (expected && existsSync(state.story)) {
+      try {
+        writeFrontmatter(state.story, { expected_shown: "true" });
+      } catch {
+        // Non-fatal: never block the seat launch on a frontmatter stamp.
+      }
+    }
     let agent: string;
     try {
       agent = await launchStep({
@@ -249,6 +262,7 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
           seat,
           "factory-slice": id,
           "factory-mission": mission,
+          ...(hasMemory ? { "loop-repo": memoryRoot } : {}),
           "loop-initiative": spend.initiative,
           "loop-story": spend.story,
           ...(spend.phase ? { "loop-phase": spend.phase } : {}),
@@ -263,6 +277,8 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
         brief: memory.brief,
         mistakes: memory.mistakes,
         memoryWarnings: memory.warnings,
+        ...(expected ? { expected } : {}),
+        ...(hasMemory ? { tuningRoot: memoryRoot } : {}),
         create: (spec) => {
           // Honor the wiscodes-quickpress Review r2 step-down from Neon to Helium over pipeline.json's pinned reviewer model.
           const reviewR2Helium =
@@ -271,7 +287,8 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
             round >= 2 &&
             spec.config.provider === "antigravity/gemini-helium";
           let config = reviewR2Helium ? spec.config : (pinned?.config ?? spec.config);
-          const marks: Record<string, string> = {};
+          // `route_kind` tells the learning report this story ran in a factory seat, not the initiative loop.
+          const marks: Record<string, string> = routed ? { route_kind: "factory-seat" } : {};
           if (smallProfile) {
             config = materializeProfile(smallProfile);
             marks.seat_route_small = "true";

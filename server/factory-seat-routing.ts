@@ -25,15 +25,6 @@ export function smallStory(stateText: string): boolean {
   return !BIG_SHAPES.includes(storyShape({ shape: planShape(plan)?.shape }));
 }
 
-export type SeatSwitches = { ladder: boolean; small: boolean; r2: boolean };
-
-// manager.md frontmatter: each lever is on unless its key says `off`.
-export const seatSwitches = (fields: Record<string, string>): SeatSwitches => ({
-  ladder: fields.seat_route_ladder !== "off",
-  small: fields.seat_route_small !== "off",
-  r2: fields.seat_route_r2 !== "off",
-});
-
 // Review round 2 and later starts one rung cheaper on the ladder; null on round 1, at the bottom rung or off the ladder.
 export const reviewStepDown = (ladder: string[], profiles: AgentProfile[], current: AgentCreateConfig, round: number): AgentProfile | null =>
   round >= 2 ? neighbourFor(ladder, profiles, current, "cheaper") : null;

@@ -177,15 +177,21 @@ function routingOf(stories: StoryInput[]): Record<ProfileStep, RouteComparison> 
 }
 
 // The three factory seat-routing levers, each marked on the story's frontmatter by the launcher: `route_trial` (ladder), `seat_route_small`, `seat_route_r2`.
+// Only stories the launcher marked `route_kind: factory-seat` count, so the loop's own `route_trial` stories stay out of both sides.
+const SEAT_MARKS: Record<keyof SeatRouting, (meta: Record<string, string>) => boolean> = {
+  ladder: (meta) => parseRouteRecord(meta.route_trial) !== null,
+  small: (meta) => Boolean(meta.seat_route_small),
+  r2: (meta) => Boolean(meta.seat_route_r2),
+};
+
 function seatRoutingOf(stories: StoryInput[], rows: TelemetryRow[]): SeatRouting {
-  const merged = stories.map((story) => ({ story, meta: parseFrontmatter(story.text).meta as Record<string, string> })).filter(({ meta }) => meta.memory_arm !== "holdout");
-  const marks = [(meta: Record<string, string>) => parseRouteRecord(meta.route_trial) !== null, (meta: Record<string, string>) => Boolean(meta.seat_route_small), (meta: Record<string, string>) => Boolean(meta.seat_route_r2)];
+  const merged = stories
+    .map((story) => ({ story, meta: parseFrontmatter(story.text).meta as Record<string, string> }))
+    .filter(({ meta }) => meta.route_kind === "factory-seat" && meta.memory_arm !== "holdout")
+    .map((item) => ({ ...item, actuals: storyActuals(item.story, rows) }));
   const side = (list: typeof merged): SeatSide => {
-    const costs = list.flatMap(({ story }) => {
-      const cost = storyActuals(story, rows).costUsd;
-      return cost === null ? [] : [cost];
-    });
-    const rounds = list.map(({ story }) => storyActuals(story, rows).reviewRounds ?? 0);
+    const costs = list.flatMap(({ actuals }) => (actuals.costUsd === null ? [] : [actuals.costUsd]));
+    const rounds = list.map(({ actuals }) => actuals.reviewRounds ?? 0);
     return {
       n: list.length,
       costUsd: costs.length ? median(costs) : null,
@@ -193,12 +199,13 @@ function seatRoutingOf(stories: StoryInput[], rows: TelemetryRow[]): SeatRouting
       successShare: list.length ? list.filter(({ story, meta }) => outcomeOf(story, meta).success).length / list.length : null,
     };
   };
+  const marks = Object.values(SEAT_MARKS);
   const usual = side(merged.filter(({ meta }) => !marks.some((marked) => marked(meta))));
   const compare = (marked: (meta: Record<string, string>) => boolean): SeatComparison => {
     const routed = side(merged.filter(({ meta }) => marked(meta)));
     return { routed, usual, enough: routed.n >= MIN_PER_ARM && usual.n >= MIN_PER_ARM };
   };
-  return { ladder: compare(marks[0]), small: compare(marks[1]), r2: compare(marks[2]) };
+  return { ladder: compare(SEAT_MARKS.ladder), small: compare(SEAT_MARKS.small), r2: compare(SEAT_MARKS.r2) };
 }
 
 const isPromotion = (key: string) => /^profile(HighRisk)?\./.test(key);

@@ -48,7 +48,7 @@ function note(over: Partial<Note>): Note {
   };
 }
 
-type Routing = { orchestrator?: boolean; mission?: string; pipeline?: string; manager?: string; storyId?: string; state?: string; arm?: "holdout" };
+type Routing = { orchestrator?: boolean; mission?: string; pipeline?: string; manager?: string; storyId?: string; state?: string; arm?: "holdout"; highRisk?: boolean };
 
 const CLAUDE_PROFILES = [
   { id: "c-sonnet", name: "Sonnet", provider: "claude", model: "claude-sonnet-5-5" },
@@ -85,6 +85,11 @@ function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout"; rout
     "utf8",
   );
 
+  // A secondReview block over server/ makes the committed server/a.ts a high-risk change.
+  if (opts.routing?.highRisk) {
+    mkdirSync(join(worktree, ".orchestrator"), { recursive: true });
+    writeFileSync(join(worktree, ".orchestrator", "pipeline.json"), JSON.stringify({ secondReview: { paths: ["server/**"], profile: "c-opus" } }), "utf8");
+  }
   const mission = opts.routing?.mission ?? "m1";
   const missionDir = join(root, ".harness", "factory", "missions", mission);
   mkdirSync(missionDir, { recursive: true });
@@ -362,6 +367,16 @@ test("seat routing: Review round 2 starts one rung cheaper and is marked, round 
   assert.equal(r1.r2, undefined);
   assert.equal(r2.provider, "claude/claude-sonnet-5-5");
   assert.equal(r2.r2, "c-sonnet");
+});
+
+test("seat routing: a high-risk story's Review round 2 stays on Opus and its small story keeps its own profile", async () => {
+  // Act: the branch touches a secondReview path, so neither lever applies.
+  const r2 = await routedStep("review", 2, { state: BIG_STATE, highRisk: true });
+  const small = await routedStep("implement", 1, { state: SMALL_STATE, highRisk: true });
+  // Assert
+  assert.equal(r2.provider, "claude/claude-opus-5-5");
+  assert.equal(r2.r2, undefined);
+  assert.equal(small.small, undefined);
 });
 
 test("seat routing: a pinned mission and a holdout story get neither the small nor the round 2 lever", async () => {

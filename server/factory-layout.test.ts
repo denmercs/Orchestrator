@@ -28,7 +28,7 @@ test("readFactory reads every file of the tree into typed values", () => {
 
     const factory = readFactory(root);
     assert.equal(factory.project, "# Project\n\nShip the thing.");
-    assert.deepEqual(factory.manager, { agent: "agent-m", model: "cursor/composer-2.5", paths: ["~/e2e"], promptMinutes: 15 });
+    assert.deepEqual(factory.manager, { agent: "agent-m", model: "cursor/composer-2.5", paths: ["~/e2e"], promptMinutes: 15, seatRoute: { ladder: true, small: true, r2: true } });
     assert.equal(factory.culture, "Small diffs.");
     assert.deepEqual(factory.seats, [
       { role: "builder", profile: "fast", skills: ["tdd", "review"], agent: "agent-b", notes: "Builds." },
@@ -112,7 +112,7 @@ test("a factory with no project, manager, culture or seats reads those as empty"
 test("a repo with no .harness/factory reads as an empty factory and the tick returns no slices", () => {
   const root = mkdtempSync(join(tmpdir(), "factory-layout-"));
   try {
-    assert.deepEqual(readFactory(root), { project: "", manager: { agent: "", model: "", paths: [], promptMinutes: 10 }, culture: "", seats: [], missions: [] });
+    assert.deepEqual(readFactory(root), { project: "", manager: { agent: "", model: "", paths: [], promptMinutes: 10, seatRoute: { ladder: true, small: true, r2: true } }, culture: "", seats: [], missions: [] });
     assert.deepEqual(factoryTick(root), []);
   } finally {
     rmSync(root, { recursive: true, force: true });

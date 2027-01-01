@@ -161,7 +161,7 @@ const slice = (id: string, mission: string, fields: Record<string, string> = {})
 });
 const factoryOf = (...missions: [string, FactorySlice[]][]): Factory => ({
   project: "",
-  manager: { agent: "", model: "", paths: [], promptMinutes: 10 },
+  manager: { agent: "", model: "", paths: [], promptMinutes: 10, seatRoute: { ladder: true, small: true, r2: true } },
   culture: "",
   seats: [],
   missions: missions.map(([id, slices]) => ({ id, outcome: "", manager: "", repo: "", slices })),
@@ -268,12 +268,16 @@ test("mergeWatch returns only ship slices that are ready at ci with a pr and not
 });
 
 test("parseManager reads the manager file's settings, with ten minutes as the prompt limit by default", () => {
-  assert.deepEqual(parseManager({}), { agent: "", model: "", paths: [], promptMinutes: 10 });
+  assert.deepEqual(parseManager({}), { agent: "", model: "", paths: [], promptMinutes: 10, seatRoute: { ladder: true, small: true, r2: true } });
+  assert.deepEqual(parseManager({ seat_route_ladder: "off" }).seatRoute, { ladder: false, small: true, r2: true });
+  assert.deepEqual(parseManager({ seat_route_small: "off" }).seatRoute, { ladder: true, small: false, r2: true });
+  assert.deepEqual(parseManager({ seat_route_r2: "off" }).seatRoute, { ladder: true, small: true, r2: false });
   assert.deepEqual(parseManager({ agent: "m1", model: "cursor/grok-4.7", paths: "~/e2e, /b", prompt_minutes: "5" }), {
     agent: "m1",
     model: "cursor/grok-4.7",
     paths: ["~/e2e", "/b"],
     promptMinutes: 5,
+    seatRoute: { ladder: true, small: true, r2: true },
   });
   for (const bad of ["0", "-3", "soon"]) assert.equal(parseManager({ prompt_minutes: bad }).promptMinutes, 10);
 });
