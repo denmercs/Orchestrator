@@ -88,6 +88,7 @@ import { MARK } from "./story-steps";
 import { fileSource } from "./repo-targets";
 import { promoteRoutes, rollbackPromotions } from "./initiative-loop/model-routing";
 import type { StoryFile } from "./initiative-loop/common";
+import type { VerifyDriver } from "./verify-gate";
 
 // The seat that works each phase. The manager owns `spec`, which the tick doesn't deliver.
 const SEATS: Partial<Record<FactoryPhase, string>> = {
@@ -152,6 +153,8 @@ export type TickPaseo = {
   noteAgents?: (root: string) => void;
   // The build gate before QA (`buildGateProblems` when absent): every problem, empty when the build may go to QA.
   buildGate?: (root: string, slice: FactorySlice) => Promise<string[]>;
+  // The repo's Verify on a `ship` slice's head after the build gate (the plugin passes `realVerifyDriver`). Absent: no verify step.
+  verify?: VerifyDriver;
   // The org policy: `home` holds `.orchestrator/guardrails.json`, `alert` sends one alert (`alerts.send` in the real wiring).
   // Absent: nothing is guarded.
   guardrails?: GuardrailPorts;
