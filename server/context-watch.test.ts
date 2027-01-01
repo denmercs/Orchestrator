@@ -1,4 +1,4 @@
-// size-ceiling: 1292
+// size-ceiling: 1318
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -369,14 +369,15 @@ test("onTurnEnded: a turn row counts its tool calls and failures, only over item
 type Times = { name: string; ms: number }[];
 const BASH: Times = [{ name: "Bash", ms: 88_000 }];
 
-// A Claude agent on a loop story (the only seats whose tool times are read), with the transcript reader faked.
+// An agent on a loop story (the only seats whose tool times are read), with the transcript readers faked.
 function toolMsRun(answer: Times | undefined, over: Partial<WatchAgent> = {}, provider = "claude", store?: ContextWatchStore) {
   const queries: unknown[] = [];
   const { port, rows } = fakePort({ a1: { ...agent(40_000, { "loop-story": "S1" }), cwd: "/repo", sessionId: "s1", ...over } });
-  const watch = createContextWatch(port, store, (query) => {
+  const reader = (query: unknown) => {
     queries.push(query);
     return answer;
-  });
+  };
+  const watch = createContextWatch(port, store, { claude: reader, gemini: reader });
   const end = () => watch.onTurnEnded({ ...turn("a1"), agent: { id: "a1", provider } });
   return { end, rows, queries };
 }
@@ -403,6 +404,32 @@ test("onTurnEnded: no toolMs key when the reader finds nothing, or when the prov
   // Assert
   for (const run of runs) assert.equal("toolMs" in run.rows[0], false);
   assert.deepEqual(runs.map((r) => r.queries.length), [1, 1, 0, 0, 0]);
+  // A Claude seat is never marked, even when nothing was read.
+  for (const run of [unreadable, empty, unlabeled, noCwd]) assert.equal("toolMsUnavailable" in run.rows[0], false);
+});
+
+test("onTurnEnded: a Gemini loop-story turn row carries toolMs from the Gemini reader", async () => {
+  // Arrange
+  const { end, rows, queries } = toolMsRun(BASH, {}, "gemini");
+  // Act
+  await end();
+  // Assert: read over the same query, and no marker when there is timing.
+  assert.deepEqual(rows[0].toolMs, BASH);
+  assert.equal("toolMsUnavailable" in rows[0], false);
+  assert.equal(queries.length, 1);
+});
+
+test("onTurnEnded: a Gemini turn with no timing, and a Cursor turn with no reader, are marked not available, never empty", async () => {
+  // Arrange and act
+  const gemini = toolMsRun(undefined, {}, "gemini");
+  const cursor = toolMsRun(BASH, {}, "cursor");
+  const unlabeled = toolMsRun(undefined, { labels: {} }, "gemini");
+  for (const run of [gemini, cursor, unlabeled]) await run.end();
+  // Assert: the marker names the provider; a seat outside a loop story gets nothing.
+  assert.equal(gemini.rows[0].toolMsUnavailable, "gemini");
+  assert.equal(cursor.rows[0].toolMsUnavailable, "cursor");
+  assert.equal("toolMs" in gemini.rows[0], false);
+  assert.equal("toolMsUnavailable" in unlabeled.rows[0], false);
 });
 
 test("onTurnEnded: without a session id the query has no sessionId key", async () => {

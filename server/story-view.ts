@@ -55,6 +55,11 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
     const calls = (input.steps ?? []).filter((r) => (r.event === "turn" || r.event === "turn.stopped") && r.step && STEP_NODE[r.step] === key).flatMap((r) => r.toolMs ?? []);
     return calls.length > 0 ? calls.sort((a, b) => b.ms - a.ms).slice(0, 3) : null;
   };
+  // The providers whose turn rows for the node say their tool times could not be read; absent when none do.
+  const unavailableOf = (key: TrailNode["key"]) => {
+    const providers = (input.steps ?? []).filter((r) => (r.event === "turn" || r.event === "turn.stopped") && r.step && STEP_NODE[r.step] === key && r.toolMsUnavailable).map((r) => r.toolMsUnavailable as string);
+    return providers.length > 0 ? { slowToolsUnavailable: [...new Set(providers)].sort() } : {};
+  };
   const node = (index: number, key: TrailNode["key"], label: string, time: string | null, detail: string | null, withRound = false): TrailNode => ({
     key,
     label: withRound ? `${label} (round ${round})` : label,
@@ -64,6 +69,7 @@ export function storyTrail(story: TrailStory, input: TrailInput): TrailNode[] {
     detail,
     durationMs: durationOf(key),
     slowTools: slowOf(key),
+    ...unavailableOf(key),
   });
 
   const passedRuns = (input.verifyRuns ?? []).filter((r) => r.ok).length;

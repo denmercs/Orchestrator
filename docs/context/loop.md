@@ -357,6 +357,7 @@ Opt-in export of each finished step as OTLP/HTTP JSON traces (`server/otel-expor
 - Attribute allowlist (a test checks it): `orchestrator.story`, `orchestrator.initiative`, `orchestrator.step`, `orchestrator.cycle`, `orchestrator.outcome`, `orchestrator.cause` on step spans; story, initiative, step and `orchestrator.tool` on tool spans. Never exported: `errors` text, tool inputs or results, prompts, file paths, agent ids.
 - Bounds: a 2 s timeout per POST (`EXPORT_TIMEOUT_MS`), every error caught, at most 500 tool spans per step (`MAX_TOOL_SPANS`; the rest are dropped and counted). No retries, batching or auth headers. Only steps that write a `step.end` row export; tool spans exist for Claude seats only (they come from `toolMs`).
 - Use shows in one `otel.export` telemetry row per attempt, written only while the setting is on: `spans` (sent), `ok` (the collector answered 2xx) and `dropped` (only when above 0).
+- Tool spans follow `toolMs`, so Claude and Gemini seats have them; a seat marked `toolMsUnavailable` has none (see "Tool timing limits" in the context-and-usage area file).
 
 ## Story shape
 

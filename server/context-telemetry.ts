@@ -109,6 +109,9 @@ export type TelemetryRow = {
   // Claude transcript, with the call's start (`at`, epoch ms) and `error: true` when it failed (both absent on rows
   // written before OG-S5). Absent (never empty) for other providers or when nothing was read.
   toolMs?: ToolTime[];
+  // On `turn` and `turn.stopped` rows of a non-Claude loop-story seat whose tool times could not be read (no reader for
+  // the provider, or its transcript records no call timing): the provider name. Never set alongside `toolMs`.
+  toolMsUnavailable?: string;
   // On `turn` and `turn.stopped` rows of a loop step that got a memory brief (label `loop-brief`): how many lines it had.
   brief?: number;
   // On `verify.lint` rows: how many changed files the failed lint run checked.
