@@ -88,6 +88,8 @@ export type CardView = {
 
 export type RunningView = {
   story: StoryRef & { title: string; phase: string };
+  // Who runs it: the initiative loop, a factory slice that names the story, or an outside pipeline's slice.
+  owner: "loop" | "factory" | "external";
   step: StepName;
   round: number;
   startedAt: string | null;
@@ -167,6 +169,8 @@ export type BoardView = {
   // Most urgent first.
   needsYou: CardView[];
   running: RunningView[];
+  // The factory missions with a slice running now (the harness repo's factory), each with those slices.
+  factory: { id: string; outcome: string; slices: { id: string; phase: string; seat: string }[] }[];
   live: LiveView | null;
   autoConfirm: { cap: boolean; round: boolean; parallel: boolean };
   // The repo dropdown: every Paseo project, initiatives or not. Absent when the server sent none.

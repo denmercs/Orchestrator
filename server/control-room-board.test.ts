@@ -8,6 +8,7 @@ import { clockTime } from "../shared/plan-usage";
 import type { CardView, LiveView } from "../shared/control-room";
 import type { TelemetryRow } from "./context-telemetry";
 import { conflictReason } from "../shared/story-method";
+import { parseSliceState, type Factory, type FactorySlice } from "../shared/factory";
 import type { VerifyRun } from "../shared/verify";
 import { appendVerifyRun } from "./verify-store";
 import { buildBoard, buildCards, buildRunning, withLive } from "./control-room-board";
@@ -876,4 +877,54 @@ test("the cap card's spent counts only its own phase's rows when story ids repea
   // Assert: the other phase's $7 is not added in.
   assert.equal(card.sentence, "Spent $11.00 of $10 cap.");
   assert.equal(card.cap?.spentUsd, 11);
+});
+
+test("a running story's owner is factory when adopted, external when an outside pipeline runs it, else loop", () => {
+  const adoptedPath = story("1-first", "O1", { status: "implementing" });
+  const externalPath = story("1-first", "O2", { status: "implementing" });
+  story("1-first", "O3", { status: "implementing" });
+
+  const running = buildRunning({ ...inputs(), adopted: (path) => path === adoptedPath, external: (path) => path === externalPath });
+
+  assert.deepEqual(running.map((r) => [r.story.storyId, r.owner]), [["O1", "factory"], ["O2", "external"], ["O3", "loop"]]);
+});
+
+const factorySlice = (id: string, mission: string, fields: Record<string, string>): FactorySlice => ({ id, mission, state: parseSliceState(fields), spec: "", design: "", proof: "" });
+const factoryWith = (...slices: FactorySlice[]): Factory => ({
+  project: "",
+  manager: { agent: "", model: "", paths: [], promptMinutes: 10, seatRoute: { ladder: true, small: true, r2: true } },
+  culture: "",
+  seats: [],
+  missions: [{ id: "m-alpha", outcome: "Ship the alpha.\nMore detail.", manager: "", repo: "", slices }],
+});
+const alphaFactory = () =>
+  factoryWith(
+    factorySlice("s-one", "m-alpha", { run: "on", phase: "build", seat: "builder" }),
+    factorySlice("s-ext", "m-alpha", { run: "on", pipeline: "external", phase: "test", seat: "tester" }),
+    factorySlice("s-idle", "m-alpha", { run: "off" }),
+  );
+
+test("the board lists a factory mission with only its running slices, the first line of its outcome as the outcome", () => {
+  const board = buildBoard({ ...inputs(), factory: alphaFactory() });
+
+  assert.deepEqual(board.factory, [{ id: "m-alpha", outcome: "Ship the alpha.", slices: [{ id: "s-one", phase: "build", seat: "builder" }] }]);
+});
+
+test("with no live story run the board's running is empty and the factory mission is still listed; no factory gives none", () => {
+  const withFactory = buildBoard({ ...inputs(), factory: alphaFactory() });
+  const without = buildBoard(inputs());
+
+  assert.deepEqual(withFactory.running, []);
+  assert.equal(withFactory.factory.length, 1);
+  assert.deepEqual(without.factory, []);
+});
+
+test("a live external slice's story is a pipeline run labelled external and is not listed under its mission", () => {
+  story("1-first", "L1", { status: "implementing" });
+  const externalPath = story("1-first", "E1", { status: "reviewing" });
+
+  const board = buildBoard({ ...inputs(), factory: alphaFactory(), external: (path) => path === externalPath });
+
+  assert.deepEqual(board.running.map((r) => [r.story.storyId, r.owner]), [["E1", "external"], ["L1", "loop"]]);
+  assert.deepEqual(board.factory[0].slices.map((s) => s.id), ["s-one"]);
 });
