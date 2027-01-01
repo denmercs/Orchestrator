@@ -7,7 +7,7 @@ needs) and **Learn** (look at what happened and feed it back into the next
 run). It lists what the loop already does and what it is missing, and names the
 work that closes each gap.
 
-*Last updated: 2026-12-31.*
+*Last updated: 2027-01-01.*
 
 ---
 
@@ -28,7 +28,7 @@ The IDs are fixed: never renumber or reuse one.
 | SC-2 | Review rounds per story are down ≥30% vs the holdout. Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
 | SC-3 | No regression in task success (Review passes, CI green without fixes) vs the holdout. Verify measured, no holdout yet: [verify-sc3](measurements/verify-sc3.md). Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
 | SC-4 | ≥90% of stories merge with no human involvement (only the four HITL exceptions may involve a human). Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
-| SC-5 | At least one repo besides Orchestrator runs on the loop and meets SC-1 to SC-4 |
+| SC-5 | At least one repo besides Orchestrator runs on the loop and meets SC-1 to SC-4. Clean install measured, no stories run yet: on the second repo the seven steps of the clean-install check pass and 28 Orchestrator lines need changing ([second-repo-clean-install](measurements/second-repo-clean-install.md); open-gaps OG-S6, PR pending); SC-1 to SC-4 are not measured there |
 
 <a id="sc-report"></a>**SC report.** SC-1 to SC-4 are measured per arm against the holdout by `scReport` ([server/holdout.ts](../server/holdout.ts)). It is read on the debrief page (What it learned, Outcome criteria; lines from `scLines` in [shared/learning-report.ts](../shared/learning-report.ts)) and in the learning report's `sc`. Each verdict is `not enough data yet` until each arm has 12 merged stories.
 
@@ -38,7 +38,7 @@ The IDs are fixed: never renumber or reuse one.
 |---|---|
 | SC-6 | Loop overhead: the share of spend and wall time not spent in a story step (stalls, recoveries, retries caused by the loop itself, not by the story) stays under 15%, and loop-caused failures trend down. Measured by solid-engineering P2-S2: each Phase summary has a `### Loop overhead` section and the stats strip shows this week's share against the 15% line; the learning report adds the weekly trend (open-gaps OG-S4): the last 8 weeks' spend and wall share against the 15% line, loop-caused failures per week, and `down` / `up` / `flat` from 4 weeks with data, shown in the Debrief page's Trend section |
 | SC-7 | Code budget: non-test source is about 66k lines on 2026-12-11 (baseline). Each phase reports net lines added (done: the Phase summary's `### Net lines`, solid-engineering P2-S1); a phase that adds more than ~5k net lines must include a story that deletes, merges or simplifies something before the next phase starts (done: a subtraction gate files that story and holds Phase acceptance until it merges, repo line `subtractLine`, 0 = off; P2-S3 subtraction gate, [#529](https://github.com/denmercs/Orchestrator/pull/529)); the factory now records `net_lines` at each slice merge and files a subtraction slice per mission past the same line, holding its not-yet-started slices (factory: open-gaps OG-S22, [#554](https://github.com/denmercs/Orchestrator/pull/554)). Every new subsystem has an off switch and its own measured benefit, or it is removed. First subtraction pass done (solid-engineering P2-S5): three uncalled scripts and seven duplicate `asRecord`/`asString` helpers removed, net −174 non-test lines ([#530](https://github.com/denmercs/Orchestrator/pull/530)); the paseo-nudger, the corrections pipeline and the largest files stay (reasons in the PR). Verify measured: [verify-sc3](measurements/verify-sc3.md) |
-| SC-8 | One repo, one install: adding a new repo needs no code change, only the plugin install and the repo pipeline file (ties to industry-parity Phase 5 packaging) |
+| SC-8 | One repo, one install: adding a new repo needs no code change, only the plugin install and the repo pipeline file (ties to industry-parity Phase 5 packaging). Measured, not met: `scripts/clean-install-check.mjs` ([how-to](second-repo.md)) lists the code changes a repo still needs; on the second repo, 28 lines (26 name it, 2 assume `docs/context/`), each a follow-up story ([second-repo-clean-install](measurements/second-repo-clean-install.md); open-gaps OG-S6, PR pending) |
 
 If after 50 stories a criterion clearly fails, the feature that owns it is cut
 back or switched off rather than extended (the same rule as memory auto-off).

@@ -1,0 +1,59 @@
+# Clean-install check on the second repo (SC-5, SC-8)
+
+The result of `node scripts/clean-install-check.mjs <second repo>` (see [docs/second-repo.md](../second-repo.md)). The
+second repo is named nowhere in this repo: its path was typed on the command line only, and each "names the repo"
+finding is written here as "names the second repo by name".
+
+- Date: 2027-01-01
+- Orchestrator commit: `c41e7a1` (plus this story's uncommitted check)
+- Pipeline file: the second repo's own committed `.orchestrator/pipeline.json`
+- Target left untouched: the check cloned it with `git clone --local` into a scratch folder and deleted the folder after.
+
+## Steps
+
+All seven steps of the walk passed on the clone:
+
+```
+Steps:
+  ok   pipeline read
+  ok   plan prompt
+  ok   verify
+  ok   lint
+  ok   memory
+  ok   telemetry
+  ok   factory read
+```
+
+## Needed changes (28)
+
+Orchestrator `file:line` only. 26 lines special-case the second repo by name; 2 assume `docs/context/`, which the
+second repo does not have.
+
+- server/factory-e2e-full-schedule.ts:51 — names the second repo by name
+- server/factory-e2e-full-schedule.ts:52 — names the second repo by name
+- server/factory-manager.ts:20 — names the second repo by name
+- server/factory-pack-guard.ts:10 — names the second repo by name
+- server/factory-phases.ts:43 — names the second repo by name
+- server/factory-seat-launch.ts:24 — names the second repo by name
+- server/factory-tick.ts:83 — names the second repo by name
+- server/factory-tick.ts:464 — names the second repo by name
+- server/factory-tick.ts:863 — names the second repo by name
+- server/harness-architect.ts:53 — assumes docs/context; the repo has none
+- server/harness-architect.ts:54 — assumes docs/context; the repo has none
+- server/jira.ts:19 — names the second repo by name
+- server/mission-models.ts:9 — names the second repo by name
+- server/mission-models.ts:10 — names the second repo by name
+- One server module whose file name itself names the second repo, lines 25, 27, 154, 205, 286, 295, 440, 444, 445,
+  461, 470, 514, 534, 697 (14 findings) — names the second repo by name
+
+Each needed change is a candidate follow-up story (OG-S11 onward), filed by the manager, not here.
+
+## What this does and does not show
+
+The walk proves the plugin's own step code runs on a fresh clone of the second repo with only its pipeline file added:
+no model was called, no Verify command was run and nothing was installed. SC-8 ("no code change") is not met yet: the
+list above is the code change still needed. SC-5 also needs SC-1 to SC-4 measured on the second repo, which this check
+does not do.
+
+For comparison, the same check on this Orchestrator checkout (`node scripts/clean-install-check.mjs .`) passes all
+seven steps with `Needed changes: none`.
