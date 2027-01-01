@@ -84,6 +84,10 @@ import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
 import type { ReadCost } from "./initiative-loop";
 import type { OpenedPr } from "./story-git";
 import { MARK } from "./story-steps";
+import { seatSwitches } from "./factory-seat-routing";
+import { fileSource } from "./repo-targets";
+import { promoteRoutes, rollbackPromotions } from "./initiative-loop/model-routing";
+import type { StoryFile } from "./initiative-loop/common";
 
 // The seat that works each phase. The manager owns `spec`, which the tick doesn't deliver.
 const SEATS: Partial<Record<FactoryPhase, string>> = {
@@ -655,7 +659,26 @@ async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPas
   await Promise.resolve()
     .then(() => ports.steer?.(`Slice ${id} merged: PR ${pr.url} is on the base branch.${closed ? ` ${key} closed.` : ""}`, mission))
     .catch(() => undefined);
+  await routeAtMerge(root, slice, ports);
   return true;
+}
+
+// At the merge of an Orchestrator slice: a promotion that came out worse goes back, then a step whose trials won moves to the
+// trialled profile (the loop's own passes, over the repo's merged stories). `seat_route_ladder: off` skips both. The merge
+// is already recorded: a failure only warns.
+async function routeAtMerge(root: string, slice: FactorySlice, ports: TickPaseo) {
+  try {
+    const repo = sliceRepoFolder(root, slice);
+    const managerFile = join(factoryDir(root), "manager.md");
+    if (!ports.host || !isOrchestratorRepo(repo) || !seatSwitches(frontmatter(existsSync(managerFile) ? readFileSync(managerFile, "utf8") : "")).ladder) return;
+    const init = { root: repo, slug: slice.mission, dir: join(repo, ".harness", "initiatives", slice.mission) };
+    const file = { id: slice.id } as StoryFile;
+    const rows = ports.cost ? ports.cost.rows : () => fileSource().telemetry();
+    await rollbackPromotions(rows, init, file, ports.host);
+    await promoteRoutes(init, file, ports.host);
+  } catch (error) {
+    console.warn(`Slice ${slice.id}: model routing at merge failed: ${String(error)}`);
+  }
 }
 
 const SEAT_STEPS: Record<string, string> = { design: "Design", qa: "Test" };

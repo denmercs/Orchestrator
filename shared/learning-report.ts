@@ -66,6 +66,9 @@ export const expectedSide = z.object({ n: z.number(), costUsd: z.number().nullab
 export const routeSide = z.object({ n: z.number(), costRatio: z.number().nullable(), extraRounds: z.number().nullable(), successShare: z.number().nullable() });
 export const routeComparison = z.object({ trial: routeSide, usual: routeSide, enough: z.boolean() });
 
+export const seatSide = z.object({ n: z.number(), costUsd: z.number().nullable(), meanRounds: z.number().nullable(), successShare: z.number().nullable() });
+export const seatComparison = z.object({ routed: seatSide, usual: seatSide, enough: z.boolean() });
+
 export const learningReport = z.object({
   targets: z.object({ costUsd: metricTally, reviewRounds: metricTally, fixAttempts: metricTally, minutes: metricTally }),
   settings: z.array(settingChange),
@@ -77,6 +80,7 @@ export const learningReport = z.object({
   untracked: z.object({ count: z.number(), total: z.number(), all: z.boolean() }),
   expectedResult: z.object({ shown: expectedSide, holdout: expectedSide, enough: z.boolean() }),
   routing: z.object({ plan: routeComparison, implement: routeComparison, review: routeComparison, fix: routeComparison }),
+  seatRouting: z.object({ ladder: seatComparison, small: seatComparison, r2: seatComparison }),
   sc: scReport,
 });
 
@@ -123,4 +127,24 @@ export function scLines(sc: ScReport): string[] {
     line("SC-4 no human involvement", sc.sc4, share, `, outside an exception: memory ${sc.sc4.outside.memory}, holdout ${sc.sc4.outside.holdout}`),
     "human = a `you` line in the story's decision log; exception = the story also has an alert",
   ];
+}
+
+export type SeatRouting = z.infer<typeof learningReport>["seatRouting"];
+
+const SEAT_LEVERS: [keyof SeatRouting, string][] = [
+  ["ladder", "cheaper ladder"],
+  ["small", "small story"],
+  ["r2", "review round 2 step-down"],
+];
+
+// One line per factory seat-routing lever: routed stories against usual ones, or how little data there is while either side is under MIN_PER_ARM.
+export function seatRoutingLines(seat: SeatRouting): string[] {
+  const side = (s: z.infer<typeof seatSide>) =>
+    `${s.n} stories, median ${s.costUsd === null ? "n/a" : `$${s.costUsd.toFixed(2)}`}, ${s.meanRounds === null ? "n/a" : round(s.meanRounds)} rounds, ${s.successShare === null ? "n/a" : `${Math.round(s.successShare * 100)}%`} success`;
+  return SEAT_LEVERS.map(([key, label]) => {
+    const { routed, usual, enough } = seat[key];
+    return enough
+      ? `Seat routing, ${label}: routed ${side(routed)} vs usual ${side(usual)}`
+      : `Seat routing, ${label}: not enough data yet (routed ${routed.n}, usual ${usual.n} of ${MIN_PER_ARM} each)`;
+  });
 }

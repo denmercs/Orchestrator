@@ -12,7 +12,9 @@ import { sliceDir } from "./factory-layout";
 import { launcher } from "./factory-seat-launch";
 import type { TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
+import { memoryArm } from "./holdout";
 import { citationHash, type Note, writeNote } from "./memory";
+import { routeTrialFor } from "./model-routing";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -46,7 +48,14 @@ function note(over: Partial<Note>): Note {
   };
 }
 
-function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout" } = {}) {
+type Routing = { orchestrator?: boolean; mission?: string; pipeline?: string; manager?: string; storyId?: string; state?: string; arm?: "holdout" };
+
+const CLAUDE_PROFILES = [
+  { id: "c-sonnet", name: "Sonnet", provider: "claude", model: "claude-sonnet-5-5" },
+  { id: "c-opus", name: "Opus", provider: "claude", model: "claude-opus-5-5" },
+];
+
+function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout"; routing?: Routing } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "fsl-")));
   roots.push(root);
   const memoryRoot = opts.repoDir ? join(root, "repo") : root;
@@ -67,16 +76,21 @@ function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout" } = {
   const storyFile = join(worktree, ".harness", "story.md");
   writeFileSync(
     storyFile,
-    `---\nid: S1\ntitle: Rework server-harness loader\nstatus: planning\n${opts.arm ? `memory_arm: ${opts.arm}\n` : ""}---\n\nShip it.\n`,
+    `---\nid: S1\ntitle: Rework server-harness loader\nstatus: planning\n${opts.arm ?? opts.routing?.arm ? `memory_arm: ${opts.arm ?? opts.routing?.arm}\n` : ""}---\n\nShip it.\n`,
     "utf8",
   );
   writeFileSync(
     join(worktree, ".harness", "state.md"),
-    "# S1\n\n## Status\nstarting\n\n## Plan\n**Files:** `server/a.ts`\n",
+    opts.routing?.state ?? "# S1\n\n## Status\nstarting\n\n## Plan\n**Files:** `server/a.ts`\n",
     "utf8",
   );
 
-  const mission = "m1";
+  const mission = opts.routing?.mission ?? "m1";
+  const missionDir = join(root, ".harness", "factory", "missions", mission);
+  mkdirSync(missionDir, { recursive: true });
+  if (opts.routing?.manager !== undefined) writeFileSync(join(root, ".harness", "factory", "manager.md"), opts.routing.manager, "utf8");
+  if (opts.routing?.orchestrator) writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@denmercs/orchestrator" }), "utf8");
+  if (opts.routing?.pipeline) writeFileSync(join(missionDir, "pipeline.json"), opts.routing.pipeline, "utf8");
   const dir = sliceDir(root, mission, "s1");
   mkdirSync(dir, { recursive: true });
   writeFileSync(
@@ -99,25 +113,28 @@ function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout" } = {
     proof: "",
   };
 
-  const created: { prompt: string; labels: Record<string, string>; title: string }[] = [];
+  const created: { prompt: string; labels: Record<string, string>; title: string; provider?: string }[] = [];
   const ports: TickPaseo = {
     agents: {
       ref: () => ({ refresh: async () => null }),
       create: async (spec) => {
-        created.push({ prompt: spec.prompt, labels: spec.labels, title: spec.title });
+        created.push({ prompt: spec.prompt, labels: spec.labels, title: spec.title, provider: spec.config?.provider });
         return { id: `a-${created.length}` };
       },
       list: async () => ({ entries: [] }),
     },
     steps: {
-      api: { config: { get: async () => ({ config: { daemon: { agentProfiles: [] } } }) } } as never,
-      readPipeline: async () => ({ phases: DEFAULT_PHASES, sources: [] }),
+      api: { config: { get: async () => ({ config: { daemon: { agentProfiles: opts.routing ? CLAUDE_PROFILES : [] } } }) } } as never,
+      readPipeline: async () => ({
+        phases: opts.routing ? DEFAULT_PHASES.map((phase) => (phase.id === "implement" ? { ...phase, profile: "c-sonnet" } : phase.id === "review" ? { ...phase, profile: "c-opus" } : phase)) : DEFAULT_PHASES,
+        sources: [],
+      }),
       readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
     },
   };
 
   const ctx: StoryContext = {
-    id: "S1",
+    id: opts.routing?.storyId ?? "S1",
     title: "Rework server-harness loader",
     body: "Keep server-harness clean.",
     ticketKey: null,
@@ -265,4 +282,109 @@ test("launcher skips the memory brief for a holdout story and labels loop-arm: h
   assert.equal(fx.created[0].labels["loop-brief"], undefined);
   assert.equal(fx.created[0].labels["loop-arm"], "holdout");
   assert.equal(frontmatter(readFileSync(fx.storyFile, "utf8")).memory_step_loaded ?? "", "");
+});
+
+// A story id whose bucket trials Implement one rung stronger, so a seat that routes shows it.
+const strongerFor = (mission: string) => {
+  for (let n = 1; ; n++) {
+    const trial = routeTrialFor(`${mission}/S${n}`);
+    if (memoryArm(`${mission}/S${n}`) !== "holdout" && trial?.step === "implement" && trial.dir === "stronger") return `S${n}`;
+  }
+};
+const REA_PIPELINE = JSON.stringify({ steps: { implement: { provider: "antigravity/claude-sonnet-5-5" } } });
+
+async function routedImplement(routing: Routing) {
+  const fx = makeFixture({ routing: { storyId: strongerFor(routing.mission ?? "m1"), ...routing } });
+  const res = await fx.launch("implement", 1);
+  assert.equal(res.kind, "restarted");
+  return { provider: fx.created[0].provider, trial: frontmatter(readFileSync(fx.storyFile, "utf8")).route_trial };
+}
+
+test("seat routing: an unpinned Orchestrator seat trials a neighbour over its pipeline's phase profile, and records it", async () => {
+  // Arrange + Act: Implement is pinned to Sonnet by the pipeline; this story's bucket trials it one rung stronger.
+  const run = await routedImplement({ orchestrator: true });
+  // Assert
+  assert.equal(run.provider, "claude/claude-opus-5-5");
+  assert.equal(JSON.parse(run.trial ?? "null").profile, "c-opus");
+});
+
+test("seat routing: a non-Orchestrator slice and a seat with seat_route_ladder off keep the phase profile and write no trial", async () => {
+  // Act
+  const other = await routedImplement({});
+  const off = await routedImplement({ orchestrator: true, manager: "---\nseat_route_ladder: off\n---\n" });
+  // Assert: both start on the pipeline's Sonnet.
+  for (const run of [other, off]) {
+    assert.equal(run.provider, "claude/claude-sonnet-5-5");
+    assert.equal(run.trial, undefined);
+  }
+});
+
+test("seat routing: a mission that pins its models keeps its pinned model and writes no trial", async () => {
+  // Act
+  const run = await routedImplement({ orchestrator: true, mission: "quickpress-rea", pipeline: REA_PIPELINE });
+  // Assert
+  assert.equal(run.provider, "antigravity/claude-sonnet-5-5");
+  assert.equal(run.trial, undefined);
+});
+
+// A docs-exempt story is small; a feature over five files is not.
+const SMALL_STATE = "# S1\n\n## Status\nstarting\n\n## Plan\n**Shape:** bugfix — why\n**Files:**\n- `server/a.ts`\n\n## Proof\n\n**Exempt:** docs\n";
+const BIG_STATE = "# S1\n\n## Status\nstarting\n\n## Plan\n**Shape:** feature — why\n**Files:**\n- `server/a.ts`\n- `b.ts`\n- `c.ts`\n- `d.ts`\n- `e.ts`\n";
+
+async function routedStep(step: "implement" | "review", round: number, routing: Routing) {
+  const fx = makeFixture({ routing: { orchestrator: true, ...routing } });
+  const res = await fx.launch(step, round);
+  assert.equal(res.kind, "restarted");
+  const meta = frontmatter(readFileSync(fx.storyFile, "utf8"));
+  return { provider: fx.created[0].provider, trial: meta.route_trial, small: meta.seat_route_small, r2: meta.seat_route_r2 };
+}
+
+test("seat routing: a small story's Implement runs on Sonnet with no trial, its Review r1 on Opus, and it is marked small", async () => {
+  // Arrange: a story whose bucket would trial Implement one rung stronger, but the Plan is small.
+  const storyId = strongerFor("m1");
+  // Act
+  const implement = await routedStep("implement", 1, { storyId, state: SMALL_STATE });
+  const review = await routedStep("review", 1, { storyId, state: SMALL_STATE });
+  // Assert
+  assert.equal(implement.provider, "claude/claude-sonnet-5-5");
+  assert.equal(implement.trial, undefined);
+  assert.equal(implement.small, "true");
+  assert.equal(review.provider, "claude/claude-opus-5-5");
+  assert.equal(review.small, "true");
+});
+
+test("seat routing: Review round 2 starts one rung cheaper and is marked, round 1 is not", async () => {
+  // Act
+  const r1 = await routedStep("review", 1, { state: BIG_STATE });
+  const r2 = await routedStep("review", 2, { state: BIG_STATE });
+  // Assert
+  assert.equal(r1.provider, "claude/claude-opus-5-5");
+  assert.equal(r1.r2, undefined);
+  assert.equal(r2.provider, "claude/claude-sonnet-5-5");
+  assert.equal(r2.r2, "c-sonnet");
+});
+
+test("seat routing: a pinned mission and a holdout story get neither the small nor the round 2 lever", async () => {
+  // Act
+  const pinned = await routedStep("review", 2, { mission: "quickpress-rea", pipeline: JSON.stringify({ steps: { review: { provider: "antigravity/claude-sonnet-5-5" } } }), state: SMALL_STATE });
+  const holdout = await routedStep("review", 2, { arm: "holdout", state: SMALL_STATE });
+  // Assert: the pin keeps its model; the holdout keeps the phase's Opus.
+  assert.equal(pinned.provider, "antigravity/claude-sonnet-5-5");
+  assert.equal(holdout.provider, "claude/claude-opus-5-5");
+  for (const run of [pinned, holdout]) {
+    assert.equal(run.small, undefined);
+    assert.equal(run.r2, undefined);
+  }
+});
+
+test("seat routing: seat_route_small off and seat_route_r2 off each restore today's behaviour for their lever", async () => {
+  // Act
+  const storyId = strongerFor("m1");
+  const small = await routedStep("implement", 1, { storyId, state: SMALL_STATE, manager: "---\nseat_route_small: off\n---\n" });
+  const r2 = await routedStep("review", 2, { state: BIG_STATE, manager: "---\nseat_route_r2: off\n---\n" });
+  // Assert: small off leaves the ladder trial in place (stronger = Opus); r2 off keeps Opus.
+  assert.equal(small.small, undefined);
+  assert.equal(small.provider, "claude/claude-opus-5-5");
+  assert.equal(r2.r2, undefined);
+  assert.equal(r2.provider, "claude/claude-opus-5-5");
 });

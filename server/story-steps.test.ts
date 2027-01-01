@@ -733,6 +733,24 @@ test("launchStep trials within Claude for the Claude-only rule, and keeps the de
   for (const run of [holdout, explicit, second]) assert.equal(run.head.route_trial, undefined);
 });
 
+test("launchStep with routeOverPhase treats an explicit phase profile as the default rung, and without it makes no trial", async () => {
+  // Arrange: the pipeline pins Implement to p_grok; a story whose bucket trials Implement cheaper.
+  const phases = DEFAULT_PHASES.map((phase) => (phase.id === "implement" ? { ...phase, profile: "p_grok" } : phase));
+  const pinned = { readPipeline: async () => ({ phases, sources: [] }) };
+  const id = storyIdFor("implement", "cheaper");
+  // Act
+  const over = await launchRouted("implement", id, { ...pinned, routeOverPhase: true });
+  const without = await launchRouted("implement", id, pinned);
+  const holdout = await launchRouted("implement", id, { ...pinned, routeOverPhase: true }, { head: "memory_arm: holdout" });
+  // Assert: with the flag the phase profile is the starting rung and the neighbour runs, recorded once; without it, or for a holdout, the pin holds.
+  assert.deepEqual(over.spec.config, { provider: "cursor/composer-2.5" });
+  assert.deepEqual(JSON.parse(over.head.route_trial), { step: "implement", dir: "cheaper", profile: "p_comp", from: "cursor/grok-4.7" });
+  for (const run of [without, holdout]) {
+    assert.deepEqual(run.spec.config, { provider: "cursor/grok-4.7" });
+    assert.equal(run.head.route_trial, undefined);
+  }
+});
+
 test("launchStep keeps Claude's pick when a Claude-only story's recorded trial names a non-Claude profile", async () => {
   // Arrange: a Claude-only initiative, and a story that already trialled on a cursor profile (recorded before `models: claude` was set).
   const repo = tunedRepo();

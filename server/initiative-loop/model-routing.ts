@@ -6,14 +6,13 @@ import { parseFrontmatter } from "../plan-render";
 import { PROFILE_STEPS } from "../../shared/initiative-loop";
 import { materializeProfile, modelFamily, pickProfile, profilesFromConfigGet } from "../../shared/agent-profiles";
 import type { LoopHost } from "../../shared/loop-host";
+import type { TelemetryRow } from "../context-telemetry";
 import { outcomeOf, parseRouteRecord, promotionFor, type TrialOutcome } from "../model-routing";
 import { WINDOW, fileSource } from "../repo-targets";
 import { promotionBlocked, rollbacksFor } from "../promotion-rollback";
 import { repoSecondReview } from "../repo-pipeline";
 import { TUNING_FILE, readTuning, revertTuning, setTuning, tuningChangedAt, tuningHistory } from "../tuning";
 import type { Initiative, StoryFile } from "./common";
-import type { LoopContext } from "./context";
-import { rowsOf } from "./story-targets";
 
 // The raw tuning file, or null when there is none or it is not JSON (the reader already ignores such a file).
 function readTuningFile(root: string): unknown {
@@ -77,15 +76,15 @@ export async function promoteRoutes(init: Initiative, story: StoryFile, host: Lo
 }
 
 // After a merge, before `promoteRoutes`: a current promotion whose first 12 window stories were worse than the 12 before it
-// is put back to its recorded `from` (see `rollbacksFor`). One failed revert warns and leaves the others; the merge stands.
-export async function rollbackPromotions(ctx: LoopContext, init: Initiative, story: StoryFile, host: LoopHost): Promise<void> {
+// is put back to its recorded `from` (see `rollbacksFor`). `rows` reads the telemetry the costs come from. One failed revert warns and leaves the others; the merge stands.
+export async function rollbackPromotions(rows: () => TelemetryRow[] | Promise<TelemetryRow[]>, init: Initiative, story: StoryFile, host: LoopHost): Promise<void> {
   try {
     const history = tuningHistory(readTuningFile(init.root));
     if (history.length === 0) return;
     const rollbacks = rollbacksFor({
       history,
       stories: fileSource().stories(init.root),
-      rows: await rowsOf(ctx),
+      rows: await rows(),
       overrides: readTuning(init.root).overrides,
       profiles: profilesFromConfigGet(await host.readRunnerProfiles()),
     });

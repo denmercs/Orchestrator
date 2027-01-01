@@ -7,9 +7,13 @@ import { readSection, type LoopStep, type readCycles } from "../shared/story-met
 import { profilesFromConfigGet, type AgentProfile } from "../shared/agent-runner";
 import { GuardrailRefusal, providerViolation, slicePolicyPath } from "./guardrail-calls";
 import type { TickPaseo, TickResult } from "./factory-tick";
-import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
+import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
+import { isOrchestratorRepo } from "./factory-manager";
+import { reviewStepDown, seatLadder, seatSwitches, smallStory } from "./factory-seat-routing";
 import { sliceRepoFolder } from "./factory-repo";
 import { frontmatter, storyPhase, writeFrontmatter } from "./harness-layout";
+import { readArm } from "./holdout";
+import { materializeProfile, profileForTier } from "../shared/agent-profiles";
 import { MEMORY_DIR } from "./memory";
 import { repoKnownMistakes } from "./repo-pipeline";
 import { stepMemory } from "./step-memory";
@@ -215,6 +219,22 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
             knownMistakes: repoKnownMistakes(state.worktree),
           })
         : { brief: [], warnings: [] };
+    // Model routing, in order: a pin wins; a holdout story gets none; then a small story (Implement and Fix on "fast", Review
+    // round 1 on "deep"); then Review round 2 one rung cheaper; then the ladder trial. Only on the Orchestrator repo, and
+    // manager.md can turn each lever off. The small and round 2 levers trial nothing, so they pass no ladder.
+    const switches = seatSwitches(frontmatter(readText(join(factoryDir(root), "manager.md"))));
+    const routed = !pinned && isOrchestratorRepo(memoryRoot);
+    const holdout = Boolean(state.story) && existsSync(state.story) && readArm(state.story, `${spend.initiative}/${ctx.id}`) === "holdout";
+    const profiles = routed && !holdout ? await missionProfiles(ports) : [];
+    const small =
+      profiles.length > 0 &&
+      switches.small &&
+      (step === "implement" || step === "fix" || (step === "review" && round < 2)) &&
+      smallStory(readText(join(state.worktree, stateRel)));
+    const smallProfile = small ? profileForTier(profiles, step === "review" ? "deep" : "fast", "claude") : null;
+    const stepDown = !smallProfile && switches.r2 && step === "review" && round >= 2;
+    const routes = routed && !holdout && !smallProfile && !stepDown && switches.ladder;
+    const routeLadder = routes ? seatLadder(profiles) : [];
     let agent: string;
     try {
       agent = await launchStep({
@@ -238,8 +258,8 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
         },
         readPipeline: steps.readPipeline,
         readAgentConfig: () => steps.readAgentConfig(step, mission),
-        // Factory merges run no model routing.
-        routeLadder: [],
+        routeLadder,
+        ...(routeLadder.length ? { routeOverPhase: true } : {}),
         brief: memory.brief,
         mistakes: memory.mistakes,
         memoryWarnings: memory.warnings,
@@ -250,8 +270,21 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
             step === "review" &&
             round >= 2 &&
             spec.config.provider === "antigravity/gemini-helium";
+          let config = reviewR2Helium ? spec.config : (pinned?.config ?? spec.config);
+          const marks: Record<string, string> = {};
+          if (smallProfile) {
+            config = materializeProfile(smallProfile);
+            marks.seat_route_small = "true";
+          } else if (stepDown) {
+            const cheaper = reviewStepDown(seatLadder(profiles), profiles, config, round);
+            if (cheaper) {
+              config = materializeProfile(cheaper);
+              marks.seat_route_r2 = cheaper.id;
+            }
+          }
+          if (Object.keys(marks).length && state.story && existsSync(state.story)) writeFrontmatter(state.story, marks);
           return startSeat(slice, ports, {
-            config: reviewR2Helium ? spec.config : (pinned?.config ?? spec.config),
+            config,
             prompt: [
               spec.prompt,
               ...(step === "implement"
