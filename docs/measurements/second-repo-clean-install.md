@@ -24,7 +24,7 @@ Steps:
   ok   factory read
 ```
 
-## Needed changes (24)
+## Needed changes (23)
 
 The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S11: the architect prompt names
 `CONTEXT.md` and `docs/context/` only when the repo has them, and the check treats a file that tests for a path with
@@ -34,9 +34,13 @@ The two `server/factory-e2e-full-schedule.ts` lines (51, 52) are fixed by open-g
 built from the mission (`<prefix>-e2e-full-new-failures`, prefix from `e2e_full_slice_prefix`, default the mission id).
 A rerun no longer lists the file, so the count drops to 24.
 
-Orchestrator `file:line` only. All 24 special-case the second repo by name.
+Three more lines are fixed by open-gaps OG-S12 ([#565](https://github.com/denmercs/Orchestrator/pull/565)): the two name
+constants in `server/mission-models.ts` (9, 10) and the duplicate in `server/factory-manager.ts` (20) now come from one
+seam, `server/mission-hooks.ts`. The seam's own two registration lines (13, 14) name the missions and are listed
+instead: one line per mission, the only lines outside the mission module that register one. The count drops to 23.
 
-- server/factory-manager.ts:20 — names the second repo by name
+Orchestrator `file:line` only. All 23 special-case the second repo by name (2 of them the seam's registration).
+
 - server/factory-pack-guard.ts:10 — names the second repo by name
 - server/factory-phases.ts:43 — names the second repo by name
 - server/factory-seat-launch.ts:24 — names the second repo by name
@@ -44,8 +48,8 @@ Orchestrator `file:line` only. All 24 special-case the second repo by name.
 - server/factory-tick.ts:464 — names the second repo by name
 - server/factory-tick.ts:863 — names the second repo by name
 - server/jira.ts:19 — names the second repo by name
-- server/mission-models.ts:9 — names the second repo by name
-- server/mission-models.ts:10 — names the second repo by name
+- server/mission-hooks.ts:13 — names the second repo by name (registration)
+- server/mission-hooks.ts:14 — names the second repo by name (registration)
 - One server module whose file name itself names the second repo, lines 25, 27, 154, 205, 286, 295, 440, 444, 445,
   461, 470, 514, 534, 697 (14 findings) — names the second repo by name
 
