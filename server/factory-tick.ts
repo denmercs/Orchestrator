@@ -68,19 +68,7 @@ import { followupCheckGate } from "./factory-followup-check";
 import { expandHome } from "./factory-repo";
 import { infraHoldGate, infraRetry } from "./factory-infra";
 import { factorySeatBlocked, humanCaptureGate, noteRespawn, roundCapGate, shipProvenLines, stuckHoldGate } from "./factory-stuck-cap";
-import {
-  ensureQuickpressWorktreeBootstrap,
-  ensureQuickpressWorktreeDeps,
-  ensureQuickpressWorktreeMaxFixes,
-  quickpressNoteQaSpawn,
-  quickpressOnQaTurnEnded,
-  quickpressProofGuard,
-  quickpressQaSpawnGate,
-  quickpressReaGateApplies,
-  quickpressReaStartGate,
-  quickpressSeatLines,
-  QUICKPRESS_REA_MISSION,
-} from "./quickpress-rea-factory";
+import { missionHooks } from "./mission-hooks";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
 import type { ReadCost } from "./initiative-loop";
@@ -260,7 +248,7 @@ export function seatPrompt(seat: string, slice: FactorySlice, mission: string, p
     ...(seat === "qa" ? qaLines(statusRel) : []),
     ...(seat === "reviewer" ? [...reviewLines(statusRel), ...deltaReviewLines(home)] : []),
     ...(seat === "builder" ? fixListLines(home) : []),
-    ...quickpressSeatLines(slice, seat, fullAtShip(home)),
+    ...(missionHooks(slice.mission)?.seatLines?.(slice, seat, fullAtShip(home)) ?? []),
     ...shipProvenLines(existsSync(join(home, "state.md")) ? readFileSync(join(home, "state.md"), "utf8") : "", seat, fullAtShip(home)),
     REFOCUS,
   ].join("\n");
@@ -452,16 +440,15 @@ async function leaveSpec(root: string, slice: FactorySlice, ports: TickPaseo): P
   if (ensured.mode !== "unchanged" || state.worktree !== worktree || state.workspace !== workspace) {
     writeSliceState(root, mission, id, { worktree, workspace });
   }
-  if (mission === QUICKPRESS_REA_MISSION) {
+  const hooks = missionHooks(mission);
+  if (hooks?.setupWorktree) {
     try {
       const missionRepo = resolveSliceRepo(root, slice);
-      ensureQuickpressWorktreeBootstrap(worktree, id, sliceHarness(root, { ...slice, state: { ...slice.state, worktree } }).isolated, missionRepo.ok ? missionRepo.path : undefined);
-      if (ensured.mode !== "unchanged") {
-        ensureQuickpressWorktreeDeps(worktree, missionRepo.ok ? missionRepo.path : undefined);
-        ensureQuickpressWorktreeMaxFixes(worktree, root);
-      }
+      const isolated = sliceHarness(root, { ...slice, state: { ...slice.state, worktree } }).isolated;
+      const made = ensured.mode !== "unchanged";
+      hooks.setupWorktree({ root, slice, worktree, isolated, source: missionRepo.ok ? missionRepo.path : undefined, deps: made, maxFixes: made });
     } catch {
-      return { kind: "waiting", slice: id, why: "worktree yarn install (root + quickpress-builder) failed or is still running" };
+      return { kind: "waiting", slice: id, why: `worktree setup (${hooks.setupWhat}) failed or is still running` };
     }
   }
   if (!state.story || !existsSync(state.story)) {
@@ -758,7 +745,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
     const capped = await roundCapGate(root, slice, ports);
     if (capped) return capped;
   }
-  const oversized = await quickpressProofGuard(root, slice, ports);
+  const oversized = (await missionHooks(slice.mission)?.proofGuard?.(root, slice, ports)) ?? null;
   if (oversized) return oversized;
   const moved = await advanceSlice(root, slice, ports);
   if (moved) return moved;
@@ -806,7 +793,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
         const storyMeta = frontmatter(readFileSync(state.story, "utf8"));
         if (storyMeta.agent === prior) writeFrontmatter(state.story, { agent: null });
       }
-      if (slice.state.phase === "test" && seat === "qa" && prior) await quickpressOnQaTurnEnded(root, slice, ports);
+      if (slice.state.phase === "test" && seat === "qa" && prior) await missionHooks(slice.mission)?.onQaTurnEnded?.(root, slice, ports);
       slice = { ...slice, state: { ...slice.state, agent: "", seat: "" } };
       state = slice.state;
       replaced = true;
@@ -842,25 +829,23 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
     return { kind: "alive", slice: slice.id, agent: adopt };
   }
 
-  const qpGate = await quickpressQaSpawnGate(root, slice, seat, ports);
-  if (qpGate) return qpGate;
-  const qpReaGate = await quickpressReaStartGate(root, slice, seat, ports);
-  if (qpReaGate) return qpReaGate;
-  if (quickpressReaGateApplies(root, slice) && slice.state.worktree) {
+  const missionGate = await missionHooks(slice.mission)?.startGate?.(root, slice, seat, ports);
+  if (missionGate) return missionGate;
+  const seatHooks = missionHooks(slice.mission);
+  if (seatHooks?.setupWorktree && slice.state.worktree) {
     try {
       const missionRepo = resolveSliceRepo(root, slice);
-      ensureQuickpressWorktreeBootstrap(
-        slice.state.worktree,
-        slice.id,
-        sliceHarness(root, slice).isolated,
-        missionRepo.ok ? missionRepo.path : undefined,
-      );
-      if (slice.state.phase === "build" && seat === "builder") {
-        ensureQuickpressWorktreeDeps(slice.state.worktree, missionRepo.ok ? missionRepo.path : undefined);
-      }
-      ensureQuickpressWorktreeMaxFixes(slice.state.worktree, root);
+      seatHooks.setupWorktree({
+        root,
+        slice,
+        worktree: slice.state.worktree,
+        isolated: sliceHarness(root, slice).isolated,
+        source: missionRepo.ok ? missionRepo.path : undefined,
+        deps: slice.state.phase === "build" && seat === "builder",
+        maxFixes: true,
+      });
     } catch {
-      return { kind: "waiting", slice: slice.id, why: "worktree yarn install (root + quickpress-builder) failed" };
+      return { kind: "waiting", slice: slice.id, why: `worktree setup (${seatHooks.setupWhat}) failed` };
     }
   }
   // A broken preview site or browser port is the setup's problem: no seat starts and no round is spent on it.
@@ -882,7 +867,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
   const prompt = seatPrompt(seat, slice, mission?.outcome ?? "", factory.project, sliceDir(root, slice.mission, slice.id), statusRel);
   const spend = sliceSpendKey(slice);
   let failure: unknown;
-  // A mission that pins its models (quickpress-rea) starts the seat on its pipeline.json model only, with no fallbacks.
+  // A mission that pins its models starts the seat on its pipeline.json model only, with no fallbacks.
   const pinned = missionModelsApply(slice.mission) ? await pinnedSeatModel(root, slice.mission, seat, ports) : null;
   if (pinned && "refused" in pinned) {
     console.warn(`orchestrator: refused to start ${slice.mission} ${seat} seat on slice ${slice.id}: ${pinned.refused}`);
@@ -914,7 +899,7 @@ async function passSlice(root: string, started: FactorySlice, ports: TickPaseo):
       });
       // A prompt the old seat waited on went with it.
       writeSliceState(root, slice.mission, slice.id, { seat, agent: id, attempt: infraStart ? state.attempt : state.attempt + 1, prompt: null, prompt_what: null, prompt_since: null, prompt_steered: null });
-      if (seat === "qa") quickpressNoteQaSpawn(root, slice);
+      if (seat === "qa") missionHooks(slice.mission)?.noteQaSpawn?.(root, slice);
       const seatFile = join(factoryDir(root), "seats", `${seat}.md`);
       if (existsSync(seatFile)) writeFrontmatter(seatFile, { agent: id });
       return { kind: "restarted", slice: slice.id, agent: id };
