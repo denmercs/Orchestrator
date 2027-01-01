@@ -19,7 +19,7 @@ import { planFilesIn } from "./plan-files";
 import { parseFrontmatter } from "./plan-render";
 import type { PrStatus } from "./pr-checks";
 import { repoExpectedResult, repoPipelineConfig } from "./repo-pipeline";
-import { fileSource, type StoryInput } from "./repo-targets";
+import { fileSource, type StoryInput, type TargetSource } from "./repo-targets";
 import { actualVsExpected, expectedFor, jsonLine, sameSize, sizeBucket, storyActuals, varianceOf, type StoryNumbers } from "./story-targets";
 import { applyTune, planTune, readTuner } from "./tuner";
 import { readTuning, tunedReviewRounds } from "./tuning";
@@ -96,6 +96,9 @@ export function mergedStoriesFor(factoryRoot: string, memoryRoot: string): Story
   }
   return out;
 }
+
+// The per-repo target source: the repo's initiative stories plus the merged slices kept in its own `.harness/factory`.
+export const repoSource = (): TargetSource => ({ ...fileSource(), stories: (repo) => mergedStoriesFor(repo, repo) });
 
 function parseExpected(raw: string | undefined): StoryNumbers | null {
   if (!raw || raw === "null") return null;

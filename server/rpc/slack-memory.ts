@@ -13,6 +13,7 @@ import { createRephrase, REPHRASE_TIMEOUT_MS } from "../rephrase";
 import { type Notify, SlackDrawerPoller } from "../slack-drawer-poller";
 import { readHoldout } from "../holdout";
 import { readLearningReport } from "../learning-report";
+import { repoSource } from "../factory-memory";
 import { fileSource } from "../repo-targets";
 import { readVetoList, utcToday, vetoCorrection } from "../veto-list";
 import { holdoutRpc } from "../../shared/holdout";
@@ -89,7 +90,7 @@ export function registerSlackAndMemory(server: PluginServerContext, deps: RpcDep
   server.handle(holdoutRpc, ({ repos }) => readHoldout(repos, fileSource()));
   // The learning report: read-only, one per repo, from its tuning, telemetry, memory and veto files.
   server.handle(learningReportRpc, async ({ repos }) => ({
-    repos: await Promise.all(repos.map(async (repo) => ({ repo, ...(await readLearningReport(repo, null, fileSource(), utcToday())) }))),
+    repos: await Promise.all(repos.map(async (repo) => ({ repo, ...(await readLearningReport(repo, null, repoSource(), utcToday())) }))),
   }));
   server.handle(startMemoryReplay, (input, { paseo }) => startReplay(input, paseo));
   return { startReplay, memoryReplay, stop: () => slackDrawer.stop() };
