@@ -855,7 +855,7 @@ export async function leaveShip(
   if (shipSeat) return { kind: "waiting", slice: id, why: `a seat is still working in its worktree (${shipSeat})` };
 
   // The high-risk files changed since the second Review passed: back to review before anything opens or reports ready.
-  const held = await secondReviewShipHold(root, slice, launcher(root, slice, ports, ctx));
+  const held = await secondReviewShipHold(root, slice, () => launcher(root, slice, ports, ctx));
   if (held) return held;
 
   if (!state.pr) {

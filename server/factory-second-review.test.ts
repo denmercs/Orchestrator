@@ -237,7 +237,7 @@ describe("secondReviewShipHold", () => {
     writeFileSync(join(fx.worktree, ".harness", "story.md"), readFileSync(join(fx.worktree, ".harness", "story.md"), "utf8").replace("round: 1", `round: 1\nsecond_review_sha: ${passed}`));
     const later = fx.commit("server/a.ts", "export const a = 2;\n");
     const { calls, launch } = fakeLaunch();
-    const out = await secondReviewShipHold(fx.root, fx.slice(), launch);
+    const out = await secondReviewShipHold(fx.root, fx.slice(), () => launch);
     assert.equal(out?.kind, "restarted");
     assert.equal(fx.slice().state.phase, "review");
     assert.equal(calls.length, 1);
@@ -248,24 +248,47 @@ describe("secondReviewShipHold", () => {
   });
 
   test("a new commit off the risky paths does not hold", async () => {
-    const fx = factory({ pipeline: RISKY });
+    const fx = factory({ pipeline: RISKY, state: "phase: ship" });
     withOrigin(fx);
     const passed = fx.head();
     writeFileSync(join(fx.worktree, ".harness", "story.md"), readFileSync(join(fx.worktree, ".harness", "story.md"), "utf8").replace("round: 1", `round: 1\nsecond_review_sha: ${passed}`));
     fx.commit("docs/a.md", "notes\n");
     const { calls, launch } = fakeLaunch();
-    assert.equal(await secondReviewShipHold(fx.root, fx.slice(), launch), null);
+    assert.equal(await secondReviewShipHold(fx.root, fx.slice(), () => launch), null);
     assert.equal(calls.length, 0);
-    assert.equal(fx.slice().state.phase, "review");
+    assert.equal(fx.slice().state.phase, "ship");
   });
 
-  test("a head that can't be compared holds and waits", async () => {
-    const fx = factory({ pipeline: RISKY });
+  test("a stale risky head with no PR and the branch only local holds and goes back to review", async () => {
+    // The branch isn't on origin until the PR opens, so the compare must not need a fetch of it.
+    const fx = factory({ pipeline: RISKY, story: "branch: feature/widget" });
     const passed = fx.head();
     writeFileSync(join(fx.worktree, ".harness", "story.md"), readFileSync(join(fx.worktree, ".harness", "story.md"), "utf8").replace("round: 1", `round: 1\nsecond_review_sha: ${passed}`));
     fx.commit("server/a.ts", "export const a = 2;\n");
     const { calls, launch } = fakeLaunch();
-    const out = await secondReviewShipHold(fx.root, fx.slice(), launch);
+    const out = await secondReviewShipHold(fx.root, fx.slice(), () => launch);
+    assert.equal(out?.kind, "restarted");
+    assert.equal(calls.length, 1);
+    assert.equal(fx.slice().state.phase, "review");
+  });
+
+  test("`second_review: off` skips the hold on a stale risky head", async () => {
+    const fx = factory({ pipeline: RISKY, state: "second_review: off" });
+    const passed = fx.head();
+    writeFileSync(join(fx.worktree, ".harness", "story.md"), readFileSync(join(fx.worktree, ".harness", "story.md"), "utf8").replace("round: 1", `round: 1\nsecond_review_sha: ${passed}`));
+    fx.commit("server/a.ts", "export const a = 2;\n");
+    const { calls, launch } = fakeLaunch();
+    assert.equal(await secondReviewShipHold(fx.root, fx.slice(), () => launch), null);
+    assert.equal(calls.length, 0);
+  });
+
+  test("a head that can't be compared holds and waits", async () => {
+    const fx = factory({ pipeline: RISKY, story: "base: missing" });
+    const passed = fx.head();
+    writeFileSync(join(fx.worktree, ".harness", "story.md"), readFileSync(join(fx.worktree, ".harness", "story.md"), "utf8").replace("round: 1", `round: 1\nsecond_review_sha: ${passed}`));
+    fx.commit("server/a.ts", "export const a = 2;\n");
+    const { calls, launch } = fakeLaunch();
+    const out = await secondReviewShipHold(fx.root, fx.slice(), () => launch);
     assert.equal(out?.kind, "waiting");
     assert.equal(calls.length, 0);
   });

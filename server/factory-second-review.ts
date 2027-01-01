@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { pickProfile, type AgentProfile } from "../shared/agent-profiles";
+import { baseBranch } from "../shared/story-method";
 import { globMatch } from "../shared/runtime-evidence";
 import type { FactorySlice } from "../shared/factory";
 import { block } from "./factory-block";
@@ -11,14 +12,14 @@ import { shipSwitchOn } from "./factory-verify-gate";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { repoSecondReview } from "./repo-pipeline";
 import { changedPaths, secondReviewDecision, secondReviewPaths } from "./second-review";
-import { secondReviewStaleOf } from "./verify-gate";
+import { highRiskChanged, secondReviewStaleOf } from "./verify-gate";
 
 // The factory's second Review on risky paths: a `ship` slice whose first Review came back clean and whose branch touches the
 // repo's `secondReview.paths` runs Review once more on the repo's `secondReview.profile`, as the story loop does. The decision is
 // the loop's own (`secondReviewDecision`); this only reads its inputs from the slice and acts on its answer.
 //
 // - `second_review: off` in a slice's state.md or mission.md skips it; the slice wins over the mission.
-// - The outcome is on the slice's state.md as `second_review_result` (`ran`, `passed`, `not needed`, `off`) and
+// - The outcome is on the slice's state.md as `second_review_result` (`ran`, `passed`, `blocked`, `not needed`, `off`) and
 //   `second_review_result_sha`, the head it was decided on.
 
 // What to do once a ship slice's first Review is clean: null lets the slice go on to ship, a result holds it (the second Review
@@ -73,9 +74,10 @@ export async function factorySecondReview(
       record("not needed");
       return null;
     case "start": {
-      record("ran");
       const round = Number(meta.round) || 1;
-      return launch("review", round, { second: { profile: repoBlock?.profile ?? "", paths: decision.matched } });
+      const started = await launch("review", round, { second: { profile: repoBlock?.profile ?? "", paths: decision.matched } });
+      if (started.kind !== "waiting") record("ran");
+      return started;
     }
   }
 }
@@ -86,7 +88,7 @@ export async function factorySecondReview(
 export async function secondReviewShipHold(
   root: string,
   slice: FactorySlice,
-  launch: ReturnType<typeof launcher>,
+  makeLaunch: () => ReturnType<typeof launcher>,
 ): Promise<TickResult | null> {
   const { state } = slice;
   if (!shipSwitchOn(root, slice, "second_review")) return null;
@@ -94,14 +96,25 @@ export async function secondReviewShipHold(
   const head = await worktreeHead(state.worktree);
   const meta = frontmatter(readText(state.story));
   if (!repoBlock || !head || !meta.second_review_sha || meta.second_review_sha === head) return null;
-  secondReviewStaleOf({ id: meta.id || slice.id, path: state.story, meta, body: "" }, state.worktree, repoBlock, head);
-  const compared = frontmatter(readText(state.story));
-  if (compared.second_review_stale_sha !== head) {
-    return { kind: "waiting", slice: slice.id, why: `secondReview: couldn't compare ${head.slice(0, 7)} with the second Review's head` };
+  let stale = false;
+  if (state.pr) {
+    secondReviewStaleOf({ id: meta.id || slice.id, path: state.story, meta, body: "" }, state.worktree, repoBlock, head);
+    const compared = frontmatter(readText(state.story));
+    if (compared.second_review_stale_sha !== head) {
+      return { kind: "waiting", slice: slice.id, why: `secondReview: couldn't compare ${head.slice(0, 7)} with the second Review's head` };
+    }
+    stale = Boolean(compared.second_review_stale);
+  } else {
+    // No PR yet, so the branch isn't on origin: compare the local heads, without the loop's fetch.
+    try {
+      stale = highRiskChanged({ repo: state.worktree, base: baseBranch(meta.base), reviewedSha: meta.second_review_sha, headSha: head, paths: repoBlock.paths }).length > 0;
+    } catch {
+      return { kind: "waiting", slice: slice.id, why: `secondReview: couldn't compare ${head.slice(0, 7)} with the second Review's head` };
+    }
   }
-  if (!compared.second_review_stale) return null;
+  if (!stale) return null;
   writeFrontmatter(state.story, { second_review_sha: null, second_review_stale: null });
   writeSliceState(root, slice.mission, slice.id, { phase: "review", seat: null, agent: null, head });
   const paths = secondReviewPaths(state.worktree, meta.base || "origin/main");
-  return launch("review", Number(meta.round) || 1, { second: { profile: repoBlock.profile, paths } });
+  return makeLaunch()("review", Number(meta.round) || 1, { second: { profile: repoBlock.profile, paths } });
 }
