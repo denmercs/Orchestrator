@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { debriefTurnEnded, initiativeOfStory } from "../debrief";
 import { renderDebrief } from "../debrief-render";
 import { readLearningReport } from "../learning-report";
-import { fileSource } from "../repo-targets";
+import { repoSource } from "../factory-memory";
 import { utcToday } from "../veto-list";
 import { fetchTimeline, turnEndTimeline } from "../turn-timeline";
 
@@ -83,7 +83,7 @@ export function registerEvents(server: PluginServerContext, { rpc, memoryReplay,
           render: renderDebrief,
           home: homedir(),
           readFactoryRoot: async () => (await readHarness()).repo || null,
-          learning: (resolved, target) => readLearningReport(resolved.repoRoot, initiativeOfStory(target.path), fileSource(), utcToday()),
+          learning: (resolved, target) => readLearningReport(resolved.repoRoot, initiativeOfStory(target.path), repoSource(), utcToday()),
         }),
       )
       .then((done) => {

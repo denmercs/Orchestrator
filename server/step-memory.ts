@@ -3,7 +3,6 @@ import { dirname, join } from "node:path";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { assignArm, checkAutoOff, memoryArm } from "./holdout";
 import type { MemoryOff } from "../shared/holdout";
-import { fileSource } from "./repo-targets";
 import { knownMistakes as pickMistakes, liveBrief, MEMORY_DIR, readMemory, type Flag, type Memory } from "./memory";
 import { changedPaths } from "./second-review";
 import { planTerms, stepPaths } from "./step-paths";
@@ -147,7 +146,8 @@ export async function stepMemory({
     }
   },
   loadMemory = readMemory,
-  autoOff = (dir) => checkAutoOff(dir, fileSource()),
+  // Loaded on first use: factory-memory reaches back into the verify programs, which import this module early.
+  autoOff = async (dir) => checkAutoOff(dir, (await import("./factory-memory")).repoSource()),
   knownMistakes = true,
 }: StepMemoryInput): Promise<{ brief: string[]; mistakes?: string[]; warnings: string[] }> {
   // The holdout arm skips the whole pass: no seed, read, diff or record. An arm that can't be written only

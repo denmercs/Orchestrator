@@ -5,7 +5,7 @@ second repo is named nowhere in this repo: its path was typed on the command lin
 finding is written here as "names the second repo by name".
 
 - Date: 2027-01-01
-- Orchestrator commit: `c41e7a1` (plus this story's uncommitted check)
+- Orchestrator commit: `c41e7a1` (plus this story's uncommitted check); list rerun after OG-S17 at `60c3d3d` plus that story's change
 - Pipeline file: the second repo's own committed `.orchestrator/pipeline.json`
 - Target left untouched: the check cloned it with `git clone --local` into a scratch folder and deleted the folder after.
 
@@ -24,21 +24,23 @@ Steps:
   ok   factory read
 ```
 
-## Needed changes (25)
+## Needed changes (23)
 
 The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S11: the architect prompt names
 `CONTEXT.md` and `docs/context/` only when the repo has them, and the check treats a file that tests for a path with
 `existsSync(` before naming it as fine. A new run no longer lists them, so the count drops to 26.
 
-Three more lines are fixed by open-gaps OG-S12 (PR pending): the two name
+The two `server/factory-e2e-full-schedule.ts` lines (51, 52) are fixed by open-gaps OG-S17: the full-suite slice ids are
+built from the mission (`<prefix>-e2e-full-new-failures`, prefix from `e2e_full_slice_prefix`, default the mission id).
+A rerun no longer lists the file, so the count drops to 24.
+
+Three more lines are fixed by open-gaps OG-S12 ([#565](https://github.com/denmercs/Orchestrator/pull/565)): the two name
 constants in `server/mission-models.ts` (9, 10) and the duplicate in `server/factory-manager.ts` (20) now come from one
 seam, `server/mission-hooks.ts`. The seam's own two registration lines (13, 14) name the missions and are listed
-instead: one line per mission, the only lines outside the mission module that register one. The count drops to 25.
+instead: one line per mission, the only lines outside the mission module that register one. The count drops to 23.
 
-Orchestrator `file:line` only. 25 lines special-case the second repo by name (2 of them the seam's registration).
+Orchestrator `file:line` only. All 23 special-case the second repo by name (2 of them the seam's registration).
 
-- server/factory-e2e-full-schedule.ts:51 — names the second repo by name
-- server/factory-e2e-full-schedule.ts:52 — names the second repo by name
 - server/factory-pack-guard.ts:10 — names the second repo by name
 - server/factory-phases.ts:43 — names the second repo by name
 - server/factory-seat-launch.ts:24 — names the second repo by name
