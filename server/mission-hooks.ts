@@ -1,4 +1,20 @@
+import type { FactorySlice } from "../shared/factory";
 import type { LoopStep } from "../shared/story-method";
+import {
+  ensureQuickpressWorktreeBootstrap,
+  ensureQuickpressWorktreeDeps,
+  ensureQuickpressWorktreeMaxFixes,
+  quickpressNoteQaSpawn,
+  quickpressOnQaTurnEnded,
+  quickpressProofGuard,
+  quickpressQaSpawnGate,
+  quickpressReaStartGate,
+  quickpressSeatLines,
+} from "./quickpress-rea-factory";
+
+// What the tick hands a hook, and what a gate answers: the tick's own ports and waiting result, kept structural.
+type HookPorts = Parameters<typeof quickpressProofGuard>[2];
+type HookWaiting = { kind: "waiting"; slice: string; why: string };
 
 // The one seam for mission-specific factory code. Factory code asks `missionHooks(mission)` and never compares a
 // mission name; the registration lines below are the only place outside a mission's own module that name one.
@@ -8,15 +24,49 @@ export type MissionHooks = {
   modelsFromPipeline?: true;
   // Antigravity model per loop step when the mission has no `pipeline.json`; a step not listed keeps the caller's config.
   stepModels?: Partial<Record<LoopStep, string>>;
+  // Extra seat-prompt lines for this mission.
+  seatLines?: (slice: FactorySlice, seat: string, fullAtShip: boolean) => string[];
+  // A slice the tick must not start or carry on: answers a waiting result, or null to go on.
+  proofGuard?: (root: string, slice: FactorySlice, ports: HookPorts) => Promise<HookWaiting | null>;
+  startGate?: (root: string, slice: FactorySlice, seat: string, ports: HookPorts) => Promise<HookWaiting | null>;
+  onQaTurnEnded?: (root: string, slice: FactorySlice, ports: HookPorts) => Promise<void>;
+  noteQaSpawn?: (root: string, slice: FactorySlice) => void;
+  // Makes a worktree ready for a seat; throws when it cannot. `setupWhat` says what it does, for the waiting message.
+  setupWorktree?: (args: {
+    root: string;
+    slice: FactorySlice;
+    worktree: string;
+    isolated: boolean;
+    source: string | undefined;
+    deps: boolean;
+    maxFixes: boolean;
+  }) => void;
+  setupWhat?: string;
 };
 
 export const QUICKPRESS_REA_MISSION = "quickpress-rea";
 export const WISCODES_QUICKPRESS_MISSION = "wiscodes-quickpress";
 
 const MISSION_HOOKS: Readonly<Record<string, MissionHooks>> = {
-  [QUICKPRESS_REA_MISSION]: { modelsFromPipeline: true },
+  [QUICKPRESS_REA_MISSION]: {
+    modelsFromPipeline: true,
+    // Arrows, so the import cycle through the mission module never reads a binding while this file loads.
+    seatLines: (slice, seat, fullAtShip) => quickpressSeatLines(slice, seat, fullAtShip),
+    proofGuard: (root, slice, ports) => quickpressProofGuard(root, slice, ports),
+    startGate: async (root, slice, seat, ports) =>
+      (await quickpressQaSpawnGate(root, slice, seat, ports)) ?? (await quickpressReaStartGate(root, slice, seat, ports)),
+    onQaTurnEnded: (root, slice, ports) => quickpressOnQaTurnEnded(root, slice, ports),
+    noteQaSpawn: (root, slice) => quickpressNoteQaSpawn(root, slice),
+    setupWorktree: ({ root, slice, worktree, isolated, source, deps, maxFixes }) => {
+      ensureQuickpressWorktreeBootstrap(worktree, slice.id, isolated, source);
+      if (deps) ensureQuickpressWorktreeDeps(worktree, source);
+      if (maxFixes) ensureQuickpressWorktreeMaxFixes(worktree, root);
+    },
+    setupWhat: "yarn install (root + builder sub-package)",
+  },
   [WISCODES_QUICKPRESS_MISSION]: {
     modelsFromPipeline: true,
+    seatLines: (slice, seat, fullAtShip) => quickpressSeatLines(slice, seat, fullAtShip),
     stepModels: {
       plan: "claude-opus-5-5",
       review: "gemini-4-neon",
