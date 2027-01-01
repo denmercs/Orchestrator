@@ -292,6 +292,21 @@ test("a file that checks for CONTEXT.md and docs/context before naming them give
   ]);
 });
 
+test("an existsSync line does not hide package.json findings in the same file", async () => {
+  // Arrange: the target has no package.json. The file tests for it, yet still names `npm test` elsewhere.
+  const root = join(dir, "orchestrator-src");
+  write(join(root, "server/runner.ts"), ['const has = existsSync(join(root, "package.json"));', 'run("npm test");'].join("\n"));
+
+  // Act
+  const result = await cleanInstallCheck(target, { sourceRoot: root });
+
+  // Assert: only the CONTEXT.md/docs/context keys are guardable
+  assert.deepEqual(result.findings, [
+    { file: "server/runner.ts", line: 1, why: "assumes package.json (npm test); the repo has none" },
+    { file: "server/runner.ts", line: 2, why: "assumes package.json (npm test); the repo has none" },
+  ]);
+});
+
 test("a target that is the source repo itself gets no name findings", async () => {
   // Arrange: the source root's origin has the target's repo name, as when the check runs on its own checkout.
   const root = sourceRoot();

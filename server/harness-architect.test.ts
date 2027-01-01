@@ -69,3 +69,15 @@ test("docs/context without CONTEXT.md keeps the long-file note but drops the ind
   assert.doesNotMatch(text, /CONTEXT\.md/);
   assert.ok(text.includes("When a file is long (an area file under docs/context/ can be), search it"));
 });
+
+test("CONTEXT.md without docs/context names the index plainly and has no long-file note", () => {
+  // Arrange
+  writeFileSync(join(root, "CONTEXT.md"), "# terms\n");
+
+  // Act
+  const text = prompt();
+
+  // Assert
+  assert.ok(text.includes("CLAUDE.md, CONTEXT.md, docs/adr/"));
+  assert.doesNotMatch(text, /docs\/context/);
+});

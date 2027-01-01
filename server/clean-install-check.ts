@@ -105,11 +105,11 @@ function pipelineRead(clone: string) {
 // how a code line shows the assumption. The clone lacking one fails the plan prompt step when the prompt names it, and
 // keys the scan either way: the loop's vocabulary reads `CONTEXT.md` and `docs/context/` even when the prompt does
 // not name them. `.harness/bin/brief` is left out: the plugin writes it into the worktree.
-type ScanKey = { pattern: RegExp; why: string };
+type ScanKey = { pattern: RegExp; why: string; guardable?: true };
 const ASSUMED: (ScanKey & { named: string; needs: string })[] = [
   { named: "npm test", needs: "package.json", pattern: /npm test|package\.json/, why: "assumes package.json (npm test); the repo has none" },
-  { named: "CONTEXT.md", needs: "CONTEXT.md", pattern: /CONTEXT\.md/, why: "assumes CONTEXT.md; the repo has none" },
-  { named: "docs/context/", needs: "docs/context", pattern: /docs\/context/, why: "assumes docs/context; the repo has none" },
+  { named: "CONTEXT.md", needs: "CONTEXT.md", pattern: /CONTEXT\.md/, why: "assumes CONTEXT.md; the repo has none", guardable: true },
+  { named: "docs/context/", needs: "docs/context", pattern: /docs\/context/, why: "assumes docs/context; the repo has none", guardable: true },
 ];
 
 const MADE_UP_STORY: StoryContext = {
@@ -223,7 +223,7 @@ const COMMENT = /^\s*(?:\/\/|\/\*|\*)/;
 const GUARD = /existsSync\(/;
 
 // Orchestrator's own non-test TypeScript in `server/` and `shared/`, one finding per key per matching code line. A key
-// gives no finding in a file that tests for its path with `existsSync(`: that file checks before it names. This
+// marked `guardable` gives no finding in a file that tests for its path with `existsSync(`: that file checks before it names. This
 // file is left out: its keys name every assumption.
 async function scan(root: string, keys: ScanKey[]): Promise<CleanInstallFinding[]> {
   if (keys.length === 0) return [];
@@ -240,7 +240,7 @@ async function scan(root: string, keys: ScanKey[]): Promise<CleanInstallFinding[
   for (const file of files.sort()) {
     const lines = (await readFile(join(root, file), "utf8")).split("\n");
     const code = lines.filter((text) => !COMMENT.test(text));
-    const unguarded = keys.filter(({ pattern }) => !code.some((text) => GUARD.test(text) && pattern.test(text)));
+    const unguarded = keys.filter(({ pattern, guardable }) => !(guardable && code.some((text) => GUARD.test(text) && pattern.test(text))));
     lines.forEach((text, i) => {
       if (COMMENT.test(text)) return;
       for (const { pattern, why } of unguarded) if (pattern.test(text)) findings.push({ file, line: i + 1, why });
