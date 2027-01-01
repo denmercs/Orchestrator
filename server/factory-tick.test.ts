@@ -1844,7 +1844,7 @@ test("a running Fix agent is left alone, and a dead one is relaunched with RESTA
   assert.ok(b.created[0].prompt.includes(RESTART_LINE));
 });
 
-test("a dead Fix agent is left alone under the first mission (its hooks keep it dead), where a mission with no hooks relaunches it", async () => {
+test("a dead Fix agent under the first mission is not relaunched (keepDeadFix)", async () => {
   const dead = shipSlice({ pr: "7", story: "agent: f-1\nfixed_sha: abc\nfix_attempts: 1", marker: "fix-running" });
   writeFileSync(dead.ctx.stateFile, readFileSync(dead.ctx.stateFile, "utf8").replace("---\n", "---\nagent: f-1\n"));
   underFirstMission(dead.ctx.root);

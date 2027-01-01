@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { AgentCreateConfig } from "../shared/agent-runner";
+import { sliceDir } from "./factory-layout";
 import { wiscodesQuickpressStepConfig } from "./factory-manager";
 import { missionHooks, QUICKPRESS_REA_MISSION, WISCODES_QUICKPRESS_MISSION } from "./mission-hooks";
 import { missionModelsApply } from "./mission-models";
@@ -88,10 +91,24 @@ test("missionHooks: the first mission carries every scout and ship hook, the sec
   assert.equal(second?.keepDeadFix, undefined);
 });
 
-test("missionHooks: scoutPackProblems resolves no problems for a proof that shows no gap, without running the guard", async () => {
-  const slice = { ...sliceOf(QUICKPRESS_REA_MISSION), proof: "- no-gap: the behaviour is already covered" } as FactorySlice;
-  let guardRuns = 0;
-  const packGuard = new Proxy({}, { get: () => () => guardRuns++ }) as never;
-  assert.deepEqual(await missionHooks(QUICKPRESS_REA_MISSION)?.scoutPackProblems?.("/nonexistent-root", slice, packGuard), []);
-  assert.equal(guardRuns, 0);
+test("missionHooks: scoutPackProblems on a real scout resolves no problems for a no-gap proof without running the guard, else reports pack problems", async () => {
+  // Arrange a real scout: the slice's state.md says `kind: scout`, so the hook gets past its own isScout check.
+  const root = mkdtempSync(join(tmpdir(), "scout-hooks-"));
+  try {
+    const dir = sliceDir(root, QUICKPRESS_REA_MISSION, "s-1");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "state.md"), "---\nkind: scout\n---\n");
+    const hooks = missionHooks(QUICKPRESS_REA_MISSION);
+    assert.equal(hooks?.isScout?.(root, sliceOf(QUICKPRESS_REA_MISSION)), true);
+    let guardRuns = 0;
+    const packGuard = new Proxy({}, { get: () => () => guardRuns++ }) as never;
+    const noGap = { ...sliceOf(QUICKPRESS_REA_MISSION), proof: "- no-gap: the behaviour is already covered" } as FactorySlice;
+    assert.deepEqual(await hooks?.scoutPackProblems?.(root, noGap, packGuard), []);
+    assert.equal(guardRuns, 0);
+    // Without the no-gap line the same scout has an evidence pack to check, and this one has none.
+    const problems = await hooks?.scoutPackProblems?.(root, { ...sliceOf(QUICKPRESS_REA_MISSION), proof: "" } as FactorySlice, packGuard);
+    assert.ok(Array.isArray(problems) && problems.length > 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

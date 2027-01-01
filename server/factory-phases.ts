@@ -905,7 +905,7 @@ export async function leaveShip(
   const suite = open ? await shipSuite(root, slice, ports, { number: String(pr.number), headSha: pr.headSha }) : ({ state: "off" } as const);
   const suiteContext = missionE2e(root, mission)?.context;
   const watch = { fixedSha: meta.fixed_sha ?? null, attempts: Number(meta.fix_attempts) || 0 };
-  // A mission may fix the max (quickpress-rea: GitHub Actions is never the fix target, local CI @ PR head gates merge).
+  // A mission may fix the max: its own local CI at the PR head gates merge, not GitHub Actions.
   const hooks = missionHooks(mission);
   const maxFixes = hooks?.maxFixes?.(root) ?? repoMaxFixes(cwd) ?? DEFAULT_LOOP_CONFIG.maxFixes;
   const action = ciAction(pr, watch, maxFixes, false);
