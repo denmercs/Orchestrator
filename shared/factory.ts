@@ -176,8 +176,6 @@ export const parseSeat = (role: string, fields: Record<string, string>, body: st
 
 const isDone = (slice: FactorySlice) => slice.proof.trim() !== "" && (slice.state.ready === "review" || slice.state.ready === "ci");
 
-// Every slice that can run now, in mission then slice order: run on, not ready, every depends id a done slice of the same
-// mission (an unknown id is not done), and no earlier mission open (a run: on slice that is not done).
 // The mission's open subtraction slice (not yet merged), if any.
 const subtractionOpen = (mission: FactoryMission): FactorySlice | undefined => mission.slices.find((slice) => slice.state.subtract && !slice.state.merged);
 // Not started: no phase past spec, no attempt, no agent.
@@ -185,6 +183,8 @@ const notStarted = (slice: FactorySlice) => slice.state.phase === "spec" && slic
 const heldBySubtraction = (slice: FactorySlice, mission: FactoryMission) =>
   !slice.state.subtract && notStarted(slice) && subtractionOpen(mission) !== undefined;
 
+// Every slice that can run now, in mission then slice order: run on, not ready, every depends id a done slice of the same
+// mission (an unknown id is not done), and no earlier mission open (a run: on slice that is not done).
 export const runnableSlices = (factory: Factory): FactorySlice[] => {
   const runnable: FactorySlice[] = [];
   for (const mission of factory.missions) {

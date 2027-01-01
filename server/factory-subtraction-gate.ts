@@ -3,8 +3,7 @@ import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import { parseRepoPipeline, REPO_PIPELINE_FILE } from "../shared/repo-pipeline";
 import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
-import { frontmatter, textAfterFrontmatter, writeFrontmatter } from "./harness-layout";
-import type { StoryFile } from "./initiative-loop/common";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { recordNetLines } from "./net-lines";
 import { SUBTRACT_BODY } from "./subtraction-gate";
 
@@ -13,17 +12,14 @@ import { SUBTRACT_BODY } from "./subtraction-gate";
 export function recordSliceNetLines(root: string, slice: FactorySlice, mergeCommit?: string): void {
   const path = join(sliceDir(root, slice.mission, slice.id), "state.md");
   const storyPath = slice.state.story;
-  const text = readFileSync(path, "utf8");
   const base = (storyPath && existsSync(storyPath) && frontmatter(readFileSync(storyPath, "utf8")).base) || "origin/main";
-  const view = { path, id: slice.id, meta: { worktree: slice.state.worktree, base }, body: textAfterFrontmatter(text) } as unknown as StoryFile;
-  recordNetLines(view, mergeCommit);
+  recordNetLines({ path, id: slice.id, meta: { worktree: slice.state.worktree, base } }, mergeCommit);
   const net = frontmatter(readFileSync(path, "utf8")).net_lines;
   if (net === undefined || !storyPath || !existsSync(storyPath)) return;
   writeFrontmatter(storyPath, { net_lines: Number(net), net_from: "factory" });
 }
 
 const stateOf = (root: string, slice: FactorySlice) => frontmatter(readFileSync(join(sliceDir(root, slice.mission, slice.id), "state.md"), "utf8"));
-const isSubtract = (root: string, slice: FactorySlice) => stateOf(root, slice).shape === "subtract";
 
 // The mission's net source lines since its last merged subtraction slice: the sum of `net_lines` over its merged slices
 // whose `merged` time is after that slice's (all of them when none has merged). `merged` times are ISO strings.
@@ -31,7 +27,7 @@ export function missionNetLines(root: string, missionId: string): number {
   const mission = readFactory(root).missions.find((m) => m.id === missionId);
   if (!mission) return 0;
   const merged = mission.slices.filter((slice) => slice.state.merged);
-  const since = merged.filter((slice) => isSubtract(root, slice)).map((slice) => slice.state.merged).sort().at(-1) ?? "";
+  const since = merged.filter((slice) => slice.state.subtract).map((slice) => slice.state.merged).sort().at(-1) ?? "";
   return merged.filter((slice) => slice.state.merged > since).reduce((sum, slice) => sum + (Number(stateOf(root, slice).net_lines) || 0), 0);
 }
 
@@ -51,7 +47,7 @@ export function gateFactorySubtraction(root: string, missionId: string, line: nu
   if (line <= 0 || disabled) return "off";
   const mission = readFactory(root).missions.find((m) => m.id === missionId);
   if (!mission) return "clear";
-  if (mission.slices.some((slice) => isSubtract(root, slice) && !slice.state.merged)) return "waiting";
+  if (mission.slices.some((slice) => slice.state.subtract && !slice.state.merged)) return "waiting";
   if (missionNetLines(root, missionId) <= line) return "clear";
   let id = "subtract";
   for (let n = 2; existsSync(sliceDir(root, missionId, id)); n++) id = `subtract-${n}`;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,7 +8,6 @@ import { readSlice, sliceDir } from "./factory-layout";
 import { gateFactorySubtraction, recordSliceNetLines } from "./factory-subtraction-gate";
 import { SUBTRACT_BODY } from "./subtraction-gate";
 import { frontmatter } from "./harness-layout";
-import { readFileSync } from "node:fs";
 
 // A fixture repo: main holds a.ts (3 lines) and old.ts (5 lines); the slice adds 10 source lines and a test, deletes
 // old.ts (-5), and merges --no-ff. The factory root holds the slice's state.md and a linked story file.
