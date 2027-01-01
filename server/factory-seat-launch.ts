@@ -21,8 +21,8 @@ import { secondReviewPaths } from "./second-review";
 import { relatedForPlan } from "./related-story";
 import { stepMemory } from "./step-memory";
 import { highRiskTouched, launchStep } from "./story-steps";
-import { quickpressSeatLines } from "./quickpress-rea-factory";
-import { guardMissionSeat, missionModelsApply, missionStepModel, WISCODES_QUICKPRESS_MISSION, type MissionModel } from "./mission-models";
+import { missionHooks } from "./mission-hooks";
+import { guardMissionSeat, missionModelsApply, missionStepModel, type MissionModel } from "./mission-models";
 import { blockSliceOnGuardrail } from "./factory-phases";
 import { setupGate } from "./factory-preflight";
 import { e2eBusyFor, missionE2e } from "./factory-e2e";
@@ -299,13 +299,10 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
         ...(related ? { related } : {}),
         ...(hasMemory ? { tuningRoot: memoryRoot } : {}),
         create: (spec) => {
-          // Honor the wiscodes-quickpress Review r2 step-down from Neon to Helium over pipeline.json's pinned reviewer model.
-          const reviewR2Helium =
-            mission === WISCODES_QUICKPRESS_MISSION &&
-            step === "review" &&
-            round >= 2 &&
-            spec.config.provider === "antigravity/gemini-helium";
-          let config = second || reviewR2Helium ? spec.config : (pinned?.config ?? spec.config);
+          // A mission's Review r2 step-down to its hook's provider wins over pipeline.json's pinned reviewer model.
+          const r2Provider = missionHooks(mission)?.reviewR2Provider;
+          const keepR2 = Boolean(r2Provider) && step === "review" && round >= 2 && spec.config.provider === r2Provider;
+          let config = second || keepR2 ? spec.config : (pinned?.config ?? spec.config);
           // `route_kind` tells the learning report this story ran in a factory seat, not the initiative loop.
           const marks: Record<string, string> = routed ? { route_kind: "factory-seat" } : {};
           if (second) {
@@ -336,7 +333,7 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
               ...(extra.attempt ? refocusLines(outcome, factory.project) : []),
               ...(seat === "builder" && extra.failing ? [DIAGNOSIS_LINE] : []),
               ...(seat === "reviewer" ? deltaReviewLines(sliceDir(root, mission, id)) : []),
-              ...quickpressSeatLines(slice, seat, Boolean(missionE2e(root, mission))),
+              ...(missionHooks(mission)?.seatLines?.(slice, seat, Boolean(missionE2e(root, mission))) ?? []),
               ...shipProvenLines(readText(join(sliceDir(root, mission, id), "state.md")), seat, Boolean(missionE2e(root, mission))),
             ].join("\n"),
             title: spec.title,

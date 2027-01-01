@@ -36,14 +36,14 @@ test("wiscodesQuickpressStepConfig: a registered mission with no pipeline.json t
   assert.deepEqual(await wiscodesQuickpressStepConfig("plan", "other", profiles, fallback), { provider: "fallback/model" });
 });
 
-test("mission-models.ts, factory-manager.ts, factory-tick.ts and factory-phases.ts quote no registered mission id, and factory-tick.ts and factory-phases.ts import no mission module", () => {
-  for (const file of ["mission-models.ts", "factory-manager.ts", "factory-tick.ts", "factory-phases.ts"]) {
+test("mission-models.ts, factory-manager.ts, factory-tick.ts, factory-phases.ts and factory-seat-launch.ts quote no registered mission id, and the last three import no mission module", () => {
+  for (const file of ["mission-models.ts", "factory-manager.ts", "factory-tick.ts", "factory-phases.ts", "factory-seat-launch.ts"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8")
       .split("\n")
       .filter((line) => !line.trimStart().startsWith("//"))
       .join("\n");
     for (const mission of REGISTERED) assert.ok(!source.includes(mission), `${file} quotes ${mission}`);
-    if (file === "factory-tick.ts" || file === "factory-phases.ts") assert.ok(!/from "\.\/quickpress-rea-factory"/.test(source), `${file} imports the mission module`);
+    if (file === "factory-tick.ts" || file === "factory-phases.ts" || file === "factory-seat-launch.ts") assert.ok(!/from "\.\/quickpress-rea-factory"/.test(source), `${file} imports the mission module`);
   }
 });
 
@@ -69,6 +69,12 @@ test("missionHooks: seatLines give what the mission module gives for each seat",
     }
   }
   assert.ok((missionHooks(WISCODES_QUICKPRESS_MISSION)?.seatLines?.(sliceOf(WISCODES_QUICKPRESS_MISSION), "builder", false) ?? []).length > 0);
+});
+
+test("missionHooks: only the second mission carries a Review round 2 provider", () => {
+  assert.equal(missionHooks(WISCODES_QUICKPRESS_MISSION)?.reviewR2Provider, "antigravity/gemini-helium");
+  assert.equal(missionHooks(QUICKPRESS_REA_MISSION)?.reviewR2Provider, undefined);
+  assert.equal(missionHooks("other")?.reviewR2Provider, undefined);
 });
 
 test("missionHooks: setupWorktree does nothing on a worktree that is missing", () => {

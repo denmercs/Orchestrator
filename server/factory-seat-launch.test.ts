@@ -13,6 +13,7 @@ import { launcher } from "./factory-seat-launch";
 import type { TickPaseo } from "./factory-tick";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { memoryArm } from "./holdout";
+import { missionHooks } from "./mission-hooks";
 import { citationHash, type Note, writeNote } from "./memory";
 import { routeTrialFor } from "./model-routing";
 
@@ -48,7 +49,7 @@ function note(over: Partial<Note>): Note {
   };
 }
 
-type Routing = { orchestrator?: boolean; mission?: string; pipeline?: string; manager?: string; storyId?: string; state?: string; arm?: "holdout"; highRisk?: boolean; secondProfile?: string };
+type Routing = { orchestrator?: boolean; mission?: string; pipeline?: string; manager?: string; storyId?: string; state?: string; arm?: "holdout"; highRisk?: boolean; secondProfile?: string; reviewProvider?: string };
 
 const CLAUDE_PROFILES = [
   { id: "c-sonnet", name: "Sonnet", provider: "claude", model: "claude-sonnet-5-5" },
@@ -141,7 +142,7 @@ function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout"; rout
         phases: opts.routing ? DEFAULT_PHASES.map((phase) => (phase.id === "implement" ? { ...phase, profile: "c-sonnet" } : phase.id === "review" ? { ...phase, profile: "c-opus" } : phase)) : DEFAULT_PHASES,
         sources: [],
       }),
-      readAgentConfig: async () => FALLBACK_AGENT_CONFIG,
+      readAgentConfig: async () => (opts.routing?.reviewProvider ? { ...FALLBACK_AGENT_CONFIG, provider: opts.routing.reviewProvider } : FALLBACK_AGENT_CONFIG),
     },
   };
 
@@ -163,7 +164,7 @@ function makeFixture(opts: { repoDir?: boolean; arm?: "memory" | "holdout"; rout
   };
 
   const launch = launcher(root, slice, ports, ctx);
-  return { root, memoryRoot, worktree, storyFile, created, launch };
+  return { root, memoryRoot, worktree, storyFile, created, launch, slice };
 }
 
 function seedFixtureMemory(memoryRoot: string, factCount = 1) {
@@ -351,6 +352,39 @@ test("seat routing: a mission that pins its models keeps its pinned model and wr
   // Assert
   assert.equal(run.provider, "antigravity/claude-sonnet-5-5");
   assert.equal(run.trial, undefined);
+});
+
+test("launcher: mission hooks give the seat lines", async () => {
+  // Arrange: a registered mission and an unregistered one, each launching its builder seat.
+  const registered = makeFixture({ routing: { mission: "quickpress-rea", pipeline: REA_PIPELINE } });
+  const plain = makeFixture({ routing: {} });
+  const lines = missionHooks("quickpress-rea")?.seatLines?.(registered.slice, "builder", false) ?? [];
+  assert.ok(lines.length > 0);
+  // Act
+  await registered.launch("implement", 1);
+  await plain.launch("implement", 1);
+  // Assert: the registered mission's prompt carries every hook line, the unregistered one none.
+  for (const line of lines) {
+    assert.ok(registered.created[0].prompt.includes(line), `missing: ${line.slice(0, 40)}`);
+    assert.ok(!plain.created[0].prompt.includes(line), `leaked: ${line.slice(0, 40)}`);
+  }
+});
+
+const REVIEW_PIPELINE = JSON.stringify({ steps: { review: { provider: "antigravity/gemini-4-neon" } } });
+
+test("launcher: mission hooks keep the Review round 2 provider", async () => {
+  // Arrange: the pipeline pins Review to Neon; the step's own config says Helium.
+  const reviewProvider = missionHooks("wiscodes-quickpress")?.reviewR2Provider;
+  assert.ok(reviewProvider);
+  const reviewOn = async (mission: string, round: number) => {
+    const fx = makeFixture({ routing: { mission, pipeline: REVIEW_PIPELINE, reviewProvider } });
+    assert.equal((await fx.launch("review", round)).kind, "restarted");
+    return fx.created[0].provider;
+  };
+  // Act + Assert: only the hook's mission keeps it, and only at round 2.
+  assert.equal(await reviewOn("wiscodes-quickpress", 2), reviewProvider);
+  assert.equal(await reviewOn("wiscodes-quickpress", 1), "antigravity/gemini-4-neon");
+  assert.equal(await reviewOn("quickpress-rea", 2), "antigravity/gemini-4-neon");
 });
 
 // A docs-exempt story is small; a feature over five files is not.
