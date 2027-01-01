@@ -5,6 +5,7 @@ import type { FactorySlice } from "../shared/factory";
 import { readMarker, statusSection } from "../shared/story-method";
 import { factoryDir, sliceDir, writeSliceState } from "./factory-layout";
 import type { TickPaseo, TickResult } from "./factory-tick";
+import { worktreeHead } from "./factory-seat-state";
 import { sliceHarness } from "./factory-slice-harness";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 
@@ -253,6 +254,12 @@ export async function noteRespawn(root: string, slice: FactorySlice, ports: Pick
   if (!caps) return null;
   const fields = fieldsOf(root, slice);
   const key = `${slice.state.phase}:${count(fields.failed_rounds)}`;
+  // A commit since the recorded head, pushed or not, is progress: the restart count starts over from it.
+  const head = await worktreeHead(slice.state.worktree);
+  if (head && fields.head && head !== fields.head) {
+    writeFrontmatter(stateFile(root, slice), { head, respawns: "0", respawn_key: key });
+    return null;
+  }
   const respawns = fields.respawn_key === key ? count(fields.respawns) : 0;
   if (respawns >= caps.respawns) {
     const last = slice.state.stall ? ` Last: ${slice.state.stall}.` : "";
@@ -344,6 +351,9 @@ function release(root: string, slice: FactorySlice, fields: Record<string, strin
     patch.scout_review_allow = String(Math.max(0, count(fields.scout_review_fails) + 1 - caps.scoutReviews));
   }
   writeFrontmatter(stateFile(root, slice), patch);
+  // A held slice runs no seat, so the agent its story still names is stale and would keep a finished seat from leaving build.
+  const story = slice.state.story;
+  if (story && existsSync(story) && frontmatter(readText(story)).agent) writeFrontmatter(story, { agent: null });
   return null;
 }
 
@@ -376,7 +386,7 @@ function openItems(root: string, slice: FactorySlice): string[] {
   return [...open, ...qa];
 }
 
-export function stuckReport(root: string, slice: FactorySlice, fields: Record<string, string>, reason: StuckReason, detail: string, now: Date): string {
+export function stuckReport(root: string, slice: FactorySlice, fields: Record<string, string>, reason: StuckReason, detail: string, now: Date, worktree = ""): string {
   const proven = proofHighlights(slice.proof);
   const open = openItems(root, slice);
   return [
@@ -386,6 +396,9 @@ export function stuckReport(root: string, slice: FactorySlice, fields: Record<st
     `- Reason: ${reason}: ${detail}`,
     `- Phase: ${slice.state.phase}, failed rounds ${count(fields.failed_rounds)}, restarts this round ${count(fields.respawns)}, seats started ${slice.state.attempt}`,
     ...(slice.state.stall ? [`- Last stall: ${slice.state.stall}`] : []),
+    ...(reason === "stalls" && worktree && fields.head && worktree !== fields.head
+      ? [`- Worktree head: ${worktree.slice(0, 7)} (recorded head: ${fields.head.slice(0, 7)})`]
+      : []),
     "",
     "## Recommended",
     "",
@@ -425,7 +438,7 @@ export async function applyStuck(
   writeSliceState(root, slice.mission, slice.id, { run: false, agent: null, seat: null, idle_since: null });
   writeFrontmatter(stateFile(root, slice), { hold: STUCK_HOLD, stuck_reason: reason, stuck_at: now.toISOString(), resolve: null, resolved_by: null, escalated: null, ...extra });
   const fields = fieldsOf(root, slice);
-  writeFileSync(join(sliceDir(root, slice.mission, slice.id), "stuck.md"), stuckReport(root, slice, fields, reason, detail, now), "utf8");
+  writeFileSync(join(sliceDir(root, slice.mission, slice.id), "stuck.md"), stuckReport(root, slice, fields, reason, detail, now, await worktreeHead(slice.state.worktree)), "utf8");
   const shipDefault = slice.state.kind === "ship" && (reason === "rounds" || reason === "no-progress") && !fieldsOf(root, slice).follow_up_of && fieldsOf(root, slice).ship_proven_used !== "on";
   const next = shipDefault
     ? "Default: ship the proven part. Create a small follow-up slice for the open list, then write `resolve: ship-proven`, `follow_up: <its id>` and `run: on` here (see stuck.md)."

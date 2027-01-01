@@ -4,14 +4,18 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { MARKERS } from "../shared/story-method";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
 import { sliceDir } from "./factory-layout";
+import { applyStuck, noteRespawn, stuckHoldGate } from "./factory-stuck-cap";
+import { frontmatter, writeFrontmatter } from "./harness-layout";
 import {
   BUILD_DONE,
   STALL_MINUTES,
   buildDoneSignal,
   confirmDead,
   finishBuildSeat,
+  leaveBuild,
   sliceAgentStale,
   stallTimedOut,
 } from "./factory-phases";
@@ -142,3 +146,114 @@ function readFrontmatter(file: string, key: string) {
   const text = readFileSync(file, "utf8");
   return text.match(new RegExp(`^${key}: (.*)$`, "m"))?.[1];
 }
+// A factory with one build slice whose worktree is a git repo; `head` is recorded in state.md as the seat start would.
+function gitFixture() {
+  const root = mkdtempSync(join(tmpdir(), "stall-head-"));
+  roots.push(root);
+  const worktree = join(root, "wt");
+  mkdirSync(worktree, { recursive: true });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: worktree, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.email", "t@test");
+  git("config", "user.name", "t");
+  writeFileSync(join(worktree, "code.ts"), "0");
+  git("add", "code.ts");
+  git("commit", "-qm", "start");
+  const dir = sliceDir(root, "m1", "s1");
+  mkdirSync(dir, { recursive: true });
+  const stateFile = join(dir, "state.md");
+  writeFileSync(stateFile, `---\nphase: build\nrun: on\nworktree: ${worktree}\nhead: ${git("rev-parse", "HEAD")}\n---\n`);
+  const commit = (n: number) => {
+    writeFileSync(join(worktree, "code.ts"), String(n));
+    git("commit", "-qam", `change ${n}`);
+  };
+  const read = (): FactorySlice => ({ ...slice(), state: parseSliceState(frontmatter(readFileSync(stateFile, "utf8"))) });
+  return { root, stateFile, commit, read, head: () => git("rev-parse", "HEAD") };
+}
+
+const ports = { steer: async () => undefined };
+
+test("OG-S24: a local unpushed commit during a seat does not hold stalls", async () => {
+  const { root, stateFile, commit, read, head } = gitFixture();
+  // Default caps allow 2 restarts; without a new commit the third would hold.
+  for (let n = 1; n <= 3; n++) {
+    commit(n);
+    assert.equal(await noteRespawn(root, read(), ports), null, `restart ${n} follows a new commit`);
+  }
+  const fields = frontmatter(readFileSync(stateFile, "utf8"));
+  assert.equal(fields.hold, undefined);
+  assert.equal(fields.head, head(), "the recorded head follows the new commit");
+  assert.equal(fields.respawns, "0");
+});
+
+test("OG-S24: restarts with no new commit still hold stalls at the same cap", async () => {
+  const { root, stateFile, read } = gitFixture();
+  assert.equal(await noteRespawn(root, read(), ports), null);
+  assert.equal(await noteRespawn(root, read(), ports), null);
+  assert.equal((await noteRespawn(root, read(), ports))?.kind, "waiting");
+  assert.equal(frontmatter(readFileSync(stateFile, "utf8")).stuck_reason, "stalls");
+});
+
+// The git fixture with a story on `implement`, a finished seat (`implement-done`) and one new commit since `head`.
+function finishedSeat(storyExtra = "") {
+  const fx = gitFixture();
+  const worktree = join(fx.root, "wt");
+  mkdirSync(join(worktree, ".harness"), { recursive: true });
+  const story = join(worktree, ".harness", "story.md");
+  writeFileSync(story, `---\nstep: implement\nround: 1\nstatus: implementing\n${storyExtra}---\n`);
+  writeFileSync(join(worktree, ".harness", "state.md"), `# S\n\n## Status\n${MARKERS.implementDone}\n\n## Cycles\n- [x] Cycle 1 — done\n`);
+  writeFileSync(fx.stateFile, `${readFileSync(fx.stateFile, "utf8").trimEnd().replace(/\n---$/, "")}\nstory: ${story}\nagent: b-1\n---\n`);
+  fx.commit(1);
+  const commits: string[] = [];
+  const idle = { refresh: async () => ({ agent: { status: "idle" as const, lastMessage: null } }) };
+  const tick: TickPaseo = {
+    steps: { api: {}, readPipeline: async () => ({ phases: [], sources: [] }), readAgentConfig: async () => ({}) } as unknown as TickPaseo["steps"],
+    agents: { ref: () => idle, create: async () => ({ id: "x" }) },
+    commit: async () => {
+      commits.push("yes");
+      return true;
+    },
+    buildGate: async () => [],
+  };
+  const ctx = { id: "s1", title: "s1", body: "Do it.", ticketKey: null, ticketUrl: null, storyFile: story, storiesDir: null, phaseLabel: null, phaseTitle: null, architectureFile: null, initiativeTitle: null, initiativeFile: null, branch: "s1", base: "origin/main" };
+  return { ...fx, story, commits, tick, ctx };
+}
+
+test("OG-S24: implement-done plus a new commit advances to test instead of restarting build", async () => {
+  const { root, stateFile, read, tick, ctx, commits } = finishedSeat();
+  const result = await leaveBuild(root, read(), tick, ctx);
+  assert.deepEqual(result, { kind: "advanced", slice: "s1", phase: "test" });
+  assert.equal(commits.length, 1);
+  const fields = frontmatter(readFileSync(stateFile, "utf8"));
+  assert.equal(fields.phase, "test");
+  assert.ok(!fields.respawns || fields.respawns === "0", "no restart is counted");
+});
+
+test("OG-S24: a story agent that blocks a finished seat is logged as the stall", async () => {
+  const { root, stateFile, read, tick, ctx, commits } = finishedSeat("agent: old-1\n");
+  // The story still names an idle, unarchived agent, so the finished seat cannot leave build.
+  assert.equal(await leaveBuild(root, read(), tick, ctx), null);
+  assert.equal(commits.length, 0);
+  assert.match(frontmatter(readFileSync(stateFile, "utf8")).stall, /implement-done.*old-1/);
+});
+
+test("OG-S24: a released slice whose story names an old idle agent advances on the next pass", async () => {
+  const { root, stateFile, story, read, tick, ctx } = finishedSeat("agent: old-1\n");
+  // Held as stuck with its seat cleared (as `applyStuck` leaves it), then the human retries.
+  writeFrontmatter(stateFile, { agent: null, hold: "stuck", stuck_reason: "stalls", resolve: "retry" });
+  assert.equal(await stuckHoldGate(root, read()), null);
+  assert.equal(frontmatter(readFileSync(story, "utf8")).agent, undefined, "release clears the story's agent");
+  assert.deepEqual(await leaveBuild(root, read(), tick, ctx), { kind: "advanced", slice: "s1", phase: "test" });
+});
+
+test("OG-S24: a stalls stuck.md lists the worktree head next to the recorded head when they differ", async () => {
+  const { root, stateFile, commit, read, head } = gitFixture();
+  const recorded = frontmatter(readFileSync(stateFile, "utf8")).head;
+  await applyStuck(root, read(), ports, "stalls", "2 seat restarts.");
+  const quiet = readFileSync(join(sliceDir(root, "m1", "s1"), "stuck.md"), "utf8");
+  assert.doesNotMatch(quiet, /Worktree head/, "no line while the heads match");
+  commit(1);
+  await applyStuck(root, read(), ports, "stalls", "2 seat restarts.");
+  const report = readFileSync(join(sliceDir(root, "m1", "s1"), "stuck.md"), "utf8");
+  assert.match(report, new RegExp(`- Worktree head: ${head().slice(0, 7)} \\(recorded head: ${recorded.slice(0, 7)}\\)`));
+});
