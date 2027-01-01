@@ -1,7 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { MIN_TREND_WEEKS, overLine, SC6_LINE } from "./context";
-import { MIN_PER_ARM, scReport, type ScCriterion, type ScReport } from "./holdout";
+import { MIN_PER_ARM, providerSc, type ProviderSc, type ScCriterion } from "./holdout";
 import { vetoItem } from "./veto-list";
 
 // Mirrors `LearningReport` in server/learning-report.ts (the shared module cannot import from server).
@@ -91,7 +91,7 @@ export const learningReport = z.object({
   relatedStory: z.object({ shown: relatedSide, held: relatedSide, enough: z.boolean() }),
   routing: z.object({ plan: routeComparison, implement: routeComparison, review: routeComparison, fix: routeComparison }),
   seatRouting: z.object({ ladder: seatComparison, small: seatComparison, r2: seatComparison }),
-  sc: scReport,
+  sc: z.array(providerSc),
   overhead: overheadTrend,
 });
 
@@ -133,21 +133,25 @@ export function relatedLine({ shown, held, enough }: { shown: RelatedLineSide; h
 
 // One line per outcome criterion, then the note on how a human story is told: "SC-1 cost per story: met (memory $0.50 vs holdout $1.00)",
 // or how little data there is while the verdict is "not enough data yet".
-export function scLines(sc: ScReport): string[] {
+export function scLines(groups: ProviderSc[]): string[] {
   const money = (v: number | null) => (v === null ? "n/a" : `$${v.toFixed(2)}`);
   const count = (v: number | null) => (v === null ? "n/a" : `${round(v)}`);
   const share = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
-  const line = (label: string, c: ScCriterion, show: (v: number | null) => string, extra = "") =>
-    c.verdict === "not enough data yet"
-      ? `${label}: not enough data yet (memory ${sc.n.memory}, holdout ${sc.n.holdout} of ${MIN_PER_ARM} each)`
-      : `${label}: ${c.verdict} (memory ${show(c.memory)} vs holdout ${show(c.holdout)}${extra})`;
-  return [
-    line("SC-1 cost per story", sc.sc1, money),
-    line("SC-2 extra review rounds", sc.sc2, count),
-    line("SC-3 success share", sc.sc3, share),
-    line("SC-4 no human involvement", sc.sc4, share, `, outside an exception: memory ${sc.sc4.outside.memory}, holdout ${sc.sc4.outside.holdout}`),
-    "human = a `you` line in the story's decision log; exception = the story also has an alert",
-  ];
+  const many = groups.length > 1;
+  const linesFor = (sc: ProviderSc) => {
+    const prefix = many ? `${sc.provider}: ` : "";
+    const line = (label: string, c: ScCriterion, show: (v: number | null) => string, extra = "") =>
+      c.verdict === "not enough data yet"
+        ? `${prefix}${label}: not enough data yet (memory ${sc.n.memory}, holdout ${sc.n.holdout} of ${MIN_PER_ARM} each)`
+        : `${prefix}${label}: ${c.verdict} (memory ${show(c.memory)} vs holdout ${show(c.holdout)}${extra})`;
+    return [
+      line("SC-1 cost per story", sc.sc1, money),
+      line("SC-2 extra review rounds", sc.sc2, count),
+      line("SC-3 success share", sc.sc3, share),
+      line("SC-4 no human involvement", sc.sc4, share, `, outside an exception: memory ${sc.sc4.outside.memory}, holdout ${sc.sc4.outside.holdout}`),
+    ];
+  };
+  return [...groups.flatMap(linesFor), "human = a `you` line in the story's decision log; exception = the story also has an alert"];
 }
 
 export type SeatRouting = z.infer<typeof learningReport>["seatRouting"];

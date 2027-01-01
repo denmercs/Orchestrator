@@ -1,6 +1,6 @@
 // Learning report (see CONTEXT.md, "Learning report"): a read-only account of what the loop learned, built from a repo's files.
 import type { ActivityEntry } from "../shared/control-room";
-import type { MemoryOff, ScReport } from "../shared/holdout";
+import type { MemoryOff, ProviderSc } from "../shared/holdout";
 import type { VetoItem } from "../shared/veto-list";
 import type { TelemetryRow } from "./context-telemetry";
 import { readFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { activityFile, readActivity } from "./activity-log";
 import { initiativesDir } from "./harness-layout";
 import { overheadTrend, type OverheadTrend } from "./loop-overhead";
-import { armComparison, MIN_PER_ARM, passBar, readMemoryOff, scReport, storyTokens } from "./holdout";
+import { armComparison, MIN_PER_ARM, passBar, readMemoryOff, scByProvider, storyTokens } from "./holdout";
 import { PROFILE_STEPS, type ProfileStep } from "../shared/initiative-loop";
 import { MIN_TRIALS, outcomeOf, parseRouteRecord } from "./model-routing";
 import { readOutcome } from "../shared/story-outcome";
@@ -94,7 +94,7 @@ export type LearningReport = {
   relatedStory: RelatedComparison;
   routing: Record<ProfileStep, RouteComparison>;
   seatRouting: SeatRouting;
-  sc: ScReport;
+  sc: ProviderSc[];
   overhead: OverheadTrend;
 };
 
@@ -351,7 +351,7 @@ export function learningReport(input: LearningInput): LearningReport {
     relatedStory: relatedStoryOf(mine, input.rows ?? []),
     routing: routingOf(mine),
     seatRouting: seatRoutingOf(mine, input.rows ?? []),
-    sc: scReport(input.stories, input.rows ?? [], input.activity ?? []),
+    sc: scByProvider(input.stories, input.rows ?? [], input.activity ?? []),
     overhead: overheadTrend(input.rows ?? [], input.today ?? new Date().toISOString().slice(0, 10)),
     untracked: { count: untracked, total: mine.length, all: mine.length > 0 && untracked === mine.length },
   };

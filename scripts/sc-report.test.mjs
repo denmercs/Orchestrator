@@ -6,13 +6,14 @@ import { test } from "node:test";
 import { scLines } from "../shared/learning-report.ts";
 import { run } from "./sc-report.mjs";
 
-const sc = {
+const sc = [{
+  provider: "claude",
   n: { memory: 1, holdout: 2 },
   sc1: { verdict: "not enough data yet", memory: null, holdout: null },
   sc2: { verdict: "not enough data yet", memory: null, holdout: null },
   sc3: { verdict: "not enough data yet", memory: null, holdout: null },
   sc4: { verdict: "not enough data yet", memory: null, holdout: null, outside: { memory: 0, holdout: 0 } },
-};
+}];
 
 test("run prints the five SC lines for the given repo", async () => {
   const lines = [];
