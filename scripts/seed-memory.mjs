@@ -48,7 +48,7 @@ export async function run(argv, { analyze, log = console.log, root = process.cwd
   const { repo, dryRun, ...analyzeOpts } = opts;
   const target = repo ?? root;
   const run = analyze ?? (await import("../server/repo-analyzer.ts")).analyze;
-  log(`cost cap $${opts.costCap.toFixed(2)}`);
+  log(dryRun ? "cost cap $0.00 (dry run, no model)" : `cost cap $${opts.costCap.toFixed(2)}`);
   // A dry run seeds into a temp folder with no corrections pass, so the repo is untouched and nothing is spent.
   const memoryRoot = dryRun ? mkdtempSync(join(tmpdir(), "seed-memory-dry-")) : undefined;
   let result;

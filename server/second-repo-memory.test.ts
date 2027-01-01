@@ -93,9 +93,10 @@ test("a Python repo without CONTEXT.md seeds folder and root areas and cites onl
   }
 });
 
-function mergedSlice(repo: string, id: string, arm: "memory" | "holdout", day: string) {
-  const dir = sliceDir(repo, "birds", id);
+function mergedSlice(repo: string, id: string, arm: "memory" | "holdout", day: string, mission = "birds", targetRepo?: string) {
+  const dir = sliceDir(repo, mission, id);
   mkdirSync(dir, { recursive: true });
+  if (targetRepo) writeFileSync(join(dir, "..", "..", "mission.md"), `---\nrepo: ${targetRepo}\n---\nOutcome: ship.\n`);
   const mergedAt = `2026-12-${day}T12:00:00.000Z`;
   writeFileSync(join(dir, "state.md"), `---\nkind: ship\nphase: ship\nrun: off\nmerged: ${mergedAt}\n---\n`);
   writeFileSync(join(dir, MERGED_STORY_SNAPSHOT), `---\nid: ${id}\nstatus: merged\nmerged_at: ${mergedAt}\nmemory_arm: ${arm}\n---\n\n## Outcome\n`);
@@ -108,6 +109,8 @@ test("the per-repo source reads only that repo's own factory slices", async () =
     mergedSlice(fixture.dir, "mem-1", "memory", "01");
     mergedSlice(fixture.dir, "hold-1", "holdout", "02");
     mergedSlice(other.dir, "other-1", "memory", "03");
+    // A slice in the fixture's own factory that targets the other repo must not count for the fixture.
+    mergedSlice(fixture.dir, "away-1", "memory", "04", "away", other.dir);
     const stories = repoSource().stories(fixture.dir);
     assert.deepEqual(stories.map((s) => s.id).sort(), ["hold-1", "mem-1"]);
     const report = await readLearningReport(fixture.dir, null, repoSource(), "2027-01-01");

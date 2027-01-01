@@ -115,6 +115,8 @@ test("run with --dry-run writes to a temp folder without corrections, prints the
   assert.equal(existsSync(calls[0].opts.memoryRoot), false);
   const out = lines.join("\n");
   assert.match(out, /dry run: nothing written/);
+  assert.match(out, /cost cap \$0\.00 \(dry run, no model\)/);
+  assert.doesNotMatch(out, /cost cap \$3\.00/);
   assert.match(out, /areas: 2 \(src, tests\)/);
   assert.match(out, /decisions: 1/);
   assert.match(out, /notes: 2/);
