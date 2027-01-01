@@ -28,9 +28,9 @@ The IDs are fixed: never renumber or reuse one.
 | SC-2 | Review rounds per story are down ≥30% vs the holdout. Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
 | SC-3 | No regression in task success (Review passes, CI green without fixes) vs the holdout. Verify measured, no holdout yet: [verify-sc3](measurements/verify-sc3.md). Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
 | SC-4 | ≥90% of stories merge with no human involvement (only the four HITL exceptions may involve a human). Measured per arm: [report](#sc-report) (open-gaps OG-S2, PR pending) |
-| SC-5 | At least one repo besides Orchestrator runs on the loop and meets SC-1 to SC-4 |
+| SC-5 | At least one repo besides Orchestrator runs on the loop and meets SC-1 to SC-4. Memory and the holdout now work on a second repo: explicit turn-on with `scripts/seed-memory.mjs --repo <path>` (`--dry-run` previews), a per-repo SC report (`scripts/sc-report.mjs --repo <path>`) and fixture proof (open-gaps OG-S7, PR pending). Still open: the memory auto-off check and the debrief page do not read factory slice snapshots yet, and SC-4 is not measured for a second repo |
 
-<a id="sc-report"></a>**SC report.** SC-1 to SC-4 are measured per arm against the holdout by `scReport` ([server/holdout.ts](../server/holdout.ts)). It is read on the debrief page (What it learned, Outcome criteria; lines from `scLines` in [shared/learning-report.ts](../shared/learning-report.ts)) and in the learning report's `sc`. Each verdict is `not enough data yet` until each arm has 12 merged stories.
+<a id="sc-report"></a>**SC report.** SC-1 to SC-4 are measured per arm against the holdout by `scReport` ([server/holdout.ts](../server/holdout.ts)). It is read on the debrief page (What it learned, Outcome criteria; lines from `scLines` in [shared/learning-report.ts](../shared/learning-report.ts)) and in the learning report's `sc`. For a second repo, `scripts/sc-report.mjs --repo <path>` prints the same five lines from that repo's own factory slice snapshots (open-gaps OG-S7, PR pending). Each verdict is `not enough data yet` until each arm has 12 merged stories.
 
 **Complexity budget** (complexity is the main risk)
 
