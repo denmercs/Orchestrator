@@ -31,7 +31,7 @@ export function netLinesOf(numstat: string): number {
 
 // At merge: writes the story's net source lines as `net_lines`, counted from the merge diff while the checkout exists.
 // A story with no checkout, or a git failure, gets none and only a warning: it never undoes the merge.
-export function recordNetLines(story: StoryFile, mergeCommit?: string): void {
+export function recordNetLines(story: Pick<StoryFile, "path" | "id" | "meta">, mergeCommit?: string): void {
   if (!isCheckout(story.meta.worktree)) return;
   try {
     const numstat = mergedDiff(story.meta.worktree, story.meta.base || "origin/main", mergeCommit, ["--numstat", "--no-renames"]);

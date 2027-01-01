@@ -24,7 +24,7 @@ export type GapRow = { id: string; name: string; status: string };
 export type StoryGapRows = { rows: GapRow[]; story: string; pr: number };
 export type SpendSummary = { spent: number; cap: number; stories: number; noCost: string[]; noCap: string[] };
 /** Net source lines per merged story (null: none recorded) and the net of every merged story up to and including this phase. */
-export type NetSummary = { stories: { id: string; net: number | null }[]; running: number };
+export type NetSummary = { stories: { id: string; net: number | null; factory?: true }[]; running: number };
 export type PhaseSummaryInput = {
   /** Date text, e.g. "2026-12-14". */
   written: string;
@@ -68,7 +68,7 @@ export function summarySpend(spend: SpendSummary): string {
 export function summaryNetLines(net: NetSummary): string[] {
   const total = net.stories.reduce((n, s) => n + (s.net ?? 0), 0);
   return [
-    ...net.stories.map((s) => `- ${s.id}: ${s.net === null ? "not recorded" : signed(s.net)}`),
+    ...net.stories.map((s) => `- ${s.id}: ${s.net === null ? "not recorded" : signed(s.net)}${s.factory ? " (factory)" : ""}`),
     `Phase total: ${signed(total)}.`,
     `Running total: ${(SC7_BASELINE + net.running).toLocaleString("en-US")} lines (${SC7_BASELINE.toLocaleString("en-US")} baseline ${signed(net.running).replace(/^([+-])/, "$1 ")} from this initiative's stories).`,
   ];
@@ -160,7 +160,7 @@ function netOf(init: Initiative, phaseDir: string, merged: StoryFile[]): NetSumm
   const at = dirs.indexOf(phaseDir);
   const upTo = at < 0 ? [phaseDir] : dirs.slice(0, at + 1);
   const running = upTo.reduce((sum, dir) => sum + readStoryFiles(dir).filter(isMerged).reduce((n, s) => n + (recordedNet(s) ?? 0), 0), 0);
-  return { stories: merged.map((s) => ({ id: s.id, net: recordedNet(s) })), running };
+  return { stories: merged.map((s) => ({ id: s.id, net: recordedNet(s), ...(s.meta.net_from === "factory" ? { factory: true as const } : {}) })), running };
 }
 
 /** Everything a phase's Summary says, read from files already on disk and `gh`; nothing here starts an agent. */

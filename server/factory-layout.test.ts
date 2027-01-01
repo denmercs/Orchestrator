@@ -156,3 +156,21 @@ test("writeSliceState creates state.md in a slice folder that has none", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("mission.md `subtraction_gate: off` reads as subtractionOff; other missions read none", () => {
+  // Arrange
+  const root = mkdtempSync(join(tmpdir(), "factory-layout-"));
+  try {
+    put(join(factoryDir(root), "missions", "01-off", "mission.md"), "---\nsubtraction_gate: off\n---\n\nGoal.\n");
+    put(join(factoryDir(root), "missions", "02-on", "mission.md"), "---\nrepo: /r\n---\n\nGoal.\n");
+
+    // Act
+    const [off, on] = readFactory(root).missions;
+
+    // Assert
+    assert.equal(off.subtractionOff, true);
+    assert.equal(on.subtractionOff, undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
