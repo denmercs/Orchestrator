@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, test } from "node:test";
+import { afterEach, describe, test } from "node:test";
 import { FALLBACK_AGENT_CONFIG } from "../shared/agent-runner";
 import { DEFAULT_PHASES } from "../shared/pipeline";
 import { type FactorySlice, parseSliceState } from "../shared/factory";
@@ -441,17 +441,63 @@ test("ship-proven is refused without an existing follow-up, on a scout, on a fol
   assert.match(shipProvenRefusal(ship.root, readSlice(ship.root, ship.dir), { stuck_reason: "stalls", follow_up: "x" }) ?? "", /stalls hold is not one to ship from/);
 });
 
-test("checkLines keeps only the check lines of a test-failed status", () => {
+describe("checkLines", () => {
   const subject = "Count a local commit as progress in the stall detector";
   const a = "- e2e/a.spec.ts times out base: fail";
   const b = "- e2e/b.spec.ts times out base: fail";
-  const s24 = checkLines(`test-failed\n${subject}\n${a}\n${b}\n`);
-  assert.equal(s24, `${a}\n${b}`);
-  assert.equal(failsOnBase(s24), true);
-  assert.equal(failsOnBase(checkLines(`test-failed\n${subject}\n${a}\n- e2e/b.spec.ts fails base: pass\n`)), false);
-  assert.equal(checkLines(`test-failed\n${a}\n${b}\n${subject}\n`), `${a}\n${b}`);
-  assert.equal(checkLines(`test-failed\n\ne2e/c.spec.ts fails base: fail\n`), "e2e/c.spec.ts fails base: fail");
-  assert.equal(checkLines(`test-failed\n${a}\n\nSee the proof for detail.\n${b}\n`), a);
-  assert.equal(checkLines(`test-failed\nThe QA seat could not run.\n`), "");
-  assert.equal(failsOnBase(""), false);
+
+  test("drops a commit subject written before the checks (the real OG-S24 order)", () => {
+    // Arrange: marker, subject, then the two checks with no blank line
+    const status = `test-failed\n${subject}\n${a}\n${b}\n`;
+    // Act
+    const lines = checkLines(status);
+    // Assert: only the checks remain, and they all fail on base
+    assert.equal(lines, `${a}\n${b}`);
+    assert.equal(failsOnBase(lines), true);
+  });
+
+  test("one check passing on base is not a base failure", () => {
+    // Arrange + Act
+    const lines = checkLines(`test-failed\n${subject}\n${a}\n- e2e/b.spec.ts fails base: pass\n`);
+    // Assert
+    assert.equal(failsOnBase(lines), false);
+  });
+
+  test("drops a commit subject written after the checks", () => {
+    assert.equal(checkLines(`test-failed\n${a}\n${b}\n${subject}\n`), `${a}\n${b}`);
+  });
+
+  test("keeps a path-first line with no bullet", () => {
+    assert.equal(checkLines(`test-failed\n\ne2e/c.spec.ts fails base: fail\n`), "e2e/c.spec.ts fails base: fail");
+  });
+
+  test("keeps an unbulleted command line, with its colon, that names a failing check", () => {
+    // Arrange: a runner word and a backticked command, neither bulleted nor carrying `base:`
+    const npm = "npm run typecheck: TS2322 in a.ts";
+    const ticked = "`node check.js`: exit 1";
+    // Act + Assert
+    assert.equal(checkLines(`test-failed\n${subject}\n${npm}\n${ticked}\n`), `${npm}\n${ticked}`);
+  });
+
+  test("a prose line after the checks have started ends the list", () => {
+    assert.equal(checkLines(`test-failed\n${a}\n\nSee the proof for detail.\n${b}\n`), a);
+  });
+
+  test("a prose-only status has no check lines and is no base failure", () => {
+    assert.equal(checkLines(`test-failed\nThe QA seat could not run.\n`), "");
+    assert.equal(failsOnBase(""), false);
+  });
+
+  test("for any checks followed by prose, the result is exactly the checks", () => {
+    // Arrange: a few check shapes and a few prose tails, in every pairing
+    const checks = [a, "npx tsc --noEmit: exit 2", "src/x.ts:3 bad", "* e2e/d.spec.ts base: pass"];
+    const tails = [subject, "Fix the parser.", "Done."];
+    for (const tail of tails) {
+      for (let n = 1; n <= checks.length; n++) {
+        const want = checks.slice(0, n).join("\n");
+        // Act + Assert
+        assert.equal(checkLines(`test-failed\n${want}\n${tail}\n`), want, `${n} checks then "${tail}"`);
+      }
+    }
+  });
 });

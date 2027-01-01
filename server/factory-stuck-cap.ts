@@ -214,7 +214,7 @@ export async function humanCaptureGate(root: string, slice: FactorySlice, ports:
 
 // QA ran each failing check on the base branch too (`base: fail` / `base: pass` at the end of its line). When every one
 // fails on base as well, the story's code is not the cause: the slice is held for the environment and no round is spent.
-const CHECK_LINE = /^(?:[-*]\s|\S+\/\S|\S+\.\w+(?:\s|$))|\bbase:\s*(?:fail|pass)\b/i;
+const CHECK_LINE = /^(?:[-*]\s|`|(?:npm|npx|pnpm|yarn|bun|node|tsc|vitest|playwright|biome)\b|\S+\/\S|\S+\.\w+(?:\s|$))|\bbase:\s*(?:fail|pass)\b/i;
 
 // The check lines of a test-failed `## Status`: skips the marker line, blank lines and prose before the first check, and
 // stops at the first prose line after the checks have started (a commit subject must not pass for a check).

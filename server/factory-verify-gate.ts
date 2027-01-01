@@ -83,13 +83,14 @@ export async function factoryVerifyStep(root: string, slice: FactorySlice, head:
   try {
     const unrun = couldNotRun(result);
     if (unrun !== null) return [COULDNT_RUN + unrun];
+    mkdirSync(join(dir, "logs"), { recursive: true });
+    writeFileSync(join(dir, "logs", "verify-gate.json"), `${JSON.stringify(result, null, 2)}\n`, "utf8");
+    // A time-limit kill is the host's fault, unless another row already failed for real (lint doesn't stop the run).
     const timedOut = result.commands.find((row) => row.exit === null);
-    if (timedOut) {
+    if (timedOut && !result.commands.some((row) => row.exit !== null && row.exit !== 0)) {
       record("timed out");
       return { setup: `\`${timedOut.cmd}\` ${result.reason ?? "timed out"}` };
     }
-    mkdirSync(join(dir, "logs"), { recursive: true });
-    writeFileSync(join(dir, "logs", "verify-gate.json"), `${JSON.stringify(result, null, 2)}\n`, "utf8");
     record(result.ok ? "pass" : "fail");
     return result.ok ? [] : [verifyFailureReport({ ...result, storyId: slice.id, trigger: "factory", base: BASE, at: new Date().toISOString() })];
   } finally {

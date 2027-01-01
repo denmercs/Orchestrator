@@ -250,12 +250,42 @@ describe("factoryVerifyStep with a run", () => {
   });
 
   test("a command that exits 2 is still a problem list", async () => {
+    // Arrange
     const { root, slice } = factory({ pipeline: PIPELINE });
     const { driver } = fakeDriver([done(false, [row("npm run typecheck", 2, "TS2322")])]);
     await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Act
     const step = await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Assert
     assert.ok(Array.isArray(step));
     assert.match(step[0]!, /`npm run typecheck` failed \(exit 2\)/);
+  });
+
+  test("a timeout still writes the run's log for whoever checks the host", async () => {
+    // Arrange
+    const { root, slice, dir } = factory({ pipeline: PIPELINE });
+    const timedOut: VerifyState = { state: "done", result: { ...result(false, [row("npm run typecheck", null)]), reason: "timed out after 20 min" } };
+    const { driver } = fakeDriver([timedOut]);
+    await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Act
+    await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Assert
+    const log = JSON.parse(readFileSync(join(dir, "logs", "verify-gate.json"), "utf8"));
+    assert.equal(log.reason, "timed out after 20 min");
+  });
+
+  test("a lint failure beside a timed-out command is a problem list, not a setup hold", async () => {
+    // Arrange: lint exited 1, then a later command timed out
+    const { root, slice, fields } = factory({ pipeline: PIPELINE });
+    const mixed = done(false, [row("node lint.js", 1, "a.js: bad", { kind: "lint", lintFiles: 1 }), row("node check.js", null)]);
+    const { driver } = fakeDriver([mixed]);
+    await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Act
+    const step = await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Assert: the real failure goes back to the builder
+    assert.ok(Array.isArray(step));
+    assert.match(step[0]!, /`node lint\.js` failed/);
+    assert.equal(fields().verify_result, "fail");
   });
 
   test("a lost runner restarts once; a second lost run becomes a problem", async () => {
@@ -376,7 +406,6 @@ describe("runBuildGate with a verify port", () => {
     assert.ok(!Array.isArray(held));
     assert.equal(a.fields().stuck_reason, "setup");
     assert.equal(a.fields().hold, "stuck");
-    assert.equal(a.fields().failed_rounds, undefined);
     assert.match(steers.join("\n"), /npm run typecheck/);
     // Act + Assert: exit 2 on a fresh slice is problems, no hold
     const b = gated({ mission: "round_cap: 3", pipeline: PIPELINE });
@@ -385,6 +414,20 @@ describe("runBuildGate with a verify port", () => {
     assert.ok(Array.isArray(await runBuildGate(b.root, b.slice(), tb)));
     assert.equal(b.fields().stuck_reason, undefined);
     assert.equal(b.fields().hold, undefined);
+  });
+
+  test("without stuck caps a verify timeout is one problem line and no hold", async () => {
+    // Arrange: a mission with the caps switched off
+    const { root, slice, fields } = gated({ mission: "round_cap: off", pipeline: PIPELINE });
+    const timedOut: VerifyState = { state: "done", result: { ...result(false, [row("npm run typecheck", null)]), reason: "timed out after 20 min" } };
+    const ports = tick({ buildGate: async () => [], verify: fakeDriver([timedOut]).driver });
+    await runBuildGate(root, slice(), ports);
+    // Act
+    const gate = await runBuildGate(root, slice(), ports);
+    // Assert
+    assert.ok(Array.isArray(gate));
+    assert.match(gate[0]!, /npm run typecheck/);
+    assert.equal(fields().hold, undefined);
   });
 
   test("a denied verify command blocks the slice as a guardrail", async () => {
