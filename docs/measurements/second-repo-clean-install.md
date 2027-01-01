@@ -24,7 +24,7 @@ Steps:
   ok   factory read
 ```
 
-## Needed changes (20)
+## Needed changes (19)
 
 The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S11: the architect prompt names
 `CONTEXT.md` and `docs/context/` only when the repo has them, and the check treats a file that tests for a path with
@@ -49,14 +49,19 @@ The `server/jira.ts` line (19) is fixed by open-gaps OG-S18: the Jira project ke
 file no longer names the second repo (`grep` finds nothing). A rerun on the second repo no longer lists it, so the
 count drops to 20.
 
-Orchestrator `file:line` only. All 20 special-case the second repo by name (3 of them the seam's registration).
+One more line is fixed by open-gaps OG-S14: `server/factory-phases.ts` (43) no longer imports the mission module nor
+compares the mission name. Its scout, build-seat, test-failure, review-gate, max-fixes and dead-Fix branches call the
+seam's hooks (`isScout`, `usesBuildSeat`, `scoutPackProblems`, `filterTestFailures`, `reviewGate`, `maxFixes`,
+`keepDeadFix`), registered in `server/mission-hooks.ts`. The seam's three listed lines move to 22, 67 and 68 (its one import grew by the hooks' helpers) and no line is added. A rerun no longer lists `server/factory-phases.ts`, so the count drops to 19. (The check's own run needs the second
+repo's path, which is not on this machine; the count follows from the file holding no mission import or name.)
+
+Orchestrator `file:line` only. All 19 special-case the second repo by name (3 of them the seam's registration).
 
 - server/factory-pack-guard.ts:10 — names the second repo by name
-- server/factory-phases.ts:43 — names the second repo by name
 - server/factory-seat-launch.ts:24 — names the second repo by name
-- server/mission-hooks.ts:13 — names the second repo by name (registration: import of the mission module)
-- server/mission-hooks.ts:47 — names the second repo by name (registration)
-- server/mission-hooks.ts:48 — names the second repo by name (registration)
+- server/mission-hooks.ts:22 — names the second repo by name (registration: import of the mission module)
+- server/mission-hooks.ts:67 — names the second repo by name (registration)
+- server/mission-hooks.ts:68 — names the second repo by name (registration)
 - One server module whose file name itself names the second repo, lines 25, 27, 154, 205, 286, 295, 440, 444, 445,
   461, 470, 514, 534, 697 (14 findings) — names the second repo by name
 

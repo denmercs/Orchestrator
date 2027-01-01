@@ -1,4 +1,4 @@
-// size-ceiling: 3818
+// size-ceiling: 3828
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -1842,6 +1842,17 @@ test("a running Fix agent is left alone, and a dead one is relaunched with RESTA
   assert.equal((await runFactoryTick(dead.ctx.root, b.paseo)).kind, "restarted");
   assert.deepEqual(b.created[0].labels, sliceLabels("fix"));
   assert.ok(b.created[0].prompt.includes(RESTART_LINE));
+});
+
+test("a dead Fix agent under the first mission is not relaunched (keepDeadFix)", async () => {
+  const dead = shipSlice({ pr: "7", story: "agent: f-1\nfixed_sha: abc\nfix_attempts: 1", marker: "fix-running" });
+  writeFileSync(dead.ctx.stateFile, readFileSync(dead.ctx.stateFile, "utf8").replace("---\n", "---\nagent: f-1\n"));
+  underFirstMission(dead.ctx.root);
+  const { paseo, created } = fakePaseo({ "f-1": { status: "error" } });
+  shipPorts(paseo, prAt("failing", "abc", FAILED));
+  const result = await runFactoryTick(dead.ctx.root, paseo);
+  assert.notEqual(result.kind, "restarted");
+  assert.equal(created.length, 0);
 });
 
 test("a Fix agent that reads error once and idle on the second read is not relaunched", async () => {
