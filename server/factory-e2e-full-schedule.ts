@@ -95,22 +95,22 @@ export function applyFullSuiteReport(root: string, mission: string, sha: string,
   mkdirSync(join(reportPath, ".."), { recursive: true });
   writeFileSync(reportPath, JSON.stringify(report, null, 2), "utf8");
 
-  if (fresh.length) ensureNewFailuresSlice(root, mission, sha, fresh, report);
+  const ids = fullSuiteSlices(root, mission);
+  if (fresh.length) ensureNewFailuresSlice(root, mission, ids.newFailures, sha, fresh, report);
   const baselineOnly = failing.filter((t) => !fresh.includes(t));
-  if (baselineOnly.length) ensureBaselineBacklogSlice(root, mission, baselineOnly);
+  if (baselineOnly.length) ensureBaselineBacklogSlice(root, mission, ids.backlog, baselineOnly);
 
   return fresh.length
-    ? `Scheduled full suite on main (${sha.slice(0, 8)}): ${summary}. New failures (${fresh.length}) → slice ${fullSuiteSlices(root, mission).newFailures} (cap 3 rounds, targeted reruns only).`
+    ? `Scheduled full suite on main (${sha.slice(0, 8)}): ${summary}. New failures (${fresh.length}) → slice ${ids.newFailures} (cap 3 rounds, targeted reruns only).`
     : `Scheduled full suite on main (${sha.slice(0, 8)}): ${summary}. No new failures vs baseline.`;
 }
 
-function ensureNewFailuresSlice(root: string, mission: string, sha: string, fresh: string[], report: FullSuiteReport) {
-  const ids = fullSuiteSlices(root, mission);
-  const dir = sliceDir(root, mission, ids.newFailures);
+function ensureNewFailuresSlice(root: string, mission: string, id: string, sha: string, fresh: string[], report: FullSuiteReport) {
+  const dir = sliceDir(root, mission, id);
   mkdirSync(dir, { recursive: true });
   const groups = groupBySpec(fresh);
   const specBody = [
-    `# ${ids.newFailures}`,
+    `# ${id}`,
     "",
     "One fix slice for **all new** full-suite failures (grouped by spec). **Do not** rerun the full ~114 suite in fix rounds — only failing tests/specs until green.",
     "",
@@ -144,12 +144,11 @@ e2e_fix_specs: ${[...new Set(fresh.map((t) => t.split(" › ")[0]))].join(",")}
   );
 }
 
-function ensureBaselineBacklogSlice(root: string, mission: string, baseline: string[]) {
-  const ids = fullSuiteSlices(root, mission);
-  const dir = sliceDir(root, mission, ids.backlog);
+function ensureBaselineBacklogSlice(root: string, mission: string, id: string, baseline: string[]) {
+  const dir = sliceDir(root, mission, id);
   mkdirSync(dir, { recursive: true });
   const specBody = [
-    `# ${ids.backlog}`,
+    `# ${id}`,
     "",
     "Low-priority backlog: failures that already existed on the main baseline. **Not** mixed into story or new-failure fix work.",
     "",

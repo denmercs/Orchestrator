@@ -5,7 +5,7 @@ second repo is named nowhere in this repo: its path was typed on the command lin
 finding is written here as "names the second repo by name".
 
 - Date: 2027-01-01
-- Orchestrator commit: `c41e7a1` (plus this story's uncommitted check)
+- Orchestrator commit: `c41e7a1` (plus this story's uncommitted check); list rerun after OG-S17 at `60c3d3d` plus that story's change
 - Pipeline file: the second repo's own committed `.orchestrator/pipeline.json`
 - Target left untouched: the check cloned it with `git clone --local` into a scratch folder and deleted the folder after.
 
@@ -34,7 +34,7 @@ The two `server/factory-e2e-full-schedule.ts` lines (51, 52) are fixed by open-g
 built from the mission (`<prefix>-e2e-full-new-failures`, prefix from `e2e_full_slice_prefix`, default the mission id).
 A rerun no longer lists the file, so the count drops to 24.
 
-Orchestrator `file:line` only. all 24 special-case the second repo by name.
+Orchestrator `file:line` only. All 24 special-case the second repo by name.
 
 - server/factory-manager.ts:20 — names the second repo by name
 - server/factory-pack-guard.ts:10 — names the second repo by name

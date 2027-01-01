@@ -385,18 +385,22 @@ test("applyFullSuiteReport uses mission repo instead of hard-coded Windows path"
 for (const [name, frontLine, prefix] of [
   ["e2e_full_slice_prefix keeps a chosen id shape", "e2e_full_slice_prefix: legacy\n", "legacy"],
   ["a mission with no prefix names the slices after its id", "", "m2"],
+  ["a blank prefix falls back to the mission id", "e2e_full_slice_prefix:\n", "m2"],
 ] as const) {
   test(`full-suite slice ids: ${name}`, async () => {
     const { applyFullSuiteReport } = await import("./factory-e2e-full-schedule");
     const root = mkdtempSync(join(tmpdir(), "e2e-sched-"));
     try {
+      // Arrange: mission m2 with the given prefix line (or none) and one baseline failure
       const missionDir = join(root, ".harness", "factory", "missions", "m2");
       mkdirSync(missionDir, { recursive: true });
       writeFileSync(join(missionDir, "mission.md"), `---\n${frontLine}---\nOutcome.\n`, "utf8");
       writeFileSync(join(missionDir, "e2e-nightly.json"), JSON.stringify({ failing: ["e2e/old.spec.ts › old"] }), "utf8");
+      // Act: report one baseline and one new failure
       const line = applyFullSuiteReport(root, "m2", "abcdef1234567890", { failing: ["e2e/old.spec.ts › old", "e2e/new.spec.ts › fresh"] }, "2 failed");
       const fresh = `${prefix}-e2e-full-new-failures`;
       const backlog = `${prefix}-e2e-baseline-backlog`;
+      // Assert: both slices and the steer line use the prefix, or the mission id when there is none
       assert.match(readFileSync(join(missionDir, "slices", fresh, "spec.md"), "utf8"), new RegExp(`^# ${fresh}$`, "m"));
       assert.match(readFileSync(join(missionDir, "slices", backlog, "spec.md"), "utf8"), new RegExp(`^# ${backlog}$`, "m"));
       assert.ok(line.includes(`slice ${fresh} `));
