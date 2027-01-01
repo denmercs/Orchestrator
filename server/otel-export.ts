@@ -63,7 +63,6 @@ export function stepSpans(
 
   let dropped = 0;
   for (const turn of turnRows) {
-    const turnEnd = Date.parse(turn.at);
     const tools = turn.toolMs ?? [];
     // Entries with no recorded start are laid out backwards from the turn's end, the last one ending there.
     const starts: number[] = [];
