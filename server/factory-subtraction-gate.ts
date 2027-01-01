@@ -31,7 +31,7 @@ export function missionNetLines(root: string, missionId: string): number {
   const mission = readFactory(root).missions.find((m) => m.id === missionId);
   if (!mission) return 0;
   const merged = mission.slices.filter((slice) => slice.state.merged);
-  const since = merged.filter((slice) => isSubtract(root, slice)).reduce((latest, slice) => (slice.state.merged > latest ? slice.state.merged : latest), "");
+  const since = merged.filter((slice) => isSubtract(root, slice)).map((slice) => slice.state.merged).sort().at(-1) ?? "";
   return merged.filter((slice) => slice.state.merged > since).reduce((sum, slice) => sum + (Number(stateOf(root, slice).net_lines) || 0), 0);
 }
 
