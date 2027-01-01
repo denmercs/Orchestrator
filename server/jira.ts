@@ -15,8 +15,8 @@ import type {
 import { readAtlassianMcpEnv } from "./host-mcp";
 import { asRecord, asString } from "../shared/as-record";
 
-const DEFAULT_PROJECT = "QUICK";
-const DEFAULT_BOARD_NAME = "QuickPress";
+const NOT_CONFIGURED =
+  "Jira is not configured: set JIRA_PROJECT_KEY (and optionally JIRA_BOARD_NAME) on the daemon.";
 const ACTIVE_LIMIT = 50;
 const DONE_LIMIT = 12;
 const PARENT_LIMIT = 40;
@@ -72,6 +72,9 @@ export async function loadJiraBoard(
   input: { boardId?: string; projectKey?: string } = {},
 ): Promise<RpcOutput<typeof getJiraBoard>> {
   try {
+    if (!input.boardId && !input.projectKey) {
+      configuredProject();
+    }
     const credentials = await resolveCredentials();
     const selected = await resolveBoard(credentials, input);
     if (selected.boardId) {
@@ -94,10 +97,11 @@ export async function loadJiraBoard(
       error: null,
     };
   } catch (error) {
-    const projectKey = (input.projectKey ?? DEFAULT_PROJECT).toUpperCase();
+    const configured = readConfiguredProject();
+    const projectKey = (input.projectKey ?? configured?.projectKey ?? "").toUpperCase();
     return {
       boardId: input.boardId ?? null,
-      name: projectKey === DEFAULT_PROJECT ? DEFAULT_BOARD_NAME : projectKey,
+      name: projectKey === configured?.projectKey ? configured.boardName : projectKey,
       projectKey,
       columns: withoutBacklog(DEFAULT_COLUMNS, []).columns,
       sprint: null,
@@ -600,20 +604,21 @@ async function resolveBoard(
       return {
         boardId: board.id,
         name: board.name,
-        projectKey: input.projectKey?.toUpperCase() ?? DEFAULT_PROJECT,
+        projectKey: input.projectKey?.toUpperCase() ?? configuredProject().projectKey,
         type: board.type,
       };
     }
   }
 
-  const projectKey = (input.projectKey ?? DEFAULT_PROJECT).toUpperCase();
+  const configured = readConfiguredProject();
+  const projectKey = (input.projectKey ?? configuredProject().projectKey).toUpperCase();
   const boards = await fetchBoards(credentials);
   const match =
     boards.find((board) => board.projectKey === projectKey) ??
     boards.find((board) => board.name.toLowerCase().includes(projectKey.toLowerCase()));
   return {
     boardId: match?.id ?? null,
-    name: match?.name ?? (projectKey === DEFAULT_PROJECT ? DEFAULT_BOARD_NAME : projectKey),
+    name: match?.name ?? (projectKey === configured?.projectKey ? configured.boardName : projectKey),
     projectKey,
     type: match?.type ?? "simple",
   };
@@ -753,6 +758,22 @@ function normalizeIssue(raw: unknown, siteUrl: string): SearchedIssue | null {
     projectKey: asString(project?.key),
     projectName: asString(project?.name),
   };
+}
+
+function readConfiguredProject(): { projectKey: string; boardName: string } | null {
+  const projectKey = asString(process.env.JIRA_PROJECT_KEY)?.toUpperCase();
+  if (!projectKey) {
+    return null;
+  }
+  return { projectKey, boardName: asString(process.env.JIRA_BOARD_NAME) ?? projectKey };
+}
+
+function configuredProject() {
+  const configured = readConfiguredProject();
+  if (!configured) {
+    throw new Error(NOT_CONFIGURED);
+  }
+  return configured;
 }
 
 async function resolveCredentials(): Promise<JiraCredentials> {

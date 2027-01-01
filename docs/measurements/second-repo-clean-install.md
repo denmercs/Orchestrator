@@ -24,7 +24,7 @@ Steps:
   ok   factory read
 ```
 
-## Needed changes (24)
+## Needed changes (23)
 
 The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S11: the architect prompt names
 `CONTEXT.md` and `docs/context/` only when the repo has them, and the check treats a file that tests for a path with
@@ -34,7 +34,11 @@ The two `server/factory-e2e-full-schedule.ts` lines (51, 52) are fixed by open-g
 built from the mission (`<prefix>-e2e-full-new-failures`, prefix from `e2e_full_slice_prefix`, default the mission id).
 A rerun no longer lists the file, so the count drops to 24.
 
-Orchestrator `file:line` only. All 24 special-case the second repo by name.
+The `server/jira.ts` line (19) is fixed by open-gaps OG-S18: the Jira project key and board name are read from
+`JIRA_PROJECT_KEY` and `JIRA_BOARD_NAME` on the daemon, and a board with neither set says Jira is not configured. The
+file no longer names the second repo (`grep` finds nothing), so the count drops to 23.
+
+Orchestrator `file:line` only. All 23 special-case the second repo by name.
 
 - server/factory-manager.ts:20 — names the second repo by name
 - server/factory-pack-guard.ts:10 — names the second repo by name
@@ -43,7 +47,6 @@ Orchestrator `file:line` only. All 24 special-case the second repo by name.
 - server/factory-tick.ts:83 — names the second repo by name
 - server/factory-tick.ts:464 — names the second repo by name
 - server/factory-tick.ts:863 — names the second repo by name
-- server/jira.ts:19 — names the second repo by name
 - server/mission-models.ts:9 — names the second repo by name
 - server/mission-models.ts:10 — names the second repo by name
 - One server module whose file name itself names the second repo, lines 25, 27, 154, 205, 286, 295, 440, 444, 445,
