@@ -440,3 +440,70 @@ test("readLearningReport reads human lines from each initiative's activity.jsonl
   assert.equal(sc.sc4.memory, 0);
   assert.equal(sc.sc4.holdout, 1);
 });
+
+// A merged factory story: no variance, only the seat-routing markers the launcher writes, with its rounds and fixes.
+function seated(id: string, opts: { marks?: string; rounds?: number; fixes?: number; holdout?: boolean; loop?: boolean }): StoryInput {
+  const arm = opts.holdout ? "memory_arm: holdout\n" : "";
+  const kind = opts.loop ? "" : "route_kind: factory-seat\n";
+  const meta = `${kind}${opts.marks ?? ""}${arm}review_rounds: ${opts.rounds ?? 0}\nfix_attempts: ${opts.fixes ?? 0}\n`;
+  return { initiative: "init", id, mergedAt: "2026-12-01T00:00:00.000Z", text: `---\ntitle: ${id}\n${meta}---\n\n## Outcome\n` };
+}
+
+test("seatRouting compares each lever's routed stories with unrouted non-holdout stories by cost, rounds and success", () => {
+  // Arrange: 12 small-routed stories (cost 0.5, one round, two fixed), 12 usual (cost 2, two rounds, one fixed), two ladder trials,
+  // and a costly holdout story that carries a small marker and a costly usual holdout story, both of which must be left out.
+  const small = Array.from({ length: 12 }, (_, i) => seated(`s${i}`, { marks: "seat_route_small: true\n", fixes: i < 2 ? 1 : 0 }));
+  const usual = Array.from({ length: 12 }, (_, i) => seated(`u${i}`, { rounds: 1, fixes: i === 0 ? 1 : 0 }));
+  const trialMark = `route_trial: ${JSON.stringify({ step: "implement", dir: "cheaper", profile: "cheap", from: "usual" })}\n`;
+  const ladder = [seated("l0", { marks: trialMark }), seated("l1", { marks: trialMark })];
+  const held = [seated("h0", { marks: "seat_route_small: true\n", holdout: true }), seated("h1", { holdout: true })];
+  const stories = [...small, ...usual, ...ladder, ...held];
+  const rows = stories.map((s) => costRow(s.id, s.id.startsWith("s") ? 0.5 : s.id === "h0" || s.id === "h1" ? 99 : 2));
+
+  // Act
+  const { seatRouting } = learningReport({ stories, initiative: null, rows });
+
+  // Assert: small has enough on both sides and holdout leaves no trace; ladder has 2 trials so it is not enough; r2 has none.
+  assert.deepEqual(seatRouting.small, {
+    routed: { n: 12, costUsd: 0.5, meanRounds: 1, successShare: 10 / 12 },
+    usual: { n: 12, costUsd: 2, meanRounds: 2, successShare: 11 / 12 },
+    enough: true,
+  });
+  assert.equal(seatRouting.ladder.routed.n, 2);
+  assert.equal(seatRouting.ladder.enough, false);
+  assert.deepEqual(seatRouting.r2.routed, { n: 0, costUsd: null, meanRounds: null, successShare: null });
+  assert.equal(seatRouting.r2.enough, false);
+});
+
+test("seatRouting counts a story with seat_route_r2 as routed for the r2 lever only", () => {
+  // Arrange: 12 r2 stories and 12 usual stories.
+  const r2 = Array.from({ length: 12 }, (_, i) => seated(`r${i}`, { marks: "seat_route_r2: claude-sonnet\n" }));
+  const usual = Array.from({ length: 12 }, (_, i) => seated(`u${i}`, {}));
+
+  // Act
+  const { seatRouting } = learningReport({ stories: [...r2, ...usual], initiative: null });
+
+  // Assert: r2 is compared and enough; the other levers have no routed stories, and the cost is null without telemetry.
+  assert.equal(seatRouting.r2.routed.n, 12);
+  assert.equal(seatRouting.r2.usual.n, 12);
+  assert.equal(seatRouting.r2.routed.costUsd, null);
+  assert.equal(seatRouting.r2.enough, true);
+  assert.equal(seatRouting.small.routed.n, 0);
+  assert.equal(seatRouting.ladder.routed.n, 0);
+});
+
+test("seatRouting leaves out loop stories, even ones that carry route_trial", () => {
+  // Arrange: 12 factory ladder trials and 12 usual factory stories, plus loop stories (a trial and usual ones) that must not count.
+  const trialMark = `route_trial: ${JSON.stringify({ step: "implement", dir: "cheaper", profile: "cheap", from: "usual" })}\n`;
+  const factoryTrials = Array.from({ length: 12 }, (_, i) => seated(`f${i}`, { marks: trialMark }));
+  const factoryUsual = Array.from({ length: 12 }, (_, i) => seated(`u${i}`, {}));
+  const loopTrials = Array.from({ length: 5 }, (_, i) => seated(`lt${i}`, { marks: trialMark, loop: true }));
+  const loopUsual = Array.from({ length: 5 }, (_, i) => seated(`lu${i}`, { loop: true }));
+
+  // Act
+  const { seatRouting } = learningReport({ stories: [...factoryTrials, ...factoryUsual, ...loopTrials, ...loopUsual], initiative: null });
+
+  // Assert: only the factory stories are counted, on both sides.
+  assert.equal(seatRouting.ladder.routed.n, 12);
+  assert.equal(seatRouting.ladder.usual.n, 12);
+});

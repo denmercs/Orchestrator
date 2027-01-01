@@ -113,7 +113,7 @@ export function planMissing(step: LoopStep, state: string, worktree: string) {
 
 // Whether the branch touches the repo's `secondReview.paths`. A branch with no commits yet (a round-1 Implement) is
 // judged by the paths the Plan names.
-function highRiskTouched(worktree: string, base: string, state: string) {
+export function highRiskTouched(worktree: string, base: string, state: string) {
   let changed: string[] = [];
   try {
     changed = changedPaths(worktree, base);
@@ -152,6 +152,8 @@ export type LaunchInput = {
   resumeLine?: string;
   // The host's ordered profile ids or names, cheapest first, for model-routing trials; unset means the default ladder, empty turns them off.
   routeLadder?: string[];
+  // With a ladder: an explicit phase profile is the step's default rung that routing may trial from, not a pin. The loop leaves it unset.
+  routeOverPhase?: boolean;
   // Review only: the second Review, by this profile (id or name), over these high-risk paths.
   second?: { profile: string; paths: string[] };
   // With `second`: a recheck of a PR head (its sha). The story keeps its status and step; only `second_review_recheck` is written.
@@ -258,9 +260,9 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   const claudeOnly = claudeOnlyStepConfig(step, labels["loop-repo"], labels["loop-initiative"]);
   agentConfig = claudeOnly ?? agentConfig;
   // Model routing: a story in a trial bucket runs this step on the ladder's neighbouring profile, within Claude for a
-  // Claude-only initiative. Not when an explicit phase profile, the second Review, a high-risk profile or the memory holdout decides.
+  // Claude-only initiative. Not when an explicit phase profile (unless routeOverPhase), the second Review, a high-risk profile or the memory holdout decides.
   let routeFresh: RouteRecord | null = null;
-  const routing = (step === "plan" || step === "implement" || step === "review" || step === "fix") && !explicitConfig && !secondProfile && !highRisk && input.routeLadder?.length !== 0;
+  const routing = (step === "plan" || step === "implement" || step === "review" || step === "fix") && (!explicitConfig || input.routeOverPhase) && !secondProfile && !highRisk && input.routeLadder?.length !== 0;
   const profiles = routing ? profilesFromConfigGet(await api.config.get()) : [];
   const routeLadder = input.routeLadder ?? defaultRouteLadder(profiles);
   if (routing && routeLadder.length) {

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { learningReportRpc, repoLearningReport, scLines, sparkPath } from "./learning-report";
+import { learningReportRpc, repoLearningReport, scLines, seatRoutingLines, sparkPath } from "./learning-report";
 
 const tally = { hit: 3, missed: 1, none: 0, worst: [{ id: "S-1", variance: 1.4 }] };
 const shift = { then: 2, now: 1 };
 const side = { n: 5, costRatio: 0.9, extraRounds: 1, successShare: 0.8 };
 const route = { trial: side, usual: { ...side, costRatio: null }, enough: false };
+const seatSide = { n: 12, costUsd: 0.5, meanRounds: 1.5, successShare: 0.9 };
+const seatLever = { routed: seatSide, usual: { ...seatSide, costUsd: 1 }, enough: true };
 const numbers = { successShare: 0.8, medianCost: 1.5, meanRounds: 1.2, count: 5 };
 
 const report = {
@@ -20,6 +22,7 @@ const report = {
   untracked: { count: 1, total: 2, all: false },
   expectedResult: { shown: { n: 5, costUsd: 1.2, reviewRounds: 1 }, holdout: { n: 5, costUsd: null, reviewRounds: null }, enough: true },
   routing: { plan: route, implement: route, review: route, fix: route },
+  seatRouting: { ladder: seatLever, small: seatLever, r2: seatLever },
   sc: {
     n: { memory: 12, holdout: 12 },
     sc1: { memory: 0.5, holdout: 1, verdict: "met" },
@@ -92,5 +95,21 @@ test("scLines gives the met and missed lines and the human-detection note", () =
     "SC-3 success share: met (memory 90% vs holdout 80%)",
     "SC-4 no human involvement: missed (memory 80% vs holdout 90%, outside an exception: memory 2, holdout 1)",
     "human = a `you` line in the story's decision log; exception = the story also has an alert",
+  ]);
+});
+
+test("seatRoutingLines gives one line per lever with routed against usual, or how short the data is", () => {
+  // Arrange: ladder has enough data, small is short on the routed side, r2 has no cost for the routed side.
+  const short = { routed: { ...seatSide, n: 3 }, usual: seatSide, enough: false };
+  const noCost = { routed: { ...seatSide, costUsd: null }, usual: seatSide, enough: true };
+
+  // Act
+  const lines = seatRoutingLines({ ladder: seatLever, small: short, r2: noCost });
+
+  // Assert
+  assert.deepEqual(lines, [
+    "Seat routing, cheaper ladder: routed 12 stories, median $0.50, 1.5 rounds, 90% success vs usual 12 stories, median $1.00, 1.5 rounds, 90% success",
+    "Seat routing, small story: not enough data yet (routed 3, usual 12 of 12 each)",
+    "Seat routing, review round 2 step-down: routed 12 stories, median n/a, 1.5 rounds, 90% success vs usual 12 stories, median $0.50, 1.5 rounds, 90% success",
   ]);
 });

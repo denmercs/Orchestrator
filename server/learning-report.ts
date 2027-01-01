@@ -68,6 +68,12 @@ export type RouteSide = { n: number; costRatio: number | null; extraRounds: numb
 // Per step, the stories that ran a route trial against the usual stories; `enough` is false while the step has under MIN_TRIALS trials.
 export type RouteComparison = { trial: RouteSide; usual: RouteSide; enough: boolean };
 
+// One side of a factory seat-routing comparison: merged stories, median cost USD (`storyActuals` over telemetry rows, as SC-1 does, because factory stories carry no `variance`), mean review rounds and the share that merged clean.
+export type SeatSide = { n: number; costUsd: number | null; meanRounds: number | null; successShare: number | null };
+// Routed stories against usual ones (no seat-routing marker, not holdout); `enough` is false while either side has under MIN_PER_ARM stories.
+export type SeatComparison = { routed: SeatSide; usual: SeatSide; enough: boolean };
+export type SeatRouting = { ladder: SeatComparison; small: SeatComparison; r2: SeatComparison };
+
 export type LearningReport = {
   targets: Record<TargetMetric, MetricTally>;
   settings: SettingChange[];
@@ -79,6 +85,7 @@ export type LearningReport = {
   untracked: Untracked;
   expectedResult: ExpectedComparison;
   routing: Record<ProfileStep, RouteComparison>;
+  seatRouting: SeatRouting;
   sc: ScReport;
 };
 
@@ -167,6 +174,38 @@ function routingOf(stories: StoryInput[]): Record<ProfileStep, RouteComparison> 
       return [step, { trial, usual, enough: trial.n >= MIN_TRIALS }];
     }),
   ) as Record<ProfileStep, RouteComparison>;
+}
+
+// The three factory seat-routing levers, each marked on the story's frontmatter by the launcher: `route_trial` (ladder), `seat_route_small`, `seat_route_r2`.
+// Only stories the launcher marked `route_kind: factory-seat` count, so the loop's own `route_trial` stories stay out of both sides.
+const SEAT_MARKS: Record<keyof SeatRouting, (meta: Record<string, string>) => boolean> = {
+  ladder: (meta) => parseRouteRecord(meta.route_trial) !== null,
+  small: (meta) => Boolean(meta.seat_route_small),
+  r2: (meta) => Boolean(meta.seat_route_r2),
+};
+
+function seatRoutingOf(stories: StoryInput[], rows: TelemetryRow[]): SeatRouting {
+  const merged = stories
+    .map((story) => ({ story, meta: parseFrontmatter(story.text).meta as Record<string, string> }))
+    .filter(({ meta }) => meta.route_kind === "factory-seat" && meta.memory_arm !== "holdout")
+    .map((item) => ({ ...item, actuals: storyActuals(item.story, rows) }));
+  const side = (list: typeof merged): SeatSide => {
+    const costs = list.flatMap(({ actuals }) => (actuals.costUsd === null ? [] : [actuals.costUsd]));
+    const rounds = list.map(({ actuals }) => actuals.reviewRounds ?? 0);
+    return {
+      n: list.length,
+      costUsd: costs.length ? median(costs) : null,
+      meanRounds: list.length ? rounds.reduce((a, b) => a + b, 0) / list.length : null,
+      successShare: list.length ? list.filter(({ story, meta }) => outcomeOf(story, meta).success).length / list.length : null,
+    };
+  };
+  const marks = Object.values(SEAT_MARKS);
+  const usual = side(merged.filter(({ meta }) => !marks.some((marked) => marked(meta))));
+  const compare = (marked: (meta: Record<string, string>) => boolean): SeatComparison => {
+    const routed = side(merged.filter(({ meta }) => marked(meta)));
+    return { routed, usual, enough: routed.n >= MIN_PER_ARM && usual.n >= MIN_PER_ARM };
+  };
+  return { ladder: compare(SEAT_MARKS.ladder), small: compare(SEAT_MARKS.small), r2: compare(SEAT_MARKS.r2) };
 }
 
 const isPromotion = (key: string) => /^profile(HighRisk)?\./.test(key);
@@ -279,6 +318,7 @@ export function learningReport(input: LearningInput): LearningReport {
     trend: trendOf(input.stories, input.rows ?? []),
     expectedResult: expectedComparisonOf(mine),
     routing: routingOf(mine),
+    seatRouting: seatRoutingOf(mine, input.rows ?? []),
     sc: scReport(input.stories, input.rows ?? [], input.activity ?? []),
     untracked: { count: untracked, total: mine.length, all: mine.length > 0 && untracked === mine.length },
   };

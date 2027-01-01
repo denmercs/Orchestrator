@@ -318,6 +318,16 @@ A few stories try the neighbouring model on one step, and a profile that does be
 
 Plan: agent-memory Phase 5, L4 and L6.
 
+### Factory seat routing
+
+Factory seats on the Orchestrator repo use model routing too (open-gaps OG-S10); the seat logic is `server/factory-seat-routing.ts`, wired in `launcher` (`server/factory-seat-launch.ts`). Before, a seat passed `routeLadder: []`, and the repo's explicit phase profiles counted as pins, so only Fix could trial. Three levers:
+- (a) Ladder: an unpinned seat passes `seatLadder`, the Claude-only rungs of `defaultRouteLadder`, plus `routeOverPhase: true`. `launchStep` then treats the explicit phase profile as the step's default rung, not a pin, so the usual trial bucket, `route_trial` record, holdout skip and high-risk skip apply unchanged (the loop never sets the flag). `noteMergedSlice` (`server/factory-tick.ts`) calls `rollbackPromotions` then `promoteRoutes` at merge, next to the factory's other merge bookkeeping, swallowing failures. `rollbackPromotions` takes a rows getter in place of the loop context so the factory passes its cost rows.
+- (b) Small story: read from the slice's `.harness/state.md` after Plan. `## Proof` says `**Exempt:** docs`, or the Plan lists at most 3 files (`planFilesIn`) and its shape is not `feature`, `perf` or `experiment`. Implement and Fix start on the Claude fast profile (Sonnet) and Review round 1 on deep (Opus), with no trial. The story gets `seat_route_small: true` once.
+- (c) Review round 2 and later start one rung cheaper on the Claude ladder (`reviewStepDown`, built on `neighbourFor`), never below the bottom rung or off the ladder. The story gets `seat_route_r2: <profile id>`.
+- Precedence: a pin (`missionLaunchModel`) wins, then a memory-holdout story (`readArm`) gets none of the levers, a branch on `secondReview` paths skips (b) and (c), then (b), then (c), then (a). Everything is gated to `isOrchestratorRepo` on the slice's repo, so other factories are unchanged.
+- Switches: `seat_route_ladder`, `seat_route_small` and `seat_route_r2` in the factory's `manager.md` frontmatter, all on by default; `off` restores today's behaviour for that lever only (read through `parseManager` as `seatRoute`).
+- Measure: the learning report's `seatRouting` (`ladder`, `small`, `r2`) compares routed against usual non-holdout merged stories: n, median cost USD (`storyActuals` over telemetry rows), mean review rounds and success share. `enough` is false while either side is under `MIN_PER_ARM`, and the Debrief page then says "not enough data yet". Only stories the launcher marked `route_kind: factory-seat` count, on both sides, so the loop's own `route_trial` stories stay out. Factory merges write `variance` through the memory pipeline, so factory trials can win a cheaper promotion.
+
 ## Auto-tuner
 
 `server/tuner.ts` tunes one setting at a time. After each merge in the initiative loop, `autoTune` (`server/initiative-loop/tuner.ts`, called in `recordMerged` after memory upkeep) runs the pure `planTune`, which returns at most one action: `start`, `keep`, `rollback`, `drop` or none. It applies it through `setTuning` and never fails the merge. State is in `.harness/memory/tuner.json`: `{ trial, blocked[], lastAt }`.

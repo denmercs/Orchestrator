@@ -82,7 +82,9 @@ export type FactorySeat = { role: string; profile: string; skills: string[]; age
 // The manager file's settings. `model` is the manager session's `provider/model` (empty: the manager is refused, see `missingManagerModel`), `paths`
 // the extra folders every slice's seats may work in, and `promptMinutes` how long a seat may wait on a permission prompt
 // before the manager hears it is stalled.
-export type FactoryManager = { agent: string; model: string; paths: string[]; promptMinutes: number };
+// `seatRoute`: the three factory-seat model routing levers (OG-S10), each on unless manager.md says `off`.
+export type SeatRoute = { ladder: boolean; small: boolean; r2: boolean };
+export type FactoryManager = { agent: string; model: string; paths: string[]; promptMinutes: number; seatRoute: SeatRoute };
 export type Factory = {
   project: string;
   manager: FactoryManager;
@@ -153,6 +155,11 @@ export function parseManager(fields: Record<string, string>): FactoryManager {
     model: fields.model ?? "",
     paths: list(fields.paths),
     promptMinutes: Number.isFinite(minutes) && minutes > 0 ? minutes : PROMPT_MINUTES,
+    seatRoute: {
+      ladder: fields.seat_route_ladder !== "off",
+      small: fields.seat_route_small !== "off",
+      r2: fields.seat_route_r2 !== "off",
+    },
   };
 }
 
