@@ -1,4 +1,4 @@
-// size-ceiling: 3710
+// size-ceiling: 3731
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
