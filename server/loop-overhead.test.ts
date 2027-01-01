@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TelemetryRow } from "./context-telemetry";
-import { loopOverhead, overheadShares, overLine, SC6_LINE } from "./loop-overhead";
+import { loopOverhead, overheadShares, overheadTrend, overLine, SC6_LINE } from "./loop-overhead";
 
 const base = { agentId: "a", provider: "p", step: "implement", used: null, max: null };
 
@@ -46,7 +46,7 @@ test("loopOverhead counts loop-caused and legacy failed attempts, not story-caus
   const overhead = loopOverhead(rows, inA);
 
   // Assert: wasted = s1 session-died + s2 legacy failed
-  assert.deepEqual(overhead, { wastedUsd: 3, totalUsd: 16, wastedMs: 1_200_000, totalMs: 3_000_000 });
+  assert.deepEqual(overhead, { wastedUsd: 3, totalUsd: 16, wastedMs: 1_200_000, totalMs: 3_000_000, failures: 2 });
 });
 
 test("overheadShares divides wasted by total for spend and wall time", () => {
@@ -88,4 +88,87 @@ test("overLine is true when either share exceeds the line, false at or under it"
   assert.equal(overLine({ spend: null, wall: 0.2 }), true);
   assert.equal(overLine({ spend: 0.15, wall: 0.1 }), false);
   assert.equal(overLine({ spend: null, wall: null }), false);
+});
+
+test("overheadTrend gives 8 week buckets oldest first, with shares and failures, and today lands in the last week", () => {
+  // Arrange: a failed attempt on today (2026-12-31) and a done one in the first week (2026-11-06 .. 2026-11-12).
+  const week = [
+    turn("2026-12-31T10:05:00.000Z", "s1", 1),
+    end("s1", "2026-12-31T10:00:00.000Z", "2026-12-31T10:10:00.000Z", 600_000, "failed", "idle"),
+    turn("2026-11-06T10:05:00.000Z", "s2", 4),
+    end("s2", "2026-11-06T10:00:00.000Z", "2026-11-06T10:10:00.000Z", 600_000, "done"),
+  ];
+
+  // Act
+  const { weeks } = overheadTrend(week, "2026-12-31");
+
+  // Assert
+  assert.equal(weeks.length, 8);
+  assert.equal(weeks[0]?.start, "2026-11-06");
+  assert.equal(weeks[7]?.start, "2026-12-25");
+  assert.deepEqual(weeks[7], { start: "2026-12-25", spend: 1, wall: 1, failures: 1, hasData: true });
+  assert.deepEqual(weeks[0], { start: "2026-11-06", spend: 0, wall: 0, failures: 0, hasData: true });
+  assert.deepEqual(weeks[3], { start: "2026-11-27", spend: null, wall: null, failures: 0, hasData: false });
+});
+
+// One failed attempt per entry of `failed` (a week index, 0 = oldest; repeats add more) and one done attempt per entry of `done`.
+function weekRows(failed: number[], done: number[]): TelemetryRow[] {
+  const day = (week: number) => new Date(Date.parse("2026-11-06T10:00:00.000Z") + week * 7 * 86_400_000).toISOString();
+  return [
+    ...failed.map((w) => end("s", day(w), day(w), 600_000, "failed", "idle")),
+    ...done.map((w) => end("s", day(w), day(w), 600_000, "done")),
+  ];
+}
+
+test("overheadTrend says down when the newer weeks fail less than the older ones", () => {
+  // Arrange: 2 failures in each of the two oldest data weeks, none in the two newest.
+  const data = weekRows([0, 0, 1, 1], [2, 3]);
+
+  // Act
+  const trend = overheadTrend(data, "2026-12-31");
+
+  // Assert
+  assert.equal(trend.direction, "down");
+});
+
+test("overheadTrend says up when the newer weeks fail more than the older ones", () => {
+  // Arrange: weeks 0 and 1 have a done attempt only, weeks 2 and 3 fail once and twice.
+  const data = weekRows([2, 3, 3], [0, 1]);
+
+  // Act
+  const trend = overheadTrend(data, "2026-12-31");
+
+  // Assert
+  assert.equal(trend.direction, "up");
+});
+
+test("overheadTrend says flat when old and new weeks fail the same", () => {
+  // Arrange: one failure in each of four data weeks, so both halves average the same.
+  const data = weekRows([0, 1, 2, 3], []);
+
+  // Act
+  const trend = overheadTrend(data, "2026-12-31");
+
+  // Assert
+  assert.equal(trend.direction, "flat");
+});
+
+test("overheadTrend leaves the middle of an odd number of data weeks out of the comparison", () => {
+  // Arrange: five data weeks; weeks 0-1 fail once each, weeks 3-4 once each, and only the middle week 2 varies.
+  const quiet = weekRows([0, 1, 3, 4], [2]);
+  const busy = weekRows([0, 1, 2, 2, 2, 2, 3, 4], []);
+
+  // Act
+  const directions = [quiet, busy].map((data) => overheadTrend(data, "2026-12-31").direction);
+
+  // Assert: the middle week's failures do not change the verdict
+  assert.deepEqual(directions, ["flat", "flat"]);
+});
+
+test("overheadTrend says not enough data with fewer than 4 weeks with data", () => {
+  // Arrange: three data weeks
+  const trend = overheadTrend(weekRows([0, 1], [2]), "2026-12-31");
+
+  // Assert
+  assert.equal(trend.direction, "not enough data yet");
 });

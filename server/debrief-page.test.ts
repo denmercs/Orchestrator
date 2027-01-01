@@ -584,6 +584,19 @@ const learned: LearningReport = {
     review: { trial: { n: 0, costRatio: null, extraRounds: null, successShare: null }, usual: { n: 0, costRatio: null, extraRounds: null, successShare: null }, enough: false },
     fix: { trial: { n: 0, costRatio: null, extraRounds: null, successShare: null }, usual: { n: 0, costRatio: null, extraRounds: null, successShare: null }, enough: false },
   },
+  seatRouting: {
+    ladder: { routed: { n: 3, costUsd: null, meanRounds: null, successShare: null }, usual: { n: 20, costUsd: 1, meanRounds: 1, successShare: 1 }, enough: false },
+    small: { routed: { n: 12, costUsd: 0.5, meanRounds: 1.5, successShare: 0.75 }, usual: { n: 20, costUsd: 1, meanRounds: 2, successShare: 0.9 }, enough: true },
+    r2: { routed: { n: 0, costUsd: null, meanRounds: null, successShare: null }, usual: { n: 20, costUsd: 1, meanRounds: 2, successShare: 0.9 }, enough: false },
+  },
+  overhead: {
+    weeks: [
+      { start: "2026-12-11", spend: 0.3, wall: 0.1, failures: 3, hasData: true },
+      { start: "2026-12-18", spend: null, wall: null, failures: 0, hasData: false },
+      { start: "2026-12-25", spend: 0.05, wall: 0.08, failures: 1, hasData: true },
+    ],
+    direction: "down",
+  },
   sc: {
     n: { memory: 0, holdout: 0 },
     sc1: { memory: null, holdout: null, verdict: "not enough data yet" },
@@ -635,6 +648,9 @@ test("the learned section has an Outcome criteria group with the SC lines", () =
   for (const text of [
     "SC-1 cost per story: not enough data yet (memory 0, holdout 0 of 12 each)",
     "SC-4 no human involvement: not enough data yet",
+    "Seat routing, cheaper ladder: not enough data yet (routed 3, usual 20 of 12 each)",
+    "Seat routing, small story: routed 12 stories, median $0.50, 1.5 rounds, 75% success vs usual 20 stories, median $1.00, 2 rounds, 90% success",
+    "Seat routing, review round 2 step-down: not enough data yet (routed 0, usual 20 of 12 each)",
     "human = a `you` line in the story&#39;s decision log; exception = the story also has an alert",
   ]) {
     assert.ok(html.includes(text), text);
@@ -711,4 +727,13 @@ test("Routing line says none, not no%, for a side with no stories", () => {
   // Assert
   assert.ok(html.includes("usual 0 stories, cost none, none extra rounds, none success"), html);
   assert.ok(!html.includes("no%"), "no no%");
+});
+
+test("the Trend section shows the loop overhead weeks and direction against the 15% line", () => {
+  // Act
+  const html = section(debriefPage({ ...data, learned }));
+
+  // Assert
+  assert.ok(html.includes("Loop overhead, week of 2026-12-11: spend 30%, wall 10%, 3 failures, over 15%"));
+  assert.ok(html.includes("Loop overhead is trending down (15% line)"));
 });

@@ -1,4 +1,4 @@
-// size-ceiling: 3640
+// size-ceiling: 3692
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -23,6 +23,7 @@ import { DEFAULT_LOOP_CONFIG } from "../shared/initiative-loop";
 import type { PrStatus } from "./pr-checks";
 import { RESTART_LINE } from "./story-steps";
 import { UnresolvedMerge } from "./story-git";
+import { readTuning, setTuning } from "./tuning";
 import type { StoryWorkspaceCreate } from "../shared/loop-host";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { SKIP_NO_SYMLINKS, withHome } from "../test-support/platform.mjs";
@@ -3001,6 +3002,59 @@ test("a steer that throws after the merge is recorded does not undo it or stop t
   await runFactoryTick(ctx.root, paseo);
   assert.equal(field(ctx.stateFile, "merged"), MERGED_AT);
   assert.equal(field(second, "merged"), MERGED_AT);
+});
+
+// Model routing at merge: the merged slice's repo holds 20 usual high-risk stories (two review rounds each), 10 "stronger" trial
+// stories on p_strong with none, and 12 stories merged after profile.review was promoted to p_cheap, all of which failed review.
+function seedRouting(root: string) {
+  const stories = join(root, ".harness", "initiatives", "demo", "phases", "1-meter", "stories");
+  const trial = JSON.stringify({ step: "implement", dir: "stronger", profile: "p_strong", from: "cursor/composer-2.5" });
+  const story = (n: number, at: string, extra: string) => put(join(stories, `${n}.md`), `---\nid: R${n}\ntitle: Seed\nstatus: merged\nmerged_at: ${at}\nvariance: {"costUsd":1}\n${extra}---\n\n## Goal\n\nDone.\n`);
+  for (let i = 0; i < 20; i++) story(i, `2026-11-${String(i + 1).padStart(2, "0")}T01:00:00.000Z`, "second_review: x\nreview_rounds: 2\n");
+  for (let i = 0; i < 10; i++) story(100 + i, `2026-11-25T01:${String(i).padStart(2, "0")}:00.000Z`, `route_trial: ${trial}\nsecond_review: x\n`);
+  setTuning(root, "profile.review", "p_cheap", "trials won", "2026-11-26T00:00:00.000Z");
+  for (let i = 0; i < 12; i++) story(200 + i, `2026-11-30T${String(i + 1).padStart(2, "0")}:00:00.000Z`, "review_rounds: 3\nfix_attempts: 1\n");
+}
+const overrides = (root: string) => readTuning(root).overrides;
+
+test("a merged Orchestrator slice rolls back a worse promotion, then promotes the trialled high-risk profile", async () => {
+  // Arrange: a ship slice whose PR merged, in a repo with a worse promotion and 10 winning trials.
+  const { ctx } = waitingSlice();
+  seedRouting(ctx.root);
+  const { paseo } = fakePaseo();
+  shipPorts(paseo, merged());
+
+  // Act
+  await runFactoryTick(ctx.root, paseo);
+
+  // Assert: the merge is recorded, the worse promotion is put back and the winning trials' key is promoted.
+  assert.equal(field(ctx.stateFile, "merged"), MERGED_AT);
+  assert.equal(overrides(ctx.root)["profile.review"], undefined);
+  assert.equal(overrides(ctx.root)["profileHighRisk.implement"], "p_strong");
+});
+
+test("a merged slice changes no tuning when seat_route_ladder is off or the slice is not on the Orchestrator repo", async () => {
+  // Arrange: the same seeded repo, once with the ladder switched off and once with another repo's package name.
+  const off = waitingSlice();
+  seedRouting(off.ctx.root);
+  put(managerFile(off.ctx.root), "---\nmodel: cursor/composer-2.5\nseat_route_ladder: off\n---\n");
+  const other = waitingSlice();
+  seedRouting(other.ctx.root);
+  writeFileSync(join(other.ctx.root, "package.json"), JSON.stringify({ name: "quickpress" }));
+
+  // Act
+  for (const { ctx } of [off, other]) {
+    const { paseo } = fakePaseo();
+    shipPorts(paseo, merged());
+    await runFactoryTick(ctx.root, paseo);
+  }
+
+  // Assert: both merges are recorded, and the tuning file is as seeded: the worse promotion stays, nothing new is promoted.
+  for (const { ctx } of [off, other]) {
+    assert.equal(field(ctx.stateFile, "merged"), MERGED_AT);
+    assert.equal(overrides(ctx.root)["profile.review"], "p_cheap");
+    assert.equal(overrides(ctx.root)["profileHighRisk.implement"], undefined);
+  }
 });
 
 test("a merged slice whose worktree is gone is still recorded and its ticket closed, reading the PR from the repo root", async () => {

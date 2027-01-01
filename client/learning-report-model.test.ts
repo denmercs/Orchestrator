@@ -4,6 +4,7 @@ import type { RepoLearningReport } from "../shared/learning-report";
 import { learningRows } from "./learning-report-model";
 
 const tally = { hit: 0, missed: 0, none: 0, worst: [] };
+const noSeatSide = { n: 0, costUsd: null, meanRounds: null, successShare: null };
 const noSide = { n: 0, costRatio: null, extraRounds: null, successShare: null };
 const empty: RepoLearningReport = {
   repo: "/work/empty",
@@ -18,6 +19,8 @@ const empty: RepoLearningReport = {
   expectedResult: { enough: false, shown: { n: 0, costUsd: null, reviewRounds: null }, holdout: { n: 0, costUsd: null, reviewRounds: null } },
   relatedStory: { enough: false, shown: { n: 0, costUsd: null, reviewRounds: null, successShare: null }, held: { n: 0, costUsd: null, reviewRounds: null, successShare: null } },
   routing: Object.fromEntries(["plan", "implement", "review", "fix"].map((step) => [step, { trial: noSide, usual: noSide, enough: false }])) as RepoLearningReport["routing"],
+  seatRouting: Object.fromEntries(["ladder", "small", "r2"].map((lever) => [lever, { routed: noSeatSide, usual: noSeatSide, enough: false }])) as RepoLearningReport["seatRouting"],
+  overhead: { weeks: [], direction: "not enough data yet" },
   sc: {
     n: { memory: 0, holdout: 0 },
     sc1: { memory: null, holdout: null, verdict: "not enough data yet" },

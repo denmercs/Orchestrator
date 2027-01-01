@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { learningReportRpc, relatedLine, repoLearningReport, scLines, sparkPath } from "./learning-report";
+import { learningReportRpc, overheadTrendLines, relatedLine, repoLearningReport, scLines, seatRoutingLines, sparkPath } from "./learning-report";
 
 const tally = { hit: 3, missed: 1, none: 0, worst: [{ id: "S-1", variance: 1.4 }] };
 const shift = { then: 2, now: 1 };
 const side = { n: 5, costRatio: 0.9, extraRounds: 1, successShare: 0.8 };
 const route = { trial: side, usual: { ...side, costRatio: null }, enough: false };
 const relatedSide = { n: 5, costUsd: 1.5, reviewRounds: 0.6, successShare: 0.4 };
+const seatSide = { n: 12, costUsd: 0.5, meanRounds: 1.5, successShare: 0.9 };
+const seatLever = { routed: seatSide, usual: { ...seatSide, costUsd: 1 }, enough: true };
 const numbers = { successShare: 0.8, medianCost: 1.5, meanRounds: 1.2, count: 5 };
 
 const report = {
@@ -22,6 +24,8 @@ const report = {
   expectedResult: { shown: { n: 5, costUsd: 1.2, reviewRounds: 1 }, holdout: { n: 5, costUsd: null, reviewRounds: null }, enough: true },
   relatedStory: { shown: relatedSide, held: { ...relatedSide, costUsd: null, successShare: 0 }, enough: true },
   routing: { plan: route, implement: route, review: route, fix: route },
+  seatRouting: { ladder: seatLever, small: seatLever, r2: seatLever },
+  overhead: { weeks: [{ start: "2026-12-25", spend: 0.2, wall: null, failures: 1, hasData: true }], direction: "not enough data yet" },
   sc: {
     n: { memory: 12, holdout: 12 },
     sc1: { memory: 0.5, holdout: 1, verdict: "met" },
@@ -101,4 +105,50 @@ test("relatedLine gives shown against held, or how little data there is under fi
   const { relatedStory } = report;
   assert.equal(relatedLine(relatedStory), "Related story: shown 5 stories, cost $1.50, 0.6 rounds, 40% success; held 5 stories, cost none, 0.6 rounds, 0% success");
   assert.equal(relatedLine({ ...relatedStory, enough: false }), "Related story: not enough data yet (5 shown, 5 held)");
+});
+
+test("seatRoutingLines gives one line per lever with routed against usual, or how short the data is", () => {
+  // Arrange: ladder has enough data, small is short on the routed side, r2 has no cost for the routed side.
+  const short = { routed: { ...seatSide, n: 3 }, usual: seatSide, enough: false };
+  const noCost = { routed: { ...seatSide, costUsd: null }, usual: seatSide, enough: true };
+
+  // Act
+  const lines = seatRoutingLines({ ladder: seatLever, small: short, r2: noCost });
+
+  // Assert
+  assert.deepEqual(lines, [
+    "Seat routing, cheaper ladder: routed 12 stories, median $0.50, 1.5 rounds, 90% success vs usual 12 stories, median $1.00, 1.5 rounds, 90% success",
+    "Seat routing, small story: not enough data yet (routed 3, usual 12 of 12 each)",
+    "Seat routing, review round 2 step-down: routed 12 stories, median n/a, 1.5 rounds, 90% success vs usual 12 stories, median $0.50, 1.5 rounds, 90% success",
+  ]);
+});
+
+const wk = (start: string, spend: number | null, wall: number | null, failures: number, hasData = true) => ({ start, spend, wall, failures, hasData });
+
+test("overheadTrendLines gives one line per week with the 15% marker, then the direction", () => {
+  // Arrange
+  const trend = { weeks: [wk("2026-12-11", 0.3, 0.1, 3), wk("2026-12-18", null, null, 0, false), wk("2026-12-25", 0.05, 0.08, 1)], direction: "down" as const };
+
+  // Act
+  const lines = overheadTrendLines(trend);
+
+  // Assert
+  assert.deepEqual(lines, [
+    "Loop overhead, week of 2026-12-11: spend 30%, wall 10%, 3 failures, over 15%",
+    "Loop overhead, week of 2026-12-18: no data",
+    "Loop overhead, week of 2026-12-25: spend 5%, wall 8%, 1 failure",
+    "Loop overhead is trending down (15% line)",
+  ]);
+});
+
+test("overheadTrendLines says how many weeks with data there are while there are under 4", () => {
+  // Arrange
+  const trend = { weeks: [wk("2026-12-18", null, null, 1), wk("2026-12-25", 0, 0, 0)], direction: "not enough data yet" as const };
+
+  // Act
+  const lines = overheadTrendLines(trend);
+
+  // Assert
+  assert.equal(lines.at(-1), "Loop overhead trend: not enough data yet (2 of 4 weeks)");
+  assert.equal(lines[0], "Loop overhead, week of 2026-12-18: spend n/a, wall n/a, 1 failure");
 });

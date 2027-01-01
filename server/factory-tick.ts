@@ -85,6 +85,9 @@ import { type FailingCheck, type PrStatus, prStatus } from "./pr-checks";
 import type { ReadCost } from "./initiative-loop";
 import type { OpenedPr } from "./story-git";
 import { MARK } from "./story-steps";
+import { fileSource } from "./repo-targets";
+import { promoteRoutes, rollbackPromotions } from "./initiative-loop/model-routing";
+import type { StoryFile } from "./initiative-loop/common";
 
 // The seat that works each phase. The manager owns `spec`, which the tick doesn't deliver.
 const SEATS: Partial<Record<FactoryPhase, string>> = {
@@ -660,13 +663,31 @@ async function noteMergedSlice(root: string, slice: FactorySlice, ports: TickPas
       ...(pr.mergeCommit ? { merge_commit: pr.mergeCommit } : {}),
     });
   }
-  // Memory upkeep, variance, auto-tuner and correction capture run before `closeSlices` archives the worktree.
+  // Memory upkeep, variance, auto-tuner and correction capture, then routing rollback and promotion, run before `closeSlices` archives the worktree.
   await onFactorySliceMerged(root, slice, ports, pr, mergedAt);
+  await routeAtMerge(root, slice, ports);
   // The merge is already recorded: a steer that throws must not undo it or stop the pass.
   await Promise.resolve()
     .then(() => ports.steer?.(`Slice ${id} merged: PR ${pr.url} is on the base branch.${closed ? ` ${key} closed.` : ""}`, mission))
     .catch(() => undefined);
   return true;
+}
+
+// At the merge of an Orchestrator slice: a promotion that came out worse goes back, then a step whose trials won moves to the
+// trialled profile (the loop's own passes, over the repo's merged stories). `seat_route_ladder: off` skips both. The merge
+// is already recorded: a failure only warns.
+async function routeAtMerge(root: string, slice: FactorySlice, ports: TickPaseo) {
+  try {
+    const repo = sliceRepoFolder(root, slice);
+    if (!ports.host || !isOrchestratorRepo(repo) || !readFactory(root).manager.seatRoute.ladder) return;
+    const init = { root: repo, slug: slice.mission, dir: join(repo, ".harness", "initiatives", slice.mission) };
+    const file = { id: slice.id } as StoryFile;
+    const rows = ports.cost ? ports.cost.rows : () => fileSource().telemetry();
+    await rollbackPromotions(rows, init, file, ports.host);
+    await promoteRoutes(init, file, ports.host);
+  } catch (error) {
+    console.warn(`Slice ${slice.id}: model routing at merge failed: ${String(error)}`);
+  }
 }
 
 const SEAT_STEPS: Record<string, string> = { design: "Design", qa: "Test" };

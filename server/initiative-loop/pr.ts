@@ -22,7 +22,7 @@ import { PushRefused, failureText, openStoryPr, pushStoryFix } from "../story-gi
 import { guardHome, guardPush } from "../guardrail-calls";
 import { recordDecision } from "../decision-log";
 import { promoteRoutes, rollbackPromotions } from "./model-routing";
-import { recordVariance } from "./story-targets";
+import { recordVariance, rowsOf } from "./story-targets";
 import { recordNetLines } from "../net-lines";
 import { autoTune } from "./tuner";
 import { recordStory } from "../story-record";
@@ -114,7 +114,7 @@ export async function recordMerged(ctx: LoopContext, loopHost: LoopHost, init: I
   // The net source lines come from the merge diff, so they are counted while the checkout still exists.
   recordNetLines(story, pr.mergeCommit);
   // A promotion whose numbers got worse goes back first, so the promotion pass below sees the reverted key.
-  await rollbackPromotions(ctx, init, story, loopHost);
+  await rollbackPromotions(() => rowsOf(ctx), init, story, loopHost);
   // A step whose trial stories beat the usual ones moves to the trialled profile; a failure only warns.
   await promoteRoutes(init, story, loopHost);
   // Memory upkeep reads the worktree and its state.md, so it runs before the workspace is archived.
