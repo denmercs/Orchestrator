@@ -1,6 +1,6 @@
-// size-ceiling: 3761
+// size-ceiling: 3818
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -437,6 +437,23 @@ test("a build slice whose agent is dead gets one builder in its worktree, with t
   assert.match(state, /seat: builder/);
 });
 
+// Moves the fixture's slice from `m1` (no hooks) to the first registered mission, keeping its state and spec.
+function underFirstMission(root: string) {
+  const mission = QUICKPRESS_REA_MISSION;
+  put(join(root, ".harness", "factory", "missions", mission, "mission.md"), "Outcome: one slice lands.\n");
+  // This mission takes its seat models from its own pipeline.json.
+  put(
+    join(root, ".harness", "factory", "missions", mission, "pipeline.json"),
+    JSON.stringify({ steps: { implement: { provider: "antigravity/gemini-helium", modeId: "full-access" } }, seats: {} }),
+  );
+  mkdirSync(join(sliceDir(root, mission, "s1"), ".."), { recursive: true });
+  renameSync(sliceDir(root, "m1", "s1"), sliceDir(root, mission, "s1"));
+  // The mission's REA gate would otherwise hold every non-scout slice.
+  const spec = join(sliceDir(root, mission, "s1"), "spec.md");
+  writeFileSync(spec, `${readFileSync(spec, "utf8")}\nNo REA scout.\n`);
+  return sliceDir(root, mission, "s1");
+}
+
 test("a mission with no hooks starts its builder with no worktree setup", async () => {
   const { root, worktree } = setup("agent: dead-1\nattempt: 1");
   const { paseo, created } = fakePaseo({ "dead-1": { status: "error" } });
@@ -445,6 +462,45 @@ test("a mission with no hooks starts its builder with no worktree setup", async 
   assert.equal(created.length, 1);
   // A registered mission's setup writes .orchestrator into the worktree; this one has no setup to run.
   assert.equal(existsSync(join(worktree, ".orchestrator")), false);
+});
+
+test("the first mission's builder restart runs its worktree setup, the positive twin of the no-hooks case", async () => {
+  const { root, worktree } = setup("agent: dead-1\nattempt: 1");
+  underFirstMission(root);
+  const { paseo, created } = fakePaseo({ "dead-1": { status: "error" } });
+  assert.equal((await runFactoryTick(root, paseo)).kind, "restarted");
+  assert.equal(created.length, 1);
+  assert.equal(existsSync(join(worktree, ".orchestrator")), true);
+});
+
+test("a first-mission slice leaving spec with a throwing setup waits, naming what the setup does", async () => {
+  const { root, worktree } = setup("", "on", "spec");
+  const dir = underFirstMission(root);
+  // A file where the setup wants a folder makes it throw.
+  writeFileSync(join(worktree, ".orchestrator"), "");
+  const { paseo } = fakePaseo();
+  const result = await runFactoryTick(root, paseo);
+  assert.equal(result.kind, "waiting");
+  const why = result.kind === "waiting" ? result.why : "";
+  assert.ok(why.includes(`worktree setup (${missionHooks(QUICKPRESS_REA_MISSION)?.setupWhat}) failed or is still running`), why);
+  assert.match(readFileSync(join(dir, "state.md"), "utf8"), /^phase: spec$/m);
+});
+
+test("a first-mission slice in test waits on the QA cap hold and otherwise starts QA and counts the spawn", async () => {
+  const held = testSlice("implement-done", "");
+  const heldDir = underFirstMission(held.ctx.root);
+  writeFileSync(join(heldDir, "state.md"), readFileSync(join(heldDir, "state.md"), "utf8").replace(/\n---\n$/, "\nqa_cap_hold: on\n---\n"));
+  const a = fakePaseo({ "i-1": { status: "idle" } });
+  assert.equal((await runFactoryTick(held.ctx.root, a.paseo)).kind, "waiting");
+  assert.equal(a.created.length, 0);
+
+  const open = testSlice("implement-done", "");
+  const openDir = underFirstMission(open.ctx.root);
+  const b = fakePaseo({ "i-1": { status: "idle" } });
+  assert.equal((await runFactoryTick(open.ctx.root, b.paseo)).kind, "restarted");
+  assert.equal(b.created.length, 1);
+  assert.equal(b.created[0].labels.seat, "qa");
+  assert.match(readFileSync(join(openDir, "state.md"), "utf8"), /^qa_spawns: 1$/m);
 });
 
 test("a mission whose worktree setup throws waits, naming what the setup does and not the repo", async () => {

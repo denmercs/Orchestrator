@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { wiscodesQuickpressStepConfig } from "./factory-manager";
@@ -55,7 +55,7 @@ test("missionHooks: the first mission carries every factory hook, the second onl
   for (const name of ["proofGuard", "startGate", "onQaTurnEnded", "noteQaSpawn", "setupWorktree", "setupWhat"] as const) {
     assert.equal(second?.[name], undefined, name);
   }
-  assert.equal(missionHooks("other")?.seatLines, undefined);
+  assert.equal(missionHooks("other"), null);
 });
 
 test("missionHooks: seatLines give what the mission module gives for each seat", () => {
@@ -73,4 +73,5 @@ test("missionHooks: setupWorktree does nothing on a worktree that is missing", (
   assert.doesNotThrow(() =>
     hooks?.setupWorktree?.({ root: "/nonexistent-root", slice: sliceOf(QUICKPRESS_REA_MISSION), worktree: "/nonexistent-worktree", isolated: false, source: undefined, deps: true, maxFixes: true }),
   );
+  assert.equal(existsSync("/nonexistent-worktree"), false);
 });
