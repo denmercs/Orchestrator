@@ -5,8 +5,6 @@ import type { LoopStep } from "../shared/story-method";
 import { factoryDir } from "./factory-layout";
 import { missionHooks } from "./mission-hooks";
 
-// Missions whose every seat and step model comes from the mission's own `pipeline.json` (steps and seats), never from
-// the Orchestrator, Hearthplay or product-repo defaults (Cursor Opus for Plan, Grok for Review, Claude Opus managers).
 export { QUICKPRESS_REA_MISSION, WISCODES_QUICKPRESS_MISSION } from "./mission-hooks";
 
 // The models a quickpress-rea seat may start on. Den, 2026-12-16: QuickPress work moves to Kiro (Claude Opus thinks,

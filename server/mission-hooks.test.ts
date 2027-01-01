@@ -13,12 +13,9 @@ test("missionHooks: both registered missions take their models from pipeline.jso
   for (const mission of ["other", "toString", "", null, undefined]) assert.equal(missionHooks(mission), null);
 });
 
-test("missionModelsApply: true exactly for missions whose hooks set modelsFromPipeline", () => {
-  for (const mission of [...REGISTERED, "other", null, undefined]) {
-    assert.equal(missionModelsApply(mission), missionHooks(mission)?.modelsFromPipeline === true);
-  }
-  assert.equal(missionModelsApply(WISCODES_QUICKPRESS_MISSION), true);
-  assert.equal(missionModelsApply("other"), false);
+test("missionModelsApply: true for registered missions, false for others", () => {
+  for (const mission of REGISTERED) assert.equal(missionModelsApply(mission), true);
+  for (const mission of ["other", null, undefined]) assert.equal(missionModelsApply(mission), false);
 });
 
 test("wiscodesQuickpressStepConfig: a registered mission with no pipeline.json takes the hook's step model, others fall back", async () => {

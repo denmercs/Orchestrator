@@ -30,13 +30,12 @@ The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S
 `CONTEXT.md` and `docs/context/` only when the repo has them, and the check treats a file that tests for a path with
 `existsSync(` before naming it as fine. A new run no longer lists them, so the count drops to 26.
 
-Three more lines are fixed by open-gaps OG-S12 ([#563](https://github.com/denmercs/Orchestrator/pull/563)): the two name
+Three more lines are fixed by open-gaps OG-S12 (PR pending): the two name
 constants in `server/mission-models.ts` (9, 10) and the duplicate in `server/factory-manager.ts` (20) now come from one
 seam, `server/mission-hooks.ts`. The seam's own two registration lines (12, 13) name the missions and are listed
 instead: one line per mission, the only lines outside the mission module that register one. The count drops to 25.
 
-Orchestrator `file:line` only. 23 lines special-case the second repo by name (2 of them the seam's registration); 2
-assume `docs/context/`, which the second repo does not have.
+Orchestrator `file:line` only. 25 lines special-case the second repo by name (2 of them the seam's registration).
 
 - server/factory-e2e-full-schedule.ts:51 — names the second repo by name
 - server/factory-e2e-full-schedule.ts:52 — names the second repo by name
@@ -46,8 +45,6 @@ assume `docs/context/`, which the second repo does not have.
 - server/factory-tick.ts:83 — names the second repo by name
 - server/factory-tick.ts:464 — names the second repo by name
 - server/factory-tick.ts:863 — names the second repo by name
-- server/harness-architect.ts:53 — assumes docs/context; the repo has none
-- server/harness-architect.ts:54 — assumes docs/context; the repo has none
 - server/jira.ts:19 — names the second repo by name
 - server/mission-hooks.ts:12 — names the second repo by name (registration)
 - server/mission-hooks.ts:13 — names the second repo by name (registration)
