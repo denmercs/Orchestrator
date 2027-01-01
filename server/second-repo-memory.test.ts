@@ -253,6 +253,8 @@ test("a factory-only repo turns memory off when the holdout says so", async () =
   const other = pythonRepo();
   try {
     mergedSlice(other.dir, "other-1", "memory", "03");
+    // A slice in the fixture's own factory that targets the other repo counts for neither repo here.
+    mergedSlice(fixture.dir, "away-1", "memory", "13", "away", other.dir, "review_rounds: 3\n");
     const source = { ...repoSource(), telemetry: async () => [] };
     const off = await checkAutoOff(fixture.dir, source);
     assert.ok(off);
@@ -262,6 +264,8 @@ test("a factory-only repo turns memory off when the holdout says so", async () =
     const { repos } = await readHoldout([fixture.dir, other.dir], source);
     const mine = repos.find((r) => r.repo === fixture.dir);
     assert.deepEqual([mine?.memory.n, mine?.holdout.n], [12, 12]);
+    // The other repo reads only its own factory: its one slice, not the fixture's.
+    assert.equal(repos.find((r) => r.repo === other.dir)?.memory.n, 1);
   } finally {
     fixture.done();
     other.done();
@@ -277,6 +281,9 @@ test("the memory step, the debrief and the holdout RPC read factory slices, not 
 test("stepMemory's default auto-off check sees a factory-only repo that missed the bar", async () => {
   const fixture = missingFactoryRepo();
   try {
+    // A note that would make the brief non-empty with memory on, so an empty brief means memory is off.
+    await analyze(fixture.dir, { corrections: false });
+    writeNote(fixture.dir, { slug: "count-iterable", type: "fact", area: "src", category: null, count: 0, body: "\ncount() takes any iterable.\n", steps: [], files: [], citations: [], verified_at: null, last_used: null, status: "active", learned_in: [], supports: [], supersedes: [], superseded_by: [], globs: [], evidence: [], extra: {} });
     const result = await stepMemory({
       root: fixture.dir, worktree: fixture.dir, storyFile: join(fixture.dir, "story.md"), story: "birds/next", step: "review", plan: "", storyText: "",
       base: "origin/main", inflight: new Map(), seed: async () => {},
