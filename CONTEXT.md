@@ -1,6 +1,6 @@
 # Orchestrator: vocabulary
 
-This file defines the words the plugin code uses: the Skills drawer, the Story pipeline and the skill sources behind them, and the context meter that watches each session's size. Later work should reuse these names instead of making up new ones. When code adds or renames one of these concepts, update the term's file in docs/context/ and its index line in the same change.
+This file defines the words the plugin code uses. Later work should reuse these names instead of making up new ones. When code adds or renames one of these concepts, update the term's file in docs/context/ and its index line in the same change.
 
 ## How to read this
 
@@ -36,7 +36,7 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **LoopHost** · docs/context/loop.md · The host port the initiative loop uses for agents and workspaces.
 - **Headless runner** · docs/context/loop.md · Running the initiative loop with no Paseo: a CLI `LoopHost`, the CLI table and `orchestrator loop`. Names: AGENT_CLIS, cliLoopHost, runHeadless, hosts.cli.
 - **Loop MCP server** · docs/context/loop.md · The initiative loop served to an IDE agent over MCP: an MCP `LoopHost` queue and four tools. Names: mcpLoopHost, createLoopMcp, loop_status, next_step, record_marker, open_pr.
-- **Loop supervision** · docs/context/control-room.md · How the loop keeps a step moving unwatched. Names: Control Room, Repo picker, Activity log, Landed, Story page, Coverage view, Gutter circle, Control Room token, Phase hold, Manager pause, Parallel override, Control action, Connected, Resume agent, stuck_signal, stuck_ack, Resume now, Plan auto-approve, Stalled, Dead session, Worktree gone, Retry, Stuck, Permission wait, Agent-compatibility score.
+- **Loop supervision** · docs/context/control-room.md · Keeping a step moving unwatched. Names: Control Room, Repo picker, Activity log, Landed, Story page, Coverage view, Gutter circle, Control Room token, Phase hold, Manager pause, Parallel override, Control action, Connected, Resume agent, stuck_signal, stuck_ack, Resume now, Plan auto-approve, Stalled, Dead session, Worktree gone, Retry, Stuck, Permission wait, Agent-compatibility score.
 - **Agent-compatibility score** · docs/context/control-room.md · A repo's agent-readiness score, taken once at first sight with the kit's score script and re-run only by Re-check.
 - **Testorch fold** · docs/context/control-room.md · How the failing-test streak reads testorch: flaky tests dropped, a shared root cause counted once (`testorchView`, `applyTestorch`).
 - **Recovery policy** · docs/context/loop.md · What the loop does per block cause, capped at 2 tries: `nextRecovery` (shared) and `recover` (server), tallied in `cause_tally`.
@@ -59,9 +59,10 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Guardrails** · docs/context/loop.md · One org policy file (`~/.orchestrator/guardrails.json`) and the check `guard` runs before a model start, push, Verify command or phone push.
 - **Story targets** · docs/context/loop.md · A story's expected result (`planned_files`, `expected`) written at plan approval and its `variance` plus `### Actual vs expected` Outcome entry written at merge. Names: recordExpected, recordVariance, expectedFor, storyActuals, varianceOf.
 - **Tuning file** · docs/context/loop.md · `.harness/memory/tuning.json`: the per-repo settings the L3 tuner may change, with code-owned bounds, a protected list and one reader that returns only valid overrides. Names: readTuning, setTuning, TUNABLES, PROTECTED, tunedReviewRounds.
-- **Model routing** · docs/context/loop.md · Per-step trials of the neighbouring model on a ladder; a better profile is promoted at merge, rolled back if worse. Names: routeLadder, defaultRouteLadder, routeTrialFor, neighbourFor, applyRouteTrial, promotionFor, promoteRoutes, rollbacksFor, rollbackPromotions, promotionBlocked, route_trial, profileHighRisk. Seats: seatLadder, routeOverPhase, seat_route_*, seatRouting.
+- **Model routing** · docs/context/loop.md · Per-step neighbour-model trials; promoted at merge, rolled back if worse. Names: routeLadder, defaultRouteLadder, routeTrialFor, neighbourFor, applyRouteTrial, promotionFor, promoteRoutes, rollbacksFor, rollbackPromotions, promotionBlocked, route_trial, profileHighRisk. Seats: seatLadder, routeOverPhase, seat_route_*, seatRouting.
 - **Auto-tuner** · docs/context/loop.md · after each merge, changes one tuning setting when a metric runs over expected, keeps it or rolls it back after 12 stories, and leaves holdout stories on defaults. Names: planTune, applyTune, autoTune, NUDGES, windowStories.
 - **Learning report** · docs/context/loop.md · read-only account of what the loop learned in one repo: targets, settings, promotions, memory, corrections, trend. Names: learningReport, readLearningReport, learningReportRpc, #learned.
+- **OpenTelemetry export** · docs/context/loop.md · Opt-in OTLP export of finished steps. Names: exportStep, stepSpans, otel.export.
 - **Story shape** · docs/context/loop.md · a story's `shape:` frontmatter picks the kit skills each step loads, from one table; Plan writes it at plan-done. Names: storyShape, SHAPE_SKILLS, SHAPE_CHECKS, shapeSkills, shapeChecks, withShapeSkills, planShape, shape_why.
 - **Alerts bell** · docs/context/board.md · The header bell listing current gates, with a count badge.
 - **Tighten** · docs/context/context-and-usage.md · The user-facing name of the rephrase feature (code still says Rephrase).
@@ -76,8 +77,8 @@ Skills are used through pinned sources, worktree copies and attachments. They ar
 - **Known mistakes** · docs/context/memory.md · Corrections shown in Plan's prompt, and their recurrence tally.
 - **Holdout** · docs/context/memory.md · The 1-in-4 stories run without the memory brief, compared on a card; missing the bar over 12 + 12 stories switches memory off.
 - **Experiment** · docs/context/memory.md · Two-arm replay run with a verdict.
-- **Factory** · docs/context/factory.md · The .harness/factory tree a project's factory runs from. Names: Project, Mission, Filed slice, Slice, Seat, Slice state fields, Slice merge, Slice workspace, Close and archive, Sweep, Phase, Adoption, Plan gate, Runnable slice, Held slice, factoryTick, One owner per story, Slice health, Seat prompt, Seat permission prompt, Manager, Digest, Status reporter, Status steer.
-- **Debrief** · docs/context/debrief-and-motion-brief.md · An on-demand Debrief of a slice or story with a worktree: one agent writes notes.json, then the page is rendered. Names: startDebrief, finishDebrief, debriefDir, running.json, debrief.json, removeDebrief, cleanupDebriefs, debriefRead, openDebrief, Open debrief, debriefPageUrl.
+- **Factory** · docs/context/factory.md · A project's .harness/factory tree. Names: Project, Mission, Filed slice, Slice, Seat, Slice state fields, Slice merge, Slice workspace, Close and archive, Sweep, Phase, Adoption, Plan gate, Runnable slice, Held slice, factoryTick, One owner per story, Slice health, Seat prompt, Seat permission prompt, Manager, Digest, Status reporter, Status steer.
+- **Debrief** · docs/context/debrief-and-motion-brief.md · On-demand Debrief of a slice or story: an agent writes notes.json, then the page renders. Names: startDebrief, finishDebrief, debriefDir, running.json, debrief.json, removeDebrief, cleanupDebriefs, debriefRead, openDebrief, Open debrief, debriefPageUrl.
 - **Debrief renderer** · docs/context/debrief-and-motion-brief.md · Writes one offline debrief.html page from a worktree diff and notes; Debrief notes; Scenario; See it run graph.
 - **Motion brief** · docs/context/debrief-and-motion-brief.md · One paste-ready motion.md explainer. Names: Trimmed diff, Writer, motion.json, Check, Template.
 - **Slack drawer** · docs/context/slack.md · Read-only list of Slack messages that need you, in the Slack panel. Names: Reply, Check, Poller, Store.

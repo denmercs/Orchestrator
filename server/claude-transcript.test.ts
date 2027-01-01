@@ -40,7 +40,7 @@ test("a session id reads that file, even when a newer file exists", async () => 
   // Act
   const ms = readToolMs({ cwd: CWD, sessionId: "sess-a", ...window }, home);
   // Assert
-  assert.deepEqual(ms, [{ name: "Bash", ms: 5000 }]);
+  assert.deepEqual(ms, [{ name: "Bash", ms: 5000, at: T0 + 10_000 }]);
 });
 
 test("without a session id the newest file with calls in the window is used", () => {
@@ -50,7 +50,7 @@ test("without a session id the newest file with calls in the window is used", ()
   // Act
   const ms = readToolMs({ cwd: CWD, ...window }, home);
   // Assert
-  assert.deepEqual(ms, [{ name: "Edit", ms: 2000 }]);
+  assert.deepEqual(ms, [{ name: "Edit", ms: 2000, at: T0 + 30_000 }]);
 });
 
 test("a session id whose file is absent falls back to the newest file with calls in the window", () => {
@@ -59,7 +59,7 @@ test("a session id whose file is absent falls back to the newest file with calls
   // Act
   const ms = readToolMs({ cwd: CWD, sessionId: "paseo-id", ...window }, home);
   // Assert
-  assert.deepEqual(ms, [{ name: "Bash", ms: 5000 }]);
+  assert.deepEqual(ms, [{ name: "Bash", ms: 5000, at: T0 + 10_000 }]);
 });
 
 test("a missing folder, a missing session file or no calls in the window give undefined", () => {
