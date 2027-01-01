@@ -11,6 +11,7 @@ import { readFactory, sliceDir, writeSliceState } from "./factory-layout";
 import { sliceRepoFolder } from "./factory-repo";
 import { frontmatter, storyPhase, writeFrontmatter } from "./harness-layout";
 import { MEMORY_DIR } from "./memory";
+import { factoryExpectedResult } from "./factory-memory";
 import { repoKnownMistakes } from "./repo-pipeline";
 import { stepMemory } from "./step-memory";
 import { launchStep } from "./story-steps";
@@ -215,6 +216,15 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
             knownMistakes: repoKnownMistakes(state.worktree),
           })
         : { brief: [], warnings: [] };
+    // Expected result runs after stepMemory, which sets the holdout arm.
+    const expected = hasMemory ? await factoryExpectedResult(root, slice, step, ports) : null;
+    if (expected && existsSync(state.story)) {
+      try {
+        writeFrontmatter(state.story, { expected_shown: "true" });
+      } catch {
+        // Non-fatal: never block the seat launch on a frontmatter stamp.
+      }
+    }
     let agent: string;
     try {
       agent = await launchStep({
@@ -229,6 +239,7 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
           seat,
           "factory-slice": id,
           "factory-mission": mission,
+          ...(hasMemory ? { "loop-repo": memoryRoot } : {}),
           "loop-initiative": spend.initiative,
           "loop-story": spend.story,
           ...(spend.phase ? { "loop-phase": spend.phase } : {}),
@@ -243,6 +254,8 @@ export function launcher(root: string, slice: FactorySlice, ports: TickPaseo, ct
         brief: memory.brief,
         mistakes: memory.mistakes,
         memoryWarnings: memory.warnings,
+        ...(expected ? { expected } : {}),
+        ...(hasMemory ? { tuningRoot: memoryRoot } : {}),
         create: (spec) => {
           // Honor the wiscodes-quickpress Review r2 step-down from Neon to Helium over pipeline.json's pinned reviewer model.
           const reviewR2Helium =

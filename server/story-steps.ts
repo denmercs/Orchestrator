@@ -165,6 +165,8 @@ export type LaunchInput = {
   memoryWarnings?: string[];
   // Implement, review and fix: the story's expected numbers and actuals so far, shown as `## Expected result`.
   expected?: ExpectedResult;
+  // Where `.harness/memory/tuning.json` and area notes live when different from `loopRepoRoot(worktree, labels["loop-repo"])`.
+  tuningRoot?: string;
   // The clock for `step_started_at`; tests inject one.
   now?: () => Date;
 };
@@ -233,7 +235,8 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   // A repo's tuned `profile.<step>` replaces the config above when the host has that profile; an unknown id only warns.
   // A holdout story reads no tuning (the tuner's control group) and says so in its labels.
   const arm = frontmatter(readText(storyFile)).memory_arm;
-  const tuning = readTuning(loopRepoRoot(worktree, labels["loop-repo"]), arm);
+  const tuningRoot = input.tuningRoot ?? loopRepoRoot(worktree, labels["loop-repo"]);
+  const tuning = readTuning(tuningRoot, arm);
   warnings.push(...tuning.warnings);
   const tunedId = tuning.overrides[`profile.${step}`];
   if (typeof tunedId === "string") {
@@ -288,7 +291,7 @@ export async function launchStep(input: LaunchInput): Promise<string> {
   }
   // A repo's light Review drops the full-diff review skills after round 1 (shared/pipeline.ts reviewRoundSkills).
   // Without an explicit mode, the areas the change touches decide when the repo tuned them: any `full` wins, all `light` is light.
-  const reviewMode = step === "review" ? (input.reviewMode ?? tunedReviewMode(loopRepoRoot(worktree, labels["loop-repo"]), worktree, ctx.base, tuning.overrides) ?? repoReviewMode(worktree)) : "full";
+  const reviewMode = step === "review" ? (input.reviewMode ?? tunedReviewMode(tuningRoot, worktree, ctx.base, tuning.overrides) ?? repoReviewMode(worktree)) : "full";
   const review = { mode: reviewMode, round };
   const drawerExtras = phase ? (step === "review" ? reviewRoundSkills(phase.extras, review.mode, review.round) : phase.extras) : stepSkills(step, phases, review);
   const extras = withShapeSkills(drawerExtras, frontmatter(readText(storyFile)), step);

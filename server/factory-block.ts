@@ -1,16 +1,17 @@
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import type { Violation } from "../shared/guardrails";
 import { STORY_FILE, alertEvents, type AlertStory } from "./alerts";
 import { buildGateProblems } from "./factory-build-gate";
-import { writeSliceState } from "./factory-layout";
+import { sliceDir, writeSliceState } from "./factory-layout";
 import { GuardrailRefusal } from "./guardrail-calls";
-import { frontmatter, readStoryFiles } from "./harness-layout";
+import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { blockOnGuardrail } from "./initiative-loop/common";
 import type { TickPaseo, TickResult } from "./factory-tick";
 import { noteFailedRound } from "./factory-stuck-cap";
 import { readText, sliceHarnessPath } from "./factory-seat-state";
+import { nudgePrompt } from "./story-steps";
 
 // A slice that cannot go on tells the manager once and leaves the runnable set (`ready: blocked`), so the next slice can run.
 // The manager clears `ready` in the slice's state.md to put it back. Also the block for a seat that looks stuck at its turn end.
@@ -30,6 +31,12 @@ export async function block(
   return { kind: "waiting", slice: slice.id, why };
 }
 
+// What a scout sent back to build still has open, in its slice folder; the next builder seat's prompt lists it.
+export const FIX_LIST = "fix-list.md";
+
+export const gateList = (problems: string[]) =>
+  ["Build gate (checked by the plugin before QA):", ...problems.map((problem) => `- ${problem}`)].join("\n");
+
 // The build gate's problems, or the slice's block when the policy denies one of the gate's commands.
 export async function runBuildGate(root: string, slice: FactorySlice, ports: TickPaseo): Promise<string[] | TickResult> {
   try {
@@ -38,6 +45,28 @@ export async function runBuildGate(root: string, slice: FactorySlice, ports: Tic
     if (error instanceof GuardrailRefusal) return blockSliceOnGuardrail(root, slice, ports, error.violation);
     throw error;
   }
+}
+
+// The build gate failed: the builder gets the list (in `fix-list.md`, and as a message when its session is still there) and
+// must write a new `build-done` after fixing it. No round is spent.
+export async function buildGateHold(
+  root: string,
+  slice: FactorySlice,
+  ports: Pick<TickPaseo, "send">,
+  hasSession: boolean,
+  problems: string[],
+  head: string,
+  buildDoneSeen: number,
+): Promise<TickResult> {
+  const dir = sliceDir(root, slice.mission, slice.id);
+  const list = gateList(problems);
+  writeFileSync(join(dir, FIX_LIST), `${list}\n`, "utf8");
+  writeFrontmatter(join(dir, "state.md"), { build_done_seen: String(buildDoneSeen), gate_head: head || null });
+  if (slice.state.agent && ports.send && hasSession) {
+    const ask = `${list}\nFix only these, commit, then write a new \`build-done\` line in this slice's \`proof.md\`.`;
+    await ports.send(slice.state.agent, nudgePrompt(ask)).catch(() => undefined);
+  }
+  return { kind: "waiting", slice: slice.id, why: `the build gate found ${problems.length} problem(s) before QA` };
 }
 
 // A guardrail refusal ends the slice's step without a retry: the slice goes `ready: blocked` and is not counted as a failed round.
