@@ -24,17 +24,18 @@ Steps:
   ok   factory read
 ```
 
-## Needed changes (28)
+## Needed changes (24)
 
 The two `server/harness-architect.ts` lines (53, 54) are fixed by open-gaps OG-S11: the architect prompt names
 `CONTEXT.md` and `docs/context/` only when the repo has them, and the check treats a file that tests for a path with
 `existsSync(` before naming it as fine. A new run no longer lists them, so the count drops to 26.
 
-Orchestrator `file:line` only. 26 lines special-case the second repo by name; 2 assume `docs/context/`, which the
-second repo does not have.
+The two `server/factory-e2e-full-schedule.ts` lines (51, 52) are fixed by open-gaps OG-S17: the full-suite slice ids are
+built from the mission (`<prefix>-e2e-full-new-failures`, prefix from `e2e_full_slice_prefix`, default the mission id).
+A rerun no longer lists the file, so the count drops to 24.
 
-- server/factory-e2e-full-schedule.ts:51 — names the second repo by name
-- server/factory-e2e-full-schedule.ts:52 — names the second repo by name
+Orchestrator `file:line` only. all 24 special-case the second repo by name.
+
 - server/factory-manager.ts:20 — names the second repo by name
 - server/factory-pack-guard.ts:10 — names the second repo by name
 - server/factory-phases.ts:43 — names the second repo by name
@@ -42,8 +43,6 @@ second repo does not have.
 - server/factory-tick.ts:83 — names the second repo by name
 - server/factory-tick.ts:464 — names the second repo by name
 - server/factory-tick.ts:863 — names the second repo by name
-- server/harness-architect.ts:53 — assumes docs/context; the repo has none
-- server/harness-architect.ts:54 — assumes docs/context; the repo has none
 - server/jira.ts:19 — names the second repo by name
 - server/mission-models.ts:9 — names the second repo by name
 - server/mission-models.ts:10 — names the second repo by name

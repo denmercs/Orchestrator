@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { factoryDir, sliceDir } from "./factory-layout";
 import { missionRepo } from "./factory-repo";
+import { frontmatter } from "./harness-layout";
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 const normalizeTest = (test: string) => test.replace(/\\/g, "/").replace(/:\d+:\d+(?= ›|$)/, "").replace(/\s+/g, " ").trim();
 
@@ -48,8 +49,12 @@ function isoWeek(now: Date, tz: string): string {
   return String(week).padStart(2, "0");
 }
 
-export const FULL_NEW_FAILURES_SLICE = "quickpress-e2e-full-new-failures";
-export const FULL_BASELINE_BACKLOG_SLICE = "quickpress-e2e-baseline-backlog";
+// The two slice ids a full run opens: `<prefix>-e2e-…`, prefix from the mission's `e2e_full_slice_prefix` (default: its id).
+export function fullSuiteSlices(root: string, mission: string): { newFailures: string; backlog: string } {
+  const file = join(factoryDir(root), "missions", mission, "mission.md");
+  const prefix = (frontmatter(readText(file)).e2e_full_slice_prefix ?? "").trim() || mission;
+  return { newFailures: `${prefix}-e2e-full-new-failures`, backlog: `${prefix}-e2e-baseline-backlog` };
+}
 
 const baselineFile = (root: string, mission: string) => join(factoryDir(root), "missions", mission, "e2e-nightly.json");
 
@@ -95,16 +100,17 @@ export function applyFullSuiteReport(root: string, mission: string, sha: string,
   if (baselineOnly.length) ensureBaselineBacklogSlice(root, mission, baselineOnly);
 
   return fresh.length
-    ? `Scheduled full suite on main (${sha.slice(0, 8)}): ${summary}. New failures (${fresh.length}) → slice ${FULL_NEW_FAILURES_SLICE} (cap 3 rounds, targeted reruns only).`
+    ? `Scheduled full suite on main (${sha.slice(0, 8)}): ${summary}. New failures (${fresh.length}) → slice ${fullSuiteSlices(root, mission).newFailures} (cap 3 rounds, targeted reruns only).`
     : `Scheduled full suite on main (${sha.slice(0, 8)}): ${summary}. No new failures vs baseline.`;
 }
 
 function ensureNewFailuresSlice(root: string, mission: string, sha: string, fresh: string[], report: FullSuiteReport) {
-  const dir = sliceDir(root, mission, FULL_NEW_FAILURES_SLICE);
+  const ids = fullSuiteSlices(root, mission);
+  const dir = sliceDir(root, mission, ids.newFailures);
   mkdirSync(dir, { recursive: true });
   const groups = groupBySpec(fresh);
   const specBody = [
-    `# ${FULL_NEW_FAILURES_SLICE}`,
+    `# ${ids.newFailures}`,
     "",
     "One fix slice for **all new** full-suite failures (grouped by spec). **Do not** rerun the full ~114 suite in fix rounds — only failing tests/specs until green.",
     "",
@@ -139,10 +145,11 @@ e2e_fix_specs: ${[...new Set(fresh.map((t) => t.split(" › ")[0]))].join(",")}
 }
 
 function ensureBaselineBacklogSlice(root: string, mission: string, baseline: string[]) {
-  const dir = sliceDir(root, mission, FULL_BASELINE_BACKLOG_SLICE);
+  const ids = fullSuiteSlices(root, mission);
+  const dir = sliceDir(root, mission, ids.backlog);
   mkdirSync(dir, { recursive: true });
   const specBody = [
-    `# ${FULL_BASELINE_BACKLOG_SLICE}`,
+    `# ${ids.backlog}`,
     "",
     "Low-priority backlog: failures that already existed on the main baseline. **Not** mixed into story or new-failure fix work.",
     "",
