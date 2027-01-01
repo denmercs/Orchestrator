@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { frontmatter } from "./harness-layout";
 import type { StoryInput } from "./repo-targets";
 import type { TelemetryRow } from "./context-telemetry";
-import { armComparison, assignArm, checkAutoOff, memoryArm, passBar, readHoldout, readMemoryOff, scReport } from "./holdout";
+import { armComparison, assignArm, checkAutoOff, memoryArm, passBar, readHoldout, readMemoryOff, scByProvider, scReport, storyProvider } from "./holdout";
 import type { ArmPair, ArmStats } from "../shared/holdout";
 import type { ActivityEntry } from "../shared/control-room";
 
@@ -408,4 +408,69 @@ test("scReport SC-4 boundary: exactly 90% with no human is met, one human story 
   const three = [...two, line("memory-2", { who: "you" })];
   assert.equal(scReport(stories, rows, two).sc4.verdict, "met");
   assert.equal(scReport(stories, rows, three).sc4.verdict, "missed");
+});
+
+const withProvider = (row: TelemetryRow, provider: string): TelemetryRow => ({ ...row, provider });
+
+test("storyProvider is the provider with the most turn rows, without the model", () => {
+  // Arrange: two claude rows (one with a model), one antigravity review row: the main provider wins.
+  const rows = [
+    withProvider(turn("S1", "a", 1), "claude"),
+    withProvider(turn("S1", "b", 1), "claude/opus"),
+    withProvider(turn("S1", "c", 1), "antigravity"),
+    withProvider(turn("S2", "d", 1), "antigravity"),
+  ];
+
+  // Act / Assert
+  assert.equal(storyProvider(story("S1", {}), rows), "claude");
+});
+
+test("storyProvider ignores step.end rows with no provider and gives unknown with no rows", () => {
+  const stepEnd: TelemetryRow = { ...withProvider(turn("S1", "a", 1), ""), event: "step.end" };
+  const rows = [stepEnd, stepEnd, withProvider(turn("S1", "b", 1), "antigravity")];
+  assert.equal(storyProvider(story("S1", {}), rows), "antigravity");
+  assert.equal(storyProvider(story("S1", {}), [stepEnd]), "unknown");
+  assert.equal(storyProvider(story("S9", {}), rows), "unknown");
+});
+
+// `armed` stories and rows, re-labelled: each story's turn rows are run by `provider`.
+const byProvider = (provider: string, spec: Parameters<typeof armed>[1], prefix: string) => {
+  const { stories, rows } = armed(12, spec);
+  const rename = (id: string) => `${prefix}${id}`;
+  return {
+    stories: stories.map((s) => story(rename(s.id), Object.fromEntries(Object.entries(frontmatter(s.text)).filter(([k]) => k !== "status")) as Record<string, string>)),
+    rows: rows.map((row) => withProvider({ ...row, story: rename(row.story ?? "") }, provider)),
+  };
+};
+
+test("scByProvider judges each provider on its own n and verdict", () => {
+  // Arrange: claude meets SC-1 (0.70 vs 1.00), antigravity misses it (0.90 vs 1.00), 12 per arm each, one repo.
+  const claude = byProvider("claude", { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 }, "c-");
+  const anti = byProvider("antigravity", { memoryCost: 0.9, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 }, "a-");
+
+  // Act
+  const groups = scByProvider([...claude.stories, ...anti.stories], [...claude.rows, ...anti.rows], []);
+
+  // Assert
+  assert.deepEqual(groups.map((g) => g.provider), ["antigravity", "claude"]);
+  assert.deepEqual(groups.map((g) => g.n), [{ memory: 12, holdout: 12 }, { memory: 12, holdout: 12 }]);
+  assert.deepEqual(groups.map((g) => g.sc1.verdict), ["missed", "met"]);
+});
+
+test("scByProvider puts a story with no turn rows in unknown only, last", () => {
+  const claude = byProvider("claude", { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 }, "c-");
+  const lone = story("lone", { memory_arm: "memory" });
+  const groups = scByProvider([lone, ...claude.stories], claude.rows, []);
+  assert.deepEqual(groups.map((g) => g.provider), ["claude", "unknown"]);
+  assert.deepEqual(groups[1].n, { memory: 1, holdout: 0 });
+  assert.deepEqual(groups[0].n, { memory: 12, holdout: 12 });
+});
+
+test("scByProvider on one provider equals scReport, and on no stories gives one empty unknown group", () => {
+  const { stories, rows } = armed(12, { memoryCost: 0.7, holdoutCost: 1, memoryExtra: 3, holdoutExtra: 6 });
+  const { provider, ...report } = scByProvider(stories, rows, [])[0];
+  assert.equal(provider, "cursor");
+  assert.deepEqual(report, scReport(stories, rows, []));
+  const empty = scByProvider([], [], []);
+  assert.deepEqual(empty.map((g) => [g.provider, g.n]), [["unknown", { memory: 0, holdout: 0 }]]);
 });

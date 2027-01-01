@@ -597,13 +597,16 @@ const learned: LearningReport = {
     ],
     direction: "down",
   },
-  sc: {
-    n: { memory: 0, holdout: 0 },
-    sc1: { memory: null, holdout: null, verdict: "not enough data yet" },
-    sc2: { memory: null, holdout: null, verdict: "not enough data yet" },
-    sc3: { memory: null, holdout: null, verdict: "not enough data yet" },
-    sc4: { memory: null, holdout: null, verdict: "not enough data yet", outside: { memory: 0, holdout: 0 } },
-  },
+  sc: [
+    {
+      provider: "unknown",
+      n: { memory: 0, holdout: 0 },
+      sc1: { memory: null, holdout: null, verdict: "not enough data yet" },
+      sc2: { memory: null, holdout: null, verdict: "not enough data yet" },
+      sc3: { memory: null, holdout: null, verdict: "not enough data yet" },
+      sc4: { memory: null, holdout: null, verdict: "not enough data yet", outside: { memory: 0, holdout: 0 } },
+    },
+  ],
 };
 
 const section = (html: string) => /<section id="learned">[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";

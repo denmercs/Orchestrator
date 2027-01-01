@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ActivityEntry } from "../shared/control-room";
-import { MIN_PER_ARM, memoryOff, type ArmPair, type ArmStats, type MemoryArm, type MemoryOff, type RepoComparison, type ScCriterion, type ScReport } from "../shared/holdout";
+import { MIN_PER_ARM, memoryOff, type ArmPair, type ArmStats, type MemoryArm, type MemoryOff, type ProviderSc, type RepoComparison, type ScCriterion, type ScReport } from "../shared/holdout";
 import { readOutcome } from "../shared/story-outcome";
-import type { TelemetryRow } from "./context-telemetry";
+import { rowMatchesStory, type TelemetryRow } from "./context-telemetry";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { MEMORY_DIR } from "./memory";
 import type { StoryInput, TargetSource } from "./repo-targets";
@@ -76,6 +76,19 @@ function armGroups(stories: StoryInput[]): Record<MemoryArm, StoryInput[]> {
     if (head.status === "merged" && isArm(head.memory_arm)) arms[head.memory_arm].push(story);
   }
   return arms;
+}
+
+// The provider that ran most of the story's turns (the part before any `/model`), ties alphabetical; "unknown"
+// when no turn row of the story names one. A cross-provider review round adds rows but rarely outnumbers the main provider.
+export function storyProvider(story: StoryInput, rows: TelemetryRow[]): string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    if (row.event !== "turn" || !row.provider || !rowMatchesStory(row, { initiative: story.initiative, story: story.id, phase: story.phase })) continue;
+    const provider = row.provider.split("/")[0];
+    counts.set(provider, (counts.get(provider) ?? 0) + 1);
+  }
+  const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return ranked.length ? ranked[0][0] : "unknown";
 }
 
 // Both arms over a repo's merged stories. Success is a first-time Review pass with CI green and no fixes.
@@ -154,6 +167,21 @@ export function scReport(stories: StoryInput[], rows: TelemetryRow[], entries: A
     sc3: judge(memory.success, holdout.success, (a, b) => a >= b),
     sc4: { ...judge(share("memory"), share("holdout"), (a) => a >= 0.9), outside: { memory: outside("memory"), holdout: outside("holdout") } },
   };
+}
+
+// SC-1 to SC-4 per provider: the merged stories are grouped by `storyProvider` and each group is judged on its own
+// (its own n and "not enough data yet"). Providers sort alphabetically with "unknown" last; no stories give one empty "unknown" group.
+export function scByProvider(stories: StoryInput[], rows: TelemetryRow[], entries: ActivityEntry[]): ProviderSc[] {
+  const groups = new Map<string, StoryInput[]>();
+  for (const story of Object.values(armGroups(stories)).flat()) {
+    const provider = storyProvider(story, rows);
+    groups.set(provider, [...(groups.get(provider) ?? []), story]);
+  }
+  if (groups.size === 0) groups.set("unknown", []);
+  const rank = (provider: string) => (provider === "unknown" ? 1 : 0);
+  return [...groups]
+    .sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
+    .map(([provider, group]) => ({ provider, ...scReport(group, rows, entries) }));
 }
 
 const offFile = (root: string) => join(root, MEMORY_DIR, "auto-off.json");

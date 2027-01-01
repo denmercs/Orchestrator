@@ -26,13 +26,16 @@ const report = {
   routing: { plan: route, implement: route, review: route, fix: route },
   seatRouting: { ladder: seatLever, small: seatLever, r2: seatLever },
   overhead: { weeks: [{ start: "2026-12-25", spend: 0.2, wall: null, failures: 1, hasData: true }], direction: "not enough data yet" },
-  sc: {
-    n: { memory: 12, holdout: 12 },
-    sc1: { memory: 0.5, holdout: 1, verdict: "met" },
-    sc2: { memory: 0, holdout: 0.5, verdict: "met" },
-    sc3: { memory: 0.9, holdout: 0.8, verdict: "met" },
-    sc4: { memory: 0.95, holdout: 0.9, verdict: "met", outside: { memory: 0, holdout: 1 } },
-  },
+  sc: [
+    {
+      provider: "claude",
+      n: { memory: 12, holdout: 12 },
+      sc1: { memory: 0.5, holdout: 1, verdict: "met" },
+      sc2: { memory: 0, holdout: 0.5, verdict: "met" },
+      sc3: { memory: 0.9, holdout: 0.8, verdict: "met" },
+      sc4: { memory: 0.95, holdout: 0.9, verdict: "met", outside: { memory: 0, holdout: 1 } },
+    },
+  ],
 };
 
 test("the report schema parses a full learning report and the rpc names its route", () => {
@@ -74,10 +77,10 @@ const crit = (memory: number | null, holdout: number | null, verdict: "met" | "m
 
 test("scLines says how far off the data is while an arm is short", () => {
   // Arrange: memory 3 stories, holdout 2.
-  const sc = { n: { memory: 3, holdout: 2 }, sc1: crit(null, null, "not enough data yet"), sc2: crit(null, null, "not enough data yet"), sc3: crit(null, null, "not enough data yet"), sc4: { ...crit(null, null, "not enough data yet"), outside: { memory: 0, holdout: 0 } } };
+  const sc = { provider: "claude", n: { memory: 3, holdout: 2 }, sc1: crit(null, null, "not enough data yet"), sc2: crit(null, null, "not enough data yet"), sc3: crit(null, null, "not enough data yet"), sc4: { ...crit(null, null, "not enough data yet"), outside: { memory: 0, holdout: 0 } } };
 
   // Act
-  const lines = scLines(sc);
+  const lines = scLines([sc]);
 
   // Assert
   assert.equal(lines[0], "SC-1 cost per story: not enough data yet (memory 3, holdout 2 of 12 each)");
@@ -86,10 +89,10 @@ test("scLines says how far off the data is while an arm is short", () => {
 
 test("scLines gives the met and missed lines and the human-detection note", () => {
   // Arrange: SC-1 met, SC-2 missed, SC-3 met, SC-4 missed with 2 outside exceptions in memory.
-  const sc = { n: { memory: 12, holdout: 12 }, sc1: crit(0.5, 1, "met"), sc2: crit(0.5, 0.5, "missed"), sc3: crit(0.9, 0.8, "met"), sc4: { ...crit(0.8, 0.9, "missed"), outside: { memory: 2, holdout: 1 } } };
+  const sc = { provider: "claude", n: { memory: 12, holdout: 12 }, sc1: crit(0.5, 1, "met"), sc2: crit(0.5, 0.5, "missed"), sc3: crit(0.9, 0.8, "met"), sc4: { ...crit(0.8, 0.9, "missed"), outside: { memory: 2, holdout: 1 } } };
 
   // Act
-  const lines = scLines(sc);
+  const lines = scLines([sc]);
 
   // Assert
   assert.deepEqual(lines, [
@@ -99,6 +102,22 @@ test("scLines gives the met and missed lines and the human-detection note", () =
     "SC-4 no human involvement: missed (memory 80% vs holdout 90%, outside an exception: memory 2, holdout 1)",
     "human = a `you` line in the story's decision log; exception = the story also has an alert",
   ]);
+});
+
+test("scLines prefixes each provider's lines and prints the human note once", () => {
+  // Arrange: two providers, the first short of data, the second meeting SC-1.
+  const short = { provider: "antigravity", n: { memory: 3, holdout: 2 }, sc1: crit(null, null, "not enough data yet"), sc2: crit(null, null, "not enough data yet"), sc3: crit(null, null, "not enough data yet"), sc4: { ...crit(null, null, "not enough data yet"), outside: { memory: 0, holdout: 0 } } };
+  const full = { provider: "claude", n: { memory: 12, holdout: 12 }, sc1: crit(0.5, 1, "met"), sc2: crit(0.5, 0.5, "missed"), sc3: crit(0.9, 0.8, "met"), sc4: { ...crit(0.8, 0.9, "missed"), outside: { memory: 2, holdout: 1 } } };
+
+  // Act
+  const lines = scLines([short, full]);
+
+  // Assert
+  assert.equal(lines.length, 9);
+  assert.equal(lines[0], "antigravity: SC-1 cost per story: not enough data yet (memory 3, holdout 2 of 12 each)");
+  assert.equal(lines[4], "claude: SC-1 cost per story: met (memory $0.50 vs holdout $1.00)");
+  assert.equal(lines.filter((line) => line.startsWith("human = ")).length, 1);
+  assert.ok(lines[8].startsWith("human = "));
 });
 
 test("relatedLine gives shown against held, or how little data there is under five a side", () => {
