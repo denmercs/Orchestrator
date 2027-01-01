@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { activityFile, readActivity } from "./activity-log";
 import { initiativesDir } from "./harness-layout";
+import { overheadTrend, type OverheadTrend } from "./loop-overhead";
 import { armComparison, MIN_PER_ARM, passBar, readMemoryOff, scReport, storyTokens } from "./holdout";
 import { PROFILE_STEPS, type ProfileStep } from "../shared/initiative-loop";
 import { MIN_TRIALS, outcomeOf, parseRouteRecord } from "./model-routing";
@@ -87,10 +88,13 @@ export type LearningReport = {
   routing: Record<ProfileStep, RouteComparison>;
   seatRouting: SeatRouting;
   sc: ScReport;
+  overhead: OverheadTrend;
 };
 
 // What the builder reads. Later cycles add settings, promotions, memory, corrections and trend here.
 export type LearningInput = {
+  // The UTC date (YYYY-MM-DD) the overhead trend ends on; defaults to the current date.
+  today?: string;
   // Merged stories of the repo.
   stories: StoryInput[];
   // The initiative whose targets to count; null counts the whole repo.
@@ -320,6 +324,7 @@ export function learningReport(input: LearningInput): LearningReport {
     routing: routingOf(mine),
     seatRouting: seatRoutingOf(mine, input.rows ?? []),
     sc: scReport(input.stories, input.rows ?? [], input.activity ?? []),
+    overhead: overheadTrend(input.rows ?? [], input.today ?? new Date().toISOString().slice(0, 10)),
     untracked: { count: untracked, total: mine.length, all: mine.length > 0 && untracked === mine.length },
   };
 }
@@ -343,6 +348,7 @@ export async function readLearningReport(root: string, initiative: string | null
     )
   ).flat();
   return learningReport({
+    today,
     stories,
     activity,
     initiative,

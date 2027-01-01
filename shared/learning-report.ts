@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { MIN_TREND_WEEKS, overLine, SC6_LINE } from "./context";
 import { MIN_PER_ARM, scReport, type ScCriterion, type ScReport } from "./holdout";
 import { vetoItem } from "./veto-list";
 
@@ -69,6 +70,12 @@ export const routeComparison = z.object({ trial: routeSide, usual: routeSide, en
 export const seatSide = z.object({ n: z.number(), costUsd: z.number().nullable(), meanRounds: z.number().nullable(), successShare: z.number().nullable() });
 export const seatComparison = z.object({ routed: seatSide, usual: seatSide, enough: z.boolean() });
 
+const overheadWeek = z.object({ start: z.string(), spend: z.number().nullable(), wall: z.number().nullable(), failures: z.number(), hasData: z.boolean() });
+const overheadTrend = z.object({
+  weeks: z.array(overheadWeek),
+  direction: z.enum(["down", "up", "flat", "not enough data yet"]),
+});
+
 export const learningReport = z.object({
   targets: z.object({ costUsd: metricTally, reviewRounds: metricTally, fixAttempts: metricTally, minutes: metricTally }),
   settings: z.array(settingChange),
@@ -82,6 +89,7 @@ export const learningReport = z.object({
   routing: z.object({ plan: routeComparison, implement: routeComparison, review: routeComparison, fix: routeComparison }),
   seatRouting: z.object({ ladder: seatComparison, small: seatComparison, r2: seatComparison }),
   sc: scReport,
+  overhead: overheadTrend,
 });
 
 export const repoLearningReport = learningReport.extend({ repo: z.string() });
@@ -147,4 +155,23 @@ export function seatRoutingLines(seat: SeatRouting): string[] {
       ? `Seat routing, ${label}: routed ${side(routed)} vs usual ${side(usual)}`
       : `Seat routing, ${label}: not enough data yet (routed ${routed.n}, usual ${usual.n} of ${MIN_PER_ARM} each)`;
   });
+}
+
+type OverheadTrend = z.infer<typeof overheadTrend>;
+
+// One line per week (spend and wall share of the loop's cost, failures, a marker past the SC-6 line), then the direction
+// or how few weeks have data.
+export function overheadTrendLines(trend: OverheadTrend): string[] {
+  const share = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
+  const lines = trend.weeks.map((week) => {
+    if (!week.hasData) return `Loop overhead, week of ${week.start}: no data`;
+    return `Loop overhead, week of ${week.start}: spend ${share(week.spend)}, wall ${share(week.wall)}, ${week.failures} ${week.failures === 1 ? "failure" : "failures"}${overLine({ spend: week.spend, wall: week.wall }) ? `, over ${Math.round(SC6_LINE * 100)}%` : ""}`;
+  });
+  const withData = trend.weeks.filter((week) => week.hasData).length;
+  lines.push(
+    trend.direction === "not enough data yet"
+      ? `Loop overhead trend: not enough data yet (${withData} of ${MIN_TREND_WEEKS} weeks)`
+      : `Loop overhead is trending ${trend.direction} (${Math.round(SC6_LINE * 100)}% line)`,
+  );
+  return lines;
 }
