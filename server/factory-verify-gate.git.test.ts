@@ -62,6 +62,9 @@ async function untilDone(step: () => Promise<string[] | null>): Promise<string[]
   throw new Error("verify did not finish");
 }
 
+// The step's problem list; a `{ setup }` answer is not expected from these runs.
+const problemList = (step: string[] | { setup: string } | null) => (step !== null && !Array.isArray(step) ? assert.fail(step.setup) : step);
+
 test("the real runner fails a broken head with the command and tail, lints only the changed files, then passes the fixed head", async () => {
   // Arrange: a head that breaks check.js and adds a file the linter rejects
   const f = fixture();
@@ -73,7 +76,7 @@ test("the real runner fails a broken head with the command and tail, lints only 
   git(f.repo, "commit", "-q", "-m", "break it");
   const broken = git(f.repo, "rev-parse", "HEAD");
   // Act
-  const failed = await untilDone(() => factoryVerifyStep(f.root, slice, broken, { driver: f.driver }));
+  const failed = await untilDone(async () => problemList(await factoryVerifyStep(f.root, slice, broken, { driver: f.driver })));
   // Assert: both failing rows come back; lint saw only the changed files, never untouched.js
   assert.equal(failed.length, 1);
   assert.match(failed[0]!, /`node check\.js` failed \(exit 1\)/);
@@ -89,7 +92,7 @@ test("the real runner fails a broken head with the command and tail, lints only 
   git(f.repo, "commit", "-q", "-am", "fix it");
   const fixed = git(f.repo, "rev-parse", "HEAD");
   // Act
-  const passed = await untilDone(() => factoryVerifyStep(f.root, slice, fixed, { driver: f.driver }));
+  const passed = await untilDone(async () => problemList(await factoryVerifyStep(f.root, slice, fixed, { driver: f.driver })));
   // Assert
   assert.deepEqual(passed, []);
   const rerun = JSON.parse(readFileSync(join(f.dir, "logs", "verify-gate.json"), "utf8"));

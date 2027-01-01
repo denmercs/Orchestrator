@@ -10,7 +10,7 @@ import { GuardrailRefusal } from "./guardrail-calls";
 import { frontmatter, readStoryFiles, writeFrontmatter } from "./harness-layout";
 import { block as loopBlock } from "./initiative-loop/common";
 import type { TickPaseo, TickResult } from "./factory-tick";
-import { noteFailedRound } from "./factory-stuck-cap";
+import { applyStuck, missionStuckCaps, noteFailedRound } from "./factory-stuck-cap";
 import { headSha, readText, sliceHarnessPath } from "./factory-seat-state";
 import { nudgePrompt } from "./story-steps";
 
@@ -48,6 +48,10 @@ export async function runBuildGate(root: string, slice: FactorySlice, ports: Tic
     const problems = running ? [] : await (ports.buildGate ?? ((r, s) => buildGateProblems(r, s, ports.guardrails)))(root, slice);
     if (problems.length > 0 || !ports.verify || !head) return problems;
     const verified = await factoryVerifyStep(root, slice, head, { driver: ports.verify, home: ports.guardrails?.home });
+    if (verified && !Array.isArray(verified)) {
+      if (!missionStuckCaps(root, slice.mission)) return [verified.setup];
+      return applyStuck(root, slice, ports, "setup", verified.setup);
+    }
     return verified ?? { kind: "waiting", slice: slice.id, why: "verify running" };
   } catch (error) {
     if (error instanceof GuardrailRefusal) return blockSliceOnGuardrail(root, slice, ports, error.violation);

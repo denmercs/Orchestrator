@@ -1284,7 +1284,7 @@ test("without evidence_check, QA runs again even on the head it already passed",
 });
 
 test("test-failed goes back to build as Implement round 2 with the failing checks in its prompt, never fix", async () => {
-  const { ctx, story } = testSlice("test-failed\nwidget renders blank\nnpm test: 2 failing");
+  const { ctx, story } = testSlice("test-failed\n- widget renders blank\nnpm test: 2 failing");
   const { paseo, created } = fakePaseo({ "q-1": { status: "idle" }, "i-1": { status: "idle" } });
   assert.deepEqual(await runFactoryTick(ctx.root, paseo), { kind: "restarted", slice: "s1", agent: "new-1" });
   assert.equal(created.length, 1);

@@ -147,7 +147,9 @@ function fakeDriver(states: VerifyState[]) {
 const PIPELINE = { verify: { commands: ["node check.js"] }, lint: "node lint.js" };
 const result = (ok: boolean, commands: VerifyCommand[]): VerifyResult => ({ sha: "abc123", tree: "t", ok, commands, reason: null, scope: "off" });
 const done = (ok: boolean, commands: VerifyCommand[]): VerifyState => ({ state: "done", result: result(ok, commands) });
-const row = (cmd: string, exit: number, tail = "", extra: Partial<VerifyCommand> = {}): VerifyCommand => ({ cmd, exit, ms: 5, tail, ...extra });
+// The step's problem list; fails on a `{ setup }` answer.
+const list = (step: string[] | { setup: string } | null) => (step !== null && !Array.isArray(step) ? assert.fail(step.setup) : step);
+const row = (cmd: string, exit: number | null, tail = "", extra: Partial<VerifyCommand> = {}): VerifyCommand => ({ cmd, exit, ms: 5, tail, ...extra });
 
 describe("factoryVerifyStep with a run", () => {
   test("starts the repo's verify on the head, records the job and answers waiting", async () => {
@@ -179,8 +181,8 @@ describe("factoryVerifyStep with a run", () => {
     await factoryVerifyStep(root, slice(), "abc123", { driver });
     const problems = await factoryVerifyStep(root, slice(), "abc123", { driver });
     // Assert: the text names the command, exit and tail; the full result is on disk; the job is cleaned up and cleared
-    assert.equal(problems?.length, 1);
-    assert.match(problems![0]!, /`node check\.js` failed \(exit 1\):\nexpected 2, got 3/);
+    assert.equal(list(problems)?.length, 1);
+    assert.match(list(problems)![0]!, /`node check\.js` failed \(exit 1\):\nexpected 2, got 3/);
     assert.equal(fields().verify_result, "fail");
     assert.equal(fields().verify_result_sha, "abc123");
     assert.equal(fields().verify_job, undefined);
@@ -210,7 +212,7 @@ describe("factoryVerifyStep with a run", () => {
     const { driver } = fakeDriver([done(false, [row("node lint.js", 1, "a.js: bad", { kind: "lint", lintFiles: 1 })])]);
     await factoryVerifyStep(root, slice(), "abc123", { driver });
     const problems = await factoryVerifyStep(root, slice(), "abc123", { driver });
-    assert.match(problems![0]!, /`node lint\.js` failed on the changed files \(exit 1\)/);
+    assert.match(list(problems)![0]!, /`node lint\.js` failed on the changed files \(exit 1\)/);
   });
 
   test("a new head cleans up the older head's job and starts again", async () => {
@@ -228,8 +230,62 @@ describe("factoryVerifyStep with a run", () => {
     const { driver, calls } = fakeDriver([{ state: "done", result: { ...result(false, []), reason: "no checkout for abc123" } }]);
     await factoryVerifyStep(root, slice(), "abc123", { driver });
     const problems = await factoryVerifyStep(root, slice(), "abc123", { driver });
-    assert.match(problems![0]!, /^Verify couldn't run: no checkout for abc123/);
+    assert.match(list(problems)![0]!, /^Verify couldn't run: no checkout for abc123/);
     assert.deepEqual(calls.finished, ["job-1"]);
+  });
+
+  test("a command killed by the time limit is a setup failure naming it, and records timed out", async () => {
+    // Arrange
+    const { root, slice, fields } = factory({ pipeline: PIPELINE });
+    const timedOut: VerifyState = { state: "done", result: { ...result(false, [row("npm run typecheck", null)]), reason: "timed out after 20 min" } };
+    const { driver } = fakeDriver([timedOut]);
+    await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Act
+    const step = await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Assert
+    assert.ok(step !== null && !Array.isArray(step));
+    assert.match(step.setup, /npm run typecheck/);
+    assert.match(step.setup, /20 min/);
+    assert.equal(fields().verify_result, "timed out");
+  });
+
+  test("a command that exits 2 is still a problem list", async () => {
+    // Arrange
+    const { root, slice } = factory({ pipeline: PIPELINE });
+    const { driver } = fakeDriver([done(false, [row("npm run typecheck", 2, "TS2322")])]);
+    await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Act
+    const step = await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Assert
+    assert.ok(Array.isArray(step));
+    assert.match(step[0]!, /`npm run typecheck` failed \(exit 2\)/);
+  });
+
+  test("a timeout still writes the run's log for whoever checks the host", async () => {
+    // Arrange
+    const { root, slice, dir } = factory({ pipeline: PIPELINE });
+    const timedOut: VerifyState = { state: "done", result: { ...result(false, [row("npm run typecheck", null)]), reason: "timed out after 20 min" } };
+    const { driver } = fakeDriver([timedOut]);
+    await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Act
+    await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Assert
+    const log = JSON.parse(readFileSync(join(dir, "logs", "verify-gate.json"), "utf8"));
+    assert.equal(log.reason, "timed out after 20 min");
+  });
+
+  test("a lint failure beside a timed-out command is a problem list, not a setup hold", async () => {
+    // Arrange: lint exited 1, then a later command timed out
+    const { root, slice, fields } = factory({ pipeline: PIPELINE });
+    const mixed = done(false, [row("node lint.js", 1, "a.js: bad", { kind: "lint", lintFiles: 1 }), row("node check.js", null)]);
+    const { driver } = fakeDriver([mixed]);
+    await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Act
+    const step = await factoryVerifyStep(root, slice(), "abc123", { driver });
+    // Assert: the real failure goes back to the builder
+    assert.ok(Array.isArray(step));
+    assert.match(step[0]!, /`node lint\.js` failed/);
+    assert.equal(fields().verify_result, "fail");
   });
 
   test("a lost runner restarts once; a second lost run becomes a problem", async () => {
@@ -243,7 +299,7 @@ describe("factoryVerifyStep with a run", () => {
     // Assert: one restart (two starts in all), then the problem, with the job cleared
     assert.equal(retry, null);
     assert.equal(calls.started.length, 2);
-    assert.match(second![0]!, /Verify could not finish/);
+    assert.match(list(second)![0]!, /Verify could not finish/);
     assert.equal(fields().verify_job, undefined);
   });
 
@@ -335,6 +391,43 @@ describe("runBuildGate with a verify port", () => {
     const gate = await runBuildGate(root, slice(), ports);
     assert.ok(Array.isArray(gate));
     assert.match(gate[0]!, /`node check\.js` failed \(exit 1\):\nboom/);
+  });
+
+  test("a timed-out command holds the slice as setup with no round spent; exit 2 is a problem list with no hold", async () => {
+    // Arrange
+    const steers: string[] = [];
+    const timedOut: VerifyState = { state: "done", result: { ...result(false, [row("npm run typecheck", null)]), reason: "timed out after 20 min" } };
+    const a = gated({ mission: "round_cap: 3", pipeline: PIPELINE });
+    const ta = tick({ buildGate: async () => [], verify: fakeDriver([timedOut]).driver, steer: async (line) => void steers.push(line) });
+    await runBuildGate(a.root, a.slice(), ta);
+    // Act
+    const held = await runBuildGate(a.root, a.slice(), ta);
+    // Assert
+    assert.ok(!Array.isArray(held));
+    assert.equal(a.fields().stuck_reason, "setup");
+    assert.equal(a.fields().hold, "stuck");
+    assert.match(steers.join("\n"), /npm run typecheck/);
+    // Act + Assert: exit 2 on a fresh slice is problems, no hold
+    const b = gated({ mission: "round_cap: 3", pipeline: PIPELINE });
+    const tb = tick({ buildGate: async () => [], verify: fakeDriver([done(false, [row("npm run typecheck", 2, "TS2322")])]).driver });
+    await runBuildGate(b.root, b.slice(), tb);
+    assert.ok(Array.isArray(await runBuildGate(b.root, b.slice(), tb)));
+    assert.equal(b.fields().stuck_reason, undefined);
+    assert.equal(b.fields().hold, undefined);
+  });
+
+  test("without stuck caps a verify timeout is one problem line and no hold", async () => {
+    // Arrange: a mission with the caps switched off
+    const { root, slice, fields } = gated({ mission: "round_cap: off", pipeline: PIPELINE });
+    const timedOut: VerifyState = { state: "done", result: { ...result(false, [row("npm run typecheck", null)]), reason: "timed out after 20 min" } };
+    const ports = tick({ buildGate: async () => [], verify: fakeDriver([timedOut]).driver });
+    await runBuildGate(root, slice(), ports);
+    // Act
+    const gate = await runBuildGate(root, slice(), ports);
+    // Assert
+    assert.ok(Array.isArray(gate));
+    assert.match(gate[0]!, /npm run typecheck/);
+    assert.equal(fields().hold, undefined);
   });
 
   test("a denied verify command blocks the slice as a guardrail", async () => {

@@ -47,7 +47,7 @@ import { defaultE2ePorts, missionE2e, noteMergeForFullSuite, shipSuite } from ".
 import { FIX_LIST, blockSliceOnGuardrail, blockSliceWithAlert, block, buildGateHold, gateList, runBuildGate } from "./factory-block";
 import { buildEvidence, evidenceCheckOn, evidenceCommand, evidenceProofLine } from "./factory-evidence";
 import { infraRetry } from "./factory-infra";
-import { failsOnBaseGate, noteFailedRound, openFindings, roundCapGate } from "./factory-stuck-cap";
+import { checkLines, failsOnBaseGate, noteFailedRound, openFindings, roundCapGate } from "./factory-stuck-cap";
 import {
   headSha,
   missionAutoApprovePlan,
@@ -646,7 +646,8 @@ export async function leaveTest(
   }
   if (marker !== TEST_FAILED) return null;
   // Back to build as the next Implement round, told what failed. `fix` stays the CI step's.
-  let failing = statusSection(worktreeState).split("\n").map((line) => line.trim()).filter(Boolean).slice(1).join("\n");
+  const status = statusSection(worktreeState);
+  let failing = checkLines(status) || status.split("\n").map((line) => line.trim()).filter(Boolean).slice(1).join("\n");
   const filtered = filterQuickpressTestFailures(root, slice, failing);
   if (filtered.setupOnly) {
     writeFileSync(harnessFile, writeMarker(worktreeState, TEST_DONE), "utf8");
