@@ -105,10 +105,13 @@ export type TelemetryRow = {
   // On `turn` and `turn.stopped` rows: the turn's tool calls and how many of them failed.
   toolCalls?: number;
   toolErrors?: number;
-  // On `turn` and `turn.stopped` rows of a Claude seat: each paired tool call's name and milliseconds, read from the
-  // Claude transcript, with the call's start (`at`, epoch ms) and `error: true` when it failed (both absent on rows
-  // written before OG-S5). Absent (never empty) for other providers or when nothing was read.
+  // On `turn` and `turn.stopped` rows of a Claude or Gemini seat: each paired tool call's name and milliseconds, read
+  // from the seat's transcript, with the call's start (`at`, epoch ms) and `error: true` when it failed (both absent on
+  // rows written before OG-S5). Absent (never empty) when nothing was read; other providers see `toolMsUnavailable`.
   toolMs?: ToolTime[];
+  // On `turn` and `turn.stopped` rows of a non-Claude loop-story seat whose tool times could not be read (no reader for
+  // the provider, or its transcript records no call timing): the provider name. Never set alongside `toolMs`.
+  toolMsUnavailable?: string;
   // On `turn` and `turn.stopped` rows of a loop step that got a memory brief (label `loop-brief`): how many lines it had.
   brief?: number;
   // On `verify.lint` rows: how many changed files the failed lint run checked.

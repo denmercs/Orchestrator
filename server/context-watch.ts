@@ -25,6 +25,7 @@ import { createAgentInFolder } from "../shared/folder-agent";
 import { loopRepoRoot } from "./factory-manager";
 import { readTuning } from "./tuning";
 import { readToolMs } from "./claude-transcript";
+import { readGeminiToolMs } from "./gemini-transcript";
 import type { ContextWatchSnapshot, ContextWatchStore } from "./context-watch-store";
 
 // The context watch (see CONTEXT.md, "Context watch"): on each turn end it takes a context
@@ -305,7 +306,10 @@ function tunedPolicy(config: ContextConfig, labels: Record<string, string>, mana
   return typeof act === "number" ? { ...policy, step: { ...policy.step, act } } : policy;
 }
 
-export function createContextWatch(port: WatchPort, store?: ContextWatchStore, toolMs: typeof readToolMs = readToolMs) {
+// Tool-time readers by provider. A provider with no entry has none, so its loop-story turn rows say "not available".
+const defaultReaders: Record<string, typeof readToolMs> = { claude: readToolMs, gemini: readGeminiToolMs };
+
+export function createContextWatch(port: WatchPort, store?: ContextWatchStore, readers: Record<string, typeof readToolMs> = defaultReaders) {
   const sessions = new Map<string, SessionState>();
   const native = nativeCompactor(port.send);
   const fresh = freshCompactor(port.fresh);
@@ -422,7 +426,7 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore, t
     state: SessionState,
     agent: WatchAgent,
     event: TelemetryEvent,
-    extra: Pick<TelemetryRow, "level" | "preTokens" | "explore" | "trigger" | "fallback" | "turnId" | "turnCostUsd" | "toolCalls" | "toolErrors" | "toolMs" | "brief"> = {},
+    extra: Pick<TelemetryRow, "level" | "preTokens" | "explore" | "trigger" | "fallback" | "turnId" | "turnCostUsd" | "toolCalls" | "toolErrors" | "toolMs" | "toolMsUnavailable" | "brief"> = {},
   ): Promise<void> {
     const { labels } = agent;
     const rawCycle = labels["loop-cycle"];
@@ -572,17 +576,24 @@ export function createContextWatch(port: WatchPort, store?: ContextWatchStore, t
     const turnEvent = event.outcome.kind === "completed" ? "turn" : "turn.stopped";
     const rawBrief = agent.labels["loop-brief"];
     const brief = rawBrief !== undefined && /^\d+$/.test(rawBrief) ? { brief: Number(rawBrief) } : {};
-    // Claude loop-story seats only (the only rows the Story page reads): tool durations come from the seat's transcript,
-    // over the time since the last turn end.
+    // Loop-story seats only (the only rows the Story page reads): tool durations come from the seat's transcript, over the
+    // time since the last turn end. A non-Claude seat whose read gives nothing is marked, so "no data" is never shown as zero.
     const turnEndedAt = Date.parse(port.now());
-    const timed = event.agent.provider === "claude" && agent.cwd && agent.labels["loop-story"] ? toolMs({ cwd: agent.cwd, ...(agent.sessionId ? { sessionId: agent.sessionId } : {}), from: state.lastTurnAt ?? 0, to: turnEndedAt }) : undefined;
+    const provider = event.agent.provider;
+    const loopSeat = agent.cwd && agent.labels["loop-story"];
+    const read = loopSeat ? readers[provider] : undefined;
+    const timed = read && agent.cwd ? read({ cwd: agent.cwd, ...(agent.sessionId ? { sessionId: agent.sessionId } : {}), from: state.lastTurnAt ?? 0, to: turnEndedAt }) : undefined;
+    // A turn that called no tool has nothing to time, so it is not marked.
+    const calls = toolCounts(unseen);
+    const unavailable = loopSeat && provider !== "claude" && calls.toolCalls > 0 && !timed?.length ? { toolMsUnavailable: provider } : {};
     state.lastTurnAt = turnEndedAt;
     await record(agentId, state, agent, turnEvent, {
       ...counted,
       turnId: event.turnId,
       turnCostUsd,
-      ...toolCounts(unseen),
+      ...calls,
       ...(timed?.length ? { toolMs: timed } : {}),
+      ...unavailable,
       ...brief,
     });
     const warning = nextWarning(state.memory, reading);

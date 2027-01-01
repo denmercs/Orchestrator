@@ -1,4 +1,4 @@
-// size-ceiling: 1292
+// size-ceiling: 1332
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -366,18 +366,20 @@ test("onTurnEnded: a turn row counts its tool calls and failures, only over item
   );
 });
 
+const TOOL_CALL: Item = { type: "tool_call", status: "completed", detail: { type: "shell", command: "ls" } };
 type Times = { name: string; ms: number }[];
 const BASH: Times = [{ name: "Bash", ms: 88_000 }];
 
-// A Claude agent on a loop story (the only seats whose tool times are read), with the transcript reader faked.
-function toolMsRun(answer: Times | undefined, over: Partial<WatchAgent> = {}, provider = "claude", store?: ContextWatchStore) {
+// An agent on a loop story (the only seats whose tool times are read), with the transcript readers faked.
+function toolMsRun(answer: Times | undefined, over: Partial<WatchAgent> = {}, provider = "claude", store?: ContextWatchStore, calls: Item[] = [TOOL_CALL]) {
   const queries: unknown[] = [];
   const { port, rows } = fakePort({ a1: { ...agent(40_000, { "loop-story": "S1" }), cwd: "/repo", sessionId: "s1", ...over } });
-  const watch = createContextWatch(port, store, (query) => {
+  const reader = (query: unknown) => {
     queries.push(query);
     return answer;
-  });
-  const end = () => watch.onTurnEnded({ ...turn("a1"), agent: { id: "a1", provider } });
+  };
+  const watch = createContextWatch(port, store, { claude: reader, gemini: reader });
+  const end = () => watch.onTurnEnded({ ...turn("a1", calls), agent: { id: "a1", provider } });
   return { end, rows, queries };
 }
 
@@ -403,6 +405,45 @@ test("onTurnEnded: no toolMs key when the reader finds nothing, or when the prov
   // Assert
   for (const run of runs) assert.equal("toolMs" in run.rows[0], false);
   assert.deepEqual(runs.map((r) => r.queries.length), [1, 1, 0, 0, 0]);
+  // A Claude seat is never marked, even when nothing was read.
+  for (const run of [unreadable, empty, unlabeled, noCwd]) assert.equal("toolMsUnavailable" in run.rows[0], false);
+});
+
+test("onTurnEnded: a Gemini loop-story turn row carries toolMs from the Gemini reader", async () => {
+  // Arrange
+  const { end, rows, queries } = toolMsRun(BASH, {}, "gemini");
+  // Act
+  await end();
+  // Assert: read over the same query, and no marker when there is timing.
+  assert.deepEqual(rows[0].toolMs, BASH);
+  assert.equal("toolMsUnavailable" in rows[0], false);
+  assert.equal(queries.length, 1);
+});
+
+test("onTurnEnded: a Gemini turn with no timing, and a Cursor turn with no reader, are marked not available, never empty", async () => {
+  // Arrange and act
+  const gemini = toolMsRun(undefined, {}, "gemini");
+  const cursor = toolMsRun(BASH, {}, "cursor");
+  const unlabeled = toolMsRun(undefined, { labels: {} }, "gemini");
+  for (const run of [gemini, cursor, unlabeled]) await run.end();
+  // Assert: the marker names the provider; a seat outside a loop story gets nothing.
+  assert.equal(gemini.rows[0].toolMsUnavailable, "gemini");
+  assert.equal(cursor.rows[0].toolMsUnavailable, "cursor");
+  assert.equal("toolMs" in gemini.rows[0], false);
+  assert.equal("toolMsUnavailable" in unlabeled.rows[0], false);
+});
+
+test("onTurnEnded: a Gemini or Cursor turn that called no tool is not marked, since there was nothing to time", async () => {
+  // Arrange: the same seats as the marked case, but the turn's timeline holds no tool call.
+  const gemini = toolMsRun(undefined, {}, "gemini", undefined, []);
+  const cursor = toolMsRun(undefined, {}, "cursor", undefined, []);
+  const called = toolMsRun(undefined, {}, "gemini");
+  // Act
+  for (const run of [gemini, cursor, called]) await run.end();
+  // Assert: the zero-call rows stay unmarked; the same seat with a call is marked.
+  assert.equal("toolMsUnavailable" in gemini.rows[0], false);
+  assert.equal("toolMsUnavailable" in cursor.rows[0], false);
+  assert.equal(called.rows[0].toolMsUnavailable, "gemini");
 });
 
 test("onTurnEnded: without a session id the query has no sessionId key", async () => {
