@@ -576,6 +576,7 @@ const learned: LearningReport = {
     exploration: { then: 0.4, now: null },
   },
   untracked: { count: 2, total: 8, all: false },
+  relatedStory: { enough: true, shown: { n: 6, costUsd: 0.8, reviewRounds: 0.5, successShare: 0.5 }, held: { n: 5, costUsd: 1.4, reviewRounds: 1, successShare: 0.2 } },
   expectedResult: { enough: true, shown: { n: 6, costUsd: 0.8, reviewRounds: 1 }, holdout: { n: 5, costUsd: 1.4, reviewRounds: 2 } },
   routing: {
     plan: { trial: { n: 3, costRatio: null, extraRounds: null, successShare: null }, usual: { n: 9, costRatio: 1, extraRounds: 1, successShare: 1 }, enough: false },
@@ -696,6 +697,14 @@ test("Expected result line shows the medians per side, or not enough data under 
   assert.ok(enough.includes("Expected result: with it 6 stories, cost 0.8x, rounds 1x; without it 5 stories, cost 1.4x, rounds 2x"), enough);
   assert.ok(few.includes("Expected result: not enough data"), few);
   assert.ok(!few.includes("without it"), "no numbers when not enough");
+});
+
+test("Related story line shows shown against held, or not enough data under the minimum", () => {
+  const enough = section(debriefPage({ ...data, learned }));
+  const few = section(debriefPage({ ...data, learned: { ...learned, relatedStory: { ...learned.relatedStory, enough: false } } }));
+
+  assert.ok(enough.includes("Related story: shown 6 stories, cost $0.80, 0.5 rounds, 50% success; held 5 stories, cost $1.40, 1 rounds, 20% success"), enough);
+  assert.ok(few.includes("Related story: not enough data yet (6 shown, 5 held)"), few);
 });
 
 test("Routing group lists each step's trial against usual, or not enough data under 10 trials", () => {

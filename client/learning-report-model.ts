@@ -1,4 +1,4 @@
-import { mistakesLine, type RepoLearningReport, sparkPath } from "../shared/learning-report";
+import { mistakesLine, relatedLine, type RepoLearningReport, sparkPath } from "../shared/learning-report";
 
 const share = (value: number) => `${Math.round(value * 100)}%`;
 const num = (value: number) => String(Number(value.toFixed(2)));
@@ -22,7 +22,7 @@ export function learningRows(reports: RepoLearningReport[]) {
       ({ promotions, settings, corrections, untracked, memory, mistakes, trend }) =>
         promotions.length > 0 || settings.length > 0 || corrections.length > 0 || untracked.total > 0 || memory.off !== null || memory.memoryStories + memory.holdoutStories > 0 || mistakes.shown.n + mistakes.held.n > 0 || trend.points.length > 0,
     )
-    .map(({ repo, targets, settings, promotions, corrections, untracked, memory, mistakes, trend }) => ({
+    .map(({ repo, targets, settings, promotions, corrections, untracked, memory, mistakes, relatedStory, trend }) => ({
       repo,
       notice: untracked.all ? OUTSIDE : untracked.count > 0 ? `${untracked.count} of ${untracked.total} stories came through paths that don't record targets.` : null,
       targets: untracked.all
@@ -39,6 +39,7 @@ export function learningRows(reports: RepoLearningReport[]) {
         ? `Memory off since ${memory.off.at.slice(0, 10)}`
         : `Memory ${memory.memoryStories} stories, holdout ${memory.holdoutStories}${memory.progress ? ` (${memory.progress})` : ""}`,
       mistakes: mistakesLine(mistakes),
+      relatedStory: relatedLine(relatedStory),
       trend: [
         { label: "Cost", shift: shift(trend.costUsd.then, trend.costUsd.now, dollars) },
         { label: "Review rounds", shift: shift(trend.reviewRounds.then, trend.reviewRounds.now, num) },

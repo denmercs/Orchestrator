@@ -19,6 +19,7 @@ import { skillPaths } from "../skill-sources";
 import { uniqueBranch } from "../story-git";
 import { clockTime, providerName } from "../../shared/plan-usage";
 import { stepMemory } from "../step-memory";
+import { relatedForPlan } from "../related-story";
 import { expectedResultFor } from "./story-targets";
 import { guardHome, guardModel } from "../guardrail-calls";
 import type { LoopHost } from "../../shared/loop-host";
@@ -234,6 +235,8 @@ export async function startStep(
     // The expected result: Implement, Review and Fix only, and not for the second Review or a recheck. After the memory pass, which sets the holdout arm.
     const expected = !extra.second && !extra.recheck ? await expectedResultFor(ctx, init, story, worktree, step) : null;
     if (expected) writeFrontmatter(story.path, { expected_shown: "true" });
+    // The previous related story: Plan only, after the memory pass, which sets the holdout arm.
+    const related = step === "plan" && !extra.second && !extra.recheck ? relatedForPlan(worktree, story) : undefined;
     const agentId = await launchStep({
       api: profilesOf(loopHost),
       storyFile: story.path,
@@ -259,6 +262,7 @@ export async function startStep(
       recheck: extra.recheck,
       brief: memory.brief,
       mistakes: memory.mistakes,
+      related,
       memoryWarnings: memory.warnings,
       ...(expected ? { expected } : {}),
     });

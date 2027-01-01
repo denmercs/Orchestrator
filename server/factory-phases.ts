@@ -73,6 +73,7 @@ import {
   TEST_FAILED,
 } from "./factory-seat-state";
 import { confirmDead, launcher, sliceSpendKey } from "./factory-seat-launch";
+import { recordPlannedPaths } from "./related-story";
 import { factoryReviewRounds, recordFactoryExpected, recordFactoryReviewFailed } from "./factory-memory";
 
 export {
@@ -436,6 +437,7 @@ export async function leaveBuild(
   // The factory has no `subagentCycles` setting, so it acts as if it were on: round 1 is one parent for the open cycles.
   if (step !== "implement" && (marker === MARKERS.planDone || marker === MARKERS.diagnoseDone)) {
     await recordFactoryExpected(root, slice, worktreeState, ports);
+    if (slice.state.story && existsSync(slice.state.story)) recordPlannedPaths(slice.state.story, worktreeState);
     return launch("implement", 1, implementStart(worktreeState, 1, missionSubagentCycles(root, mission)));
   }
   if (step === "implement" && marker === MARKERS.implementDone) {

@@ -11,6 +11,7 @@ import { overheadTrend, type OverheadTrend } from "./loop-overhead";
 import { armComparison, MIN_PER_ARM, passBar, readMemoryOff, scReport, storyTokens } from "./holdout";
 import { PROFILE_STEPS, type ProfileStep } from "../shared/initiative-loop";
 import { MIN_TRIALS, outcomeOf, parseRouteRecord } from "./model-routing";
+import { readOutcome } from "../shared/story-outcome";
 import { parseFrontmatter } from "./plan-render";
 import { median, MIN_STORIES, type StoryInput, type TargetSource } from "./repo-targets";
 import { storyActuals, type StoryNumbers } from "./story-targets";
@@ -64,6 +65,11 @@ export type ExpectedSide = { n: number; costUsd: number | null; reviewRounds: nu
 // Stories that saw the `## Expected result` section against holdout stories; `enough` is false while either side has under MIN_STORIES.
 export type ExpectedComparison = { shown: ExpectedSide; holdout: ExpectedSide; enough: boolean };
 
+// One side of the related-story comparison: merged stories, their median cost, mean review rounds, and the share that merged with no review round and no fix attempt (null when none).
+export type RelatedSide = { n: number; costUsd: number | null; reviewRounds: number | null; successShare: number | null };
+// Stories shown the previous related story (`related_shown: true`) against those it was held from (`false`); `enough` is false while either side has under MIN_STORIES.
+export type RelatedComparison = { shown: RelatedSide; held: RelatedSide; enough: boolean };
+
 // One side of the routing comparison: merged stories, their median cost ratio (`variance.costUsd`), mean review rounds plus fix attempts, and the share that merged clean (null when none).
 export type RouteSide = { n: number; costRatio: number | null; extraRounds: number | null; successShare: number | null };
 // Per step, the stories that ran a route trial against the usual stories; `enough` is false while the step has under MIN_TRIALS trials.
@@ -85,6 +91,7 @@ export type LearningReport = {
   trend: Trend;
   untracked: Untracked;
   expectedResult: ExpectedComparison;
+  relatedStory: RelatedComparison;
   routing: Record<ProfileStep, RouteComparison>;
   seatRouting: SeatRouting;
   sc: ScReport;
@@ -155,6 +162,26 @@ function expectedComparisonOf(stories: StoryInput[]): ExpectedComparison {
   const shown = side(stories.filter((story) => meta(story).expected_shown === "true"));
   const holdout = side(stories.filter((story) => meta(story).memory_arm === "holdout"));
   return { shown, holdout, enough: shown.n >= MIN_STORIES && holdout.n >= MIN_STORIES };
+}
+
+function relatedStoryOf(stories: StoryInput[], rows: TelemetryRow[]): RelatedComparison {
+  const side = (list: StoryInput[]): RelatedSide => {
+    const outcomes = list.map((story) => readOutcome(story.text));
+    const costs = list.flatMap((story) => {
+      const cost = storyActuals(story, rows).costUsd;
+      return cost === null ? [] : [cost];
+    });
+    return {
+      n: list.length,
+      costUsd: costs.length ? median(costs) : null,
+      reviewRounds: list.length ? outcomes.reduce((sum, o) => sum + o.reviewRounds, 0) / list.length : null,
+      successShare: list.length ? outcomes.filter((o) => o.reviewRounds === 0 && o.fixAttempts === 0).length / list.length : null,
+    };
+  };
+  const stamped = (value: string) => stories.filter((story) => parseFrontmatter(story.text).meta.related_shown === value);
+  const shown = side(stamped("true"));
+  const held = side(stamped("false"));
+  return { shown, held, enough: shown.n >= MIN_STORIES && held.n >= MIN_STORIES };
 }
 
 // Trial stories per step against every merged non-trial, non-holdout story. Holdout stories never trial, so they leave both sides.
@@ -321,6 +348,7 @@ export function learningReport(input: LearningInput): LearningReport {
     corrections: correctionsOf(input.veto ?? []),
     trend: trendOf(input.stories, input.rows ?? []),
     expectedResult: expectedComparisonOf(mine),
+    relatedStory: relatedStoryOf(mine, input.rows ?? []),
     routing: routingOf(mine),
     seatRouting: seatRoutingOf(mine, input.rows ?? []),
     sc: scReport(input.stories, input.rows ?? [], input.activity ?? []),

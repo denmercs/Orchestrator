@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_PHASES, type PipelineConfig } from "../shared/pipeline";
 import { SC7_PHASE_LINE } from "../shared/repo-pipeline";
-import { repoAutoMerge, repoExpectedResult, repoKnownMistakes, repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
+import { repoAutoMerge, repoExpectedResult, repoKnownMistakes, repoLint, repoMaxFixes, repoPipelineConfig, repoPipelineErrors, repoRelatedStory, repoReviewMode, repoSubtractLine } from "./repo-pipeline";
 
 const host: PipelineConfig = { enabled: true, phases: DEFAULT_PHASES, reviewRounds: 3, maxFixes: 3, closeOnMerge: true, sources: [] };
 
@@ -167,4 +167,15 @@ test("repoSubtractLine is the SC-7 line unless the repo sets its own, 0 included
   assert.equal(repoSubtractLine(cwd), 0);
   writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
   assert.equal(repoSubtractLine(cwd), SC7_PHASE_LINE);
+});
+
+test("the related story block is off only when the repo sets relatedStory to false", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "repo-pipeline-"));
+  assert.equal(repoRelatedStory(null), true);
+  assert.equal(repoRelatedStory(cwd), true);
+  mkdirSync(join(cwd, ".orchestrator"));
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), JSON.stringify({ relatedStory: false }));
+  assert.equal(repoRelatedStory(cwd), false);
+  writeFileSync(join(cwd, ".orchestrator", "pipeline.json"), "{broken");
+  assert.equal(repoRelatedStory(cwd), true);
 });
