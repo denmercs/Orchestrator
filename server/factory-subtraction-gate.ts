@@ -22,7 +22,8 @@ export function recordSliceNetLines(root: string, slice: FactorySlice, mergeComm
 const stateOf = (root: string, slice: FactorySlice) => frontmatter(readFileSync(join(sliceDir(root, slice.mission, slice.id), "state.md"), "utf8"));
 
 // The mission's net source lines since its last merged subtraction slice: the sum of `net_lines` over its merged slices
-// whose `merged` time is after that slice's (all of them when none has merged). `merged` times are ISO strings.
+// whose `merged` time is after that slice's (all of them when none has merged). `merged` times are ISO strings. The
+// subtraction slice's own `net_lines` is not counted, so a net-positive one is not visible here (it only restarts the count).
 export function missionNetLines(root: string, missionId: string): number {
   const mission = readFactory(root).missions.find((m) => m.id === missionId);
   if (!mission) return 0;

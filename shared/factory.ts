@@ -79,7 +79,8 @@ export type FactorySlice = { id: string; mission: string; state: SliceState; spe
 // `manager` is an optional Paseo agent id for this mission's manager; empty uses `manager.md`. `model` is the
 // `provider/model` that manager is created on; empty uses `manager.md`'s.
 // `repo` is an optional absolute or `~` path to the git repo its slices are built in; empty uses the factory root.
-export type FactoryMission = { id: string; outcome: string; manager: string; model?: string; repo: string; slices: FactorySlice[] };
+// `subtractionOff`: mission.md says `subtraction_gate: off`, so the gate files nothing and holds nothing.
+export type FactoryMission = { id: string; outcome: string; manager: string; model?: string; repo: string; subtractionOff?: boolean; slices: FactorySlice[] };
 export type FactorySeat = { role: string; profile: string; skills: string[]; agent: string; notes: string };
 // The manager file's settings. `model` is the manager session's `provider/model` (empty: the manager is refused, see `missingManagerModel`), `paths`
 // the extra folders every slice's seats may work in, and `promptMinutes` how long a seat may wait on a permission prompt
@@ -176,8 +177,10 @@ export const parseSeat = (role: string, fields: Record<string, string>, body: st
 
 const isDone = (slice: FactorySlice) => slice.proof.trim() !== "" && (slice.state.ready === "review" || slice.state.ready === "ci");
 
-// The mission's open subtraction slice (not yet merged), if any.
-const subtractionOpen = (mission: FactoryMission): FactorySlice | undefined => mission.slices.find((slice) => slice.state.subtract && !slice.state.merged);
+// The mission's open subtraction slice that is holding its not-started slices: not merged and still able to run (`run: on`,
+// no `hold:`, not `ready: blocked`). A stuck, blocked or switched-off one releases the hold, as does `subtraction_gate: off`.
+const subtractionOpen = (mission: FactoryMission): FactorySlice | undefined =>
+  mission.subtractionOff ? undefined : mission.slices.find((slice) => slice.state.subtract && !slice.state.merged && slice.state.run && !slice.state.hold && slice.state.ready !== "blocked");
 // Not started: no phase past spec, no attempt, no agent.
 const notStarted = (slice: FactorySlice) => slice.state.phase === "spec" && slice.state.attempt === 0 && !slice.state.agent;
 const heldBySubtraction = (slice: FactorySlice, mission: FactoryMission) =>
