@@ -10,6 +10,8 @@ import { sliceDir } from "./factory-layout";
 import {
   STUCK_HOLD,
   factorySeatBlocked,
+  checkLines,
+  failsOnBase,
   failureLines,
   failureSignature,
   humanOnlyReason,
@@ -437,4 +439,19 @@ test("ship-proven is refused without an existing follow-up, on a scout, on a fol
   const ship = setup({ kind: "ship" });
   assert.match(shipProvenRefusal(ship.root, readSlice(ship.root, ship.dir), { stuck_reason: "rounds", follow_up: "x", follow_up_of: "parent" }) ?? "", /itself the follow-up of parent/);
   assert.match(shipProvenRefusal(ship.root, readSlice(ship.root, ship.dir), { stuck_reason: "stalls", follow_up: "x" }) ?? "", /stalls hold is not one to ship from/);
+});
+
+test("checkLines keeps only the check lines of a test-failed status", () => {
+  const subject = "Count a local commit as progress in the stall detector";
+  const a = "- e2e/a.spec.ts times out base: fail";
+  const b = "- e2e/b.spec.ts times out base: fail";
+  const s24 = checkLines(`test-failed\n${subject}\n${a}\n${b}\n`);
+  assert.equal(s24, `${a}\n${b}`);
+  assert.equal(failsOnBase(s24), true);
+  assert.equal(failsOnBase(checkLines(`test-failed\n${subject}\n${a}\n- e2e/b.spec.ts fails base: pass\n`)), false);
+  assert.equal(checkLines(`test-failed\n${a}\n${b}\n${subject}\n`), `${a}\n${b}`);
+  assert.equal(checkLines(`test-failed\n\ne2e/c.spec.ts fails base: fail\n`), "e2e/c.spec.ts fails base: fail");
+  assert.equal(checkLines(`test-failed\n${a}\n\nSee the proof for detail.\n${b}\n`), a);
+  assert.equal(checkLines(`test-failed\nThe QA seat could not run.\n`), "");
+  assert.equal(failsOnBase(""), false);
 });

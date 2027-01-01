@@ -29,10 +29,11 @@ export function shipSwitchOn(root: string, slice: FactorySlice, key: string): bo
 
 const BASE = "origin/main";
 
-// The problems Verify found on `head`, empty when the build may go on; null while its run is still going (the next tick polls
+// The problems Verify found on `head`, empty when the build may go on; `{ setup }` when a command hit its time limit (host, not
+// code: no round is spent); null while its run is still going (the next tick polls
 // it). The run is the story loop's own, detached, so a long test run never holds up the tick. One run per head: a passing head
 // is not run again, an older head's job is cleaned up, and a lost runner is retried once.
-export async function factoryVerifyStep(root: string, slice: FactorySlice, head: string, ports: VerifyGatePorts): Promise<string[] | null> {
+export async function factoryVerifyStep(root: string, slice: FactorySlice, head: string, ports: VerifyGatePorts): Promise<string[] | { setup: string } | null> {
   if (slice.state.kind !== "ship") return [];
   const dir = sliceDir(root, slice.mission, slice.id);
   const state = join(dir, "state.md");
@@ -82,6 +83,11 @@ export async function factoryVerifyStep(root: string, slice: FactorySlice, head:
   try {
     const unrun = couldNotRun(result);
     if (unrun !== null) return [COULDNT_RUN + unrun];
+    const timedOut = result.commands.find((row) => row.exit === null);
+    if (timedOut) {
+      record("timed out");
+      return { setup: `\`${timedOut.cmd}\` ${result.reason ?? "timed out"}` };
+    }
     mkdirSync(join(dir, "logs"), { recursive: true });
     writeFileSync(join(dir, "logs", "verify-gate.json"), `${JSON.stringify(result, null, 2)}\n`, "utf8");
     record(result.ok ? "pass" : "fail");

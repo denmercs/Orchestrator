@@ -522,6 +522,60 @@ test("when every failing check also fails on the base branch, the slice is held 
   assert.equal(failsOnBase("e2e/a.spec.ts fails"), false);
 });
 
+const S24_SUBJECT = "Count a local commit as progress in the stall detector";
+const S24_A = "- e2e/a.spec.ts times out base: fail";
+const S24_B = "- e2e/b.spec.ts times out base: fail";
+
+function testFailed(status: string) {
+  const f = factory({ kind: "ship", phase: "test", state: "agent: qa1", proof: "build-done\n", story: "id: s1\nstep: implement\nround: 1" });
+  put(join(f.worktree, ".harness", "state.md"), `# S\n\n## Status\n${status}\n`);
+  return f;
+}
+
+test("the real S24 status, a commit subject then two base: fail bullets, is held as fails-on-base and stuck.md names both", async () => {
+  // Arrange
+  const { root, dir, stateFile } = testFailed(`test-failed\n${S24_SUBJECT}\n${S24_A}\n${S24_B}`);
+  const { paseo } = ports({ qa1: { status: "idle", attentionReason: "finished" } });
+  // Act
+  await runFactoryTick(root, paseo);
+  // Assert
+  const state = fields(stateFile);
+  assert.equal(state.stuck_reason, "fails-on-base");
+  assert.equal(state.failed_rounds, undefined);
+  const stuck = readFileSync(join(dir, "stuck.md"), "utf8");
+  assert.ok(stuck.includes(S24_A) && stuck.includes(S24_B), stuck);
+});
+
+test("with one check passing on base the round is spent, and the failing list holds both bullets and no commit subject", async () => {
+  // Arrange
+  const passing = "- e2e/b.spec.ts times out base: pass";
+  const { root, dir, stateFile, storyFile } = testFailed(`test-failed\n${S24_SUBJECT}\n${S24_A}\n${passing}`);
+  const { paseo } = ports({ qa1: { status: "idle", attentionReason: "finished" } });
+  // Act
+  await runFactoryTick(root, paseo);
+  // Assert
+  assert.equal(fields(stateFile).failed_rounds, "1");
+  const last = readFileSync(join(dir, "fail-last.txt"), "utf8");
+  const failing = String(fields(storyFile).failing);
+  for (const text of [last, failing]) {
+    assert.ok(text.includes("e2e/a.spec.ts") && text.includes("e2e/b.spec.ts"), text);
+    assert.doesNotMatch(text, /stall detector/);
+  }
+});
+
+test("a test-failed status with only prose is no hold, spends the round and keeps the raw prose as the failing text", async () => {
+  // Arrange
+  const { root, stateFile, storyFile } = testFailed("test-failed\nThe QA seat could not run the suite.");
+  const { paseo } = ports({ qa1: { status: "idle", attentionReason: "finished" } });
+  // Act
+  await runFactoryTick(root, paseo);
+  // Assert
+  const state = fields(stateFile);
+  assert.equal(state.hold, undefined);
+  assert.equal(state.failed_rounds, "1");
+  assert.match(String(fields(storyFile).failing), /The QA seat could not run the suite\./);
+});
+
 // Stamp a facts file the way a capture script does, through the shipped helper's command line.
 const HELPER = join(process.cwd(), "skills", "implement", "rea-capture", "scripts", "write-facts.mjs");
 function stamp(packDir: string, file: string, data: unknown) {

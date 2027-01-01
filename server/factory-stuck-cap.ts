@@ -22,7 +22,7 @@ import { frontmatter, writeFrontmatter } from "./harness-layout";
 // supervisor may retry a `stalls` hold once (`resolved_by: supervisor`); the human may always retry (`resolve: retry`).
 
 export const STUCK_HOLD = "stuck";
-export type StuckReason = "rounds" | "stalls" | "needs-human" | "no-progress" | "human-capture" | "fails-on-base";
+export type StuckReason = "rounds" | "stalls" | "needs-human" | "no-progress" | "human-capture" | "fails-on-base" | "setup";
 export type StuckCaps = { rounds: number; respawns: number; scoutReviews: number };
 
 const DEFAULT_ROUND_CAP = 3;
@@ -214,6 +214,19 @@ export async function humanCaptureGate(root: string, slice: FactorySlice, ports:
 
 // QA ran each failing check on the base branch too (`base: fail` / `base: pass` at the end of its line). When every one
 // fails on base as well, the story's code is not the cause: the slice is held for the environment and no round is spent.
+const CHECK_LINE = /^(?:[-*]\s|\S+\/\S|\S+\.\w+(?:\s|$))|\bbase:\s*(?:fail|pass)\b/i;
+
+// The check lines of a test-failed `## Status`: skips the marker line, blank lines and prose before the first check, and
+// stops at the first prose line after the checks have started (a commit subject must not pass for a check).
+export function checkLines(status: string): string {
+  const out: string[] = [];
+  for (const line of status.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(1)) {
+    if (CHECK_LINE.test(line)) out.push(line);
+    else if (out.length) break;
+  }
+  return out.join("\n");
+}
+
 export function failsOnBase(failing: string): boolean {
   const lines = failing.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   return lines.length > 0 && lines.every((line) => /\bbase:\s*fail\b/i.test(line));
@@ -368,6 +381,8 @@ const ADVICE: Record<StuckReason, string> = {
     "This behavior needs a person to perform it, so no agent round was spent. Perform it while the capture runs, save the evidence in the slice's evidence folder, then write `resolve: retry` and `run: on`. Agent rounds then go on from your capture.",
   "fails-on-base":
     "Every failing check also fails on the base branch, so the story's code is not what breaks it and no round was spent. Fix the environment or the existing test (or open a separate fix), then write `resolve: retry` and `run: on`.",
+  setup:
+    "A Verify command hit its time limit (host load or a hang), not a code failure; no round was spent. Check the host, then write `resolve: retry` and `run: on`.",
   rounds:
     "Three rounds did not get it over the line. Default for a ship slice: ship the proven part (see Choices) and move the open list to a small follow-up slice.",
 };
