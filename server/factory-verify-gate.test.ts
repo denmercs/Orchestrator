@@ -291,7 +291,10 @@ describe("runBuildGate with a verify port", () => {
     const { root, slice } = gated();
     const { driver } = fakeDriver([{ state: "running" }]);
     let gates = 0;
-    const ports = tick({ buildGate: async () => (gates++, []), verify: driver });
+    const ports = tick({ buildGate: async () => {
+        gates++;
+        return [];
+      }, verify: driver });
     // Act: the first tick starts the run, the second polls it
     const first = await runBuildGate(root, slice(), ports);
     const second = await runBuildGate(root, slice(), ports);

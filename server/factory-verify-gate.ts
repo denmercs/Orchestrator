@@ -37,9 +37,15 @@ export async function factoryVerifyStep(root: string, slice: FactorySlice, head:
   const dir = sliceDir(root, slice.mission, slice.id);
   const state = join(dir, "state.md");
   const record = (result: string) => writeFrontmatter(state, { verify_result: result, verify_result_sha: head });
-  if (!verifyGateSetting(root, slice)) return record("off"), [];
+  if (!verifyGateSetting(root, slice)) {
+    record("off");
+    return [];
+  }
   const config = repoVerify(slice.state.worktree);
-  if (!config) return record("no verify config"), [];
+  if (!config) {
+    record("no verify config");
+    return [];
+  }
   const meta = frontmatter(readText(state));
   if (meta.verify_result === "pass" && meta.verify_result_sha === head) return [];
   const { driver } = ports;
