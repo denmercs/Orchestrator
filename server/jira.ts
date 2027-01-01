@@ -73,7 +73,7 @@ export async function loadJiraBoard(
 ): Promise<RpcOutput<typeof getJiraBoard>> {
   try {
     if (!input.boardId && !input.projectKey) {
-      configuredProject();
+      requireConfiguredProject();
     }
     const credentials = await resolveCredentials();
     const selected = await resolveBoard(credentials, input);
@@ -604,14 +604,16 @@ async function resolveBoard(
       return {
         boardId: board.id,
         name: board.name,
-        projectKey: input.projectKey?.toUpperCase() ?? configuredProject().projectKey,
+        projectKey: input.projectKey?.toUpperCase() ?? requireConfiguredProject().projectKey,
         type: board.type,
       };
     }
   }
 
   const configured = readConfiguredProject();
-  const projectKey = (input.projectKey ?? configuredProject().projectKey).toUpperCase();
+  const projectKey = (
+    input.projectKey ?? (configured ?? requireConfiguredProject()).projectKey
+  ).toUpperCase();
   const boards = await fetchBoards(credentials);
   const match =
     boards.find((board) => board.projectKey === projectKey) ??
@@ -768,7 +770,7 @@ function readConfiguredProject(): { projectKey: string; boardName: string } | nu
   return { projectKey, boardName: asString(process.env.JIRA_BOARD_NAME) ?? projectKey };
 }
 
-function configuredProject() {
+function requireConfiguredProject() {
   const configured = readConfiguredProject();
   if (!configured) {
     throw new Error(NOT_CONFIGURED);

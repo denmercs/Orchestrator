@@ -109,3 +109,17 @@ test("when Jira cannot be reached, the board still carries the configured name a
   assert.equal(board.name, "Alpha Board");
   assert.equal(board.projectKey, "ABC");
 });
+
+test("a board with no project location and no configured project says Jira is not configured", async () => {
+  // Arrange: the board lookup succeeds but names no project, and nothing is configured
+  setCredentials();
+  stubFetch(() => Response.json({ id: 7, name: "Loose Board", type: "kanban" }));
+
+  // Act
+  const board = await loadJiraBoard({ boardId: "7" });
+
+  // Assert: the board was asked for, then the missing project is reported
+  assert.match(board.error ?? "", /Jira is not configured/);
+  assert.equal(board.projectKey, "");
+  assert.equal(fetchCalls, 1);
+});
