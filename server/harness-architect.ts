@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import { phaseLabel, type HarnessTracker } from "../shared/orchestration";
-import { ARCHITECTURE_METHOD } from "./architecture-method";
+import { architectureMethod } from "./architecture-method";
 import { refreshPlanFromJira, syncPlanFromStories } from "./plan-status";
 import { withMcpScope } from "./mcp-scope";
 import { PHASE_FILE, createHarnessEpic, epicDirFor, frontmatter, initiativeTitle, initiativeTracker, initiativesDir } from "./harness-layout";
@@ -22,7 +22,8 @@ const ARCHITECT_KIND = "phase-architect";
 // Marks architecture sessions in the session list, like ★ marks harness sessions.
 const ARCHITECT_MARK = "📐";
 
-function architectPrompt(input: {
+export function architectPrompt(input: {
+  root: string;
   epicPath: string;
   initiativePath: string;
   initiative: string;
@@ -31,7 +32,12 @@ function architectPrompt(input: {
   phase: string;
   title: string;
 }) {
-  const { epicPath, initiativePath, initiative, tracker, number, phase, title } = input;
+  const { root, epicPath, initiativePath, initiative, tracker, number, phase, title } = input;
+  // Name the repo's vocabulary files only when it has them.
+  const hasIndex = existsSync(join(root, "CONTEXT.md"));
+  const hasAreas = existsSync(join(root, "docs/context"));
+  const indexRead = hasIndex ? `CONTEXT.md${hasAreas ? " (an index; its terms live in docs/context/)" : ""}, ` : "";
+  const longFileNote = hasAreas ? " (an area file under docs/context/ can be)" : "";
   return `You are planning the architecture for ${phase} "${title}" of the initiative "${initiative}".
 Work only inside ${epicPath}/. Do not edit code, do not commit, do not touch other phases.
 Call it "${phase}" in everything you write and say.
@@ -50,15 +56,15 @@ ${tracker === "jira"
 ## Read before writing
 - ${initiativePath}/initiative.md: the initiative's outcome.
 - Every other phase's architecture.md under ${initiativePath}/phases/: what is already decided.
-- The repo's AGENTS.md, CLAUDE.md, CONTEXT.md (an index; its terms live in docs/context/), docs/adr/, package or build files, entry points.
-  When a file is long (an area file under docs/context/ can be), search it for the terms this phase
+- The repo's AGENTS.md, CLAUDE.md, ${indexRead}docs/adr/, package or build files, entry points.
+  When a file is long${longFileNote}, search it for the terms this phase
   touches and read only those sections.
 - The modules this phase touches. Apply the deletion test; note shallow modules and callers
   that reach past an interface.
 
 When the draft is written, give me the two paths in two lines, then start the decision loop.
 
-${ARCHITECTURE_METHOD}`;
+${architectureMethod(hasIndex ? "CONTEXT.md, README" : "README")}`;
 }
 
 async function architectRunning(paseo: PaseoApi, dir: string) {
@@ -99,6 +105,7 @@ export async function startPhaseArchitect(
         // An initiative with `models: claude` plans on Claude's Plan model, never Cursor.
         config: claudeOnlyStepConfig("plan", root, slug) ?? agentConfig,
         prompt: architectPrompt({
+          root,
           epicPath,
           initiativePath: relative(root, initiativeDir).split(sep).join("/"),
           initiative: initiativeTitle(initiativeDir),

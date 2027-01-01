@@ -2,7 +2,7 @@
 // phase-specific instructions (server/harness-architect.ts). Edit here to change how every
 // phase is planned.
 
-export const ARCHITECTURE_METHOD = `# How to plan a phase's architecture
+export const architectureMethod = (ownNames: string) => `# How to plan a phase's architecture
 
 ## Vocabulary
 Use these words exactly; don't swap in "component", "service", "API" or "boundary".
@@ -17,7 +17,7 @@ Use these words exactly; don't swap in "component", "service", "API" or "boundar
 - **Adapter**: a concrete thing that satisfies an interface at a seam.
 - **Leverage**: what callers get from depth. **Locality**: what maintainers get from depth
   (change, bugs and verification in one place).
-Prefer the repo's own names for domain concepts (CONTEXT.md, README) over invented ones.
+Prefer the repo's own names for domain concepts (${ownNames}) over invented ones.
 
 ## Principles
 - Deletion test: imagine deleting the module. If complexity vanishes, it was a pass-through. If it
