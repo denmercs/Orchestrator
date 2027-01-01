@@ -107,6 +107,9 @@ export const contextAct = defineRpc({
 // SC-6: the loop's own failures should stay under this share of spend and of wall time.
 export const SC6_LINE = 0.15;
 
+// Weeks with data the overhead trend needs before it gives a direction.
+export const MIN_TREND_WEEKS = 4;
+
 // The loop-caused share of spend and of wall time; null, never 0, when there is nothing to divide by.
 const overheadShares = z.object({ spend: z.number().nullable(), wall: z.number().nullable() });
 

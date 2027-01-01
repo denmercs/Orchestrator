@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TelemetryRow } from "./context-telemetry";
-import { loopOverhead, overheadShares, overheadTrend, overLine, MIN_WEEKS, SC6_LINE } from "./loop-overhead";
+import { loopOverhead, overheadShares, overheadTrend, overLine, SC6_LINE } from "./loop-overhead";
 
 const base = { agentId: "a", provider: "p", step: "implement", used: null, max: null };
 
@@ -132,22 +132,43 @@ test("overheadTrend says down when the newer weeks fail less than the older ones
 });
 
 test("overheadTrend says up when the newer weeks fail more than the older ones", () => {
-  const trend = overheadTrend(weekRows([2, 3, 3], [0, 1]), "2026-12-31");
+  // Arrange: weeks 0 and 1 have a done attempt only, weeks 2 and 3 fail once and twice.
+  const data = weekRows([2, 3, 3], [0, 1]);
 
+  // Act
+  const trend = overheadTrend(data, "2026-12-31");
+
+  // Assert
   assert.equal(trend.direction, "up");
 });
 
 test("overheadTrend says flat when old and new weeks fail the same", () => {
-  const trend = overheadTrend(weekRows([0, 1, 2, 3], []), "2026-12-31");
+  // Arrange: one failure in each of four data weeks, so both halves average the same.
+  const data = weekRows([0, 1, 2, 3], []);
 
+  // Act
+  const trend = overheadTrend(data, "2026-12-31");
+
+  // Assert
   assert.equal(trend.direction, "flat");
 });
 
-test("overheadTrend says not enough data with fewer than MIN_WEEKS weeks with data", () => {
+test("overheadTrend leaves the middle of an odd number of data weeks out of the comparison", () => {
+  // Arrange: five data weeks; weeks 0-1 fail once each, weeks 3-4 once each, and only the middle week 2 varies.
+  const quiet = weekRows([0, 1, 3, 4], [2]);
+  const busy = weekRows([0, 1, 2, 2, 2, 2, 3, 4], []);
+
+  // Act
+  const directions = [quiet, busy].map((data) => overheadTrend(data, "2026-12-31").direction);
+
+  // Assert: the middle week's failures do not change the verdict
+  assert.deepEqual(directions, ["flat", "flat"]);
+});
+
+test("overheadTrend says not enough data with fewer than 4 weeks with data", () => {
   // Arrange: three data weeks
   const trend = overheadTrend(weekRows([0, 1], [2]), "2026-12-31");
 
   // Assert
-  assert.equal(MIN_WEEKS, 4);
   assert.equal(trend.direction, "not enough data yet");
 });

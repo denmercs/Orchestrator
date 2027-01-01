@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { overLine, SC6_LINE } from "./context";
+import { MIN_TREND_WEEKS, overLine, SC6_LINE } from "./context";
 import { MIN_PER_ARM, scReport, type ScCriterion, type ScReport } from "./holdout";
 import { vetoItem } from "./veto-list";
 
@@ -158,10 +158,9 @@ export function seatRoutingLines(seat: SeatRouting): string[] {
 }
 
 type OverheadTrend = z.infer<typeof overheadTrend>;
-const MIN_OVERHEAD_WEEKS = 4;
 
 // One line per week (spend and wall share of the loop's cost, failures, a marker past the SC-6 line), then the direction
-// or how few weeks have data. Mirrors TREND_WEEKS / MIN_WEEKS in server/loop-overhead.ts.
+// or how few weeks have data.
 export function overheadTrendLines(trend: OverheadTrend): string[] {
   const share = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
   const lines = trend.weeks.map((week) => {
@@ -171,7 +170,7 @@ export function overheadTrendLines(trend: OverheadTrend): string[] {
   const withData = trend.weeks.filter((week) => week.hasData).length;
   lines.push(
     trend.direction === "not enough data yet"
-      ? `Loop overhead trend: not enough data yet (${withData} of ${MIN_OVERHEAD_WEEKS} weeks)`
+      ? `Loop overhead trend: not enough data yet (${withData} of ${MIN_TREND_WEEKS} weeks)`
       : `Loop overhead is trending ${trend.direction} (${Math.round(SC6_LINE * 100)}% line)`,
   );
   return lines;

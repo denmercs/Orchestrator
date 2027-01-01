@@ -1,5 +1,5 @@
 import { LOOP_CAUSES } from "../shared/block-cause";
-import { SC6_LINE, overLine, type OverheadShares } from "../shared/context";
+import { MIN_TREND_WEEKS, SC6_LINE, overLine, type OverheadShares } from "../shared/context";
 import type { TelemetryRow } from "./context-telemetry";
 
 export { SC6_LINE, overLine, type OverheadShares };
@@ -50,7 +50,6 @@ export function overheadShares(overhead: LoopOverhead): OverheadShares {
 }
 
 export const TREND_WEEKS = 8;
-export const MIN_WEEKS = 4;
 
 export type OverheadWeek = { start: string; spend: number | null; wall: number | null; failures: number; hasData: boolean };
 export type OverheadDirection = "down" | "up" | "flat" | "not enough data yet";
@@ -61,7 +60,7 @@ const DAY_MS = 86_400_000;
 // Mean failures per week of the older half of the weeks with data against the newer half.
 function directionOf(weeks: OverheadWeek[]): OverheadDirection {
   const counts = weeks.filter((week) => week.hasData).map((week) => week.failures);
-  if (counts.length < MIN_WEEKS) return "not enough data yet";
+  if (counts.length < MIN_TREND_WEEKS) return "not enough data yet";
   const half = Math.floor(counts.length / 2);
   const mean = (part: number[]) => part.reduce((sum, n) => sum + n, 0) / part.length;
   const older = mean(counts.slice(0, half));
