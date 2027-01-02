@@ -2,7 +2,7 @@ import { defineRpc, type RpcOutput } from "@getpaseo/plugin";
 import { z } from "zod";
 import { SHAPES } from "./story-shape";
 
-export const orchestrationSchedule = z.object({
+const orchestrationSchedule = z.object({
   id: z.string(),
   name: z.string().nullable(),
   status: z.enum(["active", "paused", "completed"]),
@@ -19,7 +19,7 @@ export const listOrchestrationSchedules = defineRpc({
   }),
 });
 
-export const orchestrationParentLink = z.object({
+const orchestrationParentLink = z.object({
   agentId: z.string(),
   parentAgentId: z.string().nullable(),
 });
@@ -34,7 +34,7 @@ export const listOrchestrationParents = defineRpc({
   }),
 });
 
-export const jiraIssue = z.object({
+const jiraIssue = z.object({
   id: z.string(),
   key: z.string(),
   summary: z.string(),
@@ -52,7 +52,7 @@ export const jiraIssue = z.object({
   labels: z.array(z.string()),
 });
 
-export const jiraBoardOption = z.object({
+const jiraBoardOption = z.object({
   id: z.string(),
   name: z.string(),
   type: z.string(),
@@ -68,13 +68,13 @@ export const listJiraBoards = defineRpc({
   }),
 });
 
-export const jiraBoardColumn = z.object({
+const jiraBoardColumn = z.object({
   name: z.string(),
   statusIds: z.array(z.string()),
   statusNames: z.array(z.string()),
 });
 
-export const jiraSprint = z.object({
+const jiraSprint = z.object({
   name: z.string(),
   goal: z.string().nullable(),
   endDate: z.string().nullable(),
@@ -112,7 +112,7 @@ export const getJiraBoard = defineRpc({
   }),
 });
 
-export const jiraPullRequest = z.object({
+const jiraPullRequest = z.object({
   issueKey: z.string(),
   number: z.string(),
   title: z.string(),
@@ -139,7 +139,7 @@ export type JiraBoardOption = z.infer<typeof jiraBoardOption>;
 export type JiraBoardColumn = z.infer<typeof jiraBoardColumn>;
 export type JiraSprint = z.infer<typeof jiraSprint>;
 
-export const orchestrationFolderEntry = z.object({
+const orchestrationFolderEntry = z.object({
   name: z.string(),
   path: z.string(),
 });
@@ -156,7 +156,7 @@ export const listOrchestrationFolders = defineRpc({
   }),
 });
 
-export const orchestrationMergedPr = z.object({
+const orchestrationMergedPr = z.object({
   number: z.string(),
   title: z.string(),
   key: z.string(),
@@ -165,7 +165,7 @@ export const orchestrationMergedPr = z.object({
   mergedAt: z.string(),
 });
 
-export const standupWorkItem = z.object({
+const standupWorkItem = z.object({
   key: z.string(),
   summary: z.string(),
   status: z.string(),
@@ -203,9 +203,9 @@ export const upsertOrchestrationStandupNote = defineRpc({
   }),
 });
 
-export const standupTodoKind = z.enum(["todo", "blocker", "note"]);
+const standupTodoKind = z.enum(["todo", "blocker", "note"]);
 
-export const standupTodo = z.object({
+const standupTodo = z.object({
   id: z.string(),
   kind: standupTodoKind,
   text: z.string(),
@@ -255,7 +255,7 @@ export const saveOrchestrationStandupTodos = defineRpc({
 export type StandupTodo = z.infer<typeof standupTodo>;
 export type StandupTodoKind = z.infer<typeof standupTodoKind>;
 
-export const orchestrationTemplate = z.object({
+const orchestrationTemplate = z.object({
   name: z.string(),
   path: z.string(),
 });
@@ -291,9 +291,9 @@ export const detectOrchestrationObsidian = defineRpc({
   }),
 });
 
-export const prodPulseHealthKey = z.enum(["healthy", "watch", "unhealthy", "early", "unverified", "none"]);
+const prodPulseHealthKey = z.enum(["healthy", "watch", "unhealthy", "early", "unverified", "none"]);
 
-export const prodPulseCard = z.object({
+const prodPulseCard = z.object({
   key: z.string(),
   product: z.string(),
   label: z.string(),
@@ -311,9 +311,9 @@ export const prodPulseCard = z.object({
   url: z.string().nullable(),
 });
 
-export const prodPulseOrigin = z.enum(["regression", "new", "unchecked", "seen-before"]);
+const prodPulseOrigin = z.enum(["regression", "new", "unchecked", "seen-before"]);
 
-export const prodPulseIssue = z.object({
+const prodPulseIssue = z.object({
   id: z.string(),
   origin: prodPulseOrigin,
   product: z.string(),
@@ -336,7 +336,7 @@ export const prodPulseIssue = z.object({
   groupedCount: z.number(),
 });
 
-export const prodPulseOlder = z.object({
+const prodPulseOlder = z.object({
   id: z.string(),
   product: z.string(),
   title: z.string(),
@@ -367,7 +367,7 @@ export const getProdPulse = defineRpc({
 });
 
 
-export const prodPulseScheduleStatus = z.object({
+const prodPulseScheduleStatus = z.object({
   name: z.string(),
   label: z.string(),
   cadence: z.string(),
@@ -387,7 +387,7 @@ export const getProdPulseAutomation = defineRpc({
 });
 
 
-export const epicStory = z.object({
+const epicStory = z.object({
   id: z.string(),
   // The story file's absolute path; the Debrief button names the story to the RPC by it.
   path: z.string().optional(),
@@ -429,12 +429,12 @@ export const phaseLabel = (id: string) => (/^\d+$/.test(id) ? `Phase ${id}` : id
 
 // Where an initiative's epic and stories live. "local": the phases and stories/ in .harness are
 // the tracker and no Jira issues are created. "jira": publishing creates the epic and stories.
-export const harnessTracker = z.enum(["local", "jira"]);
+const harnessTracker = z.enum(["local", "jira"]);
 
 // Whether the initiative loop (server/initiative-loop.ts) is running the initiative's stories.
-export const harnessLoopState = z.enum(["off", "on", "done"]);
+const harnessLoopState = z.enum(["off", "on", "done"]);
 
-export const epicBoardState = z.object({
+const epicBoardState = z.object({
   epic: z.object({ id: z.string(), title: z.string(), dir: z.string() }),
   // Title of the initiative the epic (phase) belongs to.
   initiative: z.string(),
