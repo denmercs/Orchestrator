@@ -2,7 +2,7 @@
 import { appendOutcome, readOutcome } from "../shared/story-outcome";
 import type { TelemetryRow } from "./context-telemetry";
 import { parseFrontmatter } from "./plan-render";
-import { MIN_STORIES, median, type StoryInput, WINDOW } from "./repo-targets";
+import { MIN_TARGET_STORIES, median, type StoryInput, WINDOW } from "./repo-targets";
 
 // Planned file count, in three sizes.
 export type SizeBucket = "1-3" | "4-8" | "9+";
@@ -49,11 +49,11 @@ export const sameSize = (stories: StoryInput[], bucket: SizeBucket): StoryInput[
 export function expectedFor(stories: StoryInput[], rows: TelemetryRow[], bucket: SizeBucket | null): StoryNumbers | null {
   if (!bucket) return null;
   const same = sameSize(stories, bucket);
-  if (same.length < MIN_STORIES) return null;
+  if (same.length < MIN_TARGET_STORIES) return null;
   const actuals = same.map((story) => storyActuals(story, rows));
   const usual = (pick: (n: StoryNumbers) => number | null) => {
     const values = actuals.map(pick).filter((v): v is number => v !== null);
-    return values.length < MIN_STORIES ? null : median(values);
+    return values.length < MIN_TARGET_STORIES ? null : median(values);
   };
   const cost = usual((n) => n.costUsd);
   const minutes = usual((n) => n.minutes);

@@ -13,7 +13,7 @@ import { PROFILE_STEPS, type ProfileStep } from "../shared/initiative-loop";
 import { MIN_TRIALS, outcomeOf, parseRouteRecord } from "./model-routing";
 import { readOutcome } from "../shared/story-outcome";
 import { parseFrontmatter } from "./plan-render";
-import { median, MIN_STORIES, type StoryInput, type TargetSource } from "./repo-targets";
+import { median, MIN_TARGET_STORIES, type StoryInput, type TargetSource } from "./repo-targets";
 import { storyActuals, type StoryNumbers } from "./story-targets";
 import { baselineOf, readTuner, windowStories, type Baseline, type TunerState } from "./tuner";
 import { TUNING_FILE, tuningHistory, type TuningHistoryEntry } from "./tuning";
@@ -62,12 +62,12 @@ export type MistakesStatus = { shown: MistakesSide; held: MistakesSide; enough: 
 
 // One side of the expected-result comparison: merged stories with a variance, and the median variance of cost and review rounds (null when none has one).
 export type ExpectedSide = { n: number; costUsd: number | null; reviewRounds: number | null };
-// Stories that saw the `## Expected result` section against holdout stories; `enough` is false while either side has under MIN_STORIES.
+// Stories that saw the `## Expected result` section against holdout stories; `enough` is false while either side has under MIN_TARGET_STORIES.
 export type ExpectedComparison = { shown: ExpectedSide; holdout: ExpectedSide; enough: boolean };
 
 // One side of the related-story comparison: merged stories, their median cost, mean review rounds, and the share that merged with no review round and no fix attempt (null when none).
 export type RelatedSide = { n: number; costUsd: number | null; reviewRounds: number | null; successShare: number | null };
-// Stories shown the previous related story (`related_shown: true`) against those it was held from (`false`); `enough` is false while either side has under MIN_STORIES.
+// Stories shown the previous related story (`related_shown: true`) against those it was held from (`false`); `enough` is false while either side has under MIN_TARGET_STORIES.
 export type RelatedComparison = { shown: RelatedSide; held: RelatedSide; enough: boolean };
 
 // One side of the routing comparison: merged stories, their median cost ratio (`variance.costUsd`), mean review rounds plus fix attempts, and the share that merged clean (null when none).
@@ -161,7 +161,7 @@ function expectedComparisonOf(stories: StoryInput[]): ExpectedComparison {
   const meta = (story: StoryInput) => parseFrontmatter(story.text).meta;
   const shown = side(stories.filter((story) => meta(story).expected_shown === "true"));
   const holdout = side(stories.filter((story) => meta(story).memory_arm === "holdout"));
-  return { shown, holdout, enough: shown.n >= MIN_STORIES && holdout.n >= MIN_STORIES };
+  return { shown, holdout, enough: shown.n >= MIN_TARGET_STORIES && holdout.n >= MIN_TARGET_STORIES };
 }
 
 function relatedStoryOf(stories: StoryInput[], rows: TelemetryRow[]): RelatedComparison {
@@ -181,7 +181,7 @@ function relatedStoryOf(stories: StoryInput[], rows: TelemetryRow[]): RelatedCom
   const stamped = (value: string) => stories.filter((story) => parseFrontmatter(story.text).meta.related_shown === value);
   const shown = side(stamped("true"));
   const held = side(stamped("false"));
-  return { shown, held, enough: shown.n >= MIN_STORIES && held.n >= MIN_STORIES };
+  return { shown, held, enough: shown.n >= MIN_TARGET_STORIES && held.n >= MIN_TARGET_STORIES };
 }
 
 // Trial stories per step against every merged non-trial, non-holdout story. Holdout stories never trial, so they leave both sides.
