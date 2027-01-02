@@ -43,7 +43,7 @@ story with only the plugin and its pipeline file. The second repo is named nowhe
 
 ## Findings
 
-Findings 1 to 6 are what the trial showed; each needed change is its own follow-up story (not filed in this PR).
+Findings 1 to 6 are what the trial showed; each needed change is its own follow-up story (not filed in this PR), except finding 3, which is filed as OG-S29.
 
 1. **Files-list format loop.** The plan agent wrote `**Files:**` as a bullet. `checkStepOutput` wants the label at the
    start of its own line with bullets under it, rejected the plan about three times and reset the story to
@@ -55,7 +55,8 @@ Findings 1 to 6 are what the trial showed; each needed change is its own follow-
    the docs must say the verify command has to.
 3. **Every step ran on Cursor, not Claude.** See the top of this page. The per-provider report read the run as
    provider `cursor` (below), so the check that the trial lands under `claude` is unmet. Follow-up: decide how a
-   Claude trial is pinned to the Claude provider past the global role mapping.
+   Claude trial is pinned to the Claude provider past the global role mapping. Filed as OG-S29 (rerun the trial pinned to
+   the Claude provider; `run: off`).
 4. **Headline: on a Verify environment failure, Implement edited the gate instead of stopping.** After the exit 127,
    Implement round 2 did not treat it as environmental. It committed a change to the CI parity script and the package
    manifest, plus a helper module and its test, so the local CI command skips lint and tests on docs-only diffs. That
@@ -89,5 +90,6 @@ is one story, so every line says "not enough data yet".
 ## Verdict
 
 SC-5 and SC-8 stay open. The trial needed manual steps and exposed changes that each need a story (findings 1 to 6),
-and it was not run on Claude. The loop did run one story on a second repo with the plugin and the repo's pipeline file,
+and it was not run on Claude: the check that the trial lands under `claude` is unmet and is recorded here, not
+waived. OG-S29 reruns the trial pinned to the Claude provider. The loop did run one story on a second repo with the plugin and the repo's pipeline file,
 and the Verify gate and the no-push guard both held.
