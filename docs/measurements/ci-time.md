@@ -1,5 +1,7 @@
 # CI time: where it went
 
+The collector, reporter and snapshot behind these numbers (`docs/measurements/ci-time/`) were removed in PR-S14 and live at `2d9400c`.
+
 Per-file times are measured on `win32` at test concurrency 2: the ranking carries over to the CI runner, the absolute seconds do not. Baseline `0c986eb` (last main commit on 2026-12-08 CST, which is 2026-12-09 05:52 UTC, so the UTC-day trend table below already counts about six hours of the Dec 9 growth), head `8b815f1`. Suite size: 3440 tests at `0c986eb`, 4778 at `8b815f1` (skipped and todo tests are counted as tests, so this is a little above the passing count). A file's time is the sum of its top-level tests: module import and setup before the first test are not in it.
 
 ## Run time per day

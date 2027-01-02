@@ -94,8 +94,8 @@ agent, but it comes from two partial runs, so treat it as a hint, not a result.
 Source: the same telemetry file, joined to Paseo agent records and Claude transcripts by `scripts/agent-memory/load.mjs`.
 Every table from here on is one snapshot, cut at `AFTER_END` = 2026-10-08T16:01:08.999Z, S11's last Implement
 turn (cycle 4). `load.mjs` drops telemetry rows and transcript API calls after that time (298 rows remain), so S11's
-own review, later stories and anything still running don't move the numbers. Reproduce with
-`node docs/telemetry/s11/report.mjs --check after`.
+own review, later stories and anything still running don't move the numbers. The report script was removed in PR-S14; at `2d9400c`,
+reproduce with `node docs/telemetry/s11/report.mjs --check after`.
 
 The split is by agent, not by row. An agent is "before" if its first loop-step turn falls in S6's window
 (up to 04:50:09Z), and all of its turns count there, including turns after 04:50Z. So "before" has 62 turns,
@@ -137,7 +137,7 @@ What this shows so far:
 
 ### Cold starts
 
-Source: the same join and `AFTER_END` snapshot. Reproduce with `node docs/telemetry/s11/report.mjs --check cost`.
+Source: the same join and `AFTER_END` snapshot. The report script was removed in PR-S14; at `2d9400c`, reproduce with `node docs/telemetry/s11/report.mjs --check cost`.
 A cold start is the prompt side of an agent's first API call (input + cache write + cache read). Every
 cache write in these transcripts is a 1-hour write, so a cold start mostly bills at 2× input. "Share" is the
 cold start's $ ÷ the agent's total $, so it weights tokens by price rather than counting them raw.
@@ -216,7 +216,7 @@ What this shows:
 
 ### Batching
 
-Source: the same join and `AFTER_END` snapshot. Reproduce with `node docs/telemetry/s11/report.mjs --check batching`.
+Source: the same join and `AFTER_END` snapshot. The report script was removed in PR-S14; at `2d9400c`, reproduce with `node docs/telemetry/s11/report.mjs --check batching`.
 It covers the 10 stories with at least 2 numbered Implement cycles (42 cycle agents, all four of S11's included).
 Against the 43 after-set Implement agents above: 41 of them have a cycle number. Telemetry S8 and skills S1 each
 had one more Implement agent with no cycle number, which can't be placed in a batch. S13's cycle 1 ran before the
