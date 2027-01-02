@@ -29,18 +29,18 @@ import { tickStartFile } from "../start-file";
 
 // Request a factory tick from outside Paseo: the CLI or manager writes a file, the plugin polls it and runs
 // `runFactoryTick` with a live Paseo handle (the same path as the 30s timer).
-export const FACTORY_TICK_FILE = join(homedir(), ".orchestrator", "factory-tick.json");
+const FACTORY_TICK_FILE = join(homedir(), ".orchestrator", "factory-tick.json");
 
-export const FACTORY_TICK_POLL_MS = 5_000;
+const FACTORY_TICK_POLL_MS = 5_000;
 
 export const factoryTickRequest = z.object({
   action: z.literal("tick"),
   repo: z.string().optional(),
 });
 
-export type FactoryTickRequest = z.infer<typeof factoryTickRequest>;
+type FactoryTickRequest = z.infer<typeof factoryTickRequest>;
 
-export async function runFactoryTickFromRequest(
+async function runFactoryTickFromRequest(
   input: FactoryTickRequest,
   readRepo: () => Promise<string | null>,
   ports: TickPaseo,
