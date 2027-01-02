@@ -1,4 +1,4 @@
-// size-ceiling: 1312
+// size-ceiling: 1385
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { chromium } from "playwright-core";
 import { buildBoard, withLive } from "../server/control-room-board.ts";
 import { dispatch } from "../server/control-actions.ts";
 import { startConsoleServer } from "../server/console-server.ts";
+import { parseSliceState } from "../shared/factory.ts";
 import { coverageFile, coveragePage } from "../shared/coverage-page.ts";
 
 const webDir = new URL("./", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -1309,4 +1310,72 @@ test("function coverage greys out the yellow legend entry and offers no half tog
   await section.getByRole("heading", { name: /· function-level$/ }).waitFor();
   assert.equal(await section.getByLabel("Half tested", { exact: true }).getAttribute("aria-disabled"), "true");
   assert.equal(await section.getByRole("checkbox", { name: /half-tested/ }).count(), 0);
+});
+
+const alphaFactory = () => ({
+  project: "",
+  manager: { agent: "", model: "", paths: [], promptMinutes: 10, seatRoute: { ladder: true, small: true, r2: true } },
+  culture: "",
+  seats: [],
+  missions: [{ id: "m-alpha", outcome: "Ship the alpha.", manager: "", repo: "", slices: [{ id: "s-one", mission: "m-alpha", state: parseSliceState({ run: "on", phase: "build", seat: "builder" }), spec: "", design: "", proof: "" }] }],
+});
+
+test("Running shows the story pipeline next to factory missions", async (t) => {
+  const opened = await open(t, true, "", { boardInputs: { factory: alphaFactory(), external: () => true } });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+
+  await page.getByRole("heading", { name: "Story pipeline" }).waitFor();
+  assert.ok(await page.getByRole("heading", { name: "Factory" }).isVisible());
+  assert.ok(await page.getByText("S9 Title of S9").isVisible());
+  assert.ok(await page.getByText("external", { exact: true }).isVisible());
+  assert.ok(await page.getByText("m-alpha").isVisible());
+  assert.ok(await page.getByText("s-one · phase build · builder").isVisible());
+});
+
+test("Running leaves a factory-owned run out of the pipeline rows and keys skip it", async (t) => {
+  const opened = await open(t, true, "", { boardInputs: { factory: alphaFactory(), adopted: () => true, listed: () => true } });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  await page.keyboard.press("j");
+
+  await page.getByText("s-one · phase build · builder").waitFor();
+  assert.equal(await page.getByRole("article", { name: /^Running / }).count(), 0);
+  assert.equal(await page.locator(".card.focused").count(), 0);
+});
+
+test("Running keeps a factory-owned run as a pipeline row when its slice is not listed, and j focuses it", async (t) => {
+  const opened = await open(t, true, "", { boardInputs: { factory: alphaFactory(), adopted: () => true, listed: () => false } });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  await page.keyboard.press("j");
+
+  assert.ok(await page.getByRole("article", { name: "Running S9" }).isVisible());
+  assert.ok(await page.getByText("factory", { exact: true }).isVisible());
+  assert.equal(await page.locator(".card.focused").count(), 1);
+});
+
+test("Running says so when no story-pipeline run or factory slice is live", async (t) => {
+  const opened = await open(t, true, "", { repo: loopFixture({ status: "todo" }) });
+  if (!opened) return;
+  const { page } = opened;
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+
+  await page.getByText("No story-pipeline run is live.").waitFor();
+  assert.ok(await page.getByText("No factory slice is running.").isVisible());
 });
