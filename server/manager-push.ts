@@ -4,8 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import type { LoopHost, LoopSession } from "../shared/loop-host";
 import type { CardKind } from "../shared/control-room";
 import { causeWords, kindOf, pauseOver } from "./control-room-board";
-import { factoryDir, readFactory } from "./factory-layout";
-import { replaceSession, SYSTEM_TAG } from "./factory-manager";
+import { factoryDir, readFactory } from "./factory/layout";
+import { replaceSession, SYSTEM_TAG } from "./factory/manager";
 
 // Manager push (see CONTEXT.md, "Manager push"): after each loop tick, every "needs you" event on a loop story goes to the
 // factory manager of the story's repo as one `[system]` line, once. The story files are the state, so events are read

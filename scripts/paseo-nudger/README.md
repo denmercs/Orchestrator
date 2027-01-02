@@ -1,6 +1,6 @@
 # Paseo factory nudger
 
-Portable local watcher for the Orchestrator factory. It keeps configured managers alive, auto-approves safe slice-scoped permissions, enforces the **attempt cap**, and carries stuck slices up to the supervisor (Grok bot) and Den. It is not the Paseo Orchestrator plugin; the round cap and stuck hold themselves live in the plugin (`server/factory-stuck-cap.ts`).
+Portable local watcher for the Orchestrator factory. It keeps configured managers alive, auto-approves safe slice-scoped permissions, enforces the **attempt cap**, and carries stuck slices up to the supervisor (Grok bot) and Den. It is not the Paseo Orchestrator plugin; the round cap and stuck hold themselves live in the plugin (`server/factory/stuck-cap.ts`).
 
 Policy (staged rounds + attempt cap): `docs/factory/staged-rounds-and-attempt-cap.md`.
 

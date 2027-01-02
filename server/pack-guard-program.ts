@@ -1,4 +1,4 @@
-// The pack guard run, as a small Node program kept as source text (like the e2e runner in factory-e2e.ts) because the plugin
+// The pack guard run, as a small Node program kept as source text (like the e2e runner in factory/e2e.ts) because the plugin
 // ships as one CJS bundle: there is no script file to point a detached process at, so the tick starts `node -e <program>`.
 //
 // The program is plain CommonJS. It defines `runPackGuard` and `runJob`, and the launcher appends the call. It takes one JSON

@@ -13,7 +13,7 @@ import { createRephrase, REPHRASE_TIMEOUT_MS } from "../rephrase";
 import { type Notify, SlackDrawerPoller } from "../slack-drawer-poller";
 import { readHoldout } from "../holdout";
 import { readLearningReport } from "../learning-report";
-import { repoSource } from "../factory-memory";
+import { repoSource } from "../factory/memory";
 import { readVetoList, utcToday, vetoCorrection } from "../veto-list";
 import { holdoutRpc } from "../../shared/holdout";
 import { learningReportRpc } from "../../shared/learning-report";

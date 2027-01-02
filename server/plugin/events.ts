@@ -3,15 +3,15 @@ import type { RpcDeps } from "../rpc/deps";
 import type { registerSlackAndMemory } from "../rpc/slack-memory";
 import { pickMcpServers, readHostMcpServers } from "../host-mcp";
 import { mcpScopeFor, scopeWorkerWorkspace } from "../mcp-scope";
-import { applyFactoryManager } from "../factory-manager";
+import { applyFactoryManager } from "../factory/manager";
 import { advancePipeline } from "../pipeline-advance";
-import { factorySeatTurnEnded } from "../factory-slice-stuck";
+import { factorySeatTurnEnded } from "../factory/slice-stuck";
 import { loopPermissionRequested, loopPermissionResolved, loopTurnEnded, paseoLoopHost } from "../loop-host-paseo";
 import { homedir } from "node:os";
 import { debriefTurnEnded, initiativeOfStory } from "../debrief";
 import { renderDebrief } from "../debrief-render";
 import { readLearningReport } from "../learning-report";
-import { repoSource } from "../factory-memory";
+import { repoSource } from "../factory/memory";
 import { utcToday } from "../veto-list";
 import { fetchTimeline, turnEndTimeline } from "../turn-timeline";
 

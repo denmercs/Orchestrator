@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { storyKey } from "../factory-layout";
+import { storyKey } from "../factory/layout";
 import type { LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost } from "../../shared/loop-host";
 import { codeEditedAfter, midTurnCheck, runEdits, toolRunningSince, type TimelineEntry } from "../../shared/stuck";

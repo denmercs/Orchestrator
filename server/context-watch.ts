@@ -20,9 +20,9 @@ import { exploration, toolCounts, toolSteps, type Explore, type ToolItem, type T
 import { freshCompactor, keepList, nativeCompactor, readStepState, type FreshPort } from "./compactor";
 import { excludeHarness } from "./harness-layout";
 import { recordTelemetry, type FactoryAgentRole, type TelemetryEvent, type TelemetryRow } from "./context-telemetry";
-import { factoryAgentLookup } from "./factory-agents";
+import { factoryAgentLookup } from "./factory/agents";
 import { createAgentInFolder } from "../shared/folder-agent";
-import { loopRepoRoot } from "./factory-manager";
+import { loopRepoRoot } from "./factory/manager";
 import { readTuning } from "./tuning";
 import { readToolMs } from "./claude-transcript";
 import { readGeminiToolMs } from "./gemini-transcript";

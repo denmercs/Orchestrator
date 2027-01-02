@@ -16,7 +16,7 @@ review_fail_cap: 2
 # capture_stamps: on   # opt-in: cited facts files must be stamped in capture-manifest.json (leave off for slices already in flight)
 ```
 
-Add `round_cap` only once the plugin build with `server/factory-stuck-cap.ts` is running: with it set, the nudger stops capping on the raw `attempt` count.
+Add `round_cap` only once the plugin build with `server/factory/stuck-cap.ts` is running: with it set, the nudger stops capping on the raw `attempt` count.
 
 ## Standing rules
 

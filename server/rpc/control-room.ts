@@ -31,7 +31,7 @@ import type { RepoPicker } from "../../shared/control-room";
 import { activityFile, readActivity } from "../activity-log";
 import { inHoldWindow } from "../usage-limit";
 import { readTelemetry } from "../context-telemetry";
-import { readFactory, sliceStories, storyKey } from "../factory-layout";
+import { readFactory, sliceStories, storyKey } from "../factory/layout";
 import { runnableSlices } from "../../shared/factory";
 import type { RpcDeps } from "./deps";
 

@@ -6,7 +6,7 @@ const USAGE = "usage: sc-report.mjs --repo <path>";
 
 async function defaultRead(repo) {
   const { readLearningReport } = await import("../server/learning-report.ts");
-  const { repoSource } = await import("../server/factory-memory.ts");
+  const { repoSource } = await import("../server/factory/memory.ts");
   const { utcToday } = await import("../server/veto-list.ts");
   return readLearningReport(repo, null, repoSource(), utcToday());
 }

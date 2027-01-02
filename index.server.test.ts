@@ -9,7 +9,7 @@ import { rephraseText } from "./shared/rephrase";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { readFactory } from "./server/factory-layout";
+import { readFactory } from "./server/factory/layout";
 
 // Every plugin here gets its own initiative loop registry, so no tick sweeps (or start writes) ~/.orchestrator's.
 const tempHome = () => mkdtempSync(join(tmpdir(), "debrief-home-"));

@@ -11,7 +11,7 @@ import { readTelemetry, type TelemetryRow } from "./context-telemetry";
 import type { ReplayPorts } from "./memory-replay";
 import { haikuJudge } from "./replay-judge";
 import { analyze } from "./repo-analyzer";
-import { claudeOnlyStepConfig } from "./factory-manager";
+import { claudeOnlyStepConfig } from "./factory/manager";
 import { KIT_SOURCE } from "../shared/pipeline";
 import type { StepSkill } from "../shared/story-method";
 import { installSkills, skillPaths } from "./skill-sources";

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { factoryDir, sliceDir } from "./factory-layout";
+import { factoryDir, sliceDir } from "./factory/layout";
 import { execFileSync } from "node:child_process";
 import { writeFrontmatter } from "./harness-layout";
 import {
@@ -185,7 +185,7 @@ test("quickpressReaMissionQaFailCap reads mission.md", () => {
   writeFileSync(join(factoryDir(root), "missions", "quickpress-rea", "mission.md"), `---\nqa_fail_cap: 3\n---\n\n`, "utf8");
   assert.equal(quickpressReaMissionQaFailCap(root), 3);
 });
-import { seatPrompt } from "./factory-tick";
+import { seatPrompt } from "./factory/tick";
 import {
   quickpressProofGuard,
   quickpressReaGateApplies,

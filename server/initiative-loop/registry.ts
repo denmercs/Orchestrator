@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { storyKey } from "../factory-layout";
+import { storyKey } from "../factory/layout";
 import { phaseLabel } from "../../shared/orchestration";
 import { PHASES_DIR, dirsIn, initiativeLoopState, initiativesDir, readStoryFiles } from "../harness-layout";
 import { type StoryFile, type StoryRef, type Initiative, KIND, SLUG, ACTIVE, PERMISSION, phaseDirs, phaseMeta, isMerged, todoStories, readText } from "./common";

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { materializeProfile, type AgentCreateConfig, type AgentProfile } from "../shared/agent-runner";
 import type { LoopStep } from "../shared/story-method";
-import { factoryDir } from "./factory-layout";
+import { factoryDir } from "./factory/layout";
 import { missionHooks } from "./mission-hooks";
 
 export { QUICKPRESS_REA_MISSION, WISCODES_QUICKPRESS_MISSION } from "./mission-hooks";

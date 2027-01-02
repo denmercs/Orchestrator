@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { FactorySlice } from "../shared/factory";
 import type { LoopStep } from "../shared/story-method";
-import type { PackGuardPorts } from "./factory-pack-guard";
+import type { PackGuardPorts } from "./factory/pack-guard";
 import {
   ensureQuickpressWorktreeBootstrap,
   ensureQuickpressWorktreeDeps,

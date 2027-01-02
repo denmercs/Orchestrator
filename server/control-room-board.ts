@@ -8,7 +8,7 @@ import { storyCost, type TelemetryRow } from "./context-telemetry";
 import { readVerifyRuns } from "./verify-store";
 import { dirsIn, frontmatter, initiativeLoopState, initiativesDir, initiativeTitle, PHASE_FILE, PHASES_DIR, readStoryFiles } from "./harness-layout";
 import { activePhase, initiativeAt, phaseHeld, readyStories, storyCap } from "./initiative-loop";
-import { storyKey } from "./factory-layout";
+import { storyKey } from "./factory/layout";
 import { storyGate, verifyChip, verifyFailedSentence } from "./control-room-verify";
 import { COULDNT_RUN } from "./verify-gate";
 import { mergeAllowed, type VerifyGate } from "../shared/verify";

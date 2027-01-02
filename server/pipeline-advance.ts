@@ -39,7 +39,7 @@ import { engineeringPrinciples, prepareRules } from "./kit-rules";
 import { withMcpScope } from "./mcp-scope";
 import { failureReport, prStatus } from "./pr-checks";
 import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "./agent-runner";
-import { isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, sliceRepoRoot, usesProductPlanReviewDefaults } from "./factory-manager";
+import { isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, sliceRepoRoot, usesProductPlanReviewDefaults } from "./factory/manager";
 import { tunedReviewRounds } from "./tuning";
 import type { LoopStep } from "../shared/story-method";
 import { repoPipelineConfig, repoReviewMode } from "./repo-pipeline";
