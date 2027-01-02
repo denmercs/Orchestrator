@@ -172,7 +172,7 @@ The code mixes today, and these must change before the rule holds:
 
 - `MANAGER_MODELS` and `MANAGER_SESSION_MODELS` fall back from `claude` to `cursor`. (Since then: other repos' managers run on Cursor Composer 2.5 alone, `model` in `manager.md` overrides the default with same-provider fallbacks only, and a seat falls back only within its profile's provider.)
 - A seat with no profile of the runner's provider falls back to `MANAGER_MODELS`. (Now this repo's seats run on Claude only and `MANAGER_MODELS` is Claude Opus alone; another repo's seats fall back only within their profile's provider.)
-- The one-shot calls (status reporter, correction classifier, replay judge) always use the Claude CLI.
+- The one-shot calls (correction classifier, replay judge) always use the Claude CLI.
 - The Prod Pulse schedule is pinned to `claude/claude-haiku-4-5`.
 
 ## Tick
@@ -239,7 +239,6 @@ After the steps above, in this order. Each reuses the names in this file.
 - The Sulti session in `~/.orchestrator/sulti`, with the router targeting it by default and the Voice loop in front (confirm gate: merge, delete, interrupt; fast paths: switch, list, never mind, wake word). (Landed.)
 - The tick writes `digest.md` in each repo's factory home. (Landed.)
 - Status steers go to Sulti, not the repo manager. (Landed: lines for the human go to Sulti, the manager hears what it must act on; see **Sulti report** in CONTEXT.md.)
-- The status reporter reads the digests for cross-repo status. (Landed.)
 
 ## First finished path
 
