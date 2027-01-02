@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, uti
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { managerAlerts, renderDigest, writeDigest } from "./digest";
+import { managerAlerts, renderDigest, writeDigest } from "./tick";
 import { factoryDir, readFactory, sliceDir } from "./layout";
 
 const roots: string[] = [];
