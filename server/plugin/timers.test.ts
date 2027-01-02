@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { resultFile, takeStartFile } from "../start-file";
-import { factoryTickRequest, tickFactoryTickFile } from "./tick-trigger";
-import type { TickPaseo } from "./tick";
+import { factoryTickRequest, tickFactoryTickFile } from "./timers";
+import type { TickPaseo } from "../factory/tick";
 
 test("factory tick file request is consumed once", () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-tick-"));

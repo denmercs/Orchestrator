@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
 import type { RpcDeps } from "../rpc/deps";
 import type { registerLoop } from "../rpc/loop";
 import type { registerSlackAndMemory } from "../rpc/slack-memory";
@@ -23,7 +25,38 @@ import { PR_POLL_MS } from "../../shared/timing";
 import { REPLAY_START_FILE, REPLAY_START_POLL_MS, tickReplayStart } from "../replay-trigger";
 import { LOOP_START_FILE, LOOP_START_POLL_MS, tickLoopStart } from "../loop-trigger";
 import { ORBIT_FILE, ORBIT_POLL_MS, tickOrbit } from "../orbit-trigger";
-import { FACTORY_TICK_FILE, FACTORY_TICK_POLL_MS, tickFactoryTickFile } from "../factory/tick-trigger";
+import { tickStartFile } from "../start-file";
+
+// Request a factory tick from outside Paseo: the CLI or manager writes a file, the plugin polls it and runs
+// `runFactoryTick` with a live Paseo handle (the same path as the 30s timer).
+const FACTORY_TICK_FILE = join(homedir(), ".orchestrator", "factory-tick.json");
+
+const FACTORY_TICK_POLL_MS = 5_000;
+
+export const factoryTickRequest = z.object({
+  action: z.literal("tick"),
+  repo: z.string().optional(),
+});
+
+type FactoryTickRequest = z.infer<typeof factoryTickRequest>;
+
+async function runFactoryTickFromRequest(
+  input: FactoryTickRequest,
+  readRepo: () => Promise<string | null>,
+  ports: TickPaseo,
+): Promise<object> {
+  const repo = input.repo?.trim() || (await readRepo());
+  if (!repo) throw new Error("No harness repo configured");
+  const result = await runFactoryTick(repo, ports);
+  return { repo, result };
+}
+
+export const tickFactoryTickFile = (
+  file: string,
+  ready: () => boolean,
+  readRepo: () => Promise<string | null>,
+  ports: TickPaseo,
+) => tickStartFile(file, factoryTickRequest, ready, (input) => runFactoryTickFromRequest(input, readRepo, ports));
 
 export type TimersDeps = {
   rpc: RpcDeps;
