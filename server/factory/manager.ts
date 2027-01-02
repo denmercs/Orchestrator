@@ -11,14 +11,12 @@ import {
 } from "../../shared/agent-runner";
 import { createAgentInFolder, type FolderAgentPaseo } from "../../shared/folder-agent";
 import { missionHooks } from "../mission-hooks";
+import { HEARTHPLAY_E4_MISSION } from "./slice-workspace";
 import { missionManagerModels, missionStepModel } from "../mission-models";
 import type { LoopStep } from "../../shared/story-method";
 import type { Factory } from "../../shared/factory";
 import { factoryDir, readFactory } from "./layout";
 import { frontmatter, initiativesDir, writeFrontmatter } from "../harness-layout";
-
-export const HEARTHPLAY_E4_MISSION = "hearthplay-e4";
-export { WISCODES_QUICKPRESS_MISSION } from "../mission-hooks";
 
 // QuickPress factory: honor mission `pipeline.json` when configured; otherwise Antigravity Claude Opus 5.5 for Plan,
 // Gemini 4 Neon for Review, Gemini Helium for everything else.

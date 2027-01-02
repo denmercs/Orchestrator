@@ -20,13 +20,13 @@ import {
 } from "../shared/story-method";
 import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig, type RunnerProfiles } from "./agent-runner";
 import {
-  WISCODES_QUICKPRESS_MISSION,
   claudeOnlyStepConfig,
   isOrchestratorRepo,
   loopRepoRoot,
   orchestratorStepConfig,
   usesProductPlanReviewDefaults,
 } from "./factory/manager";
+import { WISCODES_QUICKPRESS_MISSION } from "./mission-hooks";
 import { briefTag, installBrief } from "./brief-install";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { applyRouteTrial, defaultRouteLadder, parseRouteRecord, providerOf, type RouteRecord } from "./model-routing";

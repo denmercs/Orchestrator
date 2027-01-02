@@ -5,7 +5,7 @@ import type { LoopStep } from "../shared/story-method";
 import { factoryDir } from "./factory/layout";
 import { missionHooks } from "./mission-hooks";
 
-export { QUICKPRESS_REA_MISSION, WISCODES_QUICKPRESS_MISSION } from "./mission-hooks";
+export { QUICKPRESS_REA_MISSION } from "./mission-hooks";
 
 // The models a quickpress-rea seat may start on. Den, 2026-12-16: QuickPress work moves to Kiro (Claude Opus thinks,
 // Sonnet builds) after Cursor's plan ran out; the Cursor pair stays allowed for a pipeline.json that still names it.

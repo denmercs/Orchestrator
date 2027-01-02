@@ -86,7 +86,7 @@ export type MetricTarget = { target: number | null; actual: number | null; breac
 export type RepoTargets = Record<MetricKey, MetricTarget>;
 
 export const WINDOW = 20;
-export const MIN_STORIES = 5;
+export const MIN_TARGET_STORIES = 5;
 const BREACH_RUN = 3;
 const BREACH_FACTOR = 1.5;
 
@@ -102,7 +102,7 @@ type Direction = { usual: (window: number[]) => number; worse: (value: number, t
 // The last 20 values; null target under 5 of them. `usual` turns a window into a target.
 function usualOf(values: number[], usual: Direction["usual"]): number | null {
   const window = values.slice(-WINDOW);
-  return window.length < MIN_STORIES ? null : usual(window);
+  return window.length < MIN_TARGET_STORIES ? null : usual(window);
 }
 
 function metric(points: Point[], { usual, worse }: Direction): MetricTarget {

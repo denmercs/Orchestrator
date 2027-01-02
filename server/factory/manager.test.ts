@@ -12,8 +12,6 @@ import {
   REPO_MANAGER_MODELS,
   hearthplayStepConfig,
   wiscodesQuickpressStepConfig,
-  WISCODES_QUICKPRESS_MISSION,
-  HEARTHPLAY_E4_MISSION,
   isGihimoRepo,
   isOrchestratorRepo,
   sliceRepoRoot,
@@ -22,6 +20,8 @@ import {
   steerManager,
   SYSTEM_TAG,
 } from "./manager";
+import { HEARTHPLAY_E4_MISSION } from "./slice-workspace";
+import { WISCODES_QUICKPRESS_MISSION } from "../mission-hooks";
 
 const marked = (systemPrompt?: string) => ({
   config: { provider: "claude", ...(systemPrompt ? { systemPrompt } : {}) },

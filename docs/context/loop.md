@@ -300,7 +300,7 @@ A story is compared with what stories of its size usually cost. Nothing here cal
 - `recordPlannedPaths` writes `planned_paths` (comma list of the plan's files) at plan approval, from `recordExpected` and from `server/factory/phases.ts`, outside the memory gate.
 - The block is the header (status, PR or blocked reason, review rounds, fix attempts), the `## Outcome` entries, then the newest non-`note` decisions, capped at 20 lines of 200 characters (`relatedLines`). It runs at Plan only, from `steps.ts` and `server/factory/seat-launch.ts` via `relatedForPlan`.
 - `relatedForPlan` assigns the arm with `assignArm` when none is set. The holdout arm gets no block. A match writes `related_story` and `related_shown` (true memory arm, false holdout); no match or `"relatedStory": false` in `.orchestrator/pipeline.json` writes nothing.
-- The learning report adds `relatedStory`: shown vs held merged stories, each with n, median cost, mean review rounds and success share; "not enough data yet" under `MIN_STORIES` (5) per side. One line in Debrief `#learned` and the learning card.
+- The learning report adds `relatedStory`: shown vs held merged stories, each with n, median cost, mean review rounds and success share; "not enough data yet" under `MIN_TARGET_STORIES` (5) per side. One line in Debrief `#learned` and the learning card.
 
 ## Tuning file
 
