@@ -146,7 +146,7 @@ export async function stepMemory({
     }
   },
   loadMemory = readMemory,
-  // Loaded on first use: factory-memory reaches back into the verify programs, which import this module early.
+  // Loaded on first use: factory/memory reaches back into the verify programs, which import this module early.
   autoOff = async (dir) => checkAutoOff(dir, (await import("./factory/memory")).repoSource()),
   knownMistakes = true,
 }: StepMemoryInput): Promise<{ brief: string[]; mistakes?: string[]; warnings: string[] }> {
