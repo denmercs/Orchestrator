@@ -1,8 +1,8 @@
 # S11 — Measure and decide on cycle batching
 
 Initiative: Telemetry and Token Savings, Phase 2 (Leaner step agents). This is a copy of the S11 story notes,
-which live in the git-ignored `.harness/` folder. The scripts in [`s11/`](s11/) read local data
-(`~/.orchestrator`, `~/.paseo/agents`, `~/.claude/projects`), so they only reproduce these tables on the machine
+which live in the git-ignored `.harness/` folder. The scripts that made these tables were removed in PR-S14; they live at commit `2d9400c`. They read local data
+(`~/.orchestrator`, `~/.paseo/agents`, `~/.claude/projects`), so they only reproduced these tables on the machine
 that ran the loop.
 
 ## Goal
