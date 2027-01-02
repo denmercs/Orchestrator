@@ -8,7 +8,7 @@ the copy in git. Update it whenever a decision changes.
 *Last updated: 2026-12-11.*
 
 Where this work fits among the loop's Plan → Execute → Learn gaps: see
-[`docs/agent-loop-gaps.md`](../../agent-loop-gaps.md).
+[`docs/agent-loop-gaps.md`](../../docs/agent-loop-gaps.md).
 
 ---
 
@@ -308,7 +308,7 @@ provisional. The null rows left in `results.jsonl` are provider failures
 direction is better, a minimum delta, a minimum number of rounds) and two arms
 (arm B may change the prompt, a skill, the model or any agent setting). Start
 it the same way, wait for the `finished` line in `run.log`, then run
-`node docs/telemetry/agent-memory/verdict.mjs --run <name>`. The verdict is
+`node scripts/agent-memory/verdict.mjs --run <name>`. The verdict is
 `B passes`, `B fails`, `no difference` or `not enough sample`, and is copied to
 `docs/experiments/<name>.md`. The `experiment` kit skill walks through it.
 

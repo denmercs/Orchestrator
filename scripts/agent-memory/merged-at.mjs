@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loopAgents } from "../s11/load.mjs";
+import { loopAgents } from "./load.mjs";
 import { ISO_TIME, readEntries, run, storyFiles } from "./report.mjs";
 
 // Adds `merged_at: <iso>` as the last frontmatter line; null if the frontmatter already has one. Only the file top is read.

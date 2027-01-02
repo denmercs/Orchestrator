@@ -1,7 +1,7 @@
 // Parity: a Claude transcript and the equivalent Paseo timeline items give the same ToolStep[].
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exploration, toolSteps } from "../../../shared/exploration.ts";
+import { exploration, toolSteps } from "../../shared/exploration.ts";
 import { transcriptSteps, shellBeforeEdit, calibration } from "./transcript.mjs";
 
 const use = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });

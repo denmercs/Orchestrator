@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { loopAgents, transcriptPath } from "../s11/load.mjs";
+import { loopAgents, transcriptPath } from "./load.mjs";
 
 const record = (id, repo) => ({
   id,
