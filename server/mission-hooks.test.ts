@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { AgentCreateConfig } from "../shared/agent-runner";
-import { sliceDir } from "./factory-layout";
-import { wiscodesQuickpressStepConfig } from "./factory-manager";
+import { sliceDir } from "./factory/layout";
+import { wiscodesQuickpressStepConfig } from "./factory/manager";
 import { missionHooks, QUICKPRESS_REA_MISSION, WISCODES_QUICKPRESS_MISSION } from "./mission-hooks";
 import { missionModelsApply } from "./mission-models";
 import { quickpressSeatLines } from "./quickpress-rea-factory";
@@ -41,14 +41,14 @@ test("wiscodesQuickpressStepConfig: a registered mission with no pipeline.json t
   assert.deepEqual(await wiscodesQuickpressStepConfig("plan", "other", profiles, fallback), { provider: "fallback/model" });
 });
 
-test("mission-models.ts, factory-manager.ts, factory-tick.ts, factory-phases.ts, factory-ship.ts, factory-seat-launch.ts and factory-pack-guard.ts quote no registered mission id, and the last five import no mission module", () => {
-  for (const file of ["mission-models.ts", "factory-manager.ts", "factory-tick.ts", "factory-phases.ts", "factory-ship.ts", "factory-seat-launch.ts", "factory-pack-guard.ts"]) {
+test("mission-models.ts, factory/manager.ts, factory/tick.ts, factory/phases.ts, factory/ship.ts, factory/seat-launch.ts and factory/pack-guard.ts quote no registered mission id, and the last five import no mission module", () => {
+  for (const file of ["mission-models.ts", "factory/manager.ts", "factory/tick.ts", "factory/phases.ts", "factory/ship.ts", "factory/seat-launch.ts", "factory/pack-guard.ts"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8")
       .split("\n")
       .filter((line) => !line.trimStart().startsWith("//"))
       .join("\n");
     for (const mission of REGISTERED) assert.ok(!source.includes(mission), `${file} quotes ${mission}`);
-    if (file === "factory-tick.ts" || file === "factory-phases.ts" || file === "factory-ship.ts" || file === "factory-seat-launch.ts" || file === "factory-pack-guard.ts") assert.ok(!/from "\.\/quickpress-rea-/.test(source), `${file} imports the mission module`);
+    if (file === "factory/tick.ts" || file === "factory/phases.ts" || file === "factory/ship.ts" || file === "factory/seat-launch.ts" || file === "factory/pack-guard.ts") assert.ok(!/from "(\.\.?\/)+quickpress-rea-/.test(source), `${file} imports the mission module`);
   }
 });
 

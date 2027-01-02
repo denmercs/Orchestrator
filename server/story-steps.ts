@@ -26,7 +26,7 @@ import {
   loopRepoRoot,
   orchestratorStepConfig,
   usesProductPlanReviewDefaults,
-} from "./factory-manager";
+} from "./factory/manager";
 import { briefTag, installBrief } from "./brief-install";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
 import { applyRouteTrial, defaultRouteLadder, parseRouteRecord, providerOf, type RouteRecord } from "./model-routing";

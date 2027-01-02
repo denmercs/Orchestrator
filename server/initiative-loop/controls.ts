@@ -6,7 +6,7 @@ import { STEP_LABELS, readCycles, readFindings, readMarker, reviewLimit, roundLi
 import type { StuckSignal } from "../../shared/stuck";
 import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
-import { loopRepoRoot } from "../factory-manager";
+import { loopRepoRoot } from "../factory/manager";
 import { STUCK_CLEAR } from "../story-steps";
 import { tunedReviewRounds } from "../tuning";
 import { behaviourStep, edge, phaseOf, stepOf, treeOf } from "../story-tree";

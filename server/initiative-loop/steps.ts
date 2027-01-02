@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { storyKey } from "../factory-layout";
+import { storyKey } from "../factory/layout";
 import type { AgentCreateConfig } from "../../shared/agent-runner";
 import type { LoopConfig } from "../../shared/initiative-loop";
 import { causeOf } from "../block-cause";
@@ -9,7 +9,7 @@ import { phaseLabel } from "../../shared/orchestration";
 import { DEFAULT_PHASES, STEP_PHASES, stepSkills } from "../../shared/pipeline";
 import { withShapeSkills } from "../../shared/story-shape";
 import { loadExplicitPhaseConfig, profilesFromConfigGet, withProductPlanReviewStepConfig } from "../agent-runner";
-import { claudeOnlyStepConfig, isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "../factory-manager";
+import { claudeOnlyStepConfig, isOrchestratorRepo, loopRepoRoot, orchestratorStepConfig, usesProductPlanReviewDefaults } from "../factory/manager";
 import { repoKnownMistakes, repoReviewMode, repoSecondReview } from "../repo-pipeline";
 import { secondReviewPaths } from "../second-review";
 import { excludeHarness, initiativeLoopState, readStoryFiles, writeFrontmatter, slugOf } from "../harness-layout";

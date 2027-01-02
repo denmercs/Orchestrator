@@ -46,7 +46,7 @@ test("with the loop and the factory tick both running, an adopted story's dead b
   };
   const initiative = loop();
   initiative.rememberHost(api);
-  const { runFactoryTick } = await import("../factory-tick");
+  const { runFactoryTick } = await import("../factory/tick");
 
   await Promise.all([initiative.tick(), runFactoryTick(root, tickPaseo)]);
   await initiative.tick();

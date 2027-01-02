@@ -46,7 +46,7 @@ function pickRules(deps) {
 const PHASES = ["plan", "implement", "review", "done"];
 
 // Turns ["plan=opus-high"] into { plan: "opus-high" }. The factory manager's model lives in manager.md, never here,
-// and Sonnet is never a manager model (mirrors bannedManagerModel in server/factory-manager.ts).
+// and Sonnet is never a manager model (mirrors bannedManagerModel in server/factory/manager.ts).
 function parseProfiles(raw) {
   const profiles = {};
   for (const item of raw ?? []) {

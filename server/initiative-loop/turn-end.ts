@@ -1,12 +1,12 @@
 import { join } from "node:path";
-import { sliceStory } from "../factory-slice-story";
-import { writeSliceState } from "../factory-layout";
+import { sliceStory } from "../factory/slice-story";
+import { writeSliceState } from "../factory/layout";
 import { APPROVE_MESSAGE } from "../gate-actions";
 import type { LoopConfig } from "../../shared/initiative-loop";
 import type { LoopHost, LoopPermissionRequested, LoopPermissionResolved, LoopTurnEnded } from "../../shared/loop-host";
 import { budgetMoney } from "../../shared/stats-strip";
 import { storyCost } from "../context-telemetry";
-import { loopRepoRoot } from "../factory-manager";
+import { loopRepoRoot } from "../factory/manager";
 import { repoReviewMode } from "../repo-pipeline";
 import { tunedReviewRounds } from "../tuning";
 import { afterClearReview, finishSecondRecheck, secondReviewPaths } from "../second-review";

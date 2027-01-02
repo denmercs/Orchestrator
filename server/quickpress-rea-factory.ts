@@ -2,11 +2,11 @@ import { execFileSync, execSync } from "node:child_process";
 import { type Dirent, appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { FactorySlice } from "../shared/factory";
-import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory-layout";
-import { sliceRepoRoot } from "./factory-manager";
-import { type PackGuardOutcome, type PackGuardPorts, packGuardGate } from "./factory-pack-guard";
-import { resolveSliceRepo } from "./factory-repo";
-import { sliceHarness } from "./factory-slice-harness";
+import { factoryDir, readFactory, sliceDir, writeSliceState } from "./factory/layout";
+import { sliceRepoRoot } from "./factory/manager";
+import { type PackGuardOutcome, type PackGuardPorts, packGuardGate } from "./factory/pack-guard";
+import { resolveSliceRepo } from "./factory/repo";
+import { sliceHarness } from "./factory/slice-harness";
 import { readMarker } from "../shared/story-method";
 import { missionModelsApply } from "./mission-models";
 import { frontmatter, writeFrontmatter } from "./harness-layout";
@@ -566,7 +566,7 @@ export function reaScoutPackProblems(root: string, slice: FactorySlice): string[
   return checkSliceReaPack(root, slice.mission, slice.id, slice.state.worktree, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira)).reasons;
 }
 
-// The pack guard check (server/factory-pack-guard.ts): the slice's `pack_guard:` command must pass with the evidence and fail without it.
+// The pack guard check (server/factory/pack-guard.ts): the slice's `pack_guard:` command must pass with the evidence and fail without it.
 // It runs in the background: the answer is "waiting" until the script has written its result, then the problems (empty when ok).
 export async function reaScoutGuard(root: string, slice: FactorySlice, ports?: PackGuardPorts): Promise<PackGuardOutcome> {
   return packGuardGate(root, slice, sliceTicketOf(root, slice.mission, slice.id, slice.state.jira), headOf(sliceFields(root, slice), slice), ports);

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { namedStories } from "./factory-layout";
+import { namedStories } from "./factory/layout";
 import type { AgentCreateConfig } from "../shared/agent-runner";
 import type { LoopConfig } from "../shared/initiative-loop";
 import type { Phase, SkillSource } from "../shared/pipeline";

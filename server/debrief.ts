@@ -7,10 +7,10 @@ import { debriefPrompt, readSection } from "../shared/story-method";
 import { resolveCommit } from "./debrief-git";
 import type { RenderDebriefInput } from "./debrief-render";
 import type { LearningReport } from "./learning-report";
-import { readFactory } from "./factory-layout";
+import { readFactory } from "./factory/layout";
 import { frontmatter } from "./harness-layout";
 import { debriefPageUrl } from "./plan-server";
-import { missionRoot, sliceStory } from "./factory-slice-story";
+import { missionRoot, sliceStory } from "./factory/slice-story";
 
 // What one Debrief is about: a factory slice, or a harness story file. Either names a worktree on disk.
 export type DebriefTarget = { slice?: { mission: string; id: string }; path?: string };

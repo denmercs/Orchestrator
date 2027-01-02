@@ -8,7 +8,7 @@ import { refreshPlanFromJira, syncPlanFromStories } from "./plan-status";
 import { withMcpScope } from "./mcp-scope";
 import { PHASE_FILE, createHarnessEpic, epicDirFor, frontmatter, initiativeTitle, initiativeTracker, initiativesDir } from "./harness-layout";
 import { createAgentInFolder } from "../shared/folder-agent";
-import { claudeOnlyStepConfig } from "./factory-manager";
+import { claudeOnlyStepConfig } from "./factory/manager";
 import { pathKey } from "./repo-picker";
 
 // The plugin's own architecture step. Creating a phase starts one agent in the repo that

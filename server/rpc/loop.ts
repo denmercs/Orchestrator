@@ -10,7 +10,7 @@ import { createHarnessEpic, listHarness } from "../harness-layout";
 import { openDebrief, startDebrief } from "../debrief";
 import { paseoLoopHost } from "../loop-host-paseo";
 import { startLocalTicket, startTicket } from "../ticket-start";
-import { type Filed, fileInitiative, fileSlice } from "../factory-file";
+import { type Filed, fileInitiative, fileSlice } from "../factory/file";
 import { promoteSessionToStory } from "../../shared/promote";
 import { getBranchInitials } from "../../shared/naming";
 import { copyLoopTree, exportLoopTree, getLoopTree, importLoopTree, resetLoopTree, saveLoopTree } from "../../shared/loop-tree";

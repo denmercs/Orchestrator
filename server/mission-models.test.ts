@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { AgentProfile } from "../shared/agent-runner";
 import { DEFAULT_PHASES } from "../shared/pipeline";
-import { sliceDir } from "./factory-layout";
-import { runFactoryTick, type TickPaseo } from "./factory-tick";
+import { sliceDir } from "./factory/layout";
+import { runFactoryTick, type TickPaseo } from "./factory/tick";
 import {
   QUICKPRESS_REA_MISSION,
   guardMissionSeat,

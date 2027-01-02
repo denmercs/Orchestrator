@@ -146,8 +146,8 @@ export async function stepMemory({
     }
   },
   loadMemory = readMemory,
-  // Loaded on first use: factory-memory reaches back into the verify programs, which import this module early.
-  autoOff = async (dir) => checkAutoOff(dir, (await import("./factory-memory")).repoSource()),
+  // Loaded on first use: factory/memory reaches back into the verify programs, which import this module early.
+  autoOff = async (dir) => checkAutoOff(dir, (await import("./factory/memory")).repoSource()),
   knownMistakes = true,
 }: StepMemoryInput): Promise<{ brief: string[]; mistakes?: string[]; warnings: string[] }> {
   // The holdout arm skips the whole pass: no seed, read, diff or record. An arm that can't be written only

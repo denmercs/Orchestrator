@@ -1,4 +1,4 @@
-// The factory's files read into types. No Node imports here: server/factory-layout.ts does the file work.
+// The factory's files read into types. No Node imports here: server/factory/layout.ts does the file work.
 export type FactoryPhase = "spec" | "design" | "build" | "test" | "review" | "ship" | "done";
 export type FactoryKind = "scout" | "scout-fix" | "ship";
 // Set when the slice has gone as far as the factory takes it: after a clean review (scout) or green CI (ship), or `blocked`
