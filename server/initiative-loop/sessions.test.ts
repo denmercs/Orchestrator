@@ -8,7 +8,7 @@ import { DEFAULT_LOOP_CONFIG } from "../../shared/initiative-loop";
 import { FALLBACK_AGENT_CONFIG } from "../../shared/agent-runner";
 import { readMarker } from "../../shared/story-method";
 import { writeFrontmatter } from "../harness-layout";
-import { RESTART_LINE, createInitiativeLoop, type Agent, fixture, fakePaseo, noExtras, loop, storyMeta, } from "../../test-support/initiative-loop-fixtures";
+import { RESTART_LINE, createInitiativeLoop, type Agent, fixture, fakePaseo, noExtras, loop, storyMeta } from "../../test-support/initiative-loop-fixtures";
 
 test("with the loop and the factory tick both running, an adopted story's dead builder is replaced once by the tick only", async () => {
   const { root, story, worktree } = fixture("gone");

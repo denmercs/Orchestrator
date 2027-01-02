@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, } from "node:path";
+import { dirname, join } from "node:path";
 import type { PluginHookAgent, PluginTurnOutcome } from "@getpaseo/plugin/server";
 import { loopTurnEnded } from "../server/loop-host-paseo";
 import type { LoopHost } from "../shared/loop-host";
@@ -61,7 +61,7 @@ export const failedCheck = {
 export const { createInitiativeLoop: createLoop, initiativeLoopsFile, RESUME_LINE, RESTART_LINE, phaseHeld } = await import("../server/initiative-loop");
 // Every loop in this file reads and writes this run's registry, never the real home folder's (on Windows,
 // HOME doesn't move homedir()).
-export const registry = initiativeLoopsFile(home);
+const registry = initiativeLoopsFile(home);
 export const createInitiativeLoop = (...args: Parameters<typeof createLoop>) => {
   const withRegistry: Parameters<typeof createLoop> = [...args];
   withRegistry[9] ??= registry;
@@ -155,9 +155,6 @@ export const limitMessage = (resets: Date) => `Claude AI usage limit reached|${M
 // Live plan usage from the daemon: Claude's five-hour window at `usedPct`, resetting in an hour.
 export const claudeAt = (usedPct: number, resetsAt = new Date(Date.now() + 3_600_000)) => [
   { providerId: "claude", status: "available", planLabel: "Max", windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt: resetsAt.toISOString() }] },
-];
-export const cursorAt = (usedPct: number, resetsAt = new Date(Date.now() + 3_600_000)) => [
-  { providerId: "cursor", status: "available", planLabel: "Pro", windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt: resetsAt.toISOString() }] },
 ];
 
 export const stuckLoop = () =>
@@ -304,26 +301,6 @@ export function implementEnded(state: string, frontmatter: Record<string, string
   return { ...fx, api, created, git, end: (initiative = loop()) => initiative.onTurnEnded(api, completed) };
 }
 
-// A story at review-done whose feature branch has one unpushed change over origin/main.
-export function reviewPassed() {
-  const fx = fixture("a1");
-  writeFrontmatter(fx.story, { status: "reviewing", step: "review" });
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: fx.worktree, encoding: "utf8" }).trim();
-  git("config", "user.email", "test@example.com");
-  git("config", "user.name", "Test");
-  const origin = join(fx.root, "origin.git");
-  execFileSync("git", ["init", "-q", "--bare", origin]);
-  git("remote", "add", "origin", origin);
-  git("checkout", "-q", "-b", "main");
-  git("commit", "-q", "--allow-empty", "-m", "start");
-  git("push", "-q", "-u", "origin", "main");
-  git("checkout", "-q", "-b", "feature/s1");
-  writeFileSync(join(fx.worktree, "meter.ts"), "export const meter = 1;\n", "utf8");
-  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nreview-done\n", "utf8");
-  const { api } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "review" } }]);
-  return { ...fx, api, git };
-}
-
 // A loop whose factory adopts the given story files (as namedStories would give them).
 export const adoptingLoop = (...stories: string[]) =>
   createInitiativeLoop(
@@ -337,33 +314,6 @@ export const adoptingLoop = (...stories: string[]) =>
   );
 
 export const passedCheck = { ...failedCheck, conclusion: "SUCCESS" };
-
-// A story blocked at the review round limit: Review has run `round` rounds and a blocking finding is open.
-export function roundBlocked(extra: Record<string, unknown> = {}, reason?: string) {
-  const fx = fixture("a1");
-  writeFileSync(
-    join(fx.worktree, ".harness", "state.md"),
-    "# S1 — Demo story\n\n## Status\nreview-done\n\n## Review findings\n- [ ] blocking: handle the empty list\n- [x] blocking: fixed one\n- [ ] non-blocking: rename a helper\n",
-    "utf8",
-  );
-  writeFrontmatter(fx.story, {
-    status: "blocked",
-    block_kind: "step",
-    step: "review",
-    round: 3,
-    blocked_reason:
-      reason ?? `Review still has 1 blocking finding after ${DEFAULT_LOOP_CONFIG.reviewRounds} rounds; see ## Review findings in the worktree.`,
-    ...extra,
-  });
-  const initiative = createInitiativeLoop(
-    async () => DEFAULT_LOOP_CONFIG,
-    async () => FALLBACK_AGENT_CONFIG,
-    noExtras,
-    async () => null,
-    { cap: async () => 5, rows: async () => [] },
-  );
-  return { ...fx, initiative, ref: { repo: fx.root, initiative: "demo", storyId: "S1" } };
-}
 
 // A pr-open story at PR #45 with a loop that has a host, for the button merge.
 export function prOpen(extra: Record<string, unknown> = {}) {

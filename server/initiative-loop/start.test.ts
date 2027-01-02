@@ -8,7 +8,11 @@ import { DEFAULT_LOOP_CONFIG } from "../../shared/initiative-loop";
 import { FALLBACK_AGENT_CONFIG } from "../../shared/agent-runner";
 import { DEFAULT_PHASES } from "../../shared/pipeline";
 import { frontmatter, writeFrontmatter } from "../harness-layout";
-import { home, ghPr, createLoop, initiativeLoopsFile, RESUME_LINE, phaseHeld, createInitiativeLoop, fixture, fakePaseo, noExtras, loop, storyMeta, tddSource, planDone, claudeAt, cursorAt, startNewStory, grokProfile, adoptingLoop } from "../../test-support/initiative-loop-fixtures";
+import { home, ghPr, createLoop, initiativeLoopsFile, RESUME_LINE, phaseHeld, createInitiativeLoop, fixture, fakePaseo, noExtras, loop, storyMeta, tddSource, planDone, claudeAt, startNewStory, grokProfile, adoptingLoop } from "../../test-support/initiative-loop-fixtures";
+
+const cursorAt = (usedPct: number, resetsAt = new Date(Date.now() + 3_600_000)) => [
+  { providerId: "cursor", status: "available", planLabel: "Pro", windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt: resetsAt.toISOString() }] },
+];
 
 test("start registers the repo once in the registry file it was given, and touches no other registry", async () => {
   // Arrange: an initiative with the loop on and nothing to do, and a registry file of the test's own.

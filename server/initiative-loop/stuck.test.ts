@@ -8,7 +8,7 @@ import { gatesOf } from "../../shared/gates";
 import { worktreeFingerprint } from "../turn-progress";
 import { readStories, writeFrontmatter } from "../harness-layout";
 import { nudgePrompt } from "../story-steps";
-import { fixture, fakePaseo, loop, storyMeta, ended, stuckLoop, readCall, } from "../../test-support/initiative-loop-fixtures";
+import { fixture, fakePaseo, loop, storyMeta, ended, stuckLoop, readCall } from "../../test-support/initiative-loop-fixtures";
 
 test("a turn that ends without the step's marker is nudged by the tick", async () => {
   const { story, labels } = fixture("a1");

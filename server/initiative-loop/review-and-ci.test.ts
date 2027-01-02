@@ -11,7 +11,54 @@ import { readMarker } from "../../shared/story-method";
 import { readOutcome } from "../../shared/story-outcome";
 import { writeFrontmatter } from "../harness-layout";
 import { passingVerifyDriver } from "../../test-support/passing-verify-driver";
-import { ghReply, ghPr, failedCheck, createInitiativeLoop, fixture, fakePaseo, noExtras, loop, storyMeta, planDone, ended, startNewStory, completed, capBlocked, implementEnded, reviewPassed, roundBlocked } from "../../test-support/initiative-loop-fixtures";
+import { ghReply, ghPr, failedCheck, createInitiativeLoop, fixture, fakePaseo, noExtras, loop, storyMeta, planDone, ended, startNewStory, completed, capBlocked, implementEnded } from "../../test-support/initiative-loop-fixtures";
+
+// A story at review-done whose feature branch has one unpushed change over origin/main.
+function reviewPassed() {
+  const fx = fixture("a1");
+  writeFrontmatter(fx.story, { status: "reviewing", step: "review" });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: fx.worktree, encoding: "utf8" }).trim();
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  const origin = join(fx.root, "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", origin]);
+  git("remote", "add", "origin", origin);
+  git("checkout", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "start");
+  git("push", "-q", "-u", "origin", "main");
+  git("checkout", "-q", "-b", "feature/s1");
+  writeFileSync(join(fx.worktree, "meter.ts"), "export const meter = 1;\n", "utf8");
+  writeFileSync(join(fx.worktree, ".harness", "state.md"), "# S1 — Demo story\n\n## Status\nreview-done\n", "utf8");
+  const { api } = fakePaseo([{ id: "a1", labels: { ...fx.labels, "loop-step": "review" } }]);
+  return { ...fx, api, git };
+}
+
+// A story blocked at the review round limit: Review has run `round` rounds and a blocking finding is open.
+function roundBlocked(extra: Record<string, unknown> = {}, reason?: string) {
+  const fx = fixture("a1");
+  writeFileSync(
+    join(fx.worktree, ".harness", "state.md"),
+    "# S1 — Demo story\n\n## Status\nreview-done\n\n## Review findings\n- [ ] blocking: handle the empty list\n- [x] blocking: fixed one\n- [ ] non-blocking: rename a helper\n",
+    "utf8",
+  );
+  writeFrontmatter(fx.story, {
+    status: "blocked",
+    block_kind: "step",
+    step: "review",
+    round: 3,
+    blocked_reason:
+      reason ?? `Review still has 1 blocking finding after ${DEFAULT_LOOP_CONFIG.reviewRounds} rounds; see ## Review findings in the worktree.`,
+    ...extra,
+  });
+  const initiative = createInitiativeLoop(
+    async () => DEFAULT_LOOP_CONFIG,
+    async () => FALLBACK_AGENT_CONFIG,
+    noExtras,
+    async () => null,
+    { cap: async () => 5, rows: async () => [] },
+  );
+  return { ...fx, initiative, ref: { repo: fx.root, initiative: "demo", storyId: "S1" } };
+}
 
 test("review-done with only a non-blocking finding open starts a fix round; at the round limit a blocking one blocks", async () => {
   const { story, worktree, labels } = fixture("a1");

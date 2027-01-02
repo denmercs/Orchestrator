@@ -7,7 +7,7 @@ import { DEFAULT_LOOP_CONFIG } from "../../shared/initiative-loop";
 import { FALLBACK_AGENT_CONFIG } from "../../shared/agent-runner";
 import { writeFrontmatter } from "../harness-layout";
 import { nudgePrompt } from "../story-steps";
-import { createInitiativeLoop, fixture, fakePaseo, noExtras, loop, storyMeta, ended, limitMessage, claudeAt, } from "../../test-support/initiative-loop-fixtures";
+import { createInitiativeLoop, fixture, fakePaseo, noExtras, loop, storyMeta, ended, limitMessage, claudeAt } from "../../test-support/initiative-loop-fixtures";
 
 test("a failed turn marks the step stalled with its cause; the tick nudges that session once and tallies the cause", async () => {
   const { story, labels } = fixture("a1");
