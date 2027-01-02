@@ -1,5 +1,5 @@
 // S11 spike report (copied from .harness/s11). `--baseline-check` reproduces S6's per-step baseline table or exits non-zero.
-import { load, BASELINE_END } from "./load.mjs";
+import { load, BASELINE_END } from "../../../scripts/agent-memory/load.mjs";
 
 const fmt = (n) => Math.round(n).toLocaleString("en-US");
 const STEPS = ["plan", "implement", "review", "pr", "fix-ci"];

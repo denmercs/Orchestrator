@@ -1,5 +1,5 @@
 // Offline backfill helpers. Never imported by server/, client/ or shared/.
-import { MARKERS, readSection } from "../../../shared/story-method.ts";
+import { MARKERS, readSection } from "../../shared/story-method.ts";
 
 const KNOWN = new Set(Object.values(MARKERS));
 

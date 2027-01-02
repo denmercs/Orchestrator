@@ -91,7 +91,7 @@ agent, but it comes from two partial runs, so treat it as a hint, not a result.
 
 ### After
 
-Source: the same telemetry file, joined to Paseo agent records and Claude transcripts by `docs/telemetry/s11/load.mjs`.
+Source: the same telemetry file, joined to Paseo agent records and Claude transcripts by `scripts/agent-memory/load.mjs`.
 Every table from here on is one snapshot, cut at `AFTER_END` = 2026-10-08T16:01:08.999Z, S11's last Implement
 turn (cycle 4). `load.mjs` drops telemetry rows and transcript API calls after that time (298 rows remain), so S11's
 own review, later stories and anything still running don't move the numbers. Reproduce with

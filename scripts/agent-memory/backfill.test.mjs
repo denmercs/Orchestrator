@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reviewFindings, storyOutcome, area, category, repeatRate } from "./backfill.mjs";
-import { appendOutcome, readOutcome } from "../../../shared/story-outcome.ts";
+import { appendOutcome, readOutcome } from "../../shared/story-outcome.ts";
 
 const use = (name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id: "t", name, input }] } });
 const body = (status, ...items) =>

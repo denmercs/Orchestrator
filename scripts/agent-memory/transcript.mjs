@@ -1,7 +1,7 @@
 // Offline adapter: a Claude Code transcript (JSONL entries) -> S1's ToolStep[] (shared/exploration.ts).
 // Never imported by server/, client/ or shared/. Bash becomes a `shell` item, which `toolSteps` classifies
 // as live; Agent and every other tool are dropped, as the live adapter drops sub_agent.
-import { exploration, toolSteps } from "../../../shared/exploration.ts";
+import { exploration, toolSteps } from "../../shared/exploration.ts";
 
 const KIND = { Read: "read", Grep: "search", Glob: "search", Edit: "edit", MultiEdit: "edit", Write: "write" };
 

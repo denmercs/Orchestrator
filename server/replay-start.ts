@@ -203,7 +203,7 @@ export function readArms(root: string): Arm[] | undefined {
 export function readCorpus(root: string, controls?: number): CorpusRow[] {
   const file = corpusFile(root);
   if (!existsSync(file)) {
-    throw new Error(`No replay corpus at ${file}. Build it first: node docs/telemetry/agent-memory/corpus.mjs (run from ${root}).`);
+    throw new Error(`No replay corpus at ${file}. Build it first: node scripts/agent-memory/corpus.mjs (run from ${root}).`);
   }
   const rows: CorpusRow[] = [];
   for (const line of readFileSync(file, "utf8").split("\n")) {

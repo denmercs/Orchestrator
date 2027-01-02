@@ -4,10 +4,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loopAgents } from "../s11/load.mjs";
+import { loopAgents } from "./load.mjs";
 import { reviewFindings, written } from "./backfill.mjs";
-import { readOutcome } from "../../../shared/story-outcome.ts";
-import { readSection } from "../../../shared/story-method.ts";
+import { readOutcome } from "../../shared/story-outcome.ts";
+import { readSection } from "../../shared/story-method.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);

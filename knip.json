@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "entry": [
-    "index.client.tsx", "index.server.ts", "server/loop-mcp.ts", "bin/*.mjs", "scripts/*.mjs", "scripts/paseo-nudger/*.mjs",
+    "index.client.tsx", "index.server.ts", "server/loop-mcp.ts", "bin/*.mjs", "scripts/*.mjs", "scripts/agent-memory/*.mjs", "scripts/paseo-nudger/*.mjs",
     "test-orchestrator/{cli,mcp,build}.{ts,mjs}", "test-orchestrator/bin/*", "test-orchestrator/pin.cjs", "test-orchestrator/*-setup.{ts,mjs}", "test-orchestrator/*.live.ts",
     "skills/**/scripts/**/*.{cjs,mjs}", "skills/*.mjs", "test-support/*.{ts,mjs}", "**/*.test.{ts,tsx,mjs}"
   ],

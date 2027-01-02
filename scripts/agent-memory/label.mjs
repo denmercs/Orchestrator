@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 export const LABEL_COST_CAP_USD = 3;
 const DIFF_CAP = 30_000;
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 const FRONTMATTER = "---\nlabeled_by: model\n---\n";
 const UNLABELLED = /^- \[ \] yes \/ no — (.*)$/;
@@ -174,7 +174,7 @@ function findingContext(corpus, gitDiff, hint) {
 
 // argv: `--root <dir>`. Labels `new-findings.md` and `dedupe-sample.md` under `.harness/replay/run/`; logs total model cost.
 export async function main(argv = [], { repoRoot = REPO_ROOT, ask, log = console.log, gitDiff } = {}) {
-  const runAsk = ask ?? (await import("../../../server/ask.ts")).defaultAsk();
+  const runAsk = ask ?? (await import("../../server/ask.ts")).defaultAsk();
   let root = resolve(repoRoot);
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--root" && argv[i + 1]) root = resolve(argv[++i]);

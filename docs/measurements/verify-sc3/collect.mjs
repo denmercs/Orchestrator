@@ -51,7 +51,7 @@ export function snapshotRow({ initiative, fm, pr, failedCi, counts, verifyRecord
 
 // Loaded here, not at the top: the agent-memory report pulls in the whole shared/ tree, which the pure parts above do not need.
 async function main() {
-  const { run, readEntries, storyFiles } = await import("../../telemetry/agent-memory/report.mjs");
+  const { run, readEntries, storyFiles } = await import("../../../scripts/agent-memory/report.mjs");
   const here = dirname(fileURLToPath(import.meta.url));
   const repo = resolve(run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: here }).trim(), "..");
   const cutoff = new Date().toISOString().replace(/\.\d+Z$/, "Z");
