@@ -39,8 +39,6 @@ import {
   finishBuildSeat,
   finishFromEvidence,
   leaveBuild,
-  leaveReview,
-  leaveShip,
   leaveTest,
   listedSeatAgent,
   logStall,
@@ -59,6 +57,7 @@ import {
   touchIdleSince,
   blockSliceOnGuardrail,
 } from "./factory-phases";
+import { leaveReview, leaveShip } from "./factory-ship";
 import { GuardrailRefusal, type GuardrailPorts } from "./guardrail-calls";
 import { closeSlices, runRequestedSweep } from "./factory-workspace";
 import { cleanFinishedWpEnvs } from "./factory-wp-env";

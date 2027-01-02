@@ -8,7 +8,6 @@ import { MARKERS } from "../shared/story-method";
 import { sliceDir } from "./factory-layout";
 import {
   leaveBuild,
-  leaveReview,
   leaveTest,
   planSteeredForAgent,
   planSteerKey,
@@ -17,6 +16,7 @@ import {
   TEST_DONE,
   TEST_FAILED,
 } from "./factory-phases";
+import { leaveReview } from "./factory-ship";
 import { missionSubagentCycles } from "./factory-seat-state";
 import { parseSliceState, type FactorySlice } from "../shared/factory";
 import { frontmatter } from "./harness-layout";
