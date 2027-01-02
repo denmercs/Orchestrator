@@ -4,7 +4,7 @@ import type { TelemetryRow } from "./context-telemetry";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { breachEvents, createRepoTargets, fileSource, MIN_TARGET_STORIES, storyMetrics, targetsFor, targetsLink, type StoryInput, type TargetSource } from "./repo-targets";
+import { breachEvents, createRepoTargets, fileSource, storyMetrics, targetsFor, targetsLink, type StoryInput, type TargetSource } from "./repo-targets";
 
 function row(at: string, agentId: string, event: TelemetryRow["event"], extra: Partial<TelemetryRow> = {}): TelemetryRow {
   return { at, agentId, provider: "claude", step: null, used: 1000, max: 200_000, event, initiative: "init", story: "s1", ...extra };
@@ -68,7 +68,7 @@ function sourceOf(n: number, costOf: (i: number) => number, blockedOf: (i: numbe
 }
 
 test("under 5 merged stories every target is null", async () => {
-  const t = await targetsFor("/repo", sourceOf(MIN_TARGET_STORIES - 1, () => 1));
+  const t = await targetsFor("/repo", sourceOf(4, () => 1));
   for (const metric of Object.values(t)) assert.equal(metric.target, null);
 });
 
