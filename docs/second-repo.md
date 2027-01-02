@@ -77,3 +77,4 @@ repo's checkout is never written to. It does not measure whether the loop does w
 needs real stories.
 
 The last run on the second repo: [measurements/second-repo-clean-install.md](measurements/second-repo-clean-install.md).
+A trial story run through the loop on it: [measurements/second-repo-claude-trial.md](measurements/second-repo-claude-trial.md).
