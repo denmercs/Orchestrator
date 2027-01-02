@@ -14,7 +14,6 @@ import type { StoryWorkspaceCreate } from "../shared/loop-host";
 import { fakeLoopHost } from "../test-support/fake-loop-host";
 import { must } from "../shared/must";
 
-
 // The loops here never read or write ~/.orchestrator's registry of started repos.
 export const loopRegistry = () => join(mkdtempSync(join(tmpdir(), "loop-registry-")), "initiative-loops.json");
 export const roots: string[] = [];
